@@ -223,6 +223,39 @@ pub fn parse_cst(source: &str) -> (rowan::GreenNode, Vec<Diagnostic>) {
     (green, diags)
 }
 
+/// ソース中の 1 件のコメント (`//` / `///`、改行は含まない)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentSpan {
+    /// バイトオフセット (開始)。
+    pub start: usize,
+    /// バイトオフセット (終了、改行の手前)。
+    pub end: usize,
+    /// コメント本文 (行末空白と `\r` を除いた `//...` の原文)。
+    pub text: String,
+}
+
+/// ソース中の全コメントを出現順に返す (整形器のコメント保持用)。
+/// 字句解析がコメントを捨てるため、lossless CST の trivia から拾う。
+pub fn extract_comments(source: &str) -> Vec<CommentSpan> {
+    let (green, _) = parse_cst(source);
+    let root = SyntaxNode::new_root(green);
+    let mut out = Vec::new();
+    for el in root.descendants_with_tokens() {
+        if let rowan::NodeOrToken::Token(tok) = el {
+            if tok.kind() == SyntaxKind::Comment {
+                let range = tok.text_range();
+                let text = tok.text().trim_end().trim_end_matches('\r').trim_end().to_owned();
+                out.push(CommentSpan {
+                    start: u32::from(range.start()) as usize,
+                    end: u32::from(range.end()) as usize,
+                    text,
+                });
+            }
+        }
+    }
+    out
+}
+
 fn interleave(source: &str, tokens: &[Token]) -> Vec<Leaf> {
     let mut leaves: Vec<Leaf> = Vec::new();
     let mut prev_end = 0usize;

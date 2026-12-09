@@ -1,7 +1,9 @@
 //! `comfyc-fmt`: AST から決定的に整形する。
 //!
-//! v0 の制約 (明示): コメントは保持しない (字句解析側で捨てているため)。
-//! rowan lossless CST への移行時に trivia 保持版へ置換する予定。
+//! コメントは保持する: lossless CST の trivia から全コメントを拾い、
+//! AST ノードの span をアンカーに再挿入する。独立行のコメントは次の
+//! 項目・文の行頭へ、行末コメントはその行の末尾へ寄せる。式の途中の
+//! コメントやパラメータ間のコメントは、直後の文の手前へ移動する場合がある。
 //! 冪等性 (`format(format(x)) == format(x)`) をテストで担保する。
 //!
 //! 整形規則:
@@ -10,15 +12,74 @@
 //! - 項目間は空行、`use` 連続は改行のみ。末尾に改行を1つ
 
 use comfyc_syntax::ast::*;
+use comfyc_syntax::cst::CommentSpan;
 
 /// テキストを整形する。構文エラーがある場合は診断を Err で返す。
-/// 戻り値は末尾改行込みの正規形。
+/// 戻り値は末尾改行込みの正規形 (ソースが空の場合は空文字列)。
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     let (file, diags) = comfyc_syntax::parse_source(src);
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
-    Ok(format_file(&file))
+    let mut comments = CommentCursor::new(src);
+    Ok(format_file(&file, &mut comments))
+}
+
+/// コメントを出現順に保持し、整形の進行に合わせて消費するカーソル。
+/// 位置は原文のバイトオフセットで、AST span と突き合わせて配置する。
+struct CommentCursor {
+    comments: Vec<CommentSpan>,
+    pos: usize,
+    source: String,
+}
+
+impl CommentCursor {
+    fn new(source: &str) -> Self {
+        Self {
+            comments: comfyc_syntax::cst::extract_comments(source),
+            pos: 0,
+            source: source.to_owned(),
+        }
+    }
+
+    /// `bound` 以前に未消費のコメントがあるか。
+    /// AST ノードの span は先行 trivia を含むため、コメント位置がノード開始と
+    /// ちょうど一致するケース (`start == bound`) も「そのノードの行頭」とみなす。
+    fn has_pending_before(&self, bound: usize) -> bool {
+        self.pos < self.comments.len() && self.comments[self.pos].start <= bound
+    }
+
+    /// `bound` 以前の未消費コメントを、独立行として `out` へ追記する。
+    fn take_leading(&mut self, bound: usize, indent: usize, out: &mut Vec<String>) {
+        while self.pos < self.comments.len() && self.comments[self.pos].start <= bound {
+            out.push(format!("{}{}", spaces(indent), self.comments[self.pos].text));
+            self.pos += 1;
+        }
+    }
+
+    /// ノード終端 (`node_end`) と同じ行にある後続コメント (行末コメント) を1つ取る。
+    /// ノード内部の未消費コメントはここでは取らず、後続の行頭側で拾う。
+    fn take_trailing(&mut self, node_end: usize) -> Option<String> {
+        let c = self.comments.get(self.pos)?;
+        if c.start < node_end {
+            return None;
+        }
+        if self.source[node_end..c.start].contains('\n') {
+            return None;
+        }
+        self.pos += 1;
+        Some(c.text.clone())
+    }
+
+    /// 行末コメントがあれば `lines` の最終行へ `  // ...` と付ける。
+    fn append_trailing(&mut self, lines: &mut Vec<String>, node_end: usize) {
+        if let Some(text) = self.take_trailing(node_end) {
+            if let Some(last) = lines.last_mut() {
+                last.push_str("  ");
+                last.push_str(&text);
+            }
+        }
+    }
 }
 
 const INDENT: usize = 4;
@@ -28,10 +89,48 @@ fn spaces(n: usize) -> String {
     " ".repeat(n)
 }
 
-fn format_file(file: &File) -> String {
+/// 項目の「有意な開始位置」。ノード span は直前の空白 trivia から始まるため、
+/// コメントの行頭判定の境界には名前トークン等の位置を使う。
+fn item_sig_start(item: &Item) -> usize {
+    match item {
+        Item::Use(u) => u.alias_span.map(|s| s.start).unwrap_or(u.span.start),
+        Item::Decl(d) => d
+            .attrs
+            .first()
+            .map(|a| a.name_span.start)
+            .unwrap_or(d.name_span.start),
+    }
+}
+
+/// 文の「有意な開始位置」 (item_sig_start と同じ理由)。
+fn stmt_sig_start(stmt: &Stmt) -> usize {
+    match &stmt.kind {
+        StmtKind::Let { name_span, .. } => name_span.start,
+        StmtKind::Expr(e) => e.span.start,
+        StmtKind::For { var_span, .. } => var_span.start,
+        StmtKind::If { cond, .. } => cond.span.start,
+    }
+}
+
+fn format_file(file: &File, comments: &mut CommentCursor) -> String {
     let mut out = String::new();
     let mut prev_was_use = false;
     for (i, item) in file.items.iter().enumerate() {
+        // 項目より前のコメント (doc コメント含む) を項目の行頭へ
+        let mut block = String::new();
+        let mut leading = Vec::new();
+        comments.take_leading(item_sig_start(item), 0, &mut leading);
+        for line in &leading {
+            block.push_str(line);
+            block.push('\n');
+        }
+        let mut text = format_item(item, comments);
+        // 項目と同じ行の行末コメントは最終行の末尾へ
+        if let Some(trailing) = comments.take_trailing(item.span().end) {
+            text.push_str("  ");
+            text.push_str(&trailing);
+        }
+        block.push_str(&text);
         if i > 0 {
             out.push_str(if prev_was_use && matches!(item, Item::Use(_)) {
                 "\n"
@@ -39,8 +138,17 @@ fn format_file(file: &File) -> String {
                 "\n\n"
             });
         }
-        out.push_str(&format_item(item));
+        out.push_str(&block);
         prev_was_use = matches!(item, Item::Use(_));
+    }
+    // 末尾に残ったコメント (最終項目の後ろの独立行コメント等)
+    let mut tail = Vec::new();
+    comments.take_leading(usize::MAX, 0, &mut tail);
+    if !tail.is_empty() {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&tail.join("\n"));
     }
     if !out.is_empty() {
         out.push('\n');
@@ -48,7 +156,7 @@ fn format_file(file: &File) -> String {
     out
 }
 
-fn format_item(item: &Item) -> String {
+fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
     match item {
         Item::Use(u) => {
             let mut lines = format_attrs(&u.attrs, 0);
@@ -59,7 +167,7 @@ fn format_item(item: &Item) -> String {
             lines.push(s);
             lines.join("\n")
         }
-        Item::Decl(d) => format_decl(d),
+        Item::Decl(d) => format_decl(d, comments),
     }
 }
 
@@ -79,7 +187,7 @@ fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
         .collect()
 }
 
-fn format_decl(d: &Decl) -> String {
+fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
     let mut out = String::new();
     for line in format_attrs(&d.attrs, 0) {
         out.push_str(&line);
@@ -106,6 +214,13 @@ fn format_decl(d: &Decl) -> String {
     } else {
         out.push_str(&format!("{header_prefix}("));
         for p in &d.params {
+            // パラメータより前のコメントは行頭へ (複数行ヘッダのときだけ位置を保てる)
+            let mut pre = Vec::new();
+            comments.take_leading(p.name_span.start, INDENT, &mut pre);
+            for line in pre {
+                out.push('\n');
+                out.push_str(&line);
+            }
             out.push('\n');
             out.push_str(&format_param(p, INDENT));
             out.push(',');
@@ -115,11 +230,23 @@ fn format_decl(d: &Decl) -> String {
     }
 
     if block_is_empty(&d.body) {
-        out.push_str(" {}");
+        if comments.has_pending_before(d.span.end) {
+            // 空ブロックでもコメントだけは中身として残す
+            out.push_str(" {\n");
+            let mut lines = Vec::new();
+            comments.take_leading(d.span.end, INDENT, &mut lines);
+            for line in lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            out.push('}');
+        } else {
+            out.push_str(" {}");
+        }
         return out;
     }
     out.push_str(" {\n");
-    for line in format_block_lines(&d.body, INDENT) {
+    for line in format_block_lines(&d.body, INDENT, d.span.end, comments) {
         out.push_str(&line);
         out.push('\n');
     }
@@ -139,18 +266,34 @@ fn format_param(p: &Param, indent: usize) -> String {
     s
 }
 
-fn format_block_lines(block: &Block, indent: usize) -> Vec<String> {
+/// `block_end` はブロックを囲むノードの終端オフセット。
+/// ブロック末尾のコメント (最終文の後、`}` の前) をここで拾う。
+fn format_block_lines(
+    block: &Block,
+    indent: usize,
+    block_end: usize,
+    comments: &mut CommentCursor,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for stmt in &block.stmts {
-        format_stmt(stmt, indent, &mut lines);
+        comments.take_leading(stmt_sig_start(stmt), indent, &mut lines);
+        format_stmt(stmt, indent, comments, &mut lines);
     }
     if let Some(trailing) = &block.trailing {
+        comments.take_leading(trailing.span.start, indent, &mut lines);
         lines.push(format!("{}{}", spaces(indent), fmt_expr(trailing, indent)));
+        comments.append_trailing(&mut lines, trailing.span.end);
     }
+    comments.take_leading(block_end, indent, &mut lines);
     lines
 }
 
-fn format_stmt(stmt: &Stmt, indent: usize, lines: &mut Vec<String>) {
+fn format_stmt(
+    stmt: &Stmt,
+    indent: usize,
+    comments: &mut CommentCursor,
+    lines: &mut Vec<String>,
+) {
     for line in format_attrs(&stmt.attrs, indent) {
         lines.push(line);
     }
@@ -173,20 +316,50 @@ fn format_stmt(stmt: &Stmt, indent: usize, lines: &mut Vec<String>) {
         }
         StmtKind::For { var, iter, body, .. } => {
             let header = format!("{pad}for {var} in {} {{", fmt_expr(iter, indent));
-            if block_is_empty(body) {
+            if block_is_empty(body) && !comments.has_pending_before(stmt.span.end) {
                 lines.push(format!("{pad}for {var} in {} {{}}", fmt_expr(iter, indent)));
             } else {
                 lines.push(header);
-                for line in format_block_lines(body, indent + INDENT) {
+                for line in format_block_lines(body, indent + INDENT, stmt.span.end, comments)
+                {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
             }
         }
         StmtKind::If { cond, then_block, else_block } => {
-            format_if(cond, then_block, else_block.as_ref(), indent, lines, "if");
+            format_if(
+                cond,
+                then_block,
+                else_block.as_ref(),
+                indent,
+                lines,
+                "if",
+                stmt.span.end,
+                comments,
+            );
         }
     }
+    // 文と同じ行の行末コメントは最終行の末尾へ。
+    // 基準は値式の終端 (ノード span は末尾 trivia を含みうるため)。
+    let sig_end = match &stmt.kind {
+        StmtKind::Let { value, .. } => value.span.end,
+        StmtKind::Expr(e) => e.span.end,
+        _ => stmt.span.end,
+    };
+    comments.append_trailing(lines, sig_end);
+}
+
+/// ブロックの中身が始まるオフセット (末尾コメントの拾い境界用)。
+/// 中身が無いブロックは `fallback` (囲む文の終端) を使う。
+fn block_content_start(block: &Block, fallback: usize) -> usize {
+    if let Some(stmt) = block.stmts.first() {
+        return stmt.span.start;
+    }
+    if let Some(trailing) = &block.trailing {
+        return trailing.span.start;
+    }
+    fallback
 }
 
 fn format_if(
@@ -196,15 +369,25 @@ fn format_if(
     indent: usize,
     lines: &mut Vec<String>,
     keyword: &str,
+    stmt_end: usize,
+    comments: &mut CommentCursor,
 ) {
     let pad = spaces(indent);
     let cond_s = fmt_expr(cond, indent);
-    if block_is_empty(then_block) && else_block.is_none() {
+    if block_is_empty(then_block)
+        && else_block.is_none()
+        && !comments.has_pending_before(stmt_end)
+    {
         lines.push(format!("{pad}{keyword} {cond_s} {{}}"));
         return;
     }
     lines.push(format!("{pad}{keyword} {cond_s} {{"));
-    for line in format_block_lines(then_block, indent + INDENT) {
+    // then ブロックの末尾コメントは else の中身より手前までを拾う
+    let then_bound = match else_block {
+        Some(eb) => block_content_start(eb, stmt_end),
+        None => stmt_end,
+    };
+    for line in format_block_lines(then_block, indent + INDENT, then_bound, comments) {
         lines.push(line);
     }
     match else_block {
@@ -216,7 +399,16 @@ fn format_if(
                     &eb.stmts[0].kind
                 {
                     let mut sub = Vec::new();
-                    format_if(c2, t2, e2.as_ref(), indent, &mut sub, "else if");
+                    format_if(
+                        c2,
+                        t2,
+                        e2.as_ref(),
+                        indent,
+                        &mut sub,
+                        "else if",
+                        eb.stmts[0].span.end,
+                        comments,
+                    );
                     // sub の先頭行は "pad + else if ..." 形式。"} else if" に繋ぐ
                     let first = sub.remove(0);
                     let first = first.trim_start().to_owned();
@@ -225,11 +417,13 @@ fn format_if(
                     return;
                 }
             }
-            if block_is_empty(eb) {
+            if block_is_empty(eb) && !comments.has_pending_before(stmt_end) {
                 lines.push(format!("{pad}}} else {{}}"));
             } else {
                 lines.push(format!("{pad}}} else {{"));
-                for line in format_block_lines(eb, indent + INDENT) {
+                for line in
+                    format_block_lines(eb, indent + INDENT, stmt_end, comments)
+                {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
@@ -481,6 +675,66 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_preserved_in_place() {
+        let src = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\") // モデル指定\n    // 空白行前のコメント\n\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos // 末尾補足\n}\n";
+        let expected = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\")  // モデル指定\n    // 空白行前のコメント\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos  // 末尾補足\n}\n";
+        assert_eq!(fmt(src), expected);
+        assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
+    }
+
+    #[test]
+    fn comments_survive_in_all_positions() {
+        let src = concat!(
+            "// ファイル冒頭\n",
+            "use comfy.std as n // 標準ノード\n",
+            "\n",
+            "pub graph g() -> Image {\n",
+            "    // 最初の文の前\n",
+            "    img = n.LoadImage(image = \"x.png\")\n",
+            "    for i in 0..2 {\n",
+            "        // ループ内\n",
+            "        up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0) // 拡大\n",
+            "    }\n",
+            "    img\n",
+            "}\n",
+            "// ファイル末尾のコメント\n",
+        );
+        let once = fmt(src);
+        for c in [
+            "// ファイル冒頭",
+            "// 標準ノード",
+            "// 最初の文の前",
+            "// ループ内",
+            "// 拡大",
+            "// ファイル末尾のコメント",
+        ] {
+            assert_eq!(once.matches(c).count(), 1, "{c} must appear once in:\n{once}");
+        }
+        assert_eq!(fmt(&once), once, "formatting must be idempotent");
+    }
+
+    #[test]
+    fn comments_in_empty_blocks_and_comment_only_files() {
+        let out = fmt("pub fn f() {\n    // 何もしない\n}\n");
+        assert!(out.contains("// 何もしない"), "{out}");
+        assert_eq!(fmt(&out), out, "empty-block comment must be idempotent");
+
+        let only = fmt("// コメントだけ\n// 2 行目\n");
+        assert_eq!(only, "// コメントだけ\n// 2 行目\n");
+    }
+
+    #[test]
+    fn param_comments_stay_with_params_in_multiline_header() {
+        let src = "pub graph g(\n    // プロンプト本体\n    prompt: str,\n    negative_prompt: str = \"\",\n    width: int<64..=2048> = 512,\n    height: int<64..=2048> = 512,\n    steps: int = 20,\n) -> Image {\n    prompt\n}\n";
+        let out = fmt(src);
+        assert!(
+            out.contains("    // プロンプト本体\n    prompt: str,"),
+            "param comment must stay above its param:\n{out}"
+        );
+        assert_eq!(fmt(&out), out, "formatting must be idempotent");
+    }
+
+    #[test]
     fn messy_input_becomes_canonical() {
         let src = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
         let expected = "use comfy.std as n\n\npub graph g(a: str, b: int = 3) -> Image {\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"x\")\n    image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae)\n    image\n}\n";
@@ -525,6 +779,7 @@ pub graph txt2img(
         assert_eq!(file.items.len(), 2);
         // 構造が残っていること
         for needle in [
+            "/// 2 パス txt2img\npub graph txt2img(",
             "pub graph txt2img(",
             "for scale in [1.5, 2.0] {",
             "@bypass(if = true)",
