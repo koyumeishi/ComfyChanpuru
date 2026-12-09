@@ -577,6 +577,7 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/api/schema") => handle_schema_info(request, state),
         (Method::Get, "/api/generate/bundles") => handle_bundles_list(request, state),
         (Method::Post, "/api/generate/bundles") => handle_bundle_save(request, state),
+        (Method::Get, "/api/generate/input-files") => handle_input_files(request, &query),
         (Method::Get, "/api/generate/history") => handle_history_list(request, state),
         (Method::Post, "/api/generate/history/clear") => handle_history_clear(request, state),
         (Method::Post, "/api/generate/handoff") => handle_handoff_save(request, state),
@@ -859,6 +860,87 @@ fn handle_handoff_get(request: Request, state: &State, id: &str) {
         ),
         None => respond_json(request, 404, json!({"error": "handoff not found (expired or already used)"})),
     }
+}
+
+// ---------------------------------------------------------------------------
+// API: ComfyUI サーバの入力画像ファイル一覧 (generate の画像選択リスト用)
+// ---------------------------------------------------------------------------
+
+/// `/object_info` から LoadImage 系の `image` 入力のファイル選択肢を集める。
+/// 形式は2通りある: `[["a.png", ...], {...}]` (ファイル一覧そのもの) と
+/// `["COMBO", {"options": [...]}]`。重複を除いてソートする。
+fn input_files_from_object_info(v: &Value) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for class in ["LoadImage", "LoadImageMask"] {
+        for section in ["required", "optional"] {
+            let Some(spec) = v
+                .get(class)
+                .and_then(|c| c.pointer(&format!("/input/{section}/image")))
+            else {
+                continue;
+            };
+            let mut from_array = |arr: &Vec<Value>| {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        if !s.is_empty() && !files.iter().any(|f| f == s) {
+                            files.push(s.to_owned());
+                        }
+                    }
+                }
+            };
+            if let Some(arr) = spec.as_array() {
+                if let Some(Value::Array(opts)) = arr.first() {
+                    from_array(opts);
+                }
+                if let Some(opts) = arr
+                    .get(1)
+                    .and_then(|o| o.pointer("/options"))
+                    .and_then(Value::as_array)
+                {
+                    from_array(opts);
+                }
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// `GET /api/generate/input-files?server=<url>`
+/// 指定サーバの `/object_info` を叩き、LoadImage 系が選べる入力ファイル一覧を返す。
+/// generate フォームの画像パラメータ (enum / str) の選択肢を最新化するために使う。
+fn handle_input_files(request: Request, query: &str) {
+    let params = query_params(query);
+    let server = params
+        .get("server")
+        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+    if server.is_empty() {
+        respond_json(request, 400, json!({"error": "missing `server`"}));
+        return;
+    }
+    if !(server.starts_with("http://") || server.starts_with("https://")) {
+        respond_json(request, 400, json!({"error": "invalid server url"}));
+        return;
+    }
+    let url = format!("{server}/object_info");
+    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let value: Value = match resp {
+        Ok(r) => match r.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                respond_json(request, 502, json!({"error": format!("invalid object_info JSON: {e}")}));
+                return;
+            }
+        },
+        Err(e) => {
+            respond_json(request, 502, json!({"error": format!("failed to fetch {url}: {e}")}));
+            return;
+        }
+    };
+    let mut files = input_files_from_object_info(&value);
+    files.truncate(1000);
+    respond_json(request, 200, json!({"server": server, "files": files}));
 }
 
 // ---------------------------------------------------------------------------
@@ -1964,6 +2046,29 @@ mod tests {
         assert_eq!(line_col(src, 3), (2, 1));
         assert_eq!(line_col(src, 4), (2, 2));
         assert_eq!(line_col(src, 8), (3, 3));
+    }
+
+    #[test]
+    fn input_files_extracts_loadimage_options() {
+        let v = json!({
+            "LoadImage": {
+                "input": {"required": {"image": [["b.jpg", "a.png", "a.png"]]}},
+            },
+            "LoadImageMask": {
+                "input": {
+                    "required": {"image": ["COMBO", {"options": ["c.webp"]}]},
+                    "optional": {"image": [["d.png"]]},
+                },
+            },
+            "CheckpointLoaderSimple": {
+                "input": {"required": {"ckpt_name": [["model.safetensors"]]}},
+            }
+        });
+        assert_eq!(
+            input_files_from_object_info(&v),
+            vec!["a.png", "b.jpg", "c.webp", "d.png"]
+        );
+        assert!(input_files_from_object_info(&json!({})).is_empty());
     }
 
     #[test]

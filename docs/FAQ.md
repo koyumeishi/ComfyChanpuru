@@ -195,6 +195,27 @@ pub graph txt2img(
 - 既定値のある引数は bundle.json に param として記録され、
   生成アプリがフォームを自動生成して値を差し替えます（再コンパイル不要）。
 - `seed` 型は `random` / `fixed(42)` / `increment(0)` を指定できます。
+- 宣言できる型と `/generate` のフォーム対応の一覧は README の
+  「generate ページで入力フォームになる条件」の表を参照してください。
+
+### Q. 画像を graph の引数として受け取れますか？
+
+`IMAGE` 型のまま引数にすることはできません（CCP0315）。代わりにファイル名を
+文字列で受けて `LoadImage` で読む形になります。`LoadImage.image` は COMBO 型のため、
+通常の `str` 引数を渡すと CCP0302 になります。**`Raw<str>` で宣言**してください
+（[examples/img2img.chanpuru](examples/img2img.chanpuru) が具体例です）:
+
+```chanpuru
+pub graph img2img(image: Raw<str> = "example.png", ...) -> Image {
+    let img = n.LoadImage(image = image)
+    ...
+}
+```
+
+bundle では enum パラメータになり、`/generate` ではプルダウンで選べます。
+選択肢は表示時に ComfyUI サーバの入力フォルダから取得し直すので、
+コンパイル後にサーバへ入れた画像も選べます。文字列の入力欄でファイルパスを
+直接書きたい場合は、widget が STRING 型のノードへ `str` 引数を渡す形になります。
 
 ## 動的入力（AUTOGROW / DYNAMICCOMBO / socketless）
 

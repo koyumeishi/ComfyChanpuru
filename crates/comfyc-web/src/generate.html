@@ -213,6 +213,7 @@ try {
 } catch (e) {}
 $('server').addEventListener('change', () => {
   try { localStorage.setItem('comfyc-generate-server', $('server').value); } catch (e) {}
+  if (bundle) populateFileSelects();
 });
 
 // ---------- bundle loading ----------
@@ -276,6 +277,7 @@ function loadBundleObject(obj, sourceLabel, libraryId) {
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
   status('bundle loaded (' + sourceLabel + ')');
+  populateFileSelects();
 }
 
 // 現在の bundle をバナーに大きく表示する (どの bundle が入っているか一目で分かるように)
@@ -464,6 +466,75 @@ $('deleteBundleBtn').addEventListener('click', async () => {
 });
 
 // ---------- param form ----------
+// 画像ファイルを受け取るパラメータか (名前・既定値・使用先ノードから判定する)
+function paramPathsList(p) {
+  if (Array.isArray(p.json_paths) && p.json_paths.length) return p.json_paths;
+  return p.json_path ? [p.json_path] : [];
+}
+function isFileParam(p) {
+  for (const path of paramPathsList(p)) {
+    if (Array.isArray(path) && path.length >= 3) {
+      const node = bundle && bundle.graph && bundle.graph[path[0]];
+      const cls = (node && node.class_type) || '';
+      if (/LoadImage/.test(cls) && path[2] === 'image') return true;
+    }
+  }
+  const n = (p.name || '').toLowerCase();
+  if (['image', 'img', 'input_image', 'image_path', 'filename', 'file', 'path', 'upload'].includes(n)) return true;
+  if (typeof p.default === 'string' && /\.(png|jpe?g|webp|gif|bmp)$/i.test(p.default)) return true;
+  return false;
+}
+function optionsLookLikeFiles(opts) {
+  return !!opts && opts.length > 0 && opts.every(o => /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(o)));
+}
+
+// 画像パラメータ (enum / str) の選択肢を ComfyUI サーバから取得し直して最新化する。
+// bundle に埋め込まれた選択肢はコンパイル時点のものなので、サーバの入力ファイル一覧で置き換える。
+async function populateFileSelects() {
+  if (!bundle) return;
+  const targets = [];
+  for (const p of bundle.params || []) {
+    const el = $('param-' + p.name);
+    if (el && el.dataset.fileParam) targets.push(el);
+  }
+  if (!targets.length) return;
+  const server = $('server').value.replace(/\/+$/, '');
+  let files;
+  try {
+    const resp = await fetch('/api/generate/input-files?server=' + encodeURIComponent(server));
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    files = (await resp.json()).files || [];
+  } catch (e) {
+    return; // 取れなければ元の入力 (テキスト / コンパイル時の選択肢) のまま
+  }
+  if (!files.length) return;
+  for (const el of targets) {
+    const current = el.value;
+    const sel = document.createElement('select');
+    sel.id = el.id;
+    sel.dataset.kind = el.dataset.kind || '';
+    sel.dataset.fileParam = '1';
+    if (current && !files.includes(current)) {
+      const o = document.createElement('option');
+      o.value = current; o.textContent = current;
+      sel.appendChild(o);
+    }
+    for (const f of files) {
+      const o = document.createElement('option');
+      o.value = f; o.textContent = f;
+      sel.appendChild(o);
+    }
+    if (current) sel.value = current;
+    if (el.parentNode && el.parentNode.replaceChild) {
+      el.parentNode.replaceChild(sel, el);
+    } else if (el.parentNode) {
+      el.parentNode.removeChild(el);
+      el.parentNode.appendChild(sel);
+    }
+  }
+  status('image file list loaded from the server (' + files.length + ' files)');
+}
+
 function buildForm(restoreValues) {
   const form = $('params');
   form.innerHTML = '';
@@ -489,6 +560,7 @@ function buildForm(restoreValues) {
         input.appendChild(o);
       }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+      if (isFileParam(p) || optionsLookLikeFiles(t.options)) input.dataset.fileParam = '1';
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
@@ -497,6 +569,7 @@ function buildForm(restoreValues) {
       if (t.multiline) { input = document.createElement('textarea'); input.rows = 4; }
       else { input = document.createElement('input'); input.type = 'text'; }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+      if (!t.multiline && isFileParam(p)) input.dataset.fileParam = '1';
     } else if (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed') {
       input = document.createElement('input');
       input.type = 'number';

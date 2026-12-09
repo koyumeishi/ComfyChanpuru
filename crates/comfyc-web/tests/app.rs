@@ -153,6 +153,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("/api/generate/handoff"),
         "editor must hand bundles off to /generate: {editor}"
     );
+    // ライブラリ詳細 (hint) は閉じられること
+    for needle in ["id=\"libDetailClose\"", "id=\"libDetailShow\"", "setLibDetailOpen"] {
+        assert!(
+            editor.contains(needle),
+            "editor node detail must be closable ({needle}): {editor}"
+        );
+    }
 
     // `/generate` は bundle 生成ページ (file / paste / library / 履歴ギャラリー)
     let generate = app.get("/generate");
@@ -167,6 +174,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "lightbox",          // 画像拡大表示
         "/api/generate/bundles",
         "/api/generate/history",
+        "/api/generate/input-files",
+        "populateFileSelects",
+        "isFileParam",
     ] {
         assert!(
             generate.contains(needle),
@@ -288,6 +298,11 @@ fn spawn_mock_comfyui() -> String {
             (
                 200,
                 r#"{"prompt_id":"mock-prompt-1","number":0,"node_errors":{}}"#.to_owned(),
+            )
+        } else if first.starts_with("GET /object_info") {
+            (
+                200,
+                r#"{"LoadImage":{"input":{"required":{"image":[["b.jpg","a.png","a.png"]]}},"output":["IMAGE"],"output_name":["IMAGE"]},"LoadImageMask":{"input":{"required":{"image":["COMBO",{"options":["c.webp"]}]}},"output":["MASK"],"output_name":["MASK"]}}"#.to_owned(),
             )
         } else if first.starts_with("GET /view") {
             (200, "PNGDATA".to_owned())
@@ -671,6 +686,29 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
         json_body(&resp).contains("\"label\":\"KSampler\""),
         "KSampler completion after Japanese comment: {resp}"
     );
+
+    app.stop();
+}
+
+#[test]
+fn app_input_files_endpoint_lists_server_images() {
+    let mut app = App::spawn();
+    let comfy = spawn_mock_comfyui();
+    let enc = comfy.replace(':', "%3A").replace('/', "%2F");
+
+    let resp = app.get(&format!("/api/generate/input-files?server={enc}"));
+    assert!(resp.contains("200"), "input files response: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("input files json");
+    // LoadImage + LoadImageMask の選択肢を重複排除してソートしたもの
+    assert_eq!(
+        body["files"],
+        serde_json::json!(["a.png", "b.jpg", "c.webp"]),
+        "files: {resp}"
+    );
+
+    // server 無しは 400
+    let resp = app.get("/api/generate/input-files");
+    assert!(resp.contains("400"), "missing server must be 400: {resp}");
 
     app.stop();
 }
