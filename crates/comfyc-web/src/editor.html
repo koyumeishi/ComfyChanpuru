@@ -58,9 +58,15 @@
   #gutter .warn { color: #e3b341; }
   #source { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: #1b1e24; color: #e8eaed; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
   #sidePane { flex: 1; display: flex; flex-direction: column; min-width: 320px; }
-  .tabs { display: flex; gap: .3rem; padding: .45rem .6rem 0; border-bottom: 1px solid #2b303c; }
-  .tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; }
+  .tabs { display: flex; gap: .3rem; padding: .45rem .6rem 0; border-bottom: 1px solid #2b303c; flex-wrap: wrap; align-items: flex-end; }
+  .tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; flex: none; }
   .tabs button.active { background: #4f7cff; border-color: #4f7cff; color: #fff; }
+  .tabs .spacer { flex: 1 1 8px; }
+  .tabActions { display: flex; gap: .35rem; flex: none; flex-wrap: wrap; padding-bottom: .35rem; margin-left: auto; }
+  .tabActions button { border-radius: 6px; border-bottom: 1px solid #3a4050; font-size: .82rem; }
+  .tabActions button.gen { background: #238636; border-color: #2ea043; color: #fff; }
+  .tabActions button.gen:hover { background: #2ea043; }
+  button.stale { box-shadow: 0 0 0 2px #e3b341; }
   .tabpage { flex: 1; overflow: auto; padding: .6rem; min-height: 0; }
   .hidden { display: none !important; }
   .diag { padding: .4rem .55rem; margin-bottom: .35rem; background: #22262f; border-left: 3px solid #e3b341; border-radius: 0 6px 6px 0; cursor: pointer; font-size: .85rem; }
@@ -70,7 +76,9 @@
   .diag:hover { background: #2b303c; }
   .diag.ok { border-left-color: #3fb68b; cursor: default; }
   pre.out { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
-  .outtools { display: flex; gap: .45rem; margin-bottom: .5rem; align-items: center; }
+  .outtools { display: flex; gap: .45rem; margin-bottom: .5rem; align-items: center; flex-wrap: wrap; }
+  .outtools button { flex: none; }
+  .outtools .spacer { flex: 1 1 6px; min-width: 6px; }
   #progressWrap { height: 10px; background: #2b303c; border-radius: 5px; overflow: hidden; margin: .4rem 0; }
   #progressBar { height: 100%; width: 0%; background: #4f7cff; transition: width .3s; }
   #runStatus { color: #9fb4ff; font-size: .88rem; min-height: 1.2em; white-space: pre-wrap; }
@@ -79,6 +87,17 @@
   #gallery img { width: 100%; border-radius: 8px; }
   footer { padding: .3rem .8rem; border-top: 1px solid #2b303c; font-size: .8rem; color: #9fb4ff; display: flex; gap: 1.2rem; flex-wrap: wrap; }
   footer .right { margin-left: auto; }
+  #server { max-width: 55vw; }
+  /* 小さいウィンドウ: ライブラリを隠し、極小幅では上下分割にする */
+  @media (max-width: 1000px) {
+    #libPane { display: none; }
+  }
+  @media (max-width: 680px) {
+    main { flex-direction: column; }
+    #editorPane { flex: 1 1 45%; min-height: 180px; border-right: 0; border-bottom: 1px solid #2b303c; }
+    #sidePane { flex: 1 1 55%; min-width: 0; }
+    .tabs button { padding: .35rem .55rem; }
+  }
 </style>
 </head>
 <body>
@@ -92,7 +111,6 @@
     <select id="sampleSelect" title="Load a sample file (replaces the editor content)"><option value="">Samples…</option></select>
     <button id="formatBtn">Format</button>
     <button id="checkBtn">Check</button>
-    <button id="compileBtn">Compile</button>
     <div class="sep"></div>
     <label for="server">ComfyUI:</label>
     <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
@@ -127,6 +145,11 @@
       <button data-tab="diags" class="active">Diagnostics <span id="diagCount"></span></button>
       <button data-tab="output">Output</button>
       <button data-tab="result">Result</button>
+      <span class="spacer"></span>
+      <span class="tabActions">
+        <button id="compileBtn" class="primary" title="Compile source → show Output tab">Compile</button>
+        <button id="sendGenBtn" class="gen" title="Compile if needed, hand the bundle to the Generate page and open it there">Send to Generate ↗</button>
+      </span>
     </div>
     <div class="tabpage" id="tab-diags"><div id="diagList"></div></div>
     <div class="tabpage hidden" id="tab-output">
@@ -134,10 +157,9 @@
         <button data-out="prompt" class="outtab primary">prompt.json</button>
         <button data-out="workflow" class="outtab">workflow.json</button>
         <button data-out="bundle" class="outtab">bundle.json</button>
-        <span style="flex:1"></span>
+        <span class="spacer"></span>
         <button id="copyOutBtn">Copy</button>
         <button id="downloadOutBtn">Download</button>
-        <button id="sendGenBtn" title="Compile (if needed), hand the bundle to the Generate page and open it there">Send to Generate ↗</button>
       </div>
       <pre class="out" id="outView">(compile to see output)</pre>
     </div>
@@ -174,6 +196,7 @@ const SAMPLE = [
 
 let currentDiags = [];
 let outputs = { prompt: null, workflow: null, bundle: null };
+let outputStale = false;
 let currentOut = 'prompt';
 let checkTimer = null;
 let running = false;
@@ -323,6 +346,9 @@ async function compile() {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, bundle: data.bundle };
+  outputStale = false;
+  $('compileBtn').classList.remove('stale');
+  $('compileBtn').textContent = 'Compile';
   renderOutput();
   showTab('output');
   return data;
@@ -861,6 +887,14 @@ sourceEl.addEventListener('input', () => {
   saveLocal();
   updateGutter();
   scheduleCheck();
+  if (outputs.prompt && !outputStale) {
+    // コンパイル後に編集されたら Compile ボタンを目立たせて再コンパイルを促す
+    outputStale = true;
+    const cb = $('compileBtn');
+    cb.classList.add('stale');
+    cb.textContent = 'Compile *';
+    cb.title = 'Source changed since last compile — click to recompile';
+  }
   if (compSuppress) { compSuppress = false; }
   else if (completionWanted()) scheduleCompletion();
   else closeComp();

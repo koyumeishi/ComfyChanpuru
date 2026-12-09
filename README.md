@@ -227,9 +227,11 @@ bundle.json からパラメータフォームで生成するページは
   貼る／ページ上へ貼る（Ctrl+V）／`.json` ファイルをドラッグ&ドロップすることでも
   読み込めます。`{graph, params}` 形式の bundle のほか、prompt JSON
   （ノード id → `{class_type, inputs}`）を貼った場合は param 無しの bundle として扱います
-- **Editor からのリダイレクト** — Editor の Output タブにある
+- **Editor からのリダイレクト** — Editor のタブ列（Diagnostics / Output / Result の右端）にある
   **Send to Generate ↗** が、コンパイル済み bundle（未コンパイルならその場でコンパイル）を
-  サーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます
+  サーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます。
+  受けた bundle はページ上部に「Received from the Editor」と大きく表示されます。
+  Compile も同列にあり、コンパイル後にソースを編集するとボタンが目立って再コンパイルを促します
 - **履歴ギャラリー** — 生成が成功するたびに入力値・投入した prompt・生成先サーバ・
   画像ファイルの参照が履歴に残り、サムネイル一覧で振り返れます。画像の実ファイルは
   保存せず、表示時に ComfyUI サーバの `/view` をプロキシ取得します

@@ -4,14 +4,42 @@
 <meta charset="utf-8">
 <title>ComfyChanpuru — Generate</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 920px; padding: 0 1rem 3rem; background: #16181d; color: #e8eaed; }
-  h1 { font-size: 1.4rem; }
-  h2 { font-size: 1.1rem; margin-top: 2rem; }
-  section { margin-top: 1.2rem; }
-  label { display: block; margin: .6rem 0 .2rem; font-size: .9rem; color: #b9bec7; }
-  input[type=text], textarea, select, input[type=number], input[type=file] { width: 100%; box-sizing: border-box; padding: .45rem; background: #22262f; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; }
+  body { font-family: system-ui, sans-serif; margin: 1rem auto 2rem; max-width: 1280px; padding: 0 .8rem 2rem; background: #16181d; color: #e8eaed; }
+  h1 { font-size: 1.25rem; margin: .2rem 0 0; }
+  h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  .topbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; flex-wrap: wrap; }
+  .topbar nav { font-size: .85rem; margin-top: .15rem; }
+  .serverBox { display: flex; align-items: center; gap: .5rem; }
+  .serverBox label { margin: 0; }
+  .serverBox input { width: 250px; max-width: 60vw; }
+  .layout { display: grid; grid-template-columns: minmax(370px, 520px) 1fr; gap: 1rem; align-items: start; margin-top: .8rem; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .7rem .8rem; margin-top: .8rem; }
+  .card:first-child { margin-top: 0; }
+  /* ---------- 現在の bundle バナー (何が入っているか一目で分かる) ---------- */
+  .banner { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; background: #1e222b; border: 1px solid #2b303c; border-left: 6px solid #3a4050; border-radius: 10px; padding: .65rem .9rem; margin-top: .7rem; }
+  .banner.loaded { border-left-color: #4f7cff; background: #1d2434; }
+  .banner.fresh { border-left-color: #2ea043; animation: bannerPulse 1.2s ease-in-out 2; }
+  @keyframes bannerPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(46,160,67,0); } 50% { box-shadow: 0 0 0 4px rgba(46,160,67,.45); } }
+  .bannerMain { flex: 1; min-width: 240px; }
+  #bannerName { font-size: 1.15rem; font-weight: 700; word-break: break-all; }
+  .banner:not(.loaded) #bannerName { color: #8a93a5; font-weight: 600; }
+  .bannerSub { margin-top: .3rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .srcChip { font-size: .72rem; font-weight: 700; border-radius: 9px; padding: .08rem .55rem; background: #3a4050; color: #cdd3dd; }
+  .srcChip.src-editor { background: #238636; color: #fff; }
+  .srcChip.src-library { background: #4f7cff; color: #fff; }
+  #bannerNote { margin-top: .25rem; }
+  .bannerSave { display: flex; gap: .5rem; align-items: end; flex: none; flex-wrap: wrap; }
+  .bannerSave label { margin: 0 0 .15rem; }
+  .bannerSave input { width: 210px; max-width: 55vw; }
+  .bannerSave button { margin-top: 0; }
+  label { display: block; margin: .45rem 0 .15rem; font-size: .85rem; color: #b9bec7; }
+  input[type=text], textarea, select, input[type=number], input[type=file] { width: 100%; box-sizing: border-box; padding: .38rem .45rem; background: #22262f; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; font-size: .9rem; }
   textarea { font-family: ui-monospace, Consolas, monospace; font-size: .82rem; }
-  button { margin-top: .8rem; padding: .6rem 1.4rem; background: #4f7cff; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 1rem; }
+  button { margin-top: .8rem; padding: .55rem 1.2rem; background: #4f7cff; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 1rem; }
+  .genBar { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-top: .8rem; }
+  .genBar button { margin-top: 0; }
+  #params > div { margin-top: .35rem; }
   button:disabled { opacity: .5; cursor: wait; }
   button.secondary { background: #2b303c; border: 1px solid #3a4050; font-size: .85rem; padding: .4rem .9rem; margin-top: .4rem; }
   button.secondary:hover { background: #363d4d; }
@@ -27,16 +55,16 @@
   details summary { cursor: pointer; color: #9fb4ff; font-size: .9rem; }
   .badge { font-size: .68rem; background: #3a4050; color: #b9bec7; border-radius: 8px; padding: .05rem .45rem; margin-left: .4rem; vertical-align: middle; }
   .unused label { color: #6b7280; }
-  #meta { margin-top: .7rem; color: #cdd3dd; font-size: .9rem; }
+  #meta { margin-top: .3rem; color: #cdd3dd; font-size: .85rem; }
   #progressWrap { height: 10px; background: #2b303c; border-radius: 5px; overflow: hidden; margin-top: .8rem; display: none; }
   #progressBar { height: 100%; width: 0%; background: #4f7cff; transition: width .3s; }
   pre.prompt { margin: .5rem 0 0; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-all; background: #1b1e24; border: 1px solid #2b303c; border-radius: 6px; padding: .6rem; max-height: 420px; overflow: auto; }
   /* ---------- history gallery ---------- */
   .histTools { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
   .histTools > div { flex: 1; min-width: 200px; }
-  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .9rem; margin-top: 1rem; }
-  .histCard { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .7rem; }
-  .histThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .45rem; }
+  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .7rem; margin-top: .7rem; }
+  .histCard { background: #191d25; border: 1px solid #2b303c; border-radius: 10px; padding: .6rem; }
+  .histThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; }
   .histThumbs img { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: #14161b; }
   .histThumbs img.broken { opacity: .35; cursor: default; }
   .histTitle { font-weight: 600; margin-top: .55rem; word-break: break-all; }
@@ -61,75 +89,91 @@
 </style>
 </head>
 <body>
-<nav><a href="/">← ComfyChanpuru Editor</a></nav>
-<h1>ComfyChanpuru — Generate</h1>
-
-<section>
-  <div class="row">
-    <div>
-      <label for="server">ComfyUI server</label>
-      <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
-    </div>
+<header class="topbar">
+  <div>
+    <h1>ComfyChanpuru — Generate</h1>
+    <nav><a href="/">← ComfyChanpuru Editor</a></nav>
   </div>
-</section>
-
-<section>
-  <h2>Bundle</h2>
-  <div class="row">
-    <div>
-      <label for="bundleSelect">Saved bundles (library)</label>
-      <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
-    </div>
-    <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
+  <div class="serverBox">
+    <label for="server">ComfyUI server</label>
+    <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
   </div>
-  <div class="row">
+</header>
+
+<div id="bundleBanner" class="banner">
+  <div class="bannerMain">
+    <div id="bannerName">No bundle loaded</div>
+    <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
+    <div id="meta"></div>
+    <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
+  </div>
+  <div class="bannerSave">
     <div>
-      <label for="saveName">Save current bundle as</label>
+      <label for="saveName">Save as</label>
       <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
     </div>
     <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
   </div>
-  <div class="row">
-    <div>
-      <label for="bundleFile">Open a bundle file (.bundle.json)</label>
-      <input type="file" id="bundleFile" accept=".json,application/json">
-    </div>
-  </div>
-  <details open>
-    <summary>Paste bundle JSON (or a prompt JSON)</summary>
-    <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
-    <textarea id="bundlePaste" rows="6" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
-    <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
-  </details>
-  <div id="meta"></div>
-</section>
+</div>
 
-<section>
-  <form id="params"></form>
-  <button id="generate" disabled>Generate</button>
-  <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
-  <details>
-    <summary>Preview the patched prompt (POST /api/patch)</summary>
-    <button id="previewBtn" class="secondary" disabled>Preview prompt</button>
-    <pre class="prompt" id="promptPreview" hidden></pre>
-  </details>
-  <div id="progressWrap"><div id="progressBar"></div></div>
-  <div id="status"></div>
-</section>
+<main class="layout">
+  <div class="colMain">
+    <section class="card">
+      <h2>Bundle</h2>
+      <div class="row">
+        <div>
+          <label for="bundleSelect">Saved bundles (library)</label>
+          <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
+        </div>
+        <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
+      </div>
+      <div class="row">
+        <div>
+          <label for="bundleFile">Open a bundle file (.bundle.json)</label>
+          <input type="file" id="bundleFile" accept=".json,application/json">
+        </div>
+      </div>
+      <details>
+        <summary>Paste bundle JSON (or a prompt JSON)</summary>
+        <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
+        <textarea id="bundlePaste" rows="5" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
+        <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
+      </details>
+    </section>
 
-<section>
-  <h2>History</h2>
-  <div class="histTools">
-    <div>
-      <label for="historySearch">Filter history</label>
-      <input type="text" id="historySearch" placeholder="bundle name / values / filename…" spellcheck="false">
-    </div>
-    <button id="refreshHistoryBtn" class="secondary">Refresh</button>
-    <button id="clearHistoryBtn" class="secondary danger">Clear all</button>
+    <section class="card">
+      <h2>Parameters</h2>
+      <form id="params"><div class="muted">No bundle loaded yet — the parameter form will appear here.</div></form>
+      <div class="genBar">
+        <button id="generate" disabled>▶ Generate</button>
+        <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
+      </div>
+      <div id="progressWrap"><div id="progressBar"></div></div>
+      <div id="status"></div>
+      <details>
+        <summary>Preview the patched prompt</summary>
+        <button id="previewBtn" class="secondary" disabled>Show / refresh preview</button>
+        <pre class="prompt" id="promptPreview" hidden></pre>
+      </details>
+    </section>
   </div>
-  <div id="historyEmpty" class="muted" style="margin-top:.8rem"></div>
-  <div id="gallery"></div>
-</section>
+
+  <div class="colSide">
+    <section class="card">
+      <h2>History</h2>
+      <div class="histTools">
+        <div>
+          <label for="historySearch" style="margin-top:0">Filter history</label>
+          <input type="text" id="historySearch" placeholder="bundle name / values / filename…" spellcheck="false">
+        </div>
+        <button id="refreshHistoryBtn" class="secondary">Refresh</button>
+        <button id="clearHistoryBtn" class="secondary danger">Clear all</button>
+      </div>
+      <div id="historyEmpty" class="muted" style="margin-top:.6rem"></div>
+      <div id="gallery"></div>
+    </section>
+  </div>
+</main>
 
 <div id="lightbox" class="hidden" role="dialog" aria-label="image viewer">
   <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
@@ -230,7 +274,35 @@ function loadBundleObject(obj, sourceLabel, libraryId) {
     try { localStorage.setItem('comfyc-generate-last-bundle-id', libraryId); } catch (e) {}
   }
   $('promptPreview').hidden = true;
+  updateBanner(sourceLabel);
   status('bundle loaded (' + sourceLabel + ')');
+}
+
+// 現在の bundle をバナーに大きく表示する (どの bundle が入っているか一目で分かるように)
+function updateBanner(sourceLabel) {
+  const banner = $('bundleBanner');
+  const displayName = currentBundleLabel || (bundle.meta && bundle.meta.name) || '(unnamed bundle)';
+  banner.classList.remove('empty');
+  banner.classList.add('loaded');
+  $('bannerName').textContent = '✓ ' + displayName;
+  const chip = $('bannerSource');
+  chip.textContent = sourceLabel;
+  chip.className = 'srcChip';
+  const note = $('bannerNote');
+  if (sourceLabel === 'editor') {
+    chip.classList.add('src-editor');
+    banner.classList.add('fresh');
+    note.textContent = 'Received from the Editor — check the parameters below and Generate, or Save to library to keep it.';
+  } else if (sourceLabel.startsWith('library')) {
+    chip.classList.add('src-library');
+    banner.classList.remove('fresh');
+    note.textContent = 'Loaded from your library. Parameter values are remembered for this bundle.';
+  } else {
+    banner.classList.remove('fresh');
+    note.textContent = 'Loaded from ' + sourceLabel + ' — Save to library to reuse it from the list.';
+  }
+  $('saveBundleBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
+  document.title = displayName + ' — Generate';
 }
 
 function hasPaths(p) {
@@ -322,6 +394,7 @@ async function loadLibraryBundle(id) {
   loadBundleObject(data.bundle, 'library: ' + data.name, data.id);
   $('saveName').value = data.name;
   currentBundleLabel = data.name;
+  updateBanner('library: ' + data.name);
   $('bundleSelect').value = data.id;
   $('deleteBundleBtn').disabled = false;
 }
@@ -356,6 +429,13 @@ $('saveBundleBtn').addEventListener('click', async () => {
     currentLibraryId = data.id;
     currentBundleLabel = data.name || currentBundleLabel;
     await loadLibrary(data.id);
+    $('saveBundleBtn').textContent = 'Update in library';
+    $('bannerName').textContent = '✓ ' + currentBundleLabel;
+    const chip = $('bannerSource');
+    chip.textContent = 'library: ' + currentBundleLabel;
+    chip.className = 'srcChip src-library';
+    $('bundleBanner').classList.remove('fresh');
+    $('bannerNote').textContent = 'Saved to your library — it now appears in the list and will be restored next visit.';
     $('deleteBundleBtn').disabled = false;
     storeValues(collectRawValues());
     status('saved to library: ' + (data.name || data.id));
@@ -917,7 +997,7 @@ document.addEventListener('keydown', (e) => {
         try { localStorage.setItem('comfyc-generate-server', data.server); } catch (e) {}
       }
       loadBundleObject(data.bundle, 'editor', null);
-      if (data.name) { currentBundleLabel = data.name; $('saveName').value = data.name; }
+      if (data.name) { currentBundleLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
       status('bundle received from the editor — Save to library to keep it');
     } catch (e) {
       status('error: failed to receive bundle from the editor: ' + e.message);
