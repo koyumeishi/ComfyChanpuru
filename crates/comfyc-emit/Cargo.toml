@@ -1,0 +1,10 @@
+[package]
+name = "comfyc-emit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comfyc-graph = { path = "../comfyc-graph" }
+comfyc-schema = { path = "../comfyc-schema" }
+serde.workspace = true
+serde_json.workspace = true

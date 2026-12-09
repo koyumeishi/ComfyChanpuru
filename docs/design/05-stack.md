@@ -45,7 +45,7 @@
 そのため任意の補助ツールとして:
 
 ```
-ComfyUI 上で動く小さな拡張 (custom_nodes/cfl_schema_dump/)
+ComfyUI 上で動く小さな拡張 (custom_nodes/comfyc_schema_dump/)
   → /object_info を拡張した「詳しいスキーマ」を HTTP で公開
 ```
 
@@ -64,25 +64,25 @@ ComfyUI 上で動く小さな拡張 (custom_nodes/cfl_schema_dump/)
 ```
 Cargo.toml (workspace)
 crates/
-  cfl-syntax/      lexer, CST (rowan), parser, AST, 構文エラー
-  cfl-schema/      object_info → 型モデル、正規化、fingerprint、フィクスチャ
-  cfl-db/          salsa データベース定義 (入力: ソース・スキーマ / 派生: CST, HIR, 型)
-  cfl-hir/         AST → HIR (名前解決)
-  cfl-typeck/      型検査 + 定数評価 + 診断
-  cfl-graph/       HIR → GraphIR (ノード発行, DCE, トポロジカル整列, id 決定)
-  cfl-emit/        GraphIR → prompt.json / workflow.json / bundle.json
-  cfl-fmt/         フォーマッタ
-  cfl-cli/         `cfl` バイナリ
-  cfl-lsp/         LSP サーババイナリ
-  cfl-wasm/        wasm-bindgen ラッパ (ブラウザ用)
-  cfl-client/      ComfyUI HTTP/WS クライアント (将来)
-  cfl-app/         生成アプリ (将来)
+  comfyc-syntax/      lexer, CST (rowan), parser, AST, 構文エラー
+  comfyc-schema/      object_info → 型モデル、正規化、fingerprint、フィクスチャ
+  comfyc-db/          salsa データベース定義 (入力: ソース・スキーマ / 派生: CST, HIR, 型)
+  comfyc-hir/         AST → HIR (名前解決)
+  comfyc-typeck/      型検査 + 定数評価 + 診断
+  comfyc-graph/       HIR → GraphIR (ノード発行, DCE, トポロジカル整列, id 決定)
+  comfyc-emit/        GraphIR → prompt.json / workflow.json / bundle.json
+  comfyc-fmt/         フォーマッタ
+  comfyc-cli/         `comfyc` バイナリ
+  comfyc-lsp/         LSP サーババイナリ
+  comfyc-wasm/        wasm-bindgen ラッパ (ブラウザ用)
+  comfyc-client/      ComfyUI HTTP/WS クライアント (将来)
+  comfyc-web/         生成アプリ (将来)
 xtask/             開発用タスク (スナップショット更新など)
 editors/vscode/    薄い LSP クライアント (将来)
 ```
 
 **依存方向は一方向**: syntax ← hir ← typeck ← graph ← emit。
-`cfl-db` は salsa のクエリ定義で、上位クレートが実装を提供する
+`comfyc-db` は salsa のクエリ定義で、上位クレートが実装を提供する
 (rust-analyzer と同じ「DB はインタフェース、実装は別」パターン)。
 
 ---
@@ -122,7 +122,7 @@ salsa の手動登録パスを使う (salsa CI に "Manual Registration" ジョ�
 
 `tower-lsp-server` 0.24.0-rc.1 は型クレートを `ls-types` → `gen-lsp-types` に
 切り替える予定。次の stable で import が壊れるので、
-**LSP 型は `cfl-lsp/src/adapter.rs` の 1 ファイルに閉じ込める**。
+**LSP 型は `comfyc-lsp/src/adapter.rs` の 1 ファイルに閉じ込める**。
 
 ### 4.4 MSRV
 
@@ -140,11 +140,11 @@ cargo test --workspace
 cargo insta review                    # スナップショット承認
 ```
 
-- バイナリ: `cfl.exe` (CLI) / `cfl-lsp.exe` (LSP)。
+- バイナリ: `comfyc.exe` (CLI) / `comfyc-lsp.exe` (LSP)。
 - VSCode 拡張は LSP クライアントのみ (TypeScript 20 行程度)。
   ただし現環境に node が無いため、**拡張のビルドは後回し**。
-  まずは Neovim / Emacs / Helix など、`cfl-lsp` を直接叩けるクライアントで動作確認する。
-- デバッグ用に `cfl lsp --stdio` を手で叩けるようにする。
+  まずは Neovim / Emacs / Helix など、`comfyc-lsp` を直接叩けるクライアントで動作確認する。
+- デバッグ用に `comfyc lsp --stdio` を手で叩けるようにする。
 
 ---
 

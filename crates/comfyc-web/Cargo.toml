@@ -1,0 +1,22 @@
+[package]
+name = "comfyc-web"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "comfyc-web"
+path = "src/main.rs"
+
+[dependencies]
+comfyc-client = { path = "../comfyc-client" }
+comfyc-lsp = { path = "../comfyc-lsp" }
+comfyc-emit = { path = "../comfyc-emit" }
+comfyc-fmt = { path = "../comfyc-fmt" }
+comfyc-graph = { path = "../comfyc-graph" }
+comfyc-schema = { path = "../comfyc-schema" }
+comfyc-syntax = { path = "../comfyc-syntax" }
+comfyc-typeck = { path = "../comfyc-typeck" }
+clap.workspace = true
+serde_json.workspace = true
+tiny_http.workspace = true
+ureq.workspace = true

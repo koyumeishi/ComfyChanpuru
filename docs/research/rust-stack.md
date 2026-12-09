@@ -144,7 +144,7 @@ host tool (依存ではなくコマンド): wasm-pack 0.15.1、wasm-opt は Bina
    - マクロ/属性の入れ替わりが激しい
      (`#[return_ref]` → `#[returns(deref)]`、`SalsaValue` derive、`<'db>`)。
    - MSRV が速く動く (1.85 → 1.88 → 1.95)。
-   - 対策: **1 クレート (`cfl-db`) の裏に隔離**し、bump を小さな diff に保つ。
+   - 対策: **1 クレート (`comfyc-db`) の裏に隔離**し、bump を小さな diff に保つ。
      最悪、手書きメモ化に差し替えられる構造にする。
 2. **tower-lsp-server 0.23.0**
    - 0.x。型クレートを 0.24.0-rc.1 で差し替える予定 → 次の stable で import が壊れる。

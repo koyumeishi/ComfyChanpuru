@@ -1,39 +1,39 @@
-# ComfyFlow
+# ComfyChanpuru
 
-ComfyUI のノードグラフ（workflow）を、**型付きプログラミング言語 `.cfl` で記述**し、
+ComfyUI のノードグラフ（workflow）を、**型付きプログラミング言語 `.chanpuru` で記述**し、
 LSP で型検査しながら実行可能な JSON へコンパイルするツールチェーンです。
 
 ComfyUI のワークフローは本質的に「型付きノードの入出力を繋いだグラフ」であり、
-JSON にシリアライズして API に投げているだけです。ComfyFlow はそのグラフを
+JSON にシリアライズして API に投げているだけです。ComfyChanpuru はそのグラフを
 テキストで書き、編集時に型エラーや接続ミスを即座に検出できるようにします。
 
-```cfl
+```chanpuru
 use comfy.std as n
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU 実行用)。
 pub graph classical_upscale() -> Image {
     img = n.LoadImage(image = "cfl_test.png")
     up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
-    n.SaveImage(images = up, filename_prefix = "cfl_upscaled")
+    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")
     up
 }
 ```
 
-> 上記は [examples/classical_upscale.cfl](examples/classical_upscale.cfl) の内容です。
+> 上記は [examples/classical_upscale.chanpuru](examples/classical_upscale.chanpuru) の内容です。
 > `n.SaveImage` のような出力ノードの呼び出しがグラフの根になり、
 > ブロック末尾の式が戻り値になります。
 
 ## 特徴
 
 - **静的型検査** — `/object_info` から生成されるスキーマで、入力名・型・数値範囲・
-  COMBO 候補をコンパイル前に検査します（診断コード CF0xxx、`codespan-reporting` 表示）
-- **テキストの diff** — JSON ではなく `.cfl` ソースでワークフローを管理できます
+  COMBO 候補をコンパイル前に検査します（診断コード CCP0xxx、`codespan-reporting` 表示）
+- **テキストの diff** — JSON ではなく `.chanpuru` ソースでワークフローを管理できます
 - **関数とループ** — `fn` ヘルパとコンパイル時 `for` / `if` 展開で、
   コピペの重複を排除できます
 - **パラメータ公開** — グラフ引数を `param` として宣言すると bundle に記録され、
   生成アプリ側でフォームを自動生成できます
-- **一方向コンパイル** — `.cfl` → `prompt.json` の一方向に特化しています。
-  既存 workflow の移行は LLM 等に `.cfl` を書かせる想定で、逆変換は持ちません
+- **一方向コンパイル** — `.chanpuru` → `prompt.json` の一方向に特化しています。
+  既存 workflow の移行は LLM 等に `.chanpuru` を書かせる想定で、逆変換は持ちません
 - **LSP** — 診断・補完・hover・signature help・定義ジャンプ・整形
 - **実サーバ検証済み** — 実 ComfyUI（CPU）で古典的処理グラフの実行と
   workflow.json 形状一致、WebSocket 進捗表示まで確認しています
@@ -51,13 +51,13 @@ pub graph classical_upscale() -> Image {
 cargo build --workspace
 
 # ComfyUI からノードスキーマを取得する (初回のみ)
-cargo run -p cfl-cli -- nodes sync --server http://127.0.0.1:8188
+cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
 ```
 
 スキーマ（`object_info` JSON）は次の順で探します。
 
 1. `--schema <パス>` オプション
-2. 環境変数 `$CFL_OBJECT_INFO`
+2. 環境変数 `$COMFYC_OBJECT_INFO`
 3. `./comfyui.object_info.json`
 
 リポジトリ内のフィクスチャをそのまま使う場合は、たとえば
@@ -68,7 +68,7 @@ cargo run -p cfl-cli -- nodes sync --server http://127.0.0.1:8188
 ### 型検査だけする
 
 ```powershell
-cargo run -p cfl-cli -- check examples/classical_upscale.cfl --schema docs/research/fixtures/object_info.json
+cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema docs/research/fixtures/object_info.json
 ```
 
 終了コードは `0`（正常）/ `1`（型・構文エラー）/ `2`（入出力・スキーマ読み込み失敗）です。
@@ -76,7 +76,7 @@ cargo run -p cfl-cli -- check examples/classical_upscale.cfl --schema docs/resea
 ### コンパイルする
 
 ```powershell
-cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
+cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
   --schema docs/research/fixtures/object_info.json `
   --workflow --bundle
 ```
@@ -119,7 +119,7 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
   "classical_upscale/SaveImage#0": {
     "class_type": "SaveImage",
     "inputs": {
-      "filename_prefix": "cfl_upscaled",
+      "filename_prefix": "comfyc_upscaled",
       "images": [
         "classical_upscale/ImageScaleBy#0",
         0
@@ -142,7 +142,7 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
 ### サーバで実行する
 
 ```powershell
-cargo run -p cfl-cli -- run examples/classical_upscale.cfl `
+cargo run -p comfyc-cli -- run examples/classical_upscale.chanpuru `
   --server http://127.0.0.1:8188 `
   --schema docs/research/fixtures/object_info.json
 ```
@@ -154,14 +154,14 @@ cargo run -p cfl-cli -- run examples/classical_upscale.cfl `
 ### 整形する
 
 ```powershell
-cargo run -p cfl-cli -- fmt examples/classical_upscale.cfl
-cargo run -p cfl-cli -- fmt --check examples/classical_upscale.cfl  # 差分のみ検出
+cargo run -p comfyc-cli -- fmt examples/classical_upscale.chanpuru
+cargo run -p comfyc-cli -- fmt --check examples/classical_upscale.chanpuru  # 差分のみ検出
 ```
 
 ### 疑似 step 実行用の対応表を出す
 
 ```powershell
-cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
+cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
   --schema docs/research/fixtures/object_info.json `
   --debug-map
 ```
@@ -177,7 +177,7 @@ cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
 debug-map: graph classical_upscale (3 steps)
 #0 img = LoadImage [classical_upscale/LoadImage#0]  image="cfl_test.png"
 #1 up = ImageScaleBy [classical_upscale/ImageScaleBy#0]  image<-#0.0, scale_by=2.0, upscale_method="nearest-exact"
-#2 - = SaveImage [classical_upscale/SaveImage#0] (output)  filename_prefix="cfl_upscaled", images<-#1.0
+#2 - = SaveImage [classical_upscale/SaveImage#0] (output)  filename_prefix="comfyc_upscaled", images<-#1.0
 ```
 
 生成される JSON の実例は
@@ -186,26 +186,26 @@ debug-map: graph classical_upscale (3 steps)
 
 ### LSP
 
-`cfl-lsp` バイナリが stdio 上で LSP を提供します。
+`comfyc-lsp` バイナリが stdio 上で LSP を提供します。
 
 ```powershell
-cargo run -p cfl-lsp
+cargo run -p comfyc-lsp
 ```
 
 対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名）、
 hover、signature help、定義ジャンプ、document symbols、formatting。
 
-### Web UI エディタ（cfl-app）
+### Web UI エディタ（comfyc-web）
 
-ブラウザで `.cfl` を編集し、検査・コンパイル・ComfyUI への投入まで行える
+ブラウザで `.chanpuru` を編集し、検査・コンパイル・ComfyUI への投入まで行える
 小型エディタです（ビルド不要の単一 HTML をバイナリに埋め込み配信します）。
 
 ```powershell
-cargo run -p cfl-app -- --schema docs/research/fixtures/object_info.json
+cargo run -p comfyc-web -- --schema docs/research/fixtures/object_info.json
 # → http://127.0.0.1:8765/ を開く
 ```
 
-- 左ペインで編集（`.cfl` の開く/保存＝Ctrl+S、編集内容は localStorage に自動保存）
+- 左ペインで編集（`.chanpuru` の開く/保存＝Ctrl+S、編集内容は localStorage に自動保存）
 - 編集するたびにサーバ側で型検査し、診断をコード・行列つきで表示
   （クリックで該当行へジャンプ、行番号ガターにもエラー/警告を表示）
 - **Compile** で prompt.json / workflow.json / bundle.json をプレビュー
@@ -224,7 +224,7 @@ bundle.json からパラメータフォームで生成する従来のページ�
 表示は **Category**（カテゴリのスラッシュ階層）/ **Provider**
 （提供元モジュール `python_module` の階層）/ **Flat** の3モードを
 切り替えられ、ツリーは開閉できて件数を表示します。
-入力中は LSP と同じ補完ロジック（`cfl-lsp` の `features`）を
+入力中は LSP と同じ補完ロジック（`comfyc-lsp` の `features`）を
 `/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名の
 候補をポップアップ表示します（`n.` の後、`(` の後、Ctrl+Space）。
 ツールバーの **Samples** から同梱サンプル
@@ -232,13 +232,13 @@ bundle.json からパラメータフォームで生成する従来のページ�
 
 #### generate ページで入力フォームになる条件
 
-`cfl compile --bundle` が出す bundle.json の `params` がフォームになります。
+`comfyc compile --bundle` が出す bundle.json の `params` がフォームになります。
 条件は以下のとおりです（言語設計は [docs/design/01-language.md](docs/design/01-language.md) §5.4）。
 
 1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
    インライン展開されるためフォームにはなりません。
 2. **型は primitive / combo / list のみ**。ソケット型（`IMAGE` / `MODEL` 等）や
-   レコード・タプル型のパラメータは CF0315 エラーになります。
+   レコード・タプル型のパラメータは CCP0315 エラーになります。
 3. **ノードの widget 入力へ渡されること**。bundle には宣言パラメータ全件が
    `params` として載りますが、実際にフォーム値が効くのは
    `json_paths`（使用箇所）があるものだけです。未使用のパラメータは
@@ -246,7 +246,7 @@ bundle.json からパラメータフォームで生成する従来のページ�
 4. **コントロールの種別**:
    - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
      選択肢はその widget の定義から来ます。通常の `str` 型パラメータを
-     列挙 widget へ渡すと CF0302 になるため、列挙へ渡すパラメータは
+     列挙 widget へ渡すと CCP0302 になるため、列挙へ渡すパラメータは
      **`Raw<str>` 型で宣言**します（値検査のバイパス。bundle では enum になります）。
    - それ以外は宣言型で決まります: `str` → テキスト、`int` / `float` → 数値入力、
      `bool` → チェックボックス、`seed` → 数値入力。
@@ -259,7 +259,7 @@ bundle.json からパラメータフォームで生成する従来のページ�
    反復対象・条件には使えません（実行時に差し替えられるのは
    ノード入力への埋め込みだけです）。
 
-具体例は [examples/txt2img.cfl](examples/txt2img.cfl)（prompt / steps / cfg / seed が
+具体例は [examples/txt2img.chanpuru](examples/txt2img.chanpuru)（prompt / steps / cfg / seed が
 フォームになる）を参照してください。
 
 ## 言語の概要
@@ -279,16 +279,16 @@ bundle.json からパラメータフォームで生成する従来のページ�
 
 | クレート | 役割 |
 |---|---|
-| `cfl-schema` | `/object_info` 正規化（型モデル、fingerprint、bool-enum 吸収、AUTOGROW/DYNAMICCOMBO） |
-| `cfl-syntax` | lexer / lossless CST（rowan）/ AST 低下 |
-| `cfl-typeck` | 型検査＋定数評価（診断コード CF0xxx） |
-| `cfl-graph` | AST → GraphIR 低下（CSE、到達不能剪定、autogrow 展開） |
-| `cfl-emit` | prompt.json / workflow.json / bundle.json 出力 |
-| `cfl-fmt` | AST プリンタによる整形 |
-| `cfl-cli` | `cfl` バイナリ |
-| `cfl-lsp` | LSP サーバ |
-| `cfl-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
-| `cfl-app` | Web UI（CFL エディタ＋実行 `/`、bundle 生成フォーム `/generate`） |
+| `comfyc-schema` | `/object_info` 正規化（型モデル、fingerprint、bool-enum 吸収、AUTOGROW/DYNAMICCOMBO） |
+| `comfyc-syntax` | lexer / lossless CST（rowan）/ AST 低下 |
+| `comfyc-typeck` | 型検査＋定数評価（診断コード CCP0xxx） |
+| `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定、autogrow 展開） |
+| `comfyc-emit` | prompt.json / workflow.json / bundle.json 出力 |
+| `comfyc-fmt` | AST プリンタによる整形 |
+| `comfyc-cli` | `comfyc` バイナリ |
+| `comfyc-lsp` | LSP サーバ |
+| `comfyc-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
+| `comfyc-web` | Web UI（ComfyChanpuru エディタ＋実行 `/`、bundle 生成フォーム `/generate`） |
 
 ## 開発
 
@@ -297,7 +297,7 @@ bundle.json からパラメータフォームで生成する従来のページ�
 cargo test --workspace
 ```
 
-- ビルド出力先は `.cargo/config.toml` で `C:\cfl-target` を指定しています
+- ビルド出力先は `.cargo/config.toml` で `C:\comfyc-target` を指定しています
   （グローバル設定の共有 target と分離するため）。
 - 変更は小さく区切ってコミットします（スキーマ / 型検査 / テスト / ドキュメント等）。
 

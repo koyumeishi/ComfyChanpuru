@@ -112,7 +112,7 @@
         "Node name for S&R": "SaveImage"
       },
       "widgets_values": [
-        "cfl_upscaled"
+        "comfyc_upscaled"
       ]
     }
   ],

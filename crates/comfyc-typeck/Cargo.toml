@@ -1,0 +1,13 @@
+[package]
+name = "comfyc-typeck"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comfyc-graph = { path = "../comfyc-graph" }
+comfyc-schema = { path = "../comfyc-schema" }
+comfyc-syntax = { path = "../comfyc-syntax" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,16 +1,23 @@
-# ComfyFlow 進捗まとめ
+# ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-09（Round 29＋Web エディタ追加）
+> 最終更新: 2026-12-10（ComfyChanpuru へ改名。旧名 ComfyFlow / `.cfl` / `cfl`）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
 ## プロジェクト概要
 
-ComfyUI のノードグラフ（workflow.json）を、型付きプログラミング言語 `.cfl`
+ComfyUI のノードグラフ（workflow.json）を、型付きプログラミング言語 `.chanpuru`
 で記述し、LSP で型検査しながら `prompt.json` / `workflow.json` /
 `bundle.json` へコンパイルするツールチェーン。
 
-- 言語名: **ComfyFlow**、拡張子 `.cfl`、CLI `cfl`
+- 言語名: **ComfyChanpuru**、拡張子 `.chanpuru`、CLI `comfyc`
+  （2026-12-10 改名。旧 ComfyFlow / `.cfl` / `cfl`。LSP は `comfyc-lsp`、
+  Web は `comfyc-web`、クレート接頭辞は `comfyc-`、診断コードは `CCP0xxx`、
+  環境変数は `$COMFYC_OBJECT_INFO` で旧 `$CFL_OBJECT_INFO` も移行用に受理。
+  拡張子 `.chanpuru` は衝突調査の結果 (`.cfl` = IMVU 製品ファイル、
+  `.ccp` = 3 用途で使用中) による選定で、詳細は design/01-language.md §6。
+  例外として、サンプルが参照する入力画像 `cfl_test.png` は
+  ComfyUI/input 側の実ファイル名のため旧名のまま維持している）
 - トップレベル宣言は `pub graph`（エントリ）と `fn`（ヘルパ）の 2 種
 - 出力は暗黙ルート（出力ノード呼び出しの収集）＋末尾式 return の併用
 - 最終目標: 言語を内蔵した非グラフ型の生成アプリケーション
@@ -19,29 +26,29 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 
 | クレート | 役割 |
 |---|---|
-| `cfl-schema` | `/object_info` 正規化（型モデル、fingerprint、bool-enum 吸収） |
-| `cfl-syntax` | lexer / rowan CST / AST 低下、範囲式 `a..b`、raw string |
-| `cfl-typeck` | 型検査＋定数評価（単一パス）、診断コード CF0xxx |
-| `cfl-graph` | AST → GraphIR 低下（CSE、到達不能剪定）、autogrow 展開 |
-| `cfl-emit` | prompt.json / workflow.json / bundle.json 出力 |
-| `cfl-fmt` | AST プリンタによる整形（冪等） |
-| `cfl-cli` | `cfl` バイナリ（check/compile/run/fmt/nodes sync） |
-| `cfl-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
-| `cfl-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
-| `cfl-app` | Web UI（CFL エディタ＋ComfyUI 実行 `/`、bundle 生成フォーム `/generate`） |
+| `comfyc-schema` | `/object_info` 正規化（型モデル、fingerprint、bool-enum 吸収） |
+| `comfyc-syntax` | lexer / rowan CST / AST 低下、範囲式 `a..b`、raw string |
+| `comfyc-typeck` | 型検査＋定数評価（単一パス）、診断コード CCP0xxx |
+| `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定）、autogrow 展開 |
+| `comfyc-emit` | prompt.json / workflow.json / bundle.json 出力 |
+| `comfyc-fmt` | AST プリンタによる整形（冪等） |
+| `comfyc-cli` | `comfyc` バイナリ（check/compile/run/fmt/nodes sync） |
+| `comfyc-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
+| `comfyc-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
+| `comfyc-web` | Web UI（ComfyChanpuru エディタ＋ComfyUI 実行 `/`、bundle 生成フォーム `/generate`） |
 
 フィクスチャ:
 
 - `docs/research/fixtures/object_info.json` — 実 ComfyUI から取得したスキーマ（1114 クラス）
 - `docs/research/fixtures/workflows/` — 実 workflow 15 件（blueprint 14 件＋default_workflow）
-- `examples/classical_upscale.cfl` — 実サーバ検証済みの古典処理グラフ例
+- `examples/classical_upscale.chanpuru` — 実サーバ検証済みの古典処理グラフ例
 
 ## 検証済みの到達点
 
 - **M0〜M5 の基盤が実装済み。** 詳細は [`design/07-roadmap.md`](design/07-roadmap.md)。
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
-- `cfl run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
+- `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
 - ワークスペース全体テストが通過する（`cargo test --workspace`、100 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
@@ -49,10 +56,10 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 Round 29 では、実在 workflow フィクスチャ 15 件
 （blueprint 14 件＋default_workflow）の decompile → compile 往復が通った。
 その後、**往復（decompile）は不要**という判断により撤去し、
-`.cfl` → JSON の一方向コンパイルに単純化した（詳細は下記「一方向化について」）。
+`.chanpuru` → JSON の一方向コンパイルに単純化した（詳細は下記「一方向化について」）。
 往復検証で得られた知見のうち、言語側に残したものは次の通り。
 
-1. **AUTOGROW / DYNAMICCOMBO / socketless のスキーマ表現**（`cfl-schema`）
+1. **AUTOGROW / DYNAMICCOMBO / socketless のスキーマ表現**（`comfyc-schema`）
    - `COMFY_AUTOGROW_V3` は言語の `list<要素型>` として扱い、
      lowering で `images.image0` 等の展開名へ変換する。
    - `COMFY_DYNAMICCOMBO_V3` は選択肢キーの Enum として扱う。
@@ -60,13 +67,13 @@ Round 29 では、実在 workflow フィクスチャ 15 件
      表現できない既定オブジェクトは省略してサーバ既定に委ねる。
 2. **空候補 Enum の扱い**
    - 候補が空の COMBO（CustomCombo の choice、ファイル未配置のローダ等）は
-     動的候補として値検査をスキップする（CF0306 を出さない）。
+     動的候補として値検査をスキップする（CCP0306 を出さない）。
 
 ## 一方向化について
 
-- `cfl decompile` コマンドと `cfl-decompile` クレート、往復テストを撤去した。
-  既存 workflow の移行は LLM 等が `.cfl` を書く想定で、製品は
-  `.cfl` → JSON の一方向コンパイルに特化する。
+- `comfyc decompile` コマンドと `comfyc-decompile` クレート、往復テストを撤去した。
+  既存 workflow の移行は LLM 等が `.chanpuru` を書く想定で、製品は
+  `.chanpuru` → JSON の一方向コンパイルに特化する。
 - デバッグ用途として `compile --debug-map` を追加した。
   トポロジカル順の step ごとにノード id・クラス・ソース変数名・入力の出所を
   並べた対応表（`<stem>.debug-map.json`）を出力し、疑似 step 実行で追跡できる。
@@ -89,26 +96,26 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - **アプリの残り**: エディタ側のシンタックスハイライトや補完（現状は行番号＋診断表示のみ）、
   seed 制御の完全対応。編集内容の永続化は localStorage（ソース・サーバ URL）で対応済み。
 
-## Web エディタ（cfl-app）の追加
+## Web エディタ（comfyc-web）の追加
 
-`cfl-app` に CFL Editor を追加した（技術選定: Node なしで動くよう、
+`comfyc-web` に ComfyChanpuru Editor を追加した（技術選定: Node なしで動くよう、
 ビルド不要の単一 HTML を Rust バイナリに埋め込み配信する構成）。
 
 - `/` — エディタ: 編集 → `/api/check` で debounced 型検査（診断クリックでジャンプ）、
   `/api/compile` で prompt/workflow/bundle プレビュー、`/api/format` で整形、
-  **Run** は `/api/run` がサーバ側でコンパイル→`cfl-client` で投入し、
+  **Run** は `/api/run` がサーバ側でコンパイル→`comfyc-client` で投入し、
   ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。
 - `/generate` — 従来の bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
   経由のサーバ側ジョブ（結果画像も `/api/view` プロキシ）に統一し、
   ブラウザ直叩きで発生する ComfyUI の Origin/Host チェック 403 を回避する。
-- スキーマは `--schema` / `$CFL_OBJECT_INFO` /
+- スキーマは `--schema` / `$COMFYC_OBJECT_INFO` /
   `./comfyui.object_info.json` / リポジトリ内フィクスチャの順に探索し、
   起動後の `POST /api/nodes/sync`（サーバから取得）や
   `POST /api/schema`（object_info アップロード）で差し替え可能。
 - 左サイドバーの **Node Library**: ノードクラス検索＋詳細（`/api/node`）＋
   呼出し挿入。表示は Category（スラッシュ階層）/ Provider
-  （`python_module`、cfl-schema で保持）/ Flat のツリー切替対応。
-  入力中の補完は `cfl-lsp` の `features` を lib 化して共有し、
+  （`python_module`、comfyc-schema で保持）/ Flat のツリー切替対応。
+  入力中の補完は `comfyc-lsp` の `features` を lib 化して共有し、
   `/api/completion` 経由で LSP と同一ロジックの候補を出す。
 - サンプルは `examples/` の 4 本（classical_upscale / txt2img / img2img /
   helpers）を `/api/samples` で配信し、エディタの Samples メニューから読める。
@@ -128,5 +135,6 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - 2026-12-09 に `git init`（ブランチ `main`）。
 - 変更は小さく区切ってコミットする（スキーマ / 型検査 / テスト / ドキュメント等）。
 - `.gitignore` で `tmp/` と `target/` を除外。ビルド出力はプロジェクト専用
-  `C:\cfl-target`（`.cargo/config.toml`）を使う。
+  `C:\comfyc-target`（`.cargo/config.toml`）を使う。
+  旧 `C:\cfl-target` のキャッシュは使われなくなる（不要なら削除可）。
 - 行末は `.gitattributes` で LF に統一する。

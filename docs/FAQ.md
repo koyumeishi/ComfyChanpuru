@@ -1,4 +1,4 @@
-# ComfyFlow FAQ — 想定疑問とその答え
+# ComfyChanpuru FAQ — 想定疑問とその答え
 
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > 現在の到達点は [`PROGRESS.md`](PROGRESS.md) を参照。
@@ -9,7 +9,7 @@
 
 通常の文字列です。エスケープは次の通りです。
 
-```cfl
+```chanpuru
 "a cat"                    // 通常の文字列
 "line1\nline2"             // \n で改行 (実改行は文字列の中に入れられません)
 "a \"quoted\" word"        // ダブルクォートをエスケープ
@@ -17,14 +17,14 @@
 "smiling \u{1F600}"        // Unicode 文字は \u{...}
 ```
 
-通常の文字列の中に**実改行を入れることはできません**（CF0103: unterminated string literal）。
+通常の文字列の中に**実改行を入れることはできません**（CCP0103: unterminated string literal）。
 改行は `\n` で書くか、raw string を使います。
 
 ### Q. 複数行を取れる raw string はありますか？
 
 あります。Rust 形式の raw string です。
 
-```cfl
+```chanpuru
 r"plain \n literal"          // エスケープなし (\n は2文字のまま)
 r#"contains "quotes" here"#  // 引用符を含めたいときは # を挟む
 r##"also "# inside"##        // "# を含むときは数を増やす
@@ -35,7 +35,7 @@ r##"also "# inside"##        // "# を含むときは数を増やす
 - 終端は `"` の後に開きと同じ数の `#` が続くものです。
   本文中にその並びが現れないよう、必要に応じて `#` を増やしてください
 
-```cfl
+```chanpuru
 text = r#"first line
 second line with "quotes""#
 ```
@@ -44,19 +44,19 @@ second line with "quotes""#
 
 `f"..."` 形式があります。
 
-```cfl
+```chanpuru
 for scale in [1.5, 2.0] {
     n.SaveImage(images = image, filename_prefix = f"x{scale}")
 }
 ```
 
 ただし補間できるのは**コンパイル時定数**（リテラル、`for` 変数など）だけです。
-`param`（後から bundle で差し替えられる値）は埋め込めません（CF0314）。
+`param`（後から bundle で差し替えられる値）は埋め込めません（CCP0314）。
 パラメータ化したい文字列は、f-string で組み立てずに引数そのものを
 `param` にしてください（例: `text = prompt`）。
 
 また f-string も通常の文字列と同じく実改行は入れられません
-（CF0103 になります）。複数行＋補間が必要な場合は、定数文字列同士を
+（CCP0103 になります）。複数行＋補間が必要な場合は、定数文字列同士を
 `+` で繋ぐ形にしてください（例: `f"a{x}" + "\n" + "b"`）。
 raw string には補間機能がありません。
 
@@ -64,7 +64,7 @@ raw string には補間機能がありません。
 
 定数同士の `+` は使えます。
 
-```cfl
+```chanpuru
 "a cat" + ", sitting"
 ```
 
@@ -75,7 +75,7 @@ raw string には補間機能がありません。
 ### Q. ファイルを読み込めますか？（read file / include_str 的なもの）
 
 言語組み込みのファイル読み込みはありません。
-`.cfl` の意味論はコンパイル時完結で、ファイルシステムへの副作用を持ちません
+`.chanpuru` の意味論はコンパイル時完結で、ファイルシステムへの副作用を持ちません
 （再現性とサンドボックスのためです）。
 
 代わりに、読み込みは ComfyUI ノード側で行います。
@@ -91,7 +91,7 @@ raw string には補間機能がありません。
 テキストファイル専用の読み込みノードはコアにありません。
 プロンプト等のテキストは次のいずれかで渡します。
 
-1. リテラル／raw string として `.cfl` に埋め込む
+1. リテラル／raw string として `.chanpuru` に埋め込む
    （LLM やスクリプトが生成する場合は、ファイル内容をそのまま埋め込むのが現実解です。
    埋め込みを行う専用の CLI ヘルパは現状ありません）
 2. `str` 型のグラフ引数（param）として宣言し、生成アプリ／bundle 経由で渡す
@@ -102,7 +102,7 @@ raw string には補間機能がありません。
 
 出力が **1 つ**のノードは、そのまま変数に bind できます。
 
-```cfl
+```chanpuru
 up = n.ImageScaleBy(image = img.image, ...)   // IMAGE を直接受け取る
 ```
 
@@ -110,7 +110,7 @@ up = n.ImageScaleBy(image = img.image, ...)   // IMAGE を直接受け取る
 フィールドアクセスで各出力を取り出します。フィールド名は
 スキーマの `output_name` を小文字化したものです。
 
-```cfl
+```chanpuru
 ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
 // CheckpointLoaderSimple の出力: MODEL, CLIP, VAE → フィールドは model / clip / vae
 pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
@@ -133,16 +133,16 @@ image = n.VAEDecode(samples = latent, vae = ckpt.vae)
 - 出力が **0 個**のノード（`SaveImage` 等）は値を持ちません（Unit）。
   変数に bind せず、式文として呼び出します。
 
-```cfl
+```chanpuru
 n.SaveImage(images = image, filename_prefix = "out")
 ```
 
 ### Q. ビット数や引数の順序は関係ありますか？
 
 引数の順序は無意味です。すべてキーワード引数で書きます
-（位置引数は禁止で、CF0106 になります。誤接続を防ぐためです）。
+（位置引数は禁止で、CCP0106 になります。誤接続を防ぐためです）。
 
-```cfl
+```chanpuru
 // どちらも同じ意味
 n.KSampler(model = m, seed = 42, steps = 20)
 n.KSampler(seed = 42, model = m, steps = 20)
@@ -159,10 +159,10 @@ n.KSampler(seed = 42, model = m, steps = 20)
 
 ### Q. 末尾式（return）と出力ノードの関係は？
 
-```cfl
+```chanpuru
 pub graph classical_upscale() -> Image {
     up = n.ImageScaleBy(...)
-    n.SaveImage(images = up, filename_prefix = "cfl_upscaled")  // ← グラフの根
+    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")  // ← グラフの根
     up                                                           // ← 戻り値 (宣言型がある場合)
 }
 ```
@@ -170,8 +170,8 @@ pub graph classical_upscale() -> Image {
 - 出力ノード（`SaveImage` 等、スキーマで `output_node` のもの）の呼び出しが
   自動でグラフの根になります。
 - ブロック末尾の式は戻り値です。宣言に `-> Image` のような戻り値型がある場合は
-  型検査されます（CF0310）。
-- **出力ノードが 1 つも無い `graph` はコンパイルエラーになります（CF0401）。**
+  型検査されます（CCP0310）。
+- **出力ノードが 1 つも無い `graph` はコンパイルエラーになります（CCP0401）。**
   末尾式だけでは不十分です。これは ComfyUI 側でも「出力なしの prompt は
   拒否される」ことに対応します。
 
@@ -179,7 +179,7 @@ pub graph classical_upscale() -> Image {
 
 `graph` の引数はアプリ側で差し替えられる「穴」です。
 
-```cfl
+```chanpuru
 pub graph txt2img(
     prompt: str,
     negative: str = "",
@@ -189,7 +189,7 @@ pub graph txt2img(
 ```
 
 - 宣言できるのはプリミティブ／列挙／`seed` 型などです。
-  ソケット型・レコード・タプルは宣言できません（CF0315）。
+  ソケット型・レコード・タプルは宣言できません（CCP0315）。
   画像のようなソケット値を入口にしたい場合は、
   `fn` の引数にするか `LoadImage` のようなノードで読み込んでください。
 - 既定値のある引数は bundle.json に param として記録され、
@@ -202,7 +202,7 @@ pub graph txt2img(
 
 これらは `COMFY_AUTOGROW_V3` 型の動的入力で、言語では `list<要素型>` として書きます。
 
-```cfl
+```chanpuru
 image = n.GLSLShader(
     fragment_shader = r#"..."#,
     size_mode = "from_input",
@@ -235,7 +235,7 @@ lowering で `images.image0`, `floats.u_float0` のような展開名に変換�
 `compile --debug-map` で対応表が出力されます。
 
 ```powershell
-cargo run -p cfl-cli -- compile my.cfl --schema docs/research/fixtures/object_info.json --debug-map
+cargo run -p comfyc-cli -- compile my.chanpuru --schema docs/research/fixtures/object_info.json --debug-map
 ```
 
 `<stem>.debug-map.json` の各 step には、実行順（トポロジカル順）・
@@ -244,7 +244,7 @@ cargo run -p cfl-cli -- compile my.cfl --schema docs/research/fixtures/object_in
 出力ノードの step から `from_step` を辿れば、疑似 step 実行として追跡できます。
 同じ対応表は標準出力にもテキストで表示されます（例は README 参照）。
 
-JSON の形は以下の通りです（`format` は `"cfl-debug-map/1"`）。
+JSON の形は以下の通りです（`format` は `"comfyc-debug-map/1"`）。
 
 | トップレベル | 内容 |
 |---|---|
@@ -269,18 +269,18 @@ CSE で統合されたノードは代表ノード側に寄ります。
 
 ### Q. decompile（逆変換）はありますか？
 
-ありません。一方向（`.cfl` → JSON）に特化しています。
-既存 workflow を `.cfl` 化したい場合は、JSON とスキーマを元に
-LLM 等で `.cfl` を書くのが想定経路です。
+ありません。一方向（`.chanpuru` → JSON）に特化しています。
+既存 workflow を `.chanpuru` 化したい場合は、JSON とスキーマを元に
+LLM 等で `.chanpuru` を書くのが想定経路です。
 対応表は `--debug-map` で代替します。
 
 ## スキーマ・環境について
 
-### Q. `CF0306: has no variant` がモデル名で出ます
+### Q. `CCP0306: has no variant` がモデル名で出ます
 
 スキーマ取得時点でそのモデルファイルがサーバに無かった場合に起きます
 （候補リストが空、または該当ファイルが含まれない）。
-サーバの models フォルダにファイルを置いて `cfl nodes sync` し直すか、
+サーバの models フォルダにファイルを置いて `comfyc nodes sync` し直すか、
 存在するファイル名を指定してください。候補リストが空自体の場合は
 動的候補として検査をスキップします。
 
@@ -289,7 +289,7 @@ LLM 等で `.cfl` を書くのが想定経路です。
 次の順です。
 
 1. `--schema <パス>`
-2. 環境変数 `$CFL_OBJECT_INFO`
+2. 環境変数 `$COMFYC_OBJECT_INFO`
 3. `./comfyui.object_info.json`
 
 ### Q. カスタムノードのクラスは使えますか？
@@ -303,16 +303,16 @@ LLM 等で `.cfl` を書くのが想定経路です。
 
 | コード | 意味 |
 |---|---|
-| CF0103 | 文字列リテラルの終端が無い（改行を含む場合は raw string を使う） |
-| CF0202 | 未定義のノードクラス |
-| CF0302 | 型の不一致（ソケット型の食い違い等） |
-| CF0303 | 必須入力が欠けている |
-| CF0304 | 存在しない入力名 |
-| CF0306 | 列挙値の候補に無い値 |
-| CF0307 | 数値レンジ外 |
-| CF0314 | コンパイル時定数でなければならない式（f-string 補間、演算子等） |
-| CF0315 | graph 引数にソケット型等を指定した |
-| CF0401 | 出力ノードが無い graph（または graph 宣言が無い） |
+| CCP0103 | 文字列リテラルの終端が無い（改行を含む場合は raw string を使う） |
+| CCP0202 | 未定義のノードクラス |
+| CCP0302 | 型の不一致（ソケット型の食い違い等） |
+| CCP0303 | 必須入力が欠けている |
+| CCP0304 | 存在しない入力名 |
+| CCP0306 | 列挙値の候補に無い値 |
+| CCP0307 | 数値レンジ外 |
+| CCP0314 | コンパイル時定数でなければならない式（f-string 補間、演算子等） |
+| CCP0315 | graph 引数にソケット型等を指定した |
+| CCP0401 | 出力ノードが無い graph（または graph 宣言が無い） |
 
 ## その他
 
@@ -320,7 +320,7 @@ LLM 等で `.cfl` を書くのが想定経路です。
 
 `//` の行コメントが使えます。
 
-```cfl
+```chanpuru
 // これはコメント
 img = n.LoadImage(image = "cfl_test.png")  // 行末コメントも可
 ```

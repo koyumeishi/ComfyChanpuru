@@ -3,4 +3,4 @@
 # このワークスペースでは使わない (プロジェクト側の設定がグローバルより優先される)。
 # パスは sccache の都合で浅く保つ。
 [build]
-target-dir = "C:\\cfl-target"
+target-dir = "C:\\comfyc-target"

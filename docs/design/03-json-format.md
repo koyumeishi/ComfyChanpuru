@@ -44,7 +44,7 @@
 そして `POST /prompt` のボディは:
 
 ```json
-{ "prompt": { ...上記... }, "client_id": "cfl-<uuid>", "extra_data": { "extra_pnginfo": { "workflow": {...} } } }
+{ "prompt": { ...上記... }, "client_id": "comfyc-<uuid>", "extra_data": { "extra_pnginfo": { "workflow": {...} } } }
 ```
 
 ### 2.2 規則
@@ -147,7 +147,7 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 
 ```json
 {
-  "cfl_version": "0.1.0",
+  "comfyc_version": "0.1.0",
   "schema_fingerprint": "sha256:…",
   "graph": { "/* API 形式と同じ */": "…" },
   "params": [
@@ -187,12 +187,12 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 
 ## 5. 逆変換 (decompile) — 廃止
 
-> **注 (2026-12-09)**: 逆変換は廃止した。製品は `.cfl` → JSON の一方向に特化する
-> (既存 workflow の移行は LLM 等が `.cfl` を書く想定)。
-> デバッグ用途は `cfl compile --debug-map` の対応表で代替する。
+> **注 (2026-12-09)**: 逆変換は廃止した。製品は `.chanpuru` → JSON の一方向に特化する
+> (既存 workflow の移行は LLM 等が `.chanpuru` を書く想定)。
+> デバッグ用途は `comfyc compile --debug-map` の対応表で代替する。
 > 以下の記述は廃止前の設計記録として残す。
 
-`workflow.json` (UI 形式) または `prompt.json` (API 形式) → `.cfl`。
+`workflow.json` (UI 形式) または `prompt.json` (API 形式) → `.chanpuru`。
 
 ### 5.1 アルゴリズム
 

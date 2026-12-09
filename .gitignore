@@ -1,4 +1,4 @@
-# ビルド成果物 (target-dir は .cargo/config.toml で C:\cfl-target を指定)
+# ビルド成果物 (target-dir は .cargo/config.toml で C:\comfyc-target を指定)
 target/
 **/target/
 

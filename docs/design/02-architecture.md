@@ -13,10 +13,10 @@
 └──────────────────────────────────────────────────────────────┘
                                   │ (LSP over stdio)
 ┌─────────────────────────────────▼────────────────────────────┐
-│ cfl-lsp (サーバ)                                              │
+│ comfyc-lsp (サーバ)                                              │
 │   document store (VFS) / incremental parse                    │
 ├──────────────────────────────────────────────────────────────┤
-│ cfl-analyzer (中核ライブラリ)                                 │
+│ comfyc-analyzer (中核ライブラリ)                                 │
 │   lexer → parser → AST → HIR → typeck → graph IR → emit       │
 │                        ▲                                      │
 │                        │ Schema DB                            │
@@ -39,19 +39,19 @@
 
 | クレート | 責務 | 依存 |
 |---|---|---|
-| `cfl-syntax` | lexer, parser, AST, rowan による lossless CST | 最小 |
-| `cfl-schema` | `object_info` → 型モデル / 列挙型 / レンジ型の生成、バージョン管理 | serde |
-| `cfl-hir` | AST → HIR (名前解決済み・型注釈付き) | syntax, schema |
-| `cfl-typeck` | 型検査、定数評価 (const-eval)、診断 | hir, schema |
-| `cfl-graph` | HIR → グラフ IR (ノード/エッジ/パラメータ穴)、トポロジカル整列、id 決定 | typeck |
-| `cfl-emit` | グラフ IR → prompt.json / workflow.json / bundle.json | graph |
-| `cfl-fmt` | フォーマッタ | syntax |
-| `cfl-cli` | `cfl` (`compile` / `check` / `fmt` / `run` / `nodes sync`) | 全部 |
-| `cfl-lsp` | LSP サーバ | analyzer 全部 |
-| `cfl-client` | ComfyUI HTTP/WS クライアント (queue, 進捗, 履歴, 画像取得) | graph |
-| `cfl-app` | 生成用アプリ (UI + cfl-client + bundle 実行) | client |
+| `comfyc-syntax` | lexer, parser, AST, rowan による lossless CST | 最小 |
+| `comfyc-schema` | `object_info` → 型モデル / 列挙型 / レンジ型の生成、バージョン管理 | serde |
+| `comfyc-hir` | AST → HIR (名前解決済み・型注釈付き) | syntax, schema |
+| `comfyc-typeck` | 型検査、定数評価 (const-eval)、診断 | hir, schema |
+| `comfyc-graph` | HIR → グラフ IR (ノード/エッジ/パラメータ穴)、トポロジカル整列、id 決定 | typeck |
+| `comfyc-emit` | グラフ IR → prompt.json / workflow.json / bundle.json | graph |
+| `comfyc-fmt` | フォーマッタ | syntax |
+| `comfyc-cli` | `comfyc` (`compile` / `check` / `fmt` / `run` / `nodes sync`) | 全部 |
+| `comfyc-lsp` | LSP サーバ | analyzer 全部 |
+| `comfyc-client` | ComfyUI HTTP/WS クライアント (queue, 進捗, 履歴, 画像取得) | graph |
+| `comfyc-web` | 生成用アプリ (UI + comfyc-client + bundle 実行) | client |
 
-**設計原則**: `cfl-analyzer` 系は **I/O を持たない純粋ライブラリ**にする。
+**設計原則**: `comfyc-analyzer` 系は **I/O を持たない純粋ライブラリ**にする。
 そうすれば同じコードが (a) CLI、(b) LSP、(c) WASM でブラウザ内、(d) アプリ内に載る。
 
 ---
@@ -97,13 +97,13 @@ GraphIR  ──► emit ──► prompt.json / workflow.json / bundle.json
 
 ### 3.3 診断
 
-`cfl-typeck` は診断を **収集して返す** (最初のエラーで止めない)。
+`comfyc-typeck` は診断を **収集して返す** (最初のエラーで止めない)。
 各診断は以下を持つ:
 
 ```rust
 struct Diagnostic {
     span: Span,              // ソース位置
-    code: DiagCode,          // CF0101 など
+    code: DiagCode,          // CCP0101 など
     severity: Error | Warning | Hint,
     message: String,
     labels: Vec<(Span, String)>,
@@ -120,7 +120,7 @@ struct Diagnostic {
 ### 4.1 取得とキャッシュ
 
 ```
-cfl nodes sync --server http://127.0.0.1:8188
+comfyc nodes sync --server http://127.0.0.1:8188
 ```
 - `GET /object_info` を取得し、`comfyui.object_info.json` として保存。
 - 併せて **fingerprint** を記録: `sha256(sorted(class_name + input 構造))`。
@@ -154,7 +154,7 @@ struct WidgetSpec {
 [../research/object-info-schema.md](../research/object-info-schema.md)):
 - `["INT", {min,max,default}]` → `Widget{ ty: int<min..=max>, ... }`
 - 裸リスト `["a","b","c"]` / `["COMBO", {options:[...]}]` → `Widget{ ty: enum{...} }`
-- `["COMBO", {"remote": {...}}]` (新形式) → `str` + CF05xx 警告 (候補不明)
+- `["COMBO", {"remote": {...}}]` (新形式) → `str` + CCP05xx 警告 (候補不明)
 - `["IMAGE", {}]` → `Socket{ IMAGE }`
 - `"FLOAT,INT"` → `Union(float, int)`
 - `"*"` → `Any`
@@ -165,7 +165,7 @@ struct WidgetSpec {
 - `input_order` は widget 出力順の権威ソース (`preserve_order` で読む)。
 - `control_after_generate: true` → bundle param の `control` へ (API には出さない)。
 - `tooltip` (入力単位) / `DESCRIPTION` / `OUTPUT_TOOLTIPS` → LSP hover。
-- `DEPRECATED: true` → 使用時 CF06xx 警告。
+- `DEPRECATED: true` → 使用時 CCP06xx 警告。
 - v3 API ノードも `GET_NODE_INFO_V1()` により **v1 形として返る** ため、
   schema 側は v1 形のみ parse すればよい。
 
@@ -177,7 +177,7 @@ struct WidgetSpec {
    → fingerprint 差分検出 (02 §4.4) で対応。
 2. **remote COMBO** (`{"remote": {"route": ...}}`, LoadImageOutput で確認):
    候補が object_info に載らない。ソースでは `str` として受け、**値は検査しない**
-   (存在チェックは任意の `cfl check --online`)。
+   (存在チェックは任意の `comfyc check --online`)。
 将来 `image = @input.foo.png` のようなファイル参照リテラルを用意する。
 
 ### 4.4 スキーマのバージョンと互換性
@@ -250,7 +250,7 @@ ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ
 | semantic tokens (ソケット型で色分け) | CST | P1 |
 | code action (did-you-mean、型変換ノード挿入、引数補完) | typeck | P1 |
 | inlay hints (引数型、出力型、id) | THIR | P1 |
-| formatting | cfl-fmt | P1 |
+| formatting | comfyc-fmt | P1 |
 | rename (変数、graph 名) | resolve | P2 |
 | compile-on-save → JSON プレビュー | emit | P1 |
 | グラフのプレビュー (Mermaid / canvas) | graph | P2 |
@@ -279,7 +279,7 @@ ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ
 LSP 起動時に `--server` が指定されていれば:
 - `GET /object_info` を取得 (fingerprint 比較)。
 - `GET /models`, `/embeddings` で combo 候補を最新化。
-- 以降はポーリングせず、変更検知は手動コマンド (`cfl nodes sync`) か
+- 以降はポーリングせず、変更検知は手動コマンド (`comfyc nodes sync`) か
   `--watch-schema` 指定時のみ。
 
 > 補完候補を毎回サーバに問い合わせる設計は遅い。**スキーマをローカルに持つ**のが正解。
@@ -296,9 +296,9 @@ LSP 起動時に `--server` が指定されていれば:
 │  ├ パラメータパネル  ← bundle.params (型から自動生成) │
 │  ├ プレビュー / ギャラリー ← /view, /history       │
 │  ├ キュー状態       ← /ws (progress, executed)     │
-│  └ ソースエディタ (任意) ← cfl-lsp (WASM or 別プロセス)│
+│  └ ソースエディタ (任意) ← comfyc-lsp (WASM or 別プロセス)│
 ├────────────────────────────────────────────┤
-│ cfl-runtime                                 │
+│ comfyc-runtime                                 │
 │  ├ bundle 読込 → param を実値で埋める → prompt.json │
 │  ├ POST /prompt (client_id)                 │
 │  ├ WS 購読 → UI へ進捗                      │
@@ -354,9 +354,9 @@ CLI/LSP/アプリで共有、(d) rowan/salsa という LSP の実績ある部品
 | 層 | 手法 |
 |---|---|
 | lexer/parser | `insta` スナップショット (入力 → CST の S 式) |
-| 型検査 | テーブル駆動: `tests/typeck/*.cfl` + 期待診断 (`//~ ERROR CF0102`) |
-| codegen | ゴールデン: `tests/codegen/*.cfl` → `*.prompt.json` |
-| 一方向compile | `.cfl` → prompt.json のゴールデン比較 (往復は廃止) |
+| 型検査 | テーブル駆動: `tests/typeck/*.chanpuru` + 期待診断 (`//~ ERROR CCP0102`) |
+| codegen | ゴールデン: `tests/codegen/*.chanpuru` → `*.prompt.json` |
+| 一方向compile | `.chanpuru` → prompt.json のゴールデン比較 (往復は廃止) |
 | LSP | `tower-lsp` を stdio で起動し JSON-RPC を流す統合テスト |
 | スキーマ | 実サーバの `object_info` を複数バージョン分フィクスチャ化 |
 | 回帰 | 実在ワークフロー 20 本をコーパスに |
@@ -375,7 +375,7 @@ JSON は id が異なり得るので、比較は **正規化**してから:
 
 | リスク | 影響 | 対策 |
 |---|---|---|
-| カスタムノードの型が信用できない (`*`, 動的 INPUT_TYPES) | 型検査が通っても実行時に落ちる | `any` を警告、`cfl check --online` で実サーバ検証 |
+| カスタムノードの型が信用できない (`*`, 動的 INPUT_TYPES) | 型検査が通っても実行時に落ちる | `any` を警告、`comfyc check --online` で実サーバ検証 |
 | `OUTPUT_IS_LIST` の実行時型変化 | 静的型と実値がズレる | 型に `list<T>` を明示、`INPUT_IS_LIST` ノードは専用型 |
 | サブグラフ非対応 | 大きなワークフローで平坦化が辛い | 言語側の関数で吸収 (インライン展開) |
 | ノード id の不安定性 | キャッシュミス | パスベース id (01 §5.7) |

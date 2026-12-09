@@ -1,0 +1,1381 @@
+//! AST → グラフ IR の低下 (lowering)。
+//!
+//! 仕様: `docs/design/01-language.md` §5.2〜§5.7、`02-architecture.md` §5。
+//! - 前提: 型検査済み (`comfyc-typeck`)。おかしな入力でも診断を出して続行するが、
+//!   正常系では診断ゼロを想定する
+//! - `for` / `if` はコンパイル時に展開する。展開上限は既定 256
+//!   (`#limit(unroll = N)` アトリビュートで変更可)。超過分は CCP0404
+//! - node id はパスベースで決定的: `<graph>/<文脈>/<Class>#<番号>`
+//!   (例: `txt2img/for[1]/LatentUpscaleBy#0`)
+//! - CSE は別レイヤ (`cse`)。`#[no_cse]` / `@no_cse` のノードは対象外
+//! - 到達不能ノードは剪定し CCP0402 を出す
+//! - bool-enum 吸収済み widget (`bool_map`) はこの段階で文字列へ変換する
+//!   (emit 層がスキーマ非依存でいられるようにする)
+//! - `seed` 値: `random` → 入力省略、`fixed(n)` / `increment(from)` → 定数化。
+//!   ランタイムでの変化は bundle / アプリ側の責務 (M5)
+//! - `@bypass(if = …)` は同型の入力を素通しし、`@mute(if = …)` はノードを消す
+//!   (条件はコンパイル時定数のみ評価。非定数は CCP0314)
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use comfyc_schema::{InputKind, SchemaSet};
+use comfyc_syntax::ast::*;
+
+use crate::{topological_order, ConstValue, Graph, InputValue, Node, Param};
+
+const DEFAULT_UNROLL_LIMIT: usize = 256;
+const MAX_CALL_DEPTH: usize = 64;
+
+/// ファイル内の graph 宣言を1つ選び、低下して GraphIR にする。
+/// `graph_name` 省略時は最初の graph 宣言。見つからなければ CCP0401。
+pub fn lower_file(
+    file: &File,
+    schema: &SchemaSet,
+    graph_name: Option<&str>,
+) -> (Option<Graph>, Vec<Diagnostic>) {
+    let decls: Vec<&Decl> = file
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Decl(d) if d.kind == DeclKind::Graph => Some(d),
+            _ => None,
+        })
+        .collect();
+    let chosen = match graph_name {
+        Some(name) => decls.iter().find(|d| d.name == name).copied(),
+        None => decls.first().copied(),
+    };
+    match chosen {
+        Some(decl) => {
+            let (graph, diags) = lower_decl(file, decl, schema);
+            (Some(graph), diags)
+        }
+        None => {
+            let span = file.items.first().map(|i| i.span()).unwrap_or(Span::new(0, 0));
+            (
+                None,
+                vec![Diagnostic::error(
+                    "CCP0401",
+                    span,
+                    "no graph declaration found in file",
+                )],
+            )
+        }
+    }
+}
+
+/// 1つの graph 宣言を低下する (CSE + 到達不能剪定込み)。
+pub fn lower_decl(file: &File, decl: &Decl, schema: &SchemaSet) -> (Graph, Vec<Diagnostic>) {
+    let mut builder = Builder::new(file, schema);
+    builder.run(decl)
+}
+
+/// CSE (共通部分式除去)。
+///
+/// `(class_type, resolved_inputs)` の構造ハッシュが一致するノードを併合する。
+/// `Param` を含むノードと `no_cse` 指定ノードは併合しない。
+/// 代表 id はトポロジカル順で最初に現れたノードの id。
+pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
+    let order = topological_order(graph).unwrap_or_else(|_| (0..graph.nodes.len()).collect());
+    let mut key_of: HashMap<&str, String> = HashMap::new();
+    let mut rep_of: HashMap<String, String> = HashMap::new();
+    let mut first_by_key: HashMap<String, String> = HashMap::new();
+
+    for &idx in &order {
+        let node = &graph.nodes[idx];
+        let key = if no_cse.contains(&node.id) {
+            None
+        } else {
+            structural_key(node, &key_of)
+        };
+        match key {
+            Some(k) => {
+                if let Some(rep) = first_by_key.get(&k) {
+                    rep_of.insert(node.id.clone(), rep.clone());
+                } else {
+                    first_by_key.insert(k.clone(), node.id.clone());
+                }
+                key_of.insert(node.id.as_str(), k);
+            }
+            None => {
+                key_of.insert(node.id.as_str(), format!("unique:{}", node.id));
+            }
+        }
+    }
+
+    let resolve = |id: &str| -> String {
+        rep_of.get(id).cloned().unwrap_or_else(|| id.to_owned())
+    };
+    let nodes: Vec<Node> = graph
+        .nodes
+        .iter()
+        .filter(|n| !rep_of.contains_key(&n.id))
+        .map(|n| {
+            let mut inputs = BTreeMap::new();
+            for (name, v) in &n.inputs {
+                let nv = match v {
+                    InputValue::Link { node, slot } => InputValue::Link {
+                        node: resolve(node),
+                        slot: *slot,
+                    },
+                    other => other.clone(),
+                };
+                inputs.insert(name.clone(), nv);
+            }
+            Node { id: n.id.clone(), class: n.class.clone(), inputs }
+        })
+        .collect();
+    let outputs: Vec<String> = graph.outputs.iter().map(|o| resolve(o)).collect();
+    let mut outputs_dedup: Vec<String> = Vec::new();
+    for o in outputs {
+        if !outputs_dedup.contains(&o) {
+            outputs_dedup.push(o);
+        }
+    }
+    Graph {
+        nodes,
+        params: graph.params.clone(),
+        outputs: outputs_dedup,
+    }
+}
+
+fn structural_key(node: &Node, key_of: &HashMap<&str, String>) -> Option<String> {
+    let mut key = node.class.clone();
+    for (name, v) in &node.inputs {
+        match v {
+            InputValue::Const(c) => {
+                key.push_str(&format!("\n{name}={c:?}"));
+            }
+            InputValue::Link { node: target, slot } => {
+                let tk = key_of.get(target.as_str())?;
+                key.push_str(&format!("\n{name}@{tk}.{slot}"));
+            }
+            InputValue::Param { .. } | InputValue::Defaulted => return None,
+        }
+    }
+    Some(key)
+}
+
+/// 出力ノードから到達できないノードを落とし、落とした id 列を返す。
+pub fn prune_unreachable(graph: &Graph) -> (Graph, Vec<String>) {
+    let by_id: HashMap<&str, &Node> =
+        graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let mut reachable: HashSet<String> = HashSet::new();
+    let mut stack: Vec<String> = graph.outputs.clone();
+    while let Some(id) = stack.pop() {
+        if !reachable.insert(id.clone()) {
+            continue;
+        }
+        if let Some(node) = by_id.get(id.as_str()) {
+            for v in node.inputs.values() {
+                if let InputValue::Link { node: src, .. } = v {
+                    stack.push(src.clone());
+                }
+            }
+        }
+    }
+    let mut removed = Vec::new();
+    let nodes: Vec<Node> = graph
+        .nodes
+        .iter()
+        .filter(|n| {
+            if reachable.contains(&n.id) {
+                true
+            } else {
+                removed.push(n.id.clone());
+                false
+            }
+        })
+        .cloned()
+        .collect();
+    (
+        Graph { nodes, params: graph.params.clone(), outputs: graph.outputs.clone() },
+        removed,
+    )
+}
+
+// ---- 内部表現 ----
+
+#[derive(Debug, Clone)]
+enum SeedKind {
+    Random,
+    Fixed(i64),
+    Increment { from: i64 },
+}
+
+#[derive(Debug, Clone)]
+enum Value {
+    Const(ConstValue),
+    Handle { node: String, slot: u32 },
+    Record(Vec<(String, Value)>),
+    /// list リテラル (autogrow 入力用)。定数だけの場合は Const(List) になる。
+    Handles(Vec<Value>),
+    /// graph の param (index は Param.index)
+    Param(u32),
+    /// seed 型 param、または int param を seed として使う場合
+    SeedParam(u32),
+    Seed(SeedKind),
+    Unit,
+}
+
+struct Env {
+    scopes: Vec<HashMap<String, Value>>,
+}
+
+impl Env {
+    fn new() -> Self {
+        Env { scopes: vec![HashMap::new()] }
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn lookup(&self, name: &str) -> Option<Value> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v.clone());
+            }
+        }
+        None
+    }
+
+    fn bind(&mut self, name: &str, value: Value) {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                scope.insert(name.to_owned(), value);
+                return;
+            }
+        }
+        self.bind_current(name, value);
+    }
+
+    fn bind_current(&mut self, name: &str, value: Value) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), value);
+        }
+    }
+}
+
+struct Builder<'a> {
+    schema: &'a SchemaSet,
+    decls: HashMap<String, &'a Decl>,
+    nodes: Vec<Node>,
+    params: Vec<Param>,
+    outputs: Vec<String>,
+    origins: HashMap<String, Span>,
+    no_cse: HashSet<String>,
+    diags: Vec<Diagnostic>,
+    graph_name: String,
+    ctx: Vec<String>,
+    counters: HashMap<(String, String), usize>,
+    depth: usize,
+}
+
+impl<'a> Builder<'a> {
+    fn new(file: &'a File, schema: &'a SchemaSet) -> Self {
+        let mut decls = HashMap::new();
+        for item in &file.items {
+            if let Item::Decl(d) = item {
+                decls.entry(d.name.clone()).or_insert(d);
+            }
+        }
+        Builder {
+            schema,
+            decls,
+            nodes: Vec::new(),
+            params: Vec::new(),
+            outputs: Vec::new(),
+            origins: HashMap::new(),
+            no_cse: HashSet::new(),
+            diags: Vec::new(),
+            graph_name: String::new(),
+            ctx: Vec::new(),
+            counters: HashMap::new(),
+            depth: 0,
+        }
+    }
+
+    fn diag(&mut self, code: &str, span: Span, message: String) {
+        self.diags.push(Diagnostic::error(code, span, message));
+    }
+
+    fn warn(&mut self, code: &str, span: Span, message: String) {
+        self.diags.push(Diagnostic {
+            code: code.to_owned(),
+            span,
+            message,
+            severity: Severity::Warning,
+        });
+    }
+
+    fn run(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
+        self.graph_name = decl.name.clone();
+        let mut env = Env::new();
+        for (i, p) in decl.params.iter().enumerate() {
+            let index = i as u32;
+            let is_seed = param_is_seed(&p.ty);
+            let default_value = match &p.default {
+                Some(e) => {
+                    let mut empty = Env::new();
+                    self.eval_expr(e, &mut empty, None)
+                }
+                None => Value::Unit,
+            };
+            let default_const = match &default_value {
+                Value::Const(v) => Some(v.clone()),
+                Value::Seed(SeedKind::Fixed(n)) => Some(ConstValue::Int(*n)),
+                Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
+                _ => None,
+            };
+            self.params.push(Param {
+                index,
+                name: p.name.clone(),
+                ty: param_ty_string(&p.ty),
+                default: default_const,
+            });
+            env.bind_current(
+                &p.name,
+                if is_seed {
+                    Value::SeedParam(index)
+                } else {
+                    Value::Param(index)
+                },
+            );
+        }
+
+        self.lower_block(&decl.body, &mut env);
+
+        let outputs_dedup = {
+            let mut seen = HashSet::new();
+            self.outputs.retain(|o| seen.insert(o.clone()));
+            std::mem::take(&mut self.outputs)
+        };
+        let graph = Graph {
+            nodes: std::mem::take(&mut self.nodes),
+            params: std::mem::take(&mut self.params),
+            outputs: outputs_dedup,
+        };
+        let graph = cse(&graph, &self.no_cse);
+        let (graph, removed) = prune_unreachable(&graph);
+        for id in &removed {
+            let span = self.origins.get(id).copied().unwrap_or(Span::new(0, 0));
+            self.warn(
+                "CCP0402",
+                span,
+                format!("node `{id}` is not reachable from any output node"),
+            );
+        }
+        (graph, std::mem::take(&mut self.diags))
+    }
+
+    fn next_id(&mut self, class: &str) -> String {
+        let mut parts = vec![self.graph_name.clone()];
+        parts.extend(self.ctx.iter().cloned());
+        let ctx_str = parts.join("/");
+        let counter = self
+            .counters
+            .entry((ctx_str.clone(), class.to_owned()))
+            .or_insert(0);
+        let id = format!("{ctx_str}/{class}#{counter}");
+        *counter += 1;
+        id
+    }
+
+    fn lower_block(&mut self, block: &Block, env: &mut Env) {
+        for stmt in &block.stmts {
+            self.lower_stmt(stmt, env);
+        }
+        if let Some(trailing) = &block.trailing {
+            // 戻り値は捨てる (グラフの根は出力ノード側で収集済み)。
+            // ただし末尾式が呼び出しなら副作用 (出力ノード登録) のため評価する。
+            self.eval_expr(trailing, env, None);
+        }
+    }
+
+    fn lower_stmt(&mut self, stmt: &Stmt, env: &mut Env) {
+        match &stmt.kind {
+            StmtKind::Let { name, value, .. } => {
+                let v = self.eval_expr(value, env, Some(&stmt.attrs));
+                env.bind(name, v);
+            }
+            StmtKind::Expr(e) => {
+                self.eval_expr(e, env, Some(&stmt.attrs));
+            }
+            StmtKind::For { var, iter, body, .. } => {
+                let iv = self.eval_expr(iter, env, None);
+                let items = match iv {
+                    Value::Const(ConstValue::List(items)) => items,
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            iter.span,
+                            "for iterator must be a compile-time constant list".to_owned(),
+                        );
+                        return;
+                    }
+                };
+                let limit = unroll_limit(&stmt.attrs);
+                if items.len() > limit {
+                    self.diag(
+                        "CCP0404",
+                        iter.span,
+                        format!("unroll limit exceeded ({} > {limit})", items.len()),
+                    );
+                }
+                env.push_scope();
+                for (i, item) in items.into_iter().take(limit).enumerate() {
+                    self.ctx.push(format!("for[{i}]"));
+                    env.bind_current(var, Value::Const(item));
+                    self.lower_block(body, env);
+                    self.ctx.pop();
+                }
+                env.pop_scope();
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                let cv = self.eval_expr(cond, env, None);
+                let (take_then, take_else) = match &cv {
+                    Value::Const(ConstValue::Bool(true)) => (true, false),
+                    Value::Const(ConstValue::Bool(false)) => (false, true),
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            cond.span,
+                            "if condition must be a compile-time constant".to_owned(),
+                        );
+                        (false, false)
+                    }
+                };
+                if take_then {
+                    // 定数条件の枝は定義が外に漏れる (スコープを積まない)
+                    self.lower_block(then_block, env);
+                }
+                if take_else {
+                    if let Some(eb) = else_block {
+                        self.lower_block(eb, env);
+                    }
+                }
+            }
+        }
+    }
+
+    fn eval_expr(&mut self, expr: &Expr, env: &mut Env, attrs: Option<&[Attr]>) -> Value {
+        match &expr.kind {
+            ExprKind::Int(v) => Value::Const(ConstValue::Int(*v)),
+            ExprKind::Float(v) => Value::Const(ConstValue::Float(*v)),
+            ExprKind::Str(s) => Value::Const(ConstValue::Str(s.clone())),
+            ExprKind::Bool(b) => Value::Const(ConstValue::Bool(*b)),
+            ExprKind::FString(raw) => self.eval_fstring(raw, expr.span, env),
+            ExprKind::Ident(name) => match env.lookup(name) {
+                Some(v) => v,
+                None if name == "random" => Value::Seed(SeedKind::Random),
+                None => {
+                    self.diag("CCP0201", expr.span, format!("undefined variable `{name}`"));
+                    Value::Unit
+                }
+            },
+            ExprKind::Field { base, name, name_span } => {
+                let bv = self.eval_expr(base, env, None);
+                match bv {
+                    Value::Record(fields) => {
+                        match fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                            Some((_, v)) => v.clone(),
+                            None => {
+                                self.diag(
+                                    "CCP0313",
+                                    *name_span,
+                                    format!("no field `{name}`"),
+                                );
+                                Value::Unit
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0313",
+                            *name_span,
+                            format!("value has no field `{name}`"),
+                        );
+                        Value::Unit
+                    }
+                }
+            }
+            ExprKind::List(elems) => {
+                let mut values = Vec::new();
+                let mut all_const = true;
+                for e in elems {
+                    match self.eval_expr(e, env, None) {
+                        v @ Value::Const(_) => values.push(v),
+                        other => {
+                            all_const = false;
+                            values.push(other);
+                        }
+                    }
+                }
+                if all_const {
+                    let items: Vec<ConstValue> = values
+                        .iter()
+                        .filter_map(|v| match v {
+                            Value::Const(c) => Some(c.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    Value::Const(ConstValue::List(items))
+                } else {
+                    // ハンドルを含むリストは autogrow 入力でのみ使える。
+                    // 通常の位置では CCP0314 にせず、emit_node_call 側で診断する。
+                    Value::Handles(values)
+                }
+            }
+            ExprKind::Unary { op, expr: inner } => {
+                let v = self.eval_expr(inner, env, None);
+                match (op, v) {
+                    (UnOp::Neg, Value::Const(ConstValue::Int(n))) => {
+                        Value::Const(ConstValue::Int(n.wrapping_neg()))
+                    }
+                    (UnOp::Neg, Value::Const(ConstValue::Float(f))) => {
+                        Value::Const(ConstValue::Float(-f))
+                    }
+                    (UnOp::Not, Value::Const(ConstValue::Bool(b))) => {
+                        Value::Const(ConstValue::Bool(!b))
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            expr.span,
+                            "unary operand must be a compile-time constant".to_owned(),
+                        );
+                        Value::Unit
+                    }
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                let l = self.eval_expr(lhs, env, None);
+                let r = self.eval_expr(rhs, env, None);
+                match (l, r) {
+                    (Value::Const(a), Value::Const(b)) => {
+                        match eval_binary_const(*op, &a, &b) {
+                            Some(c) => Value::Const(c),
+                            None => {
+                                self.diag(
+                                    "CCP0314",
+                                    expr.span,
+                                    "operands must be compile-time constants".to_owned(),
+                                );
+                                Value::Unit
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            expr.span,
+                            "operands must be compile-time constants".to_owned(),
+                        );
+                        Value::Unit
+                    }
+                }
+            }
+            ExprKind::Range { start, end, inclusive } => {
+                let sv = self.eval_expr(start, env, None);
+                let ev = self.eval_expr(end, env, None);
+                match (sv, ev) {
+                    (Value::Const(ConstValue::Int(lo)), Value::Const(ConstValue::Int(hi))) => {
+                        let hi_eff = if *inclusive { hi.checked_add(1) } else { Some(hi) };
+                        match hi_eff {
+                            Some(hi_eff)
+                                if hi_eff
+                                    .checked_sub(lo)
+                                    .is_some_and(|n| (0..=DEFAULT_UNROLL_LIMIT as i64).contains(&n)) =>
+                            {
+                                Value::Const(ConstValue::List(
+                                    (lo..hi_eff).map(ConstValue::Int).collect(),
+                                ))
+                            }
+                            _ => {
+                                self.diag(
+                                    "CCP0404",
+                                    expr.span,
+                                    "range expansion exceeds the unroll limit (256)".to_string(),
+                                );
+                                Value::Const(ConstValue::List(Vec::new()))
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            expr.span,
+                            "range bounds must be compile-time integer constants".to_string(),
+                        );
+                        Value::Const(ConstValue::List(Vec::new()))
+                    }
+                }
+            }
+            ExprKind::Call { callee, args } => self.eval_call(expr, callee, args, env, attrs),
+        }
+    }
+
+    fn eval_fstring(&mut self, raw: &str, span: Span, env: &mut Env) -> Value {
+        let mut out = String::new();
+        let mut ok = true;
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        while i < raw.len() {
+            if bytes[i] == b'{' {
+                match raw[i + 1..].find('}') {
+                    Some(rel) => {
+                        let inner = raw[i + 1..i + 1 + rel].trim();
+                        match parse_inner_expr(inner) {
+                            Some(e) => match self.eval_expr(&e, env, None) {
+                                Value::Const(ConstValue::Str(s)) => out.push_str(&s),
+                                Value::Const(ConstValue::Int(n)) => {
+                                    out.push_str(&n.to_string())
+                                }
+                                Value::Const(ConstValue::Float(f)) => {
+                                    out.push_str(&fmt_float(f))
+                                }
+                                Value::Const(ConstValue::Bool(b)) => {
+                                    out.push_str(if b { "true" } else { "false" })
+                                }
+                                _ => ok = false,
+                            },
+                            None => ok = false,
+                        }
+                        i = i + 1 + rel + 1;
+                    }
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            } else {
+                let next = raw[i..].find('{').map(|p| i + p).unwrap_or(raw.len());
+                out.push_str(&raw[i..next]);
+                i = next;
+            }
+        }
+        if !ok {
+            self.diag(
+                "CCP0314",
+                span,
+                "f-string interpolation must be a compile-time constant".to_owned(),
+            );
+            return Value::Const(ConstValue::Str(String::new()));
+        }
+        Value::Const(ConstValue::Str(out))
+    }
+
+    fn eval_call(
+        &mut self,
+        whole: &Expr,
+        callee: &Expr,
+        args: &[Arg],
+        env: &mut Env,
+        attrs: Option<&[Attr]>,
+    ) -> Value {
+        match &callee.kind {
+            ExprKind::Ident(name) if name == "fixed" || name == "increment" => {
+                let first = args.first().map(|a| self.eval_expr(&a.value, env, None));
+                match first {
+                    Some(Value::Const(ConstValue::Int(n))) => {
+                        if name == "fixed" {
+                            Value::Seed(SeedKind::Fixed(n))
+                        } else {
+                            Value::Seed(SeedKind::Increment { from: n })
+                        }
+                    }
+                    Some(Value::Param(i)) | Some(Value::SeedParam(i)) => {
+                        let _ = i;
+                        Value::Seed(SeedKind::Fixed(0))
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            whole.span,
+                            format!("`{name}` expects a compile-time integer"),
+                        );
+                        Value::Seed(SeedKind::Fixed(0))
+                    }
+                }
+            }
+            ExprKind::Ident(name) => {
+                if let Some(decl) = self.decls.get(name).copied() {
+                    return self.eval_user_call(decl, args, whole.span, env);
+                }
+                if self.schema.get(name).is_some() {
+                    return self.emit_node_call(name, args, whole.span, env, attrs);
+                }
+                self.diag(
+                    "CCP0202",
+                    callee.span,
+                    format!("undefined node class or function `{name}`"),
+                );
+                for a in args {
+                    self.eval_expr(&a.value, env, None);
+                }
+                Value::Unit
+            }
+            ExprKind::Field { base, name: class, .. } => {
+                if let ExprKind::Ident(alias) = &base.kind {
+                    if env.lookup(alias).is_none() {
+                        return self.emit_node_call(class, args, whole.span, env, attrs);
+                    }
+                }
+                self.diag("CCP0301", callee.span, "value is not callable".to_owned());
+                for a in args {
+                    self.eval_expr(&a.value, env, None);
+                }
+                Value::Unit
+            }
+            _ => {
+                self.diag("CCP0301", callee.span, "value is not callable".to_owned());
+                for a in args {
+                    self.eval_expr(&a.value, env, None);
+                }
+                Value::Unit
+            }
+        }
+    }
+
+    fn eval_user_call(&mut self, decl: &Decl, args: &[Arg], span: Span, env: &mut Env) -> Value {
+        if self.depth >= MAX_CALL_DEPTH {
+            self.diag("CCP0314", span, "call depth limit exceeded (recursive graph?)".to_owned());
+            return Value::Unit;
+        }
+        // 引数を呼び出し側環境で評価する
+        let mut bound: HashMap<String, Value> = HashMap::new();
+        for (i, a) in args.iter().enumerate() {
+            let v = self.eval_expr(&a.value, env, None);
+            let pname = a
+                .name
+                .clone()
+                .or_else(|| decl.params.get(i).map(|p| p.name.clone()));
+            if let Some(pname) = pname {
+                bound.insert(pname, v);
+            }
+        }
+        self.depth += 1;
+        let mut fenv = Env::new();
+        for p in &decl.params {
+            let v = match bound.remove(&p.name) {
+                Some(v) => v,
+                None => match &p.default {
+                    Some(e) => self.eval_expr(e, &mut fenv, None),
+                    None => Value::Unit,
+                },
+            };
+            fenv.bind_current(&p.name, v);
+        }
+        let mut result = Value::Unit;
+        for stmt in &decl.body.stmts {
+            self.lower_stmt(stmt, &mut fenv);
+        }
+        if let Some(trailing) = &decl.body.trailing {
+            result = self.eval_expr(trailing, &mut fenv, None);
+        }
+        self.depth -= 1;
+        result
+    }
+
+    fn emit_node_call(
+        &mut self,
+        class: &str,
+        args: &[Arg],
+        span: Span,
+        env: &mut Env,
+        attrs: Option<&[Attr]>,
+    ) -> Value {
+        let Some(node_schema) = self.schema.get(class) else {
+            self.diag("CCP0202", span, format!("undefined node class `{class}`"));
+            for a in args {
+                self.eval_expr(&a.value, env, None);
+            }
+            return Value::Unit;
+        };
+
+        // 引数を先に評価する (bypass は素通し先を必要とするため)
+        let evaluated: Vec<(Option<String>, Value)> = args
+            .iter()
+            .map(|a| (a.name.clone(), self.eval_expr(&a.value, env, None)))
+            .collect();
+
+        if let Some(attr) = find_attr(attrs, "bypass") {
+            if self.eval_attr_cond(attr, env) {
+                return evaluated
+                    .iter()
+                    .find_map(|(_, v)| match v {
+                        Value::Handle { .. } => Some(v.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| {
+                        self.diag(
+                            "CCP0314",
+                            span,
+                            format!("`{class}` bypass requires a pass-through handle input"),
+                        );
+                        Value::Unit
+                    });
+            }
+        }
+        if let Some(attr) = find_attr(attrs, "mute") {
+            if self.eval_attr_cond(attr, env) {
+                return Value::Unit;
+            }
+        }
+
+        let id = self.next_id(class);
+        self.origins.insert(id.clone(), span);
+        if attrs.map(|a| a.iter().any(|x| x.name == "no_cse")).unwrap_or(false) {
+            self.no_cse.insert(id.clone());
+        }
+
+        let mut inputs: BTreeMap<String, InputValue> = BTreeMap::new();
+        for (name_opt, value) in &evaluated {
+            let Some(name) = name_opt else { continue };
+            let spec_opt = node_schema
+                .inputs_required
+                .iter()
+                .chain(node_schema.inputs_optional.iter())
+                .find(|s| &s.name == name);
+            let spec_kind = spec_opt.map(|s| &s.kind);
+            // autogrow 入力: list<要素> を `prefix0`/`prefix1` … へ展開する。
+            if let Some(spec) = spec_opt {
+                if let Some(tpl) = spec.autogrow_template() {
+                    match value {
+                        Value::Handles(items) => {
+                            for (i, item) in items.iter().enumerate() {
+                                let key = format!("{}.{}{}", name, tpl.prefix, i);
+                                let elem_kind = autogrow_element_kind(tpl);
+                                inputs.insert(key, input_value_for(item, elem_kind.as_ref()));
+                            }
+                            continue;
+                        }
+                        Value::Const(ConstValue::List(items)) => {
+                            for (i, item) in items.iter().enumerate() {
+                                let key = format!("{}.{}{}", name, tpl.prefix, i);
+                                let elem_kind = autogrow_element_kind(tpl);
+                                inputs.insert(
+                                    key,
+                                    InputValue::Const(item.clone()),
+                                );
+                                let _ = elem_kind;
+                            }
+                            continue;
+                        }
+                        _ => {
+                            self.diag(
+                                "CCP0314",
+                                span,
+                                format!(
+                                    "autogrow input `{name}` expects a list literal"
+                                ),
+                            );
+                            inputs.insert(name.clone(), InputValue::Defaulted);
+                            continue;
+                        }
+                    }
+                }
+            }
+            inputs.insert(name.clone(), input_value_for(value, spec_kind));
+        }
+        self.nodes.push(Node {
+            id: id.clone(),
+            class: class.to_owned(),
+            inputs,
+        });
+        if node_schema.output_node && !self.outputs.contains(&id) {
+            self.outputs.push(id.clone());
+        }
+
+        match node_schema.outputs.len() {
+            0 => Value::Unit,
+            1 => Value::Handle { node: id, slot: 0 },
+            _ => Value::Record(
+                node_schema
+                    .outputs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| {
+                        let fname = node_schema
+                            .output_names
+                            .get(i)
+                            .cloned()
+                            .unwrap_or_default()
+                            .to_lowercase();
+                        (fname, Value::Handle { node: id.clone(), slot: i as u32 })
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    fn eval_attr_cond(&mut self, attr: &Attr, env: &mut Env) -> bool {
+        let cond_arg = attr.args.iter().find(|a| a.name.as_deref() == Some("if"));
+        match cond_arg {
+            None => true,
+            Some(a) => match self.eval_expr(&a.value, env, None) {
+                Value::Const(ConstValue::Bool(b)) => b,
+                _ => {
+                    self.diag(
+                        "CCP0314",
+                        a.value.span,
+                        "attribute condition must be a compile-time constant bool".to_owned(),
+                    );
+                    false
+                }
+            },
+        }
+    }
+}
+
+fn input_value_for(value: &Value, spec_kind: Option<&InputKind>) -> InputValue {
+    match value {
+        Value::Const(v) => {
+            // bool-enum 吸収済み widget は文字列へ変換する (01 §3.2.2)
+            if let (ConstValue::Bool(b), Some(InputKind::Widget { spec, .. })) = (v, spec_kind) {
+                if let Some(map) = &spec.bool_map {
+                    return InputValue::Const(ConstValue::Str(if *b {
+                        map.on.clone()
+                    } else {
+                        map.off.clone()
+                    }));
+                }
+            }
+            InputValue::Const(v.clone())
+        }
+        Value::Handle { node, slot } => InputValue::Link {
+            node: node.clone(),
+            slot: *slot,
+        },
+        Value::Record(_) | Value::Unit | Value::Handles(_) => InputValue::Defaulted,
+        Value::Param(i) | Value::SeedParam(i) => InputValue::Param { index: *i },
+        Value::Seed(SeedKind::Random) => InputValue::Defaulted,
+        Value::Seed(SeedKind::Fixed(n)) => InputValue::Const(ConstValue::Int(*n)),
+        Value::Seed(SeedKind::Increment { from }) => {
+            InputValue::Const(ConstValue::Int(*from))
+        }
+    }
+}
+
+/// autogrow 要素の InputKind (forceInput の場合は Socket 扱い)。
+fn autogrow_element_kind(tpl: &comfyc_schema::AutogrowTemplate) -> Option<InputKind> {
+    let opts = tpl.element_opts.as_ref();
+    let force = opts.is_some_and(|o| {
+        o.get("forceInput").and_then(|v| v.as_bool()).unwrap_or(false)
+    });
+    if force {
+        Some(InputKind::Socket { ty: tpl.element_ty.clone() })
+    } else {
+        None
+    }
+}
+
+fn find_attr<'x>(attrs: Option<&'x [Attr]>, name: &str) -> Option<&'x Attr> {
+    attrs?.iter().find(|a| a.name == name)
+}
+
+fn unroll_limit(attrs: &[Attr]) -> usize {
+    for attr in attrs {
+        if attr.name == "limit" {
+            if let Some(arg) = attr.args.iter().find(|a| a.name.as_deref() == Some("unroll")) {
+                if let ExprKind::Int(n) = arg.value.kind {
+                    if n >= 0 {
+                        return n as usize;
+                    }
+                }
+            }
+        }
+    }
+    DEFAULT_UNROLL_LIMIT
+}
+
+fn param_is_seed(ty: &TypeExpr) -> bool {
+    matches!(&ty.kind, TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
+}
+
+fn param_ty_string(ty: &TypeExpr) -> String {
+    match &ty.kind {
+        TypeKind::Name(n) => n.clone(),
+        TypeKind::Generic { base, .. } => base.clone(),
+        TypeKind::Refined { base, .. } => base.clone(),
+        TypeKind::Tuple(_) => "tuple".to_owned(),
+        TypeKind::Record(_) => "record".to_owned(),
+    }
+}
+
+fn fmt_float(v: f64) -> String {
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{v:.1}")
+    } else {
+        format!("{v}")
+    }
+}
+
+fn parse_inner_expr(inner: &str) -> Option<Expr> {
+    let src = format!("fn __comfyc_fstring() {{ {inner} }}");
+    let (file, _) = comfyc_syntax::parse_source(&src);
+    for item in &file.items {
+        if let Item::Decl(d) = item {
+            if let Some(t) = &d.body.trailing {
+                return Some((**t).clone());
+            }
+        }
+    }
+    None
+}
+
+fn eval_binary_const(op: BinOp, l: &ConstValue, r: &ConstValue) -> Option<ConstValue> {
+    match op {
+        BinOp::And => match (l, r) {
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(ConstValue::Bool(*a && *b)),
+            _ => None,
+        },
+        BinOp::Or => match (l, r) {
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(ConstValue::Bool(*a || *b)),
+            _ => None,
+        },
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let ord = compare_consts(l, r)?;
+            let v = match op {
+                BinOp::Eq => ord == std::cmp::Ordering::Equal,
+                BinOp::Ne => ord != std::cmp::Ordering::Equal,
+                BinOp::Lt => ord == std::cmp::Ordering::Less,
+                BinOp::Le => ord != std::cmp::Ordering::Greater,
+                BinOp::Gt => ord == std::cmp::Ordering::Greater,
+                _ => ord != std::cmp::Ordering::Less,
+            };
+            Some(ConstValue::Bool(v))
+        }
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+            match (l, r) {
+                (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
+                    Some(ConstValue::Str(format!("{a}{b}")))
+                }
+                (ConstValue::Int(a), ConstValue::Int(b)) => {
+                    let v = match op {
+                        BinOp::Add => a.checked_add(*b),
+                        BinOp::Sub => a.checked_sub(*b),
+                        BinOp::Mul => a.checked_mul(*b),
+                        BinOp::Div => {
+                            if *b == 0 {
+                                None
+                            } else {
+                                a.checked_div(*b)
+                            }
+                        }
+                        _ => {
+                            if *b == 0 {
+                                None
+                            } else {
+                                a.checked_rem(*b)
+                            }
+                        }
+                    };
+                    v.map(ConstValue::Int)
+                }
+                _ => {
+                    let a = const_f64(l)?;
+                    let b = const_f64(r)?;
+                    let v = match op {
+                        BinOp::Add => a + b,
+                        BinOp::Sub => a - b,
+                        BinOp::Mul => a * b,
+                        BinOp::Div => {
+                            if b == 0.0 {
+                                return None;
+                            }
+                            a / b
+                        }
+                        _ => {
+                            if b == 0.0 {
+                                return None;
+                            }
+                            a % b
+                        }
+                    };
+                    Some(ConstValue::Float(v))
+                }
+            }
+        }
+    }
+}
+
+fn compare_consts(l: &ConstValue, r: &ConstValue) -> Option<std::cmp::Ordering> {
+    match (l, r) {
+        (ConstValue::Int(a), ConstValue::Int(b)) => Some(a.cmp(b)),
+        (ConstValue::Str(a), ConstValue::Str(b)) => Some(a.cmp(b)),
+        (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(a.cmp(b)),
+        (ConstValue::Float(a), ConstValue::Float(b)) => a.partial_cmp(b),
+        _ => {
+            let a = const_f64(l)?;
+            let b = const_f64(r)?;
+            a.partial_cmp(&b)
+        }
+    }
+}
+
+fn const_f64(v: &ConstValue) -> Option<f64> {
+    match v {
+        ConstValue::Int(n) => Some(*n as f64),
+        ConstValue::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn test_schema() -> SchemaSet {
+        comfyc_schema::normalize_object_info(&json!({
+            "CheckpointLoaderSimple": {
+                "input": { "required": {
+                    "ckpt_name": ["COMBO", {"options": ["v1-5-pruned-emaonly.safetensors"]}]
+                }},
+                "output": ["MODEL", "CLIP", "VAE"],
+                "output_name": ["MODEL", "CLIP", "VAE"]
+            },
+            "CLIPTextEncode": {
+                "input": { "required": {
+                    "text": ["STRING", {"multiline": true, "default": ""}],
+                    "clip": ["CLIP", {}]
+                }},
+                "output": ["CONDITIONING"],
+                "output_name": ["CONDITIONING"]
+            },
+            "EmptyLatentImage": {
+                "input": { "required": {
+                    "width": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                    "height": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                    "batch_size": ["INT", {"default": 1, "min": 1, "max": 4096}]
+                }},
+                "output": ["LATENT"],
+                "output_name": ["LATENT"]
+            },
+            "KSampler": {
+                "input": { "required": {
+                    "model": ["MODEL", {}],
+                    "seed": ["INT", {"default": 0, "min": 0, "max": 1000000000000000i64, "control_after_generate": true}],
+                    "steps": ["INT", {"default": 20, "min": 1, "max": 10000}],
+                    "cfg": ["FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}],
+                    "sampler_name": [["euler", "heun", "dpmpp_2m"]],
+                    "scheduler": ["COMBO", {"options": ["normal", "karras"]}],
+                    "denoise": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}],
+                    "positive": ["CONDITIONING", {}],
+                    "negative": ["CONDITIONING", {}],
+                    "latent_image": ["LATENT", {}]
+                }},
+                "output": ["LATENT"],
+                "output_name": ["LATENT"]
+            },
+            "LatentUpscaleBy": {
+                "input": { "required": {
+                    "samples": ["LATENT", {}],
+                    "upscale_method": ["COMBO", {"options": ["nearest-exact", "bilinear"]}],
+                    "scale_by": ["FLOAT", {"default": 1.0, "min": 0.01, "max": 8.0, "step": 0.01}]
+                }},
+                "output": ["LATENT"],
+                "output_name": ["LATENT"]
+            },
+            "VAEDecode": {
+                "input": { "required": {
+                    "samples": ["LATENT", {}],
+                    "vae": ["VAE", {}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "SaveImage": {
+                "input": {
+                    "required": { "images": ["IMAGE", {}] },
+                    "optional": { "filename_prefix": ["STRING", {"default": "ComfyUI"}] }
+                },
+                "output": [],
+                "output_name": [],
+                "output_node": true
+            }
+        }))
+    }
+
+    fn lower(src: &str) -> (Graph, Vec<Diagnostic>) {
+        let (file, parse_diags) = comfyc_syntax::parse_source(src);
+        assert!(parse_diags.is_empty(), "source must parse: {parse_diags:?}");
+        let (graph, diags) = lower_file(&file, &test_schema(), None);
+        (graph.expect("graph must lower"), diags)
+    }
+
+    fn node<'a>(graph: &'a Graph, class: &str) -> &'a Node {
+        graph
+            .nodes
+            .iter()
+            .find(|n| n.class == class)
+            .unwrap_or_else(|| panic!("node {class} must exist"))
+    }
+
+    fn nodes_of<'a>(graph: &'a Graph, class: &str) -> Vec<&'a Node> {
+        graph.nodes.iter().filter(|n| n.class == class).collect()
+    }
+
+    const TXT2IMG: &str = r##"
+use comfy.std as n
+
+pub graph txt2img(prompt: str, seed: seed = random) -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = seed, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    for scale in [1.5, 2.0] {
+        up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
+        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
+    }
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "hires")
+    image
+}
+"##;
+
+    #[test]
+    fn lowers_txt2img_shape() {
+        let (graph, diags) = lower(TXT2IMG);
+        assert!(diags.iter().all(|d| d.severity == Severity::Warning), "{diags:?}");
+        assert!(diags.iter().all(|d| d.code == "CCP0402"), "{diags:?}");
+
+        // パスベース id
+        for n in &graph.nodes {
+            assert!(n.id.starts_with("txt2img/"), "id must be path-based: {}", n.id);
+            assert!(n.id.contains('#'), "id must contain unroll index: {}", n.id);
+        }
+
+        let sampler = node(&graph, "KSampler");
+        // seed param は index 1
+        assert_eq!(
+            sampler.inputs["seed"],
+            InputValue::Param { index: 1 }
+        );
+        assert_eq!(sampler.inputs["steps"], InputValue::Const(ConstValue::Int(20)));
+        match &sampler.inputs["model"] {
+            InputValue::Link { node, slot } => {
+                assert!(node.contains("CheckpointLoaderSimple"), "{node}");
+                assert_eq!(*slot, 0);
+            }
+            other => panic!("model must be a link, got {other:?}"),
+        }
+
+        // 出力ノード: ループ内2つ + 最後1つ
+        assert_eq!(graph.outputs.len(), 3);
+        // ループ展開で LatentUpscaleBy が2つ、パスに for[i] を含む
+        let upscales = nodes_of(&graph, "LatentUpscaleBy");
+        assert_eq!(upscales.len(), 2);
+        assert!(upscales.iter().any(|n| n.id.contains("for[0]")), "{upscales:?}");
+        assert!(upscales.iter().any(|n| n.id.contains("for[1]")), "{upscales:?}");
+
+        // params: prompt(0), seed(1, 既定 random のため None)
+        assert_eq!(graph.params.len(), 2);
+        assert_eq!(graph.params[0].name, "prompt");
+        assert_eq!(graph.params[1].default, None);
+    }
+
+    #[test]
+    fn cse_merges_identical_calls() {
+        let src = r##"
+use comfy.std as n
+pub graph g() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
+                        seed = 1, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, _diags) = lower(src);
+        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 1, "CSE must merge");
+        let sampler = node(&graph, "KSampler");
+        let pos_target = match &sampler.inputs["positive"] {
+            InputValue::Link { node, .. } => node.clone(),
+            other => panic!("positive link expected, got {other:?}"),
+        };
+        let neg_target = match &sampler.inputs["negative"] {
+            InputValue::Link { node, .. } => node.clone(),
+            other => panic!("negative link expected, got {other:?}"),
+        };
+        assert_eq!(pos_target, neg_target);
+    }
+
+    #[test]
+    fn no_cse_attr_keeps_duplicates() {
+        let src = r##"
+use comfy.std as n
+pub graph g() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    #[no_cse]
+    b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
+                        seed = 1, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, _diags) = lower(src);
+        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 2, "no_cse must keep both");
+    }
+
+    #[test]
+    fn unreachable_nodes_are_pruned_with_ccp0402() {
+        let src = r##"
+use comfy.std as n
+pub graph g() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    extra = n.CLIPTextEncode(text = "unused", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, diags) = lower(src);
+        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 0, "unused node must be pruned");
+        assert!(diags.iter().any(|d| d.code == "CCP0402"), "{diags:?}");
+    }
+
+    #[test]
+    fn bypass_returns_pass_through_handle() {
+        let src = r##"
+use comfy.std as n
+pub graph g() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    @bypass(if = true)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, _diags) = lower(src);
+        assert_eq!(nodes_of(&graph, "VAEDecode").len(), 0, "bypassed node must not be emitted");
+        let save = node(&graph, "SaveImage");
+        match &save.inputs["images"] {
+            InputValue::Link { node, .. } => {
+                assert!(node.contains("EmptyLatentImage"), "bypass must pass samples through: {node}")
+            }
+            other => panic!("images must be a link, got {other:?}"),
+        }
+    }
+}

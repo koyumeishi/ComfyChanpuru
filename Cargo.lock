@@ -114,119 +114,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "cfl-app"
-version = "0.0.1"
-dependencies = [
- "cfl-client",
- "cfl-emit",
- "cfl-fmt",
- "cfl-graph",
- "cfl-lsp",
- "cfl-schema",
- "cfl-syntax",
- "cfl-typeck",
- "clap",
- "serde_json",
- "tiny_http",
- "ureq",
-]
-
-[[package]]
-name = "cfl-cli"
-version = "0.0.1"
-dependencies = [
- "cfl-client",
- "cfl-emit",
- "cfl-fmt",
- "cfl-graph",
- "cfl-schema",
- "cfl-syntax",
- "cfl-typeck",
- "clap",
- "codespan-reporting",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "cfl-client"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "tungstenite",
- "ureq",
-]
-
-[[package]]
-name = "cfl-emit"
-version = "0.0.1"
-dependencies = [
- "cfl-graph",
- "cfl-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cfl-fmt"
-version = "0.0.1"
-dependencies = [
- "cfl-syntax",
-]
-
-[[package]]
-name = "cfl-graph"
-version = "0.0.1"
-dependencies = [
- "cfl-schema",
- "cfl-syntax",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cfl-lsp"
-version = "0.0.1"
-dependencies = [
- "cfl-fmt",
- "cfl-schema",
- "cfl-syntax",
- "cfl-typeck",
- "rowan",
- "serde_json",
- "tokio",
- "tower-lsp-server",
-]
-
-[[package]]
-name = "cfl-schema"
-version = "0.0.1"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "cfl-syntax"
-version = "0.0.1"
-dependencies = [
- "rowan",
- "serde",
-]
-
-[[package]]
-name = "cfl-typeck"
-version = "0.0.1"
-dependencies = [
- "cfl-graph",
- "cfl-schema",
- "cfl-syntax",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "chunked_transfer"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,6 +175,119 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
+
+[[package]]
+name = "comfyc-cli"
+version = "0.0.1"
+dependencies = [
+ "clap",
+ "codespan-reporting",
+ "comfyc-client",
+ "comfyc-emit",
+ "comfyc-fmt",
+ "comfyc-graph",
+ "comfyc-schema",
+ "comfyc-syntax",
+ "comfyc-typeck",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "comfyc-client"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "tungstenite",
+ "ureq",
+]
+
+[[package]]
+name = "comfyc-emit"
+version = "0.0.1"
+dependencies = [
+ "comfyc-graph",
+ "comfyc-schema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "comfyc-fmt"
+version = "0.0.1"
+dependencies = [
+ "comfyc-syntax",
+]
+
+[[package]]
+name = "comfyc-graph"
+version = "0.0.1"
+dependencies = [
+ "comfyc-schema",
+ "comfyc-syntax",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "comfyc-lsp"
+version = "0.0.1"
+dependencies = [
+ "comfyc-fmt",
+ "comfyc-schema",
+ "comfyc-syntax",
+ "comfyc-typeck",
+ "rowan",
+ "serde_json",
+ "tokio",
+ "tower-lsp-server",
+]
+
+[[package]]
+name = "comfyc-schema"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "comfyc-syntax"
+version = "0.0.1"
+dependencies = [
+ "rowan",
+ "serde",
+]
+
+[[package]]
+name = "comfyc-typeck"
+version = "0.0.1"
+dependencies = [
+ "comfyc-graph",
+ "comfyc-schema",
+ "comfyc-syntax",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "comfyc-web"
+version = "0.0.1"
+dependencies = [
+ "clap",
+ "comfyc-client",
+ "comfyc-emit",
+ "comfyc-fmt",
+ "comfyc-graph",
+ "comfyc-lsp",
+ "comfyc-schema",
+ "comfyc-syntax",
+ "comfyc-typeck",
+ "serde_json",
+ "tiny_http",
+ "ureq",
+]
 
 [[package]]
 name = "countme"

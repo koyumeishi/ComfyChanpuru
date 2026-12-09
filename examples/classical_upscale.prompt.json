@@ -25,7 +25,7 @@
   "classical_upscale/SaveImage#0": {
     "class_type": "SaveImage",
     "inputs": {
-      "filename_prefix": "cfl_upscaled",
+      "filename_prefix": "comfyc_upscaled",
       "images": [
         "classical_upscale/ImageScaleBy#0",
         0

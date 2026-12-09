@@ -46,7 +46,7 @@
 `issubclass(obj_class, _ComfyNodeInternal)` なら `obj_class.GET_NODE_INFO_V1()` を返す。
 つまり **`/object_info` のレスポンスは v3 ノードでも常に v1 形に正規化される**。
 
-→ **cfl-schema は v1 形だけ読めばよい**。v3 はスキーマ生成側の実装詳細であり、
+→ **comfyc-schema は v1 形だけ読めばよい**。v3 はスキーマ生成側の実装詳細であり、
  our 言語側は感知しない (v3 固有機能 = loop boundary 等は将来の拡張候補に留める)。
 
 ---
@@ -118,7 +118,7 @@ essentials_category = ESSENTIALS_CATEGORY (あれば)
 2. **dict (新形式)**: `{"options": [...], "multiselect": bool, ...}`。
 3. **remote COMBO (新着)**: `("COMBO", {"remote": {"route": "/internal/files/output", ...}})`
    — `LoadImageOutput` で確認。値の候補を **実行時にサーバ API から引く** 動的形式。
-   → cfl-schema では「候補不明の str 型 + 警告 (CF05xx)」扱い。
+   → comfyc-schema では「候補不明の str 型 + 警告 (CCP05xx)」扱い。
    LSP 補完は object_info スナップショットの候補仅提供。
 
 動的 combo: `folder_paths.get_filename_list(...)` 等在サーバ起動時に解決されるもの
@@ -193,21 +193,21 @@ our 言語が扱うのは: 型 (`RETURN_TYPES`), 入力定義 (`INPUT_TYPES`),
 
 ---
 
-## 7. cfl-schema への含意 (正規化ルール)
+## 7. comfyc-schema への含意 (正規化ルール)
 
-| object_info | cfl-schema |
+| object_info | comfyc-schema |
 |---|---|
 | `("INT", {min,max,default})` | `int<min..=max>` 範囲型 + default |
 | `("FLOAT", {...})` | `float` + 範囲 + default |
 | 裸リスト / `{"options": [...]}` | 名前付き enum (canonical vocab 照合) |
-| `{"remote": {...}}` combo | `str` + CF05xx 警告 |
+| `{"remote": {...}}` combo | `str` + CCP05xx 警告 |
 | `("BOOLEAN", {})` | `bool` (enable/disable 系は反転マップ) |
 | 型名 + `{}` / `forceInput` | ソケット入力 (nominal 型) |
 | `hidden` グループ | 自動注入として無視 |
 | `input_order` | widget 出力順の権威ソース |
 | `control_after_generate` | bundle.json の param `control` へ |
 | `output_name` | record 型出力のフィールド名 |
-| `deprecated` | 使用時 CF06xx 警告 |
+| `deprecated` | 使用時 CCP06xx 警告 |
 
 ---
 
@@ -227,7 +227,7 @@ our 言語が扱うのは: 型 (`RETURN_TYPES`), 入力定義 (`INPUT_TYPES`),
 
 CPU 専用 ComfyUI (master を `C:\ComfyUI_portable` に配置、Python 3.12.4 embeddable +
 torch 2.15.0+cpu、モデル未導入) を起動し、以下を確認した。
-実スキーマは `fixtures/object_info.json` に保存済み (`cfl nodes sync` で再生成可)。
+実スキーマは `fixtures/object_info.json` に保存済み (`comfyc nodes sync` で再生成可)。
 
 ### 9.1 実スキーマの事実 (1114 クラス)
 
@@ -253,14 +253,14 @@ torch 2.15.0+cpu、モデル未導入) を起動し、以下を確認した。
 
 ### 9.2 実行検証 (古典的処理のみ・モデルDLなし)
 
-`examples/classical_upscale.cfl` (LoadImage → ImageScaleBy×2.0 → SaveImage) を
-実スキーマで `cfl check` / `cfl compile` し、生成 prompt.json を `POST /prompt` に投入:
+`examples/classical_upscale.chanpuru` (LoadImage → ImageScaleBy×2.0 → SaveImage) を
+実スキーマで `comfyc check` / `comfyc compile` し、生成 prompt.json を `POST /prompt` に投入:
 
 - サーバ側 `node_errors` 空、`status_str: success`、出力画像 32×32 で一致
   (入力 16×16 × scale 2.0)
 - パスベース id (`classical_upscale/LoadImage#0` 等の文字列キー) をそのまま受理
 - 途中で1件の発見: LoadImage は2出力 (IMAGE/MASK) のため、正しくは `img.image` と
-  フィールドアクセスする必要がある (型検査が CF0302 で正しく検出した)
+  フィールドアクセスする必要がある (型検査が CCP0302 で正しく検出した)
 
 ### 9.3 workflow.json の形状照合
 

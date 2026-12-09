@@ -1,0 +1,18 @@
+[package]
+name = "comfyc-lsp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "comfyc-lsp"
+path = "src/main.rs"
+
+[dependencies]
+comfyc-fmt = { path = "../comfyc-fmt" }
+comfyc-schema = { path = "../comfyc-schema" }
+comfyc-syntax = { path = "../comfyc-syntax" }
+comfyc-typeck = { path = "../comfyc-typeck" }
+serde_json.workspace = true
+rowan.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "time"] }
+tower-lsp-server = "0.23"

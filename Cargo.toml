@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/cfl-schema",
-    "crates/cfl-graph",
-    "crates/cfl-emit",
-    "crates/cfl-syntax",
-    "crates/cfl-typeck",
-    "crates/cfl-cli",
-    "crates/cfl-fmt",
-    "crates/cfl-lsp",
-    "crates/cfl-client",
-    "crates/cfl-app",
+    "crates/comfyc-schema",
+    "crates/comfyc-graph",
+    "crates/comfyc-emit",
+    "crates/comfyc-syntax",
+    "crates/comfyc-typeck",
+    "crates/comfyc-cli",
+    "crates/comfyc-fmt",
+    "crates/comfyc-lsp",
+    "crates/comfyc-client",
+    "crates/comfyc-web",
 ]
 
 [workspace.package]
@@ -28,11 +28,11 @@ sha2 = "0.10"
 clap = { version = "4.6.9", features = ["derive"] }
 codespan-reporting = "0.13.1"
 # nodes sync の HTTP 取得用 (同期・軽量・rustls で https 可)。
-# 本格的な実行クライアント (WS 含む) は M5 の cfl-client で別途選定する。
+# 本格的な実行クライアント (WS 含む) は M5 の comfyc-client で別途選定する。
 ureq = { version = "2", default-features = false, features = ["rustls", "json"] }
 # lossless CST (M1/M3 の基盤)
 rowan = "0.17"
-# cfl-app の軽量HTTPサーバ
+# comfyc-web の軽量HTTPサーバ
 tiny_http = "0.12"
 # ComfyUI WS (/ws) 進捗受信 (同期クライアント)
 tungstenite = "0.28"

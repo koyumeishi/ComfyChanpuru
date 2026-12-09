@@ -114,7 +114,7 @@ docs にあるのは 3 つ ("wildcard" や "optimized/static" という名前は
 1. **引数順は 1 箇所で確定させ、JSON は named-only にする。**
    ComfyScript の位置引数は `_positional_args_to_keyword(info, args) | kwds` の
    糖衣に過ぎず、real mode はスキーマ順≠実装順のために `args_to_kwds=True` を強制している。
-   → 我々は最初からキーワード引数のみ。順序規則は 1 箇所 (`cfl-schema`) に閉じ込める。
+   → 我々は最初からキーワード引数のみ。順序規則は 1 箇所 (`comfyc-schema`) に閉じ込める。
 2. **bool-enum は `bool` + 明示的な逆写像で受ける。**
    `[False, True]` と `{enable/disable, on/off, true/false, yes/no}` を `is_bool_enum` で
    検出して `bool` に型付けし、`_map_input` で `'enable'` に書き戻す。
@@ -155,4 +155,4 @@ docs にあるのは 3 つ ("wildcard" や "optimized/static" という名前は
 | id はパス / CSE は別レイヤ | 01 §5.7, 02 §5.3 |
 | IR を真実の源に (スキーマ → バインディング生成) | 02 §4 |
 | `control_after_generate` は manifest 側 | 01 §5.4, 03 §4 |
-| `IS_CHANGED` / lazy は明示的に「静的検査の範囲外」と宣言 | 04 CF0605 |
+| `IS_CHANGED` / lazy は明示的に「静的検査の範囲外」と宣言 | 04 CCP0605 |
