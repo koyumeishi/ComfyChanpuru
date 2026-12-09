@@ -55,6 +55,9 @@ enum Command {
         /// bundle.json (グラフ + param スキーマ) も出力する
         #[arg(long = "bundle")]
         bundle: bool,
+        /// 疑似 step 実行用の対応表を `<stem>.debug-map.json` に出す
+        #[arg(long = "debug-map")]
+        debug_map: bool,
         /// コンパイル対象の graph 名 (省略時は最初の graph 宣言)
         #[arg(long = "graph")]
         graph: Option<String>,
@@ -114,13 +117,14 @@ fn main() -> ExitCode {
         Command::Check { file, schema } => {
             ExitCode::from(run_check(&file, schema.as_deref()))
         }
-        Command::Compile { file, schema, out_dir, workflow, bundle, graph } => {
+        Command::Compile { file, schema, out_dir, workflow, bundle, debug_map, graph } => {
             ExitCode::from(run_compile(
                 &file,
                 schema.as_deref(),
                 out_dir.as_deref(),
                 workflow,
                 bundle,
+                debug_map,
                 graph.as_deref(),
             ))
         }
@@ -171,11 +175,13 @@ fn run_check(file: &Path, schema_arg: Option<&Path>) -> u8 {
 
 /// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名を返す。
 /// 診断は描画済みで、エラー時は終了コードを Err で返す。
+type SourceCall = (String, Option<String>);
+
 fn build_graph(
     file: &Path,
     schema: &cfl_schema::SchemaSet,
     graph_name: Option<&str>,
-) -> Result<(cfl_graph::Graph, String), u8> {
+) -> Result<(cfl_graph::Graph, String, Vec<SourceCall>), u8> {
     let source = read_source(file)?;
 
     let (ast, parse_diags) = cfl_syntax::parse_source(&source);
@@ -225,7 +231,187 @@ fn build_graph(
     if count_errors(&lower_diags) > 0 {
         return Err(1);
     }
-    Ok((graph, decl_name))
+    // debug-map 用: 選択した graph 宣言のソース呼び出し列 (評価順の近似)
+    let mut bindings: Vec<SourceCall> = Vec::new();
+    if let Some(decl) = ast.items.iter().filter_map(|i| match i {
+        cfl_syntax::ast::Item::Decl(d) if d.kind == cfl_syntax::ast::DeclKind::Graph => {
+            Some(d)
+        }
+        _ => None,
+    }).find(|d| graph_name.map(|g| g == d.name).unwrap_or(true))
+    {
+        collect_calls_in_block(&decl.body, &mut bindings);
+    }
+    Ok((graph, decl_name, bindings))
+}
+
+fn collect_calls_in_block(block: &cfl_syntax::ast::Block, out: &mut Vec<SourceCall>) {
+    use cfl_syntax::ast::StmtKind;
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { name, value, .. } => {
+                collect_calls_in_expr(value, Some(name.clone()), out)
+            }
+            StmtKind::Expr(e) => collect_calls_in_expr(e, None, out),
+            StmtKind::For { iter, body, .. } => {
+                collect_calls_in_expr(iter, None, out);
+                collect_calls_in_block(body, out);
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                collect_calls_in_expr(cond, None, out);
+                collect_calls_in_block(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_calls_in_block(eb, out);
+                }
+            }
+        }
+    }
+    if let Some(trailing) = &block.trailing {
+        collect_calls_in_expr(trailing, None, out);
+    }
+}
+
+fn collect_calls_in_expr(
+    expr: &cfl_syntax::ast::Expr,
+    binding: Option<String>,
+    out: &mut Vec<SourceCall>,
+) {
+    use cfl_syntax::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            for arg in args {
+                collect_calls_in_expr(&arg.value, None, out);
+            }
+            if let ExprKind::Field { name, .. } = &callee.kind {
+                out.push((name.clone(), binding));
+            } else {
+                collect_calls_in_expr(callee, None, out);
+            }
+        }
+        ExprKind::Field { base, .. } => collect_calls_in_expr(base, binding, out),
+        ExprKind::List(elems) => {
+            for e in elems {
+                collect_calls_in_expr(e, None, out);
+            }
+        }
+        ExprKind::Unary { expr: inner, .. } => collect_calls_in_expr(inner, binding, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_calls_in_expr(lhs, None, out);
+            collect_calls_in_expr(rhs, None, out);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_calls_in_expr(start, None, out);
+            collect_calls_in_expr(end, None, out);
+        }
+        _ => {}
+    }
+}
+
+/// 疑似 step 実行用の対応表を作る。
+/// step はトポロジカル順 (実行順の近似)。binding はソースの let 名を
+/// クラス出現順で対応付けたベストエフォート (CSE で統合されたノードは
+/// 代表ノード側に寄る)。
+fn debug_map_json(
+    graph: &cfl_graph::Graph,
+    bindings: &[SourceCall],
+    decl_name: &str,
+    schema: &cfl_schema::SchemaSet,
+) -> serde_json::Value {
+    use cfl_graph::InputValue;
+    let order = cfl_graph::topological_order(graph)
+        .unwrap_or_else(|_| (0..graph.nodes.len()).collect());
+    let mut step_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (step, &idx) in order.iter().enumerate() {
+        step_of.insert(graph.nodes[idx].id.as_str(), step);
+    }
+    // クラス出現順で binding を対応付け (graph.nodes の保持順 = 発行順)
+    let mut counters: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut binding_of: std::collections::HashMap<&str, Option<String>> =
+        std::collections::HashMap::new();
+    for node in &graph.nodes {
+        let class_bindings: Vec<&SourceCall> =
+            bindings.iter().filter(|(c, _)| c == &node.class).collect();
+        let n = counters.entry(node.class.as_str()).or_insert(0);
+        let b = class_bindings.get(*n).and_then(|(_, b)| b.clone());
+        *n += 1;
+        binding_of.insert(node.id.as_str(), b);
+    }
+
+    let params_by_index: std::collections::HashMap<u32, &cfl_graph::Param> = graph
+        .params
+        .iter()
+        .map(|p| (p.index, p))
+        .collect();
+
+    let mut steps = Vec::new();
+    for (step, &idx) in order.iter().enumerate() {
+        let node = &graph.nodes[idx];
+        let mut inputs = serde_json::Map::new();
+        for (name, value) in &node.inputs {
+            let entry = match value {
+                InputValue::Const(v) => serde_json::json!({
+                    "kind": "const",
+                    "value": const_preview(v),
+                }),
+                InputValue::Link { node: src, slot } => serde_json::json!({
+                    "kind": "link",
+                    "from": src,
+                    "from_step": step_of.get(src.as_str()),
+                    "slot": slot,
+                }),
+                InputValue::Param { index } => serde_json::json!({
+                    "kind": "param",
+                    "index": index,
+                    "name": params_by_index.get(index).map(|p| p.name.as_str()),
+                    "default": graph.param_default(*index).map(const_preview),
+                }),
+                InputValue::Defaulted => serde_json::json!({ "kind": "defaulted" }),
+            };
+            inputs.insert(name.clone(), entry);
+        }
+        steps.push(serde_json::json!({
+            "step": step,
+            "id": node.id,
+            "class": node.class,
+            "binding": binding_of.get(node.id.as_str()).cloned().flatten(),
+            "output_node": graph.outputs.contains(&node.id),
+            "inputs": inputs,
+        }));
+    }
+
+    serde_json::json!({
+        "format": "cfl-debug-map/1",
+        "graph": decl_name,
+        "schema_fingerprint": schema.fingerprint(),
+        "outputs": graph.outputs,
+        "steps": steps,
+    })
+}
+
+fn const_preview(v: &cfl_graph::ConstValue) -> serde_json::Value {
+    use cfl_graph::ConstValue;
+    match v {
+        ConstValue::Int(n) => serde_json::json!(n),
+        ConstValue::Float(f) => serde_json::Number::from_f64(*f)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        ConstValue::Str(s) => {
+            if s.chars().count() > 80 {
+                let head: String = s.chars().take(80).collect();
+                serde_json::json!(format!("{head}… ({} chars)", s.chars().count()))
+            } else {
+                serde_json::json!(s)
+            }
+        }
+        ConstValue::Bool(b) => serde_json::json!(b),
+        ConstValue::List(items) => {
+            let mut arr: Vec<serde_json::Value> =
+                items.iter().take(5).map(const_preview).collect();
+            if items.len() > 5 {
+                arr.push(serde_json::json!(format!("… ({} items)", items.len())));
+            }
+            serde_json::Value::Array(arr)
+        }
+    }
 }
 
 fn run_compile(
@@ -234,13 +420,14 @@ fn run_compile(
     out_dir_arg: Option<&Path>,
     workflow: bool,
     bundle: bool,
+    debug_map: bool,
     graph_name: Option<&str>,
 ) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, decl_name) = match build_graph(file, &schema, graph_name) {
+    let (graph, decl_name, bindings) = match build_graph(file, &schema, graph_name) {
         Ok(v) => v,
         Err(code) => return code,
     };
@@ -292,6 +479,15 @@ fn run_compile(
         }
     }
 
+    if debug_map {
+        let map = debug_map_json(&graph, &bindings, &decl_name, &schema);
+        let map_path = out_dir.join(format!("{stem}.debug-map.json"));
+        if let Err(code) = write_json(&map_path, &map) {
+            return code;
+        }
+        println!("{}", map_path.display());
+    }
+
     if bundle {
         match cfl_emit::to_bundle_json(&graph, &schema, &decl_name) {
             Ok(v) => {
@@ -322,7 +518,7 @@ fn run_run(
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, _decl_name) = match build_graph(file, &schema, graph_name) {
+    let (graph, _decl_name, _bindings) = match build_graph(file, &schema, graph_name) {
         Ok(v) => v,
         Err(code) => return code,
     };

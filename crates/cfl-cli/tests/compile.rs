@@ -150,6 +150,45 @@ fn compile_valid_writes_prompt_and_workflow() {
 }
 
 #[test]
+fn compile_debug_map_writes_step_table() {
+    let dir = test_dir("debugmap");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.cfl", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) =
+        run_cfl(&compile_args(&source, &schema, &out_dir, &["--debug-map"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let map_path = out_dir.join("txt2img.debug-map.json");
+    assert!(map_path.exists(), "debug-map.json must be written");
+    let map: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&map_path).unwrap()).unwrap();
+    assert_eq!(map["format"], "cfl-debug-map/1");
+    assert_eq!(map["graph"], "txt2img");
+    let steps = map["steps"].as_array().expect("steps");
+    assert!(!steps.is_empty());
+    // step は 0..n の連番で、binding がソースの let 名に対応する
+    for (i, s) in steps.iter().enumerate() {
+        assert_eq!(s["step"].as_u64(), Some(i as u64), "step order: {s}");
+    }
+    let bindings: Vec<Option<&str>> =
+        steps.iter().map(|s| s["binding"].as_str()).collect();
+    for expected in ["ckpt", "pos", "neg", "latent", "image"] {
+        assert!(bindings.contains(&Some(expected)), "bindings={bindings:?}");
+    }
+    // SaveImage step は output_node で、VAEDecode (image) への link を持つ
+    let save = steps
+        .iter()
+        .find(|s| s["class"] == "SaveImage")
+        .expect("SaveImage step");
+    assert_eq!(save["output_node"], true);
+    let images = &save["inputs"]["images"];
+    assert_eq!(images["kind"], "link");
+    assert!(images["from_step"].as_u64().is_some());
+}
+
+#[test]
 fn compile_type_error_writes_nothing() {
     let dir = test_dir("typeerr");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
