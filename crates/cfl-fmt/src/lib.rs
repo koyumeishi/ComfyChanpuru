@@ -21,11 +21,6 @@ pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     Ok(format_file(&file))
 }
 
-/// 既に構築済みの AST を直接整形する (decompile 等の生成経路用)。
-pub fn format_ast(file: &File) -> String {
-    format_file(file)
-}
-
 const INDENT: usize = 4;
 const MAX_LINE: usize = 100;
 
