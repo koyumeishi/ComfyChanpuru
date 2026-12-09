@@ -860,7 +860,13 @@ impl<'a> Checker<'a> {
                     InputKind::Widget { spec, .. } if spec.autogrow.as_ref().is_some_and(|t| t.min == 0)
                 );
                 let has_default = matches!(&req.kind, InputKind::Widget { spec, .. } if spec.default.is_some());
-                if !has_default && !autogrow_empty_ok {
+                // socketless ウィジェットで表現できない既定 (CURVE 等) は
+                // サーバ側既定に委ねるため必須扱いにしない。
+                let socketless_unrepresentable = matches!(
+                    &req.kind,
+                    InputKind::Widget { spec, .. } if spec.socketless && spec.default.is_none()
+                );
+                if !has_default && !autogrow_empty_ok && !socketless_unrepresentable {
                     self.diag(
                         "CF0303",
                         call_span,

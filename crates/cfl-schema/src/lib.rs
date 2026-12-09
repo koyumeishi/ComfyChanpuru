@@ -84,6 +84,9 @@ pub struct WidgetSpec {
     /// `{"remote": {...}}` COMBO。
     pub remote: bool,
     pub control_after_generate: bool,
+    /// `socketless: true` のウィジェット (CURVE/COLOR 等の JS エディタ入力)。
+    /// ソケット接続はできず、表現できない既定オブジェクトは省略される。
+    pub socketless: bool,
     pub tooltip: Option<String>,
     pub bool_map: Option<BoolMap>,
     /// `COMFY_AUTOGROW_V3` テンプレート (あれば)。入力は list として扱う。
@@ -100,6 +103,7 @@ impl WidgetSpec {
         spec.multiline = flag(opts, "multiline");
         spec.upload = flag(opts, "image_upload");
         spec.dynamic = flag(opts, "dynamic");
+        spec.socketless = flag(opts, "socketless");
         spec.control_after_generate = flag(opts, "control_after_generate");
         spec.tooltip = opts.get("tooltip").and_then(Value::as_str).map(str::to_owned);
         let min = opts.get("min").and_then(const_from_value);
@@ -421,6 +425,28 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
             .collect();
         spec.dynamic_choices = Some(choices);
         return enum_or_bool_widget(options, Some(spec));
+    }
+
+    // socketless: JS エディタ専用ウィジェット (CURVE/COLOR 等)。
+    // ソケットではなくウィジェットとして扱う。プリミティブ型は通常通り写像し、
+    // それ以外は Any (値は型検査しない。省略時はサーバ既定が使われる)。
+    if opts.is_some_and(|o| flag(o, "socketless")) {
+        let ty_ref = match ty {
+            "INT" => TypeRef::Int,
+            "FLOAT" => TypeRef::Float,
+            "STRING" | "COLOR" => TypeRef::Str,
+            "BOOLEAN" => TypeRef::Bool,
+            "COMBO" => {
+                let options = opts
+                    .and_then(|o| o.get("options"))
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(const_from_value).collect())
+                    .unwrap_or_default();
+                return enum_or_bool_widget(options, Some(spec_with(opts)));
+            }
+            _ => TypeRef::Any,
+        };
+        return InputKind::Widget { ty: ty_ref, spec: spec_with(opts) };
     }
 
     // forceInput: widget だがソケット接続可能。Socket として扱う (02 §4.2)。
