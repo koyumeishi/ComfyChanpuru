@@ -8,7 +8,6 @@ members = [
     "crates/cfl-typeck",
     "crates/cfl-cli",
     "crates/cfl-fmt",
-    "crates/cfl-decompile",
     "crates/cfl-lsp",
     "crates/cfl-client",
     "crates/cfl-app",

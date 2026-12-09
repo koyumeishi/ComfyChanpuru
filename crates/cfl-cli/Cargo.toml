@@ -9,7 +9,6 @@ path = "src/main.rs"
 
 [dependencies]
 cfl-client = { path = "../cfl-client" }
-cfl-decompile = { path = "../cfl-decompile" }
 cfl-emit = { path = "../cfl-emit" }
 cfl-fmt = { path = "../cfl-fmt" }
 cfl-graph = { path = "../cfl-graph" }

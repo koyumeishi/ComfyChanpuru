@@ -88,18 +88,6 @@ enum Command {
         #[arg(long = "check")]
         check: bool,
     },
-    /// prompt.json / workflow.json を `.cfl` ソースへ逆変換する
-    Decompile {
-        /// 逆変換する JSON ファイル
-        file: PathBuf,
-        /// `/object_info` JSON のパス
-        /// (省略時は `$CFL_OBJECT_INFO` か `./comfyui.object_info.json`)
-        #[arg(long = "schema")]
-        schema: Option<PathBuf>,
-        /// 出力先 `.cfl` パス (省略時は入力と同じ名前で拡張子だけ変える)
-        #[arg(long = "out")]
-        out: Option<PathBuf>,
-    },
     /// ノードスキーマの管理
     Nodes {
         #[command(subcommand)]
@@ -147,11 +135,6 @@ fn main() -> ExitCode {
             ))
         }
         Command::Fmt { file, check } => ExitCode::from(run_fmt(&file, check)),
-        Command::Decompile { file, schema, out } => ExitCode::from(run_decompile(
-            &file,
-            schema.as_deref(),
-            out.as_deref(),
-        )),
         Command::Nodes { command } => ExitCode::from(match command {
             NodesCommand::Sync { server, out } => {
                 run_nodes_sync(&server, out.as_deref())
@@ -502,56 +485,6 @@ fn run_fmt(file: &Path, check: bool) -> u8 {
             } else {
                 0
             }
-        }
-    }
-}
-
-fn run_decompile(file: &Path, schema_arg: Option<&Path>, out_arg: Option<&Path>) -> u8 {
-    let schema = match load_schema_set(schema_arg) {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let text = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: cannot read {}: {e}", file.display());
-            return 2;
-        }
-    };
-    let value: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("error: invalid JSON in {}: {e}", file.display());
-            return 2;
-        }
-    };
-    let is_workflow = value.get("nodes").is_some();
-    let result = if is_workflow {
-        cfl_decompile::decompile_workflow_json(&value, &schema)
-    } else {
-        cfl_decompile::decompile_prompt_json(&value, &schema)
-    };
-    let source = match result {
-        Ok(s) => s,
-        Err(diags) => {
-            for d in &diags {
-                eprintln!("error[{}] {}", d.code, d.message);
-            }
-            return 1;
-        }
-    };
-    let out_path: PathBuf = match out_arg {
-        Some(p) => p.to_path_buf(),
-        None => file.with_extension("cfl"),
-    };
-    match std::fs::write(&out_path, &source) {
-        Ok(()) => {
-            println!("{}", out_path.display());
-            0
-        }
-        Err(e) => {
-            eprintln!("error: cannot write {}: {e}", out_path.display());
-            2
         }
     }
 }

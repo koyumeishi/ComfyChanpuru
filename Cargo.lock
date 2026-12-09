@@ -128,7 +128,6 @@ name = "cfl-cli"
 version = "0.0.1"
 dependencies = [
  "cfl-client",
- "cfl-decompile",
  "cfl-emit",
  "cfl-fmt",
  "cfl-graph",
@@ -148,19 +147,6 @@ dependencies = [
  "serde_json",
  "tungstenite",
  "ureq",
-]
-
-[[package]]
-name = "cfl-decompile"
-version = "0.0.1"
-dependencies = [
- "cfl-emit",
- "cfl-fmt",
- "cfl-graph",
- "cfl-schema",
- "cfl-syntax",
- "cfl-typeck",
- "serde_json",
 ]
 
 [[package]]
