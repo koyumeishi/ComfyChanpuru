@@ -867,7 +867,12 @@ fn handle_handoff_get(request: Request, state: &State, id: &str) {
 
 /// バイトオフセット → (行, 列) (いずれも 1 始まり、列は文字数)。
 fn line_col(source: &str, offset: usize) -> (usize, usize) {
-    let upto = &source[..offset.min(source.len())];
+    // 境界外オフセットでも panic しないよう文字境界へ切り捨てる
+    let mut end = offset.min(source.len());
+    while end > 0 && !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    let upto = &source[..end];
     let line = upto.matches('\n').count() + 1;
     let col = upto.rsplit('\n').next().map(|s| s.chars().count() + 1).unwrap_or(1);
     (line, col)

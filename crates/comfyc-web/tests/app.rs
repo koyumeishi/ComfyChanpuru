@@ -646,3 +646,31 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 
     app.stop();
 }
+
+#[test]
+fn app_completion_with_non_boundary_offset_does_not_crash_server() {
+    // 再現: 日本語コメントのあるソースで文字の途中を指す offset が来ると
+    // features.rs が char boundary panic でプロセスごと落ちていた。
+    let mut app = App::spawn();
+    let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { x = n.KS }";
+    let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
+    let body = serde_json::json!({"source": src, "offset": inside}).to_string();
+    let resp = app.post_json("/api/completion", &body);
+    assert!(resp.contains("200"), "non-boundary offset must not crash: {resp}");
+
+    // サーバは生き続けている
+    let resp = app.get("/healthz");
+    assert!(resp.contains("200") && resp.contains("ok"), "server still alive: {resp}");
+
+    // 正しいバイトオフセットでは従来通り候補が出る (editor 側の変換後と同じ形)
+    let offset = src.find("n.KS").unwrap() + 4;
+    let body = serde_json::json!({"source": src, "offset": offset}).to_string();
+    let resp = app.post_json("/api/completion", &body);
+    assert!(resp.contains("200"), "byte offset completion: {resp}");
+    assert!(
+        json_body(&resp).contains("\"label\":\"KSampler\""),
+        "KSampler completion after Japanese comment: {resp}"
+    );
+
+    app.stop();
+}

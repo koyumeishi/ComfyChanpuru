@@ -15,12 +15,20 @@ type El = rowan::SyntaxElement<comfyc_syntax::cst::CstLanguage>;
 
 // ---- 位置変換 ----
 
-/// バイトオフセット → LSP 位置 (行・UTF-16 列)。
-pub fn position_at(source: &str, offset: usize) -> Position {
+/// 任意のオフセットを「範囲内かつ文字境界上」へ丸める (切り捨て)。
+/// Web editor のように UTF-16 単位の位置をバイトオフセットと誤って渡された場合でも
+/// panic せずに済むよう、全ての公開エントリで最初に通す。
+fn snap_offset(source: &str, offset: usize) -> usize {
     let mut end = offset.min(source.len());
     while end > 0 && !source.is_char_boundary(end) {
         end -= 1;
     }
+    end
+}
+
+/// バイトオフセット → LSP 位置 (行・UTF-16 列)。
+pub fn position_at(source: &str, offset: usize) -> Position {
+    let end = snap_offset(source, offset);
     let mut line = 0u32;
     let mut character = 0u32;
     for ch in source[..end].chars() {
@@ -198,7 +206,7 @@ pub fn completion_items(
     offset: usize,
     schema: Option<&SchemaSet>,
 ) -> Vec<CompletionItem> {
-    let offset = offset.min(source.len());
+    let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
     let at = token_at(&root, offset);
@@ -298,6 +306,7 @@ pub fn completion_items(
 }
 
 fn current_word(source: &str, offset: usize) -> (String, usize) {
+    let offset = snap_offset(source, offset);
     let before = &source[..offset];
     let start = before
         .char_indices()
@@ -311,9 +320,7 @@ fn current_word(source: &str, offset: usize) -> (String, usize) {
 
 /// カーソル位置の単語を前後両方に広げて返す (定義ジャンプ用)。
 fn word_at(source: &str, offset: usize) -> (String, usize) {
-    if !source.is_char_boundary(offset) {
-        return (String::new(), offset);
-    }
+    let offset = snap_offset(source, offset);
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut start = offset;
     for (i, c) in source[..offset].char_indices().rev() {
@@ -624,7 +631,7 @@ pub fn signature_help(
     schema: Option<&SchemaSet>,
 ) -> Option<SignatureHelp> {
     let schema = schema?;
-    let offset = offset.min(source.len());
+    let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
     let (_tok, path) = token_at(&root, offset)?;
@@ -738,7 +745,7 @@ pub fn hover_at(
     offset: usize,
     schema: Option<&SchemaSet>,
 ) -> Option<Hover> {
-    let offset = offset.min(source.len());
+    let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
     let (tok, path) = token_at(&root, offset)?;
@@ -875,7 +882,7 @@ fn arg_hover(class: &str, spec: &InputSpec, required: bool) -> String {
 /// フラットに集めて「最も近い宣言」を返す簡易スコープ解決 (入れ子スコープで
 /// 同名シャドーイングがある場合は近似になる)。
 pub fn definition_at(source: &str, offset: usize) -> Option<(usize, usize)> {
-    let offset = offset.min(source.len());
+    let offset = snap_offset(source, offset);
     let (word, word_start) = word_at(source, offset);
     if word.is_empty() {
         return None;
@@ -1226,6 +1233,29 @@ mod tests {
 
     fn labels(items: &[CompletionItem]) -> Vec<&str> {
         items.iter().map(|i| i.label.as_str()).collect()
+    }
+
+    #[test]
+    fn completion_tolerates_non_boundary_and_utf16_offsets() {
+        // 日本語コメントがあるソースで、文字の途中を指すオフセットや
+        // UTF-16 単位のオフセット (旧 Web editor の selectionStart そのまま) が
+        // 来ても panic しないこと (2026-12-10 の実機パニック再発防止)。
+        let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { x = n.KS }";
+        let schema = test_schema();
+        let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
+        let _ = completion_items(src, inside, Some(&schema));
+        let _ = completion_items(src, inside + 1, Some(&schema));
+        let _ = completion_items(src, usize::MAX, Some(&schema));
+        // UTF-16 列をバイト列と誤って渡された場合でも落とさない
+        let utf16_offset = src[..src.find("n.KS").unwrap() + 4].encode_utf16().count();
+        let _ = completion_items(src, utf16_offset, Some(&schema));
+        // 正しいバイトオフセットなら従来通り候補が出る
+        let offset = src.find("n.KS").unwrap() + 4;
+        let items = completion_items(src, offset, Some(&schema));
+        assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
+        // word_at も境界外オフセットで panic しない
+        let _ = word_at(src, inside);
+        let _ = definition_at(src, inside);
     }
 
     #[test]

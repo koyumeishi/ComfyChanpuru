@@ -819,12 +819,24 @@ function acceptComp(i) {
   updateCursor();
 }
 
+// selectionStart は UTF-16 単位。サーバ側は UTF-8 バイトオフセットで解釈するため、
+// 日本語などマルチバイト文字の途中に当たってサーバが panic しないよう変換する。
+function byteOffsetOfCursor() {
+  const pos = sourceEl.selectionStart || 0;
+  let bytes = 0;
+  for (const ch of sourceEl.value.slice(0, pos)) {
+    const cp = ch.codePointAt(0);
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
 async function requestCompletion() {
   if (compSuppress) { compSuppress = false; return; }
   try {
     const { ok, data } = await postJson('/api/completion', {
       source: sourceEl.value,
-      offset: sourceEl.selectionStart || 0,
+      offset: byteOffsetOfCursor(),
     });
     if (!ok || !data || !data.items || !data.items.length) { closeComp(); return; }
     compItems = data.items.slice(0, 30);
