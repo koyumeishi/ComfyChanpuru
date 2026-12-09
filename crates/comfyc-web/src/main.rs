@@ -621,9 +621,13 @@ fn read_json(request: &mut Request) -> Result<Value, String> {
 
 fn respond_text(request: Request, status: u16, content_type: &str, body: &str) {
     let header = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap();
+    // tiny_http は接続を順に処理するため keep-alive を切る。
+    // (本文を読まないクライアントが残した接続でサーバ全体が詰まるのを防ぐ)
+    let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
     let resp = Response::from_string(body.to_owned())
         .with_status_code(status)
-        .with_header(header);
+        .with_header(header)
+        .with_header(close);
     let _ = request.respond(resp);
 }
 
@@ -1884,7 +1888,8 @@ fn handle_view(request: Request, state: &State, query: &str) {
                 content_type_for(filename).as_bytes(),
             )
             .unwrap();
-            let resp = Response::from_data(bytes).with_header(header);
+            let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
+            let resp = Response::from_data(bytes).with_header(header).with_header(close);
             let _ = request.respond(resp);
         }
         Err(e) => {
