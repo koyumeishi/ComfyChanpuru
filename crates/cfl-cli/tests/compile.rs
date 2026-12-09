@@ -58,6 +58,35 @@ const SCHEMA_JSON: &str = r#"{
     "output": [],
     "output_name": [],
     "output_node": true
+  },
+  "LoadImage": {
+    "input": { "required": { "image": [["test.png"]] } },
+    "output": ["IMAGE", "MASK"],
+    "output_name": ["IMAGE", "MASK"]
+  },
+  "PrimitiveFloat": {
+    "input": { "required": { "value": ["FLOAT", {"default": 0.0}] } },
+    "output": ["FLOAT"],
+    "output_name": ["FLOAT"]
+  },
+  "GLSLShader": {
+    "input": { "required": {
+      "fragment_shader": ["STRING", {"multiline": true, "default": ""}],
+      "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+        {"key": "from_input", "inputs": {"required": {}}},
+        {"key": "custom", "inputs": {"required": {"width": ["INT", {"default": 512}]}}}
+      ]}],
+      "images": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"image": ["IMAGE", {}]}},
+        "prefix": "image", "min": 1, "max": 5
+      }}],
+      "floats": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"float": ["FLOAT", {"default": 0.0, "forceInput": true}]}},
+        "prefix": "u_float", "min": 0, "max": 20
+      }}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE0"]
   }
 }"#;
 
@@ -186,6 +215,47 @@ fn compile_debug_map_writes_step_table() {
     let images = &save["inputs"]["images"];
     assert_eq!(images["kind"], "link");
     assert!(images["from_step"].as_u64().is_some());
+}
+
+#[test]
+fn compile_autogrow_and_raw_string_expand_to_dotted_inputs() {
+    let dir = test_dir("autogrow");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let src = r##"
+use comfy.std as n
+
+pub graph g() {
+    img = n.LoadImage(image = "test.png")
+    s = n.PrimitiveFloat(value = 0.5)
+    out = n.GLSLShader(
+        fragment_shader = r#"void main() { fragColor0 = texture(u_image0, v_texCoord); }"#,
+        size_mode = "from_input",
+        images = [img.image],
+        floats = [s],
+    )
+    n.SaveImage(images = out)
+    out
+}
+"##;
+    let source = write(&dir, "g.cfl", src);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_cfl(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap(),
+    )
+    .unwrap();
+    let glsl = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "GLSLShader")
+        .expect("GLSLShader node");
+    assert_eq!(glsl["inputs"]["size_mode"], "from_input");
+    assert!(glsl["inputs"]["images.image0"].is_array(), "inputs={}", glsl["inputs"]);
+    assert!(glsl["inputs"]["floats.u_float0"].is_array(), "inputs={}", glsl["inputs"]);
+    assert!(glsl["inputs"]["fragment_shader"].as_str().is_some_and(|s| s.contains("texture")));
 }
 
 #[test]
