@@ -1,0 +1,32 @@
+use comfy.std as n
+
+// テキストから画像を生成する基本グラフ。
+// 宣言パラメータは bundle.json の param となり、generate ページの
+// 入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。
+pub graph txt2img(
+    prompt: str,
+    negative_prompt: str = "blurry, low quality",
+    steps: int = 20,
+    cfg: float = 7.0,
+    seed: seed = random,
+) -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = steps,
+        cfg = cfg,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    )
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "txt2img")
+    image
+}

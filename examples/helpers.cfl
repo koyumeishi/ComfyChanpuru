@@ -1,0 +1,20 @@
+use comfy.std as n
+
+// ヘルパー `fn` とコンパイル時 `for` 展開の例。
+// `fn` はコンパイル時にインライン展開され、`for` は静的に展開されるため、
+// 同じ呼び出しを繰り返してもノードグラフは実体として複数現れる
+// (引数まで完全一致するノードは CSE で併合され得る)。
+
+pub fn scale_by(img: Image, factor: float) -> Image {
+    n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
+}
+
+pub graph multi_scale() -> Image {
+    img = n.LoadImage(image = "cfl_test.png")
+    last = img.image
+    for factor in [1.5, 2.0] {
+        last = scale_by(img = last, factor = factor)
+        n.SaveImage(images = last, filename_prefix = f"scaled_{factor}")
+    }
+    last
+}

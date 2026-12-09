@@ -118,9 +118,17 @@ name = "cfl-app"
 version = "0.0.1"
 dependencies = [
  "cfl-client",
+ "cfl-emit",
+ "cfl-fmt",
+ "cfl-graph",
+ "cfl-lsp",
+ "cfl-schema",
+ "cfl-syntax",
+ "cfl-typeck",
  "clap",
  "serde_json",
  "tiny_http",
+ "ureq",
 ]
 
 [[package]]

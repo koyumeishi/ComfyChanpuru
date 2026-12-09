@@ -1,0 +1,30 @@
+use comfy.std as n
+
+// 入力画像を再描画する img2img グラフ。
+// denoise (0.0〜1.0) で「元画像からの変化量」を調整する。
+pub graph img2img(
+    prompt: str,
+    denoise: float = 0.6,
+    seed: seed = random,
+) -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    img = n.LoadImage(image = "example.png")
+    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip)
+    latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)
+    latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 7.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = denoise,
+    )
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "img2img")
+    image
+}
