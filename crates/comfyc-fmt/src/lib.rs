@@ -299,13 +299,17 @@ fn format_stmt(
     }
     let pad = spaces(indent);
     match &stmt.kind {
-        StmtKind::Let { name, ty, value, .. } => match ty {
+        StmtKind::Let { name, has_let, ty, value, .. } => match ty {
             Some(t) => {
                 lines.push(format!(
                     "{pad}let {name}: {} = {}",
                     format_type(t),
                     fmt_expr(value, indent)
                 ));
+            }
+            None if *has_let => {
+                // 書かれた `let` は消さない (型なしでも保持する)
+                lines.push(format!("{pad}let {name} = {}", fmt_expr(value, indent)));
             }
             None => {
                 lines.push(format!("{pad}{name} = {}", fmt_expr(value, indent)));
@@ -462,6 +466,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 let mut s = format!("{callee_s}(");
                 for a in args {
                     s.push('\n');
+                    s.push_str(&spaces(indent + INDENT));
                     s.push_str(&format_arg_inline(a, indent + INDENT));
                     s.push(',');
                 }
@@ -477,11 +482,12 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
             if indent + inline.chars().count() <= MAX_LINE && !inline.contains('\n') {
                 inline
             } else {
+                // 折り返し時は要素の基準インデントを一段深くする (入れ子の折り返し位置のため)
                 let mut s = "[".to_owned();
-                for part in &parts {
+                for e in items {
                     s.push('\n');
                     s.push_str(&spaces(indent + INDENT));
-                    s.push_str(part);
+                    s.push_str(&fmt_expr(e, indent + INDENT));
                     s.push(',');
                 }
                 s.push('\n');
@@ -732,6 +738,30 @@ mod tests {
             "param comment must stay above its param:\n{out}"
         );
         assert_eq!(fmt(&out), out, "formatting must be idempotent");
+    }
+
+    #[test]
+    fn wrapped_call_args_are_indented() {
+        // 折り返した呼び出しの引数が文頭インデント+4で揃うこと (実機報告の再現)
+        let src = "pub graph img2img(prompt: str, denoise: float = 0.6, seed: seed = random) -> Image {\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n    img = n.LoadImage(image = \"example.png\")\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip)\n    latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)\n    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent, seed = seed, steps = 20, cfg = 7.0, sampler_name = \"euler\", scheduler = \"normal\", denoise = denoise)\n    image = n.VAEDecode(samples = latent, vae = ckpt.vae)\n    n.SaveImage(images = image, filename_prefix = \"img2img\")\n    image\n}\n";
+        let out = fmt(src);
+        assert!(
+            out.contains("    latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n"),
+            "wrapped args must be indented by 8:\n{out}"
+        );
+        assert!(
+            out.contains("        denoise = denoise,\n    )\n"),
+            "closing paren back at statement indent:\n{out}"
+        );
+        assert_eq!(fmt(&out), out, "formatted output must be idempotent");
+    }
+
+    #[test]
+    fn let_keyword_and_type_hint_are_preserved() {
+        // 書かれた `let` は消さない。裸の束縛も裸のまま。型注釈は let でのみ書ける。
+        let src = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    a + b + steps\n}\n";
+        let expected = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    a + b + steps\n}\n";
+        assert_eq!(fmt(src), expected);
     }
 
     #[test]

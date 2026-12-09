@@ -454,7 +454,7 @@ impl Lowerer {
                 Some(e) => self.expr(e.clone()),
                 None => self.dummy_expr(span),
             };
-            StmtKind::Let { name, name_span, ty: None, value }
+            StmtKind::Let { name, name_span, has_let: false, ty: None, value }
         } else {
             match cur.next_elem() {
                 Some(e) => StmtKind::Expr(self.expr(e.clone())),
@@ -479,7 +479,7 @@ impl Lowerer {
             Some(e) => self.expr(e.clone()),
             None => self.dummy_expr(span),
         };
-        StmtKind::Let { name, name_span, ty, value }
+        StmtKind::Let { name, name_span, has_let: true, ty, value }
     }
 
     fn dummy_expr(&self, span: Span) -> Expr {
