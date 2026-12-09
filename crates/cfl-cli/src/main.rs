@@ -388,6 +388,69 @@ fn debug_map_json(
     })
 }
 
+/// debug-map JSON を人向けの step 一覧テキストにする。
+fn debug_map_text(map: &serde_json::Value) -> String {
+    fn short_value(v: &serde_json::Value) -> String {
+        match v {
+            serde_json::Value::String(s) => {
+                let head: String = s.chars().take(40).collect();
+                if s.chars().count() > 40 {
+                    format!("\"{head}…\"")
+                } else {
+                    format!("\"{head}\"")
+                }
+            }
+            serde_json::Value::Array(items) => {
+                let parts: Vec<String> = items.iter().take(3).map(short_value).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            other => other.to_string(),
+        }
+    }
+    let graph_name = map["graph"].as_str().unwrap_or("?");
+    let steps = map["steps"].as_array().cloned().unwrap_or_default();
+    let mut out = format!("debug-map: graph {graph_name} ({} steps)\n", steps.len());
+    for step in &steps {
+        let n = step["step"].as_u64().unwrap_or(0);
+        let binding = step["binding"].as_str().unwrap_or("-");
+        let class = step["class"].as_str().unwrap_or("?");
+        let id = step["id"].as_str().unwrap_or("?");
+        let output_mark = if step["output_node"].as_bool() == Some(true) {
+            " (output)"
+        } else {
+            ""
+        };
+        let mut summary: Vec<String> = Vec::new();
+        if let Some(inputs) = step["inputs"].as_object() {
+            for (name, entry) in inputs {
+                let kind = entry["kind"].as_str().unwrap_or("?");
+                let text = match kind {
+                    "const" => format!("{name}={}", short_value(&entry["value"])),
+                    "link" => {
+                        let from = entry["from_step"].as_u64().map_or("?".to_owned(), |s| s.to_string());
+                        format!("{name}<-#{from}.{}", entry["slot"].as_u64().unwrap_or(0))
+                    }
+                    "param" => format!(
+                        "{name}=param({})",
+                        entry["name"].as_str().unwrap_or("?")
+                    ),
+                    _ => format!("{name}=({kind})"),
+                };
+                summary.push(text);
+            }
+        }
+        let inputs_text = if summary.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", summary.join(", "))
+        };
+        out.push_str(&format!(
+            "#{n} {binding} = {class} [{id}]{output_mark}{inputs_text}\n"
+        ));
+    }
+    out
+}
+
 fn const_preview(v: &cfl_graph::ConstValue) -> serde_json::Value {
     use cfl_graph::ConstValue;
     match v {
@@ -486,6 +549,7 @@ fn run_compile(
             return code;
         }
         println!("{}", map_path.display());
+        print!("{}", debug_map_text(&map));
     }
 
     if bundle {

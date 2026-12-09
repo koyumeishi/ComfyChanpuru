@@ -185,9 +185,13 @@ fn compile_debug_map_writes_step_table() {
     let source = write(&dir, "txt2img.cfl", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) =
+    let (code, stdout, stderr) =
         run_cfl(&compile_args(&source, &schema, &out_dir, &["--debug-map"]));
     assert_eq!(code, 0, "stderr={stderr}");
+    // 標準出力にも step 一覧テキストが出る
+    assert!(stdout.contains("debug-map:"), "stdout={stdout}");
+    assert!(stdout.contains("ckpt = CheckpointLoaderSimple"), "stdout={stdout}");
+    assert!(stdout.contains("(output)"), "stdout={stdout}");
 
     let map_path = out_dir.join("txt2img.debug-map.json");
     assert!(map_path.exists(), "debug-map.json must be written");
