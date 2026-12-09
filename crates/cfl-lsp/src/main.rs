@@ -15,8 +15,7 @@ use tower_lsp_server::ls_types::*;
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 use tokio::sync::Mutex;
 
-mod features;
-
+use cfl_lsp::features;
 use features::position_at;
 
 struct Backend {
