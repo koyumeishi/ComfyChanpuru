@@ -201,28 +201,84 @@ fn build_source(nodes: &[DNode], schema: &SchemaSet) -> String {
         var_of.insert(node.id.clone(), var.clone());
 
         let spec_map = spec_map_for(schema, &node.class);
-        let args: Vec<Arg> = ordered_input_names(node, schema)
-            .iter()
-            // GLSLShader のように `floats.u_float0` のような名前は
-            // 言語の引数名として無効なため、生成前に検証する。
-            .filter(|name| is_valid_arg_name(name))
-            .filter_map(|name| {
-                let v = node.inputs.get(name)?;
-                let value = match v {
-                    DVal::Const(c) => {
-                        const_to_expr(c, spec_map.get(name.as_str()).copied())
-                    }
-                    DVal::Link { node: target, slot } => {
-                        link_to_expr(target, *slot, &by_id, &var_of, schema)
-                    }
-                };
-                Some(Arg {
-                    name: Some(name.clone()),
-                    name_span: None,
-                    value,
-                })
+        // autogrow 展開名 (`images.image0`, `floats.u_float0` 等) を
+        // 言語の list 引数 (`images = [...]`) へ束ね直す。
+        let autogrow_bases: Vec<(String, cfl_schema::AutogrowTemplate)> = schema
+            .get(&node.class)
+            .map(|ns| {
+                ns.inputs_required
+                    .iter()
+                    .chain(ns.inputs_optional.iter())
+                    .filter_map(|s| s.autogrow_template().map(|t| (s.name.clone(), t.clone())))
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
+        let mut grouped_bases: HashSet<String> = HashSet::new();
+        let mut args: Vec<Arg> = Vec::new();
+        for name in ordered_input_names(node, schema) {
+            // autogrow 展開名か?
+            let base_info = autogrow_bases.iter().find(|(base, tpl)| {
+                name.starts_with(&format!("{base}.{tpl_prefix}", tpl_prefix = tpl.prefix))
+            });
+            if let Some((base, tpl)) = base_info {
+                if !grouped_bases.insert(base.clone()) {
+                    continue;
+                }
+                // "{base}.{prefix}{index}" を index 順に集める
+                let mut entries: Vec<(u32, String)> = Vec::new();
+                for key in node.inputs.keys() {
+                    if let Some(rest) = key
+                        .strip_prefix(&format!("{base}."))
+                        .and_then(|r| r.strip_prefix(&tpl.prefix))
+                    {
+                        if let Ok(idx) = rest.parse::<u32>() {
+                            entries.push((idx, key.clone()));
+                        }
+                    }
+                }
+                entries.sort_by_key(|(i, _)| *i);
+                let base_spec = trace_spec(schema, &node.class, base);
+                let elems: Vec<Expr> = entries
+                    .iter()
+                    .filter_map(|(_, key)| {
+                        let v = node.inputs.get(key)?;
+                        Some(match v {
+                            DVal::Const(c) => const_to_expr(c, base_spec),
+                            DVal::Link { node: target, slot } => {
+                                link_to_expr(target, *slot, &by_id, &var_of, schema)
+                            }
+                        })
+                    })
+                    .collect();
+                if !elems.is_empty() {
+                    args.push(Arg {
+                        name: Some(base.clone()),
+                        name_span: None,
+                        value: Expr {
+                            span: ZERO_SPAN,
+                            kind: ExprKind::List(elems),
+                        },
+                    });
+                }
+                continue;
+            }
+            // 点付き名前など言語で表せない名前は捨てる
+            if !is_valid_arg_name(&name) {
+                continue;
+            }
+            let Some(v) = node.inputs.get(&name) else { continue };
+            let value = match v {
+                DVal::Const(c) => const_to_expr(c, spec_map.get(name.as_str()).copied()),
+                DVal::Link { node: target, slot } => {
+                    link_to_expr(target, *slot, &by_id, &var_of, schema)
+                }
+            };
+            args.push(Arg {
+                name: Some(name.clone()),
+                name_span: None,
+                value,
+            });
+        }
 
         let call = Expr {
             span: ZERO_SPAN,
@@ -461,6 +517,15 @@ fn ordered_input_names(node: &DNode, schema: &SchemaSet) -> Vec<String> {
     names
 }
 
+fn trace_spec<'a>(schema: &'a SchemaSet, class: &str, name: &str) -> Option<&'a InputSpec> {
+    schema.get(class).and_then(|ns| {
+        ns.inputs_required
+            .iter()
+            .chain(ns.inputs_optional.iter())
+            .find(|s| s.name == name)
+    })
+}
+
 fn spec_map_for<'a>(schema: &'a SchemaSet, class: &str) -> HashMap<&'a str, &'a InputSpec> {
     let mut map = HashMap::new();
     if let Some(ns) = schema.get(class) {
@@ -694,6 +759,10 @@ fn expand_graph_nodes(
                     continue;
                 };
                 if let InputKind::Widget { ty, spec: wspec } = &spec.kind {
+                    // autogrow は widgets_values に現れない (展開名のリンクで来る)
+                    if wspec.autogrow.is_some() {
+                        continue;
+                    }
                     let Some(val) = widgets.get(wi) else { break };
                     wi += 1;
                     // control_after_generate のマーカー ("randomize" 等) を読み飛ばす
@@ -1024,6 +1093,33 @@ fn synthesize_blueprint_terminals(
                 .unwrap_or("")
                 .to_owned();
             let Some(ns) = schema.get(&class) else { continue };
+            // autogrow の IMAGE 要素 (min>=1) が欠落していれば LoadImage を結ぶ。
+            // 展開名は `{base}.{prefix}0`。
+            for spec in ns
+                .inputs_required
+                .iter()
+                .chain(ns.inputs_optional.iter())
+            {
+                let Some(tpl) = spec.autogrow_template() else { continue };
+                if tpl.min == 0 || !tpl.element_ty.eq_ignore_ascii_case("IMAGE") {
+                    continue;
+                }
+                let key0 = format!("{}.{tpl_prefix}0", spec.name, tpl_prefix = tpl.prefix);
+                let present = entry
+                    .get("inputs")
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| m.contains_key(&key0));
+                if !present {
+                    let arr = serde_json::json!([load_key.as_str(), 0]);
+                    if let Some(ins) = out
+                        .get_mut(&key)
+                        .and_then(|v| v.get_mut("inputs"))
+                        .and_then(Value::as_object_mut)
+                    {
+                        ins.insert(key0, arr);
+                    }
+                }
+            }
             for spec in ns.inputs_required.iter() {
                 if !matches!(&spec.kind, InputKind::Socket { .. }) {
                     continue;

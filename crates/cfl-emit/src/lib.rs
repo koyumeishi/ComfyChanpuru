@@ -229,6 +229,10 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
             }
             if let Some(input) = specs.get(name.as_str()) {
                 if let InputKind::Widget { ty, spec } = &input.kind {
+                    // autogrow は widgets_values に含まれない (リンク展開名で出る)
+                    if spec.autogrow.is_some() {
+                        continue;
+                    }
                     push_widget(spec, ty, name, &mut widgets);
                 }
             }
@@ -240,6 +244,9 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
         {
             if widget_seen.insert(input.name.as_str()) {
                 if let InputKind::Widget { ty, spec } = &input.kind {
+                    if spec.autogrow.is_some() {
+                        continue;
+                    }
                     push_widget(spec, ty, &input.name, &mut widgets);
                 }
             }
