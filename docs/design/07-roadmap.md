@@ -4,6 +4,10 @@
 > CPU ComfyUI の実機検証で解消し、B (構文) と C (クレート) も解消。
 > 残作業は M2 完了条件 (実ワークフロー20本)、M3 仕上げ (salsa 増分、
 > code action) とアプリの見た目・永続化。
+>
+> 進捗の詳細は [`../PROGRESS.md`](../PROGRESS.md) を参照。
+> Round 29 で実在 workflow 15 件 (blueprint 14 件 + default_workflow) の
+> decompile → compile 往復が通った (サブグラフ展開・autogrow 対応)。
 
 ---
 

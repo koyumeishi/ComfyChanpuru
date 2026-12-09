@@ -211,6 +211,22 @@ id は変わるが、グラフ構造と値が一致すれば合格。
 - `Reroute` / `PrimitiveNode` は解決して消す。
 - `Note` / `MarkdownNote` はコメントとして残す (任意)。
 
+### 5.4 サブグラフ / 動的入力の扱い (実装済み)
+
+- `definitions.subgraphs` のインスタンスは再帰的に展開する
+  (境界入力は外側リンクで解決し、境界出力はインスタンス出力スロットへ書き換える)。
+- 出力ノードを持たない blueprint (サブグラフテンプレート) は
+  未接続の境界入力に `LoadImage`、境界出力に `SaveImage` を合成して
+  実行可能なグラフとして逆変換する (設計A)。
+- `COMFY_AUTOGROW_V3` (GLSLShader の `images`/`floats` 等) は
+  言語の `list<要素型>` として表し、lowering で `images.image0` 等の
+  展開名へ変換する。decompile では逆に展開名を list 引数へ束ね直す。
+- `COMFY_DYNAMICCOMBO_V3` (`size_mode` 等) は選択肢キーの Enum として扱う。
+  選択肢ごとのサブ入力 (width/height 等) は未表現。
+- `socketless` ウィジェット (CURVE/COLOR 等) はウィジェットとして扱い、
+  表現できない既定オブジェクトは省略してサーバ既定に委ねる。
+- 候補が空の COMBO は動的候補として値検査をスキップする。
+
 ---
 
 ## 6. バリデーション (送信前の自己検証)
