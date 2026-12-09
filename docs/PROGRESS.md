@@ -1,6 +1,6 @@
 # ComfyFlow 進捗まとめ
 
-> 最終更新: 2026-12-09（Round 29）
+> 最終更新: 2026-12-09（Round 29＋Web エディタ追加）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
@@ -28,7 +28,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `cfl-cli` | `cfl` バイナリ（check/compile/run/fmt/nodes sync） |
 | `cfl-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
 | `cfl-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
-| `cfl-app` | bundle からフォームを自動生成する Web アプリ v0 |
+| `cfl-app` | Web UI（CFL エディタ＋ComfyUI 実行 `/`、bundle 生成フォーム `/generate`） |
 
 フィクスチャ:
 
@@ -86,7 +86,34 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - **M2 完了条件は未達成。** 実在の実行可能 workflow 20 本の移植と実サーバ実行同値が
   本来の条件であり、検証はまだ途上にある。
 - **LSP の残り**: salsa による増分パース、code action、実エディタでの確認。
-- **アプリの残り**: 見た目・永続化、seed 制御の完全対応。
+- **アプリの残り**: エディタ側のシンタックスハイライトや補完（現状は行番号＋診断表示のみ）、
+  seed 制御の完全対応。編集内容の永続化は localStorage（ソース・サーバ URL）で対応済み。
+
+## Web エディタ（cfl-app）の追加
+
+`cfl-app` に CFL Editor を追加した（技術選定: Node なしで動くよう、
+ビルド不要の単一 HTML を Rust バイナリに埋め込み配信する構成）。
+
+- `/` — エディタ: 編集 → `/api/check` で debounced 型検査（診断クリックでジャンプ）、
+  `/api/compile` で prompt/workflow/bundle プレビュー、`/api/format` で整形、
+  **Run** は `/api/run` がサーバ側でコンパイル→`cfl-client` で投入し、
+  ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。
+- `/generate` — 従来の bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
+  経由のサーバ側ジョブ（結果画像も `/api/view` プロキシ）に統一し、
+  ブラウザ直叩きで発生する ComfyUI の Origin/Host チェック 403 を回避する。
+- スキーマは `--schema` / `$CFL_OBJECT_INFO` /
+  `./comfyui.object_info.json` / リポジトリ内フィクスチャの順に探索し、
+  起動後の `POST /api/nodes/sync`（サーバから取得）や
+  `POST /api/schema`（object_info アップロード）で差し替え可能。
+- 左サイドバーの **Node Library**: ノードクラス検索＋詳細（`/api/node`）＋
+  呼出し挿入。入力中の補完は `cfl-lsp` の `features` を lib 化して共有し、
+  `/api/completion` 経由で LSP と同一ロジックの候補を出す。
+- サンプルは `examples/` の 4 本（classical_upscale / txt2img / img2img /
+  helpers）を `/api/samples` で配信し、エディタの Samples メニューから読める。
+  全サンプルのコンパイル可否は統合テストで担保する。
+- generate フォーム化の条件は README の Web UI 節に明記した
+  （宣言パラメータであること、widget 入力への使用箇所があること、
+  列挙 widget へは `Raw<str>` 宣言、等）。
 
 ## 次の作業順序（提案）
 

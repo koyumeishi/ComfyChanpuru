@@ -195,6 +195,70 @@ cargo run -p cfl-lsp
 対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名）、
 hover、signature help、定義ジャンプ、document symbols、formatting。
 
+### Web UI エディタ（cfl-app）
+
+ブラウザで `.cfl` を編集し、検査・コンパイル・ComfyUI への投入まで行える
+小型エディタです（ビルド不要の単一 HTML をバイナリに埋め込み配信します）。
+
+```powershell
+cargo run -p cfl-app -- --schema docs/research/fixtures/object_info.json
+# → http://127.0.0.1:8765/ を開く
+```
+
+- 左ペインで編集（`.cfl` の開く/保存＝Ctrl+S、編集内容は localStorage に自動保存）
+- 編集するたびにサーバ側で型検査し、診断をコード・行列つきで表示
+  （クリックで該当行へジャンプ、行番号ガターにもエラー/警告を表示）
+- **Compile** で prompt.json / workflow.json / bundle.json をプレビュー
+  （コピー・ダウンロード可能）
+- **Sync nodes** で ComfyUI サーバの `/object_info` を取得してスキーマを更新。
+  代わりに object_info JSON ファイルを直接読み込むこともできます
+- **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
+  進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）
+
+bundle.json からパラメータフォームで生成する従来のページは
+`/generate` にあります。
+
+エディタの左サイドバーにはスキーマ内のノードクラスを検索できる
+**Node Library** があり、選択すると入出力の詳細が表示され、
+「Insert call」でカーソル位置に `n.<Class>(` を挿入できます。
+入力中は LSP と同じ補完ロジック（`cfl-lsp` の `features`）を
+`/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名の
+候補をポップアップ表示します（`n.` の後、`(` の後、Ctrl+Space）。
+ツールバーの **Samples** から同梱サンプル
+（[examples/](examples/)）を読み込むこともできます。
+
+#### generate ページで入力フォームになる条件
+
+`cfl compile --bundle` が出す bundle.json の `params` がフォームになります。
+条件は以下のとおりです（言語設計は [docs/design/01-language.md](docs/design/01-language.md) §5.4）。
+
+1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
+   インライン展開されるためフォームにはなりません。
+2. **型は primitive / combo / list のみ**。ソケット型（`IMAGE` / `MODEL` 等）や
+   レコード・タプル型のパラメータは CF0315 エラーになります。
+3. **ノードの widget 入力へ渡されること**。bundle には宣言パラメータ全件が
+   `params` として載りますが、実際にフォーム値が効くのは
+   `json_paths`（使用箇所）があるものだけです。未使用のパラメータは
+   フォーム欄だけ出て、値を変えてもグラフに反映されません。
+4. **コントロールの種別**:
+   - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
+     選択肢はその widget の定義から来ます。通常の `str` 型パラメータを
+     列挙 widget へ渡すと CF0302 になるため、列挙へ渡すパラメータは
+     **`Raw<str>` 型で宣言**します（値検査のバイパス。bundle では enum になります）。
+   - それ以外は宣言型で決まります: `str` → テキスト、`int` / `float` → 数値入力、
+     `bool` → チェックボックス、`seed` → 数値入力。
+     `seed` は既定値が無い場合（`seed = random` を含む）にフォームへ
+     randomize チェックが付き、生成のたびに新しい seed が振られます。
+5. **既定値**: パラメータ宣言の `= 値` がフォームの初期値になります。
+   宣言に既定値が無いパラメータは、prompt.json ではその入力自体が
+   省略されます（ComfyUI サーバ側の既定値が使われます）。
+6. パラメータはコンパイル時に値を確定できないため、`for` / `if` の
+   反復対象・条件には使えません（実行時に差し替えられるのは
+   ノード入力への埋め込みだけです）。
+
+具体例は [examples/txt2img.cfl](examples/txt2img.cfl)（prompt / steps / cfg / seed が
+フォームになる）を参照してください。
+
 ## 言語の概要
 
 - 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種
@@ -221,7 +285,7 @@ hover、signature help、定義ジャンプ、document symbols、formatting。
 | `cfl-cli` | `cfl` バイナリ |
 | `cfl-lsp` | LSP サーバ |
 | `cfl-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
-| `cfl-app` | bundle からフォームを自動生成する Web アプリ v0 |
+| `cfl-app` | Web UI（CFL エディタ＋実行 `/`、bundle 生成フォーム `/generate`） |
 
 ## 開発
 
