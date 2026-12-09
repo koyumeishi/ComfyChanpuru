@@ -751,6 +751,18 @@ fn binop_of_kind(kind: SyntaxKind) -> Option<BinOp> {
 // ---- 文字列デコード (CST トークンは原文のため再デコードする) ----
 
 fn decode_str_token(raw: &str) -> String {
+    // raw string: r"..." / r#"..."# (エスケープなしでそのまま)
+    if let Some(rest) = raw.strip_prefix('r') {
+        let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+        if rest.as_bytes().get(hashes) == Some(&b'"') {
+            let after_open = &rest[hashes + 1..];
+            let closing = format!("\"{}", "#".repeat(hashes));
+            if let Some(inner) = after_open.strip_suffix(&closing) {
+                return inner.to_owned();
+            }
+            return after_open.to_owned();
+        }
+    }
     let inner = raw
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))

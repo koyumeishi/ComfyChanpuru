@@ -172,6 +172,18 @@ impl<'a> Lexer<'a> {
             }
         }
         let text = &self.src[start..self.pos];
+        // raw string: r"..." / r#"..."# / r##"..."## (複数行・引用符を含む)
+        if text == "r" {
+            if let Some(hashes) = self.raw_string_hashes() {
+                let (content, terminated) = self.scan_raw_string(hashes);
+                let end = self.pos;
+                if !terminated {
+                    self.diag("CF0103", Span::new(start, end), "unterminated string literal");
+                }
+                self.push(TokenKind::Str, start, content);
+                return;
+            }
+        }
         // f("...") 形式
         if text == "f" && self.peek_at(0) == Some(b'"') {
             self.pos += 1; // 開き引用符
@@ -218,6 +230,42 @@ impl<'a> Lexer<'a> {
         let text: String = self.src[start..self.pos].chars().filter(|c| *c != '_').collect();
         let kind = if is_float { TokenKind::Float } else { TokenKind::Int };
         self.push(kind, start, text);
+    }
+
+    /// 現在位置の直後が raw string の開始 (`"`, `#"`, `##"` …) かを判定し、
+    /// ハッシュの個数を返す。self.pos は識別子 `r` の直後。
+    fn raw_string_hashes(&self) -> Option<usize> {
+        let mut hashes = 0usize;
+        while self.peek_at(hashes) == Some(b'#') {
+            hashes += 1;
+        }
+        if self.peek_at(hashes) == Some(b'"') {
+            Some(hashes)
+        } else {
+            None
+        }
+    }
+
+    /// raw string 本体を走査する。現在位置は `r` の直後。
+    /// 終端は `"` の後にハッシュが `hashes` 個続くもの。
+    /// 内容はエスケープせずそのまま返す (改行可)。
+    fn scan_raw_string(&mut self, hashes: usize) -> (String, bool) {
+        // ハッシュ列と開き引用符を飛ばす
+        self.pos += hashes + 1;
+        let content_start = self.pos;
+        while self.pos < self.bytes.len() {
+            if self.bytes[self.pos] == b'"' {
+                let closing_ok = (0..hashes)
+                    .all(|i| self.peek_at(1 + i) == Some(b'#'));
+                if closing_ok {
+                    let content = self.src[content_start..self.pos].to_owned();
+                    self.pos += 1 + hashes;
+                    return (content, true);
+                }
+            }
+            self.pos += 1;
+        }
+        (self.src[content_start..self.pos].to_owned(), false)
     }
 
     /// 開き引用符の直後から走査し、デコード済み内容と終端したかを返す。
@@ -495,6 +543,23 @@ mod tests {
         assert!(diags.iter().any(|d| d.code == "CF0101"), "{diags:?}");
         let texts: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
         assert!(texts.contains(&"x") && texts.contains(&"y"));
+    }
+
+    #[test]
+    fn raw_string_is_single_multiline_token() {
+        let src = "r#\"a \"quoted\" line\nsecond \\n literal\"# x";
+        let (tokens, diags) = lex(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(tokens[0].kind, TokenKind::Str);
+        assert_eq!(tokens[0].text, "a \"quoted\" line\nsecond \\n literal");
+        assert_eq!(tokens[1].kind, TokenKind::Ident);
+        assert_eq!(tokens[1].text, "x");
+        // CST の原文保持 (tree.text == source) も崩れない
+        let src = "pub graph g() { x = r#\"multi\nline\"# }";
+        let (green, cdiags) = crate::cst::parse_cst(src);
+        assert!(cdiags.is_empty(), "{cdiags:?}");
+        let tree = crate::cst::SyntaxNode::new_root(green);
+        assert_eq!(tree.text().to_string(), src);
     }
 
     #[test]
