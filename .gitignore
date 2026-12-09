@@ -6,3 +6,6 @@ target/
 /tmp/
 *.log
 *.bak
+
+# comfyc-web の generate ストア (bundle ライブラリ + 履歴 / 既定のデータディレクトリ)
+.comfyc-web/

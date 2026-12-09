@@ -2,12 +2,15 @@
 //!
 //! - `/` — ComfyChanpuru Editor: `.chanpuru` を編集し、サーバ側で検査・コンパイルして
 //!   prompt/workflow/bundle JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
-//! - `/generate` — bundle.json の param フォームから生成するアプリ (M5 v0)。
+//! - `/generate` — bundle.json の param フォームから生成するアプリ。
+//!   よく使う bundle をライブラリとして保存して切り替えられ (file / paste /
+//!   editor からの handoff で投入)、生成履歴はギャラリーとして振り返れる。
+//!   画像の実ファイルは保持せず、ComfyUI サーバの `/view` を都度プロキシ取得する。
 //!
 //! 実行はサーバ側 (`comfyc-client`) 経由で行うためブラウザの CORS に依存しない。
 //! 投入はジョブとして別スレッドで実行し、`GET /api/jobs/<id>` で進捗を引く。
 //!
-//! 起動: `comfyc-web [--host 127.0.0.1] [--port 8765] [--schema <object_info.json>]`
+//! 起動: `comfyc-web [--host 127.0.0.1] [--port 8765] [--schema <object_info.json>] [--data-dir <dir>]`
 //! スキーマ探索順: `--schema` → `$COMFYC_OBJECT_INFO` → `./comfyui.object_info.json`
 //! → `./docs/research/fixtures/object_info.json`。起動後に
 //! `POST /api/nodes/sync` (サーバから `/object_info` 取得) や
@@ -39,6 +42,10 @@ struct Args {
     /// `./comfyui.object_info.json` かリポジトリ内フィクスチャ)
     #[arg(long = "schema")]
     schema: Option<PathBuf>,
+    /// generate 用の保存先ディレクトリ (bundle ライブラリ + 履歴の JSON ストア)。
+    /// 省略時は `$COMFYC_WEB_DATA_DIR`、無ければ `./.comfyc-web`。
+    #[arg(long = "data-dir")]
+    data_dir: Option<PathBuf>,
 }
 
 /// アプリ共有状態。
@@ -47,6 +54,11 @@ struct State {
     schema_path: Option<PathBuf>,
     jobs: Arc<Mutex<HashMap<String, Arc<Mutex<Job>>>>>,
     job_seq: AtomicU64,
+    /// bundle ライブラリ + 生成履歴のストア (ファイルへ永続化、書き込み失敗時はメモリのみ)。
+    store: Arc<Mutex<GenerateStore>>,
+    store_path: PathBuf,
+    /// editor → generate の bundle 引き継ぎ (1回だけ読めるメモリ上の受け渡し)。
+    handoffs: Arc<Mutex<HashMap<String, Handoff>>>,
 }
 
 #[derive(Default)]
@@ -58,16 +70,34 @@ struct Job {
     entry: Option<Value>,
     error: Option<String>,
     server: String,
+    /// generate 投入時のメタ情報 ({bundleName, bundleId, label, values})。
+    /// 成功時に履歴へ記録される。editor の run では None。
+    meta: Option<Value>,
+}
+
+/// editor から generate へ渡す bundle (リダイレクト直後に1回だけ取得できる)。
+#[derive(Clone)]
+struct Handoff {
+    bundle: Value,
+    server: String,
+    name: String,
+    created_at: u64,
 }
 
 fn main() {
     let args = Args::parse();
     let (schema, schema_path) = load_initial_schema(args.schema.as_deref());
+    let data_dir = resolve_data_dir(args.data_dir.as_deref());
+    let store_path = data_dir.join("generate-store.json");
+    let store = load_store(&store_path);
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
         schema_path,
         jobs: Arc::new(Mutex::new(HashMap::new())),
         job_seq: AtomicU64::new(0),
+        store: Arc::new(Mutex::new(store)),
+        store_path,
+        handoffs: Arc::new(Mutex::new(HashMap::new())),
     });
     let server = Server::http((args.host.as_str(), args.port)).expect("bind comfyc-web server");
     // 起動ログは stdout へベストエフォートで出す (パイプ切断時に落とさない)
@@ -94,6 +124,16 @@ fn main() {
                     "  schema: none (use Sync nodes in the editor, or pass --schema)"
                 );
             }
+        }
+        {
+            let store = state.store.lock().unwrap();
+            let _ = writeln!(
+                out,
+                "  generate store: {} ({} bundles, {} history entries)",
+                state.store_path.display(),
+                store.bundles.len(),
+                store.history.len()
+            );
         }
         let _ = out.flush();
     }
@@ -138,6 +178,368 @@ fn load_initial_schema(
     (None, None)
 }
 
+fn resolve_data_dir(arg: Option<&std::path::Path>) -> PathBuf {
+    if let Some(p) = arg {
+        return p.to_path_buf();
+    }
+    if let Ok(env) = std::env::var("COMFYC_WEB_DATA_DIR") {
+        if !env.is_empty() {
+            return PathBuf::from(env);
+        }
+    }
+    PathBuf::from(".comfyc-web")
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// プレフィックス付きの一意 id (`<prefix>-<seq>-<nanos>`)。
+fn new_id(state: &State, prefix: &str) -> String {
+    let seq = state.job_seq.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{prefix}-{seq}-{nanos}")
+}
+
+fn query_params(query: &str) -> HashMap<String, String> {
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_owned(), percent_decode(v)))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// generate ストア: bundle ライブラリ + 生成履歴 (JSON ファイルへ永続化)
+// ---------------------------------------------------------------------------
+//
+// 画像の実バイト列は保持しない。履歴は「どの ComfyUI サーバの・どのファイルが・
+// どんな入力で生まれたか」のメタデータだけを残し、画像は表示時に
+// `/api/view?server=...` プロキシ経由で ComfyUI へ取りに行く。
+
+/// 保存できる bundle の上限件数 (超過時は更新の古いものから間引く)。
+const MAX_BUNDLES: usize = 100;
+/// 保持する生成履歴の上限件数 (超過時は古いものから間引く)。
+const MAX_HISTORY: usize = 200;
+/// 1 bundle あたりの JSON サイズ上限 (およその上限として文字列長で測る)。
+const MAX_BUNDLE_BYTES: usize = 2_000_000;
+/// 同時に保持する handoff (editor → generate の受け渡し) の上限。
+const MAX_HANDOFFS: usize = 20;
+
+struct SavedBundle {
+    id: String,
+    name: String,
+    bundle: Value,
+    created_at: u64,
+    updated_at: u64,
+}
+
+struct HistoryEntry {
+    id: String,
+    created_at: u64,
+    server: String,
+    prompt_id: Option<String>,
+    bundle_id: Option<String>,
+    bundle_name: String,
+    label: String,
+    values: Value,
+    prompt: Value,
+    /// [{filename, subfolder, type, node}] — url は返却時に組み立てる。
+    images: Vec<Value>,
+}
+
+#[derive(Default)]
+struct GenerateStore {
+    bundles: Vec<SavedBundle>,
+    history: Vec<HistoryEntry>,
+}
+
+impl GenerateStore {
+    fn bundle_to_json(b: &SavedBundle) -> Value {
+        json!({
+            "id": b.id,
+            "name": b.name,
+            "bundle": b.bundle,
+            "createdAt": b.created_at,
+            "updatedAt": b.updated_at,
+        })
+    }
+
+    fn bundle_summary_json(b: &SavedBundle) -> Value {
+        let param_count = b
+            .bundle
+            .get("params")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+        json!({
+            "id": b.id,
+            "name": b.name,
+            "createdAt": b.created_at,
+            "updatedAt": b.updated_at,
+            "paramCount": param_count,
+            "metaName": b.bundle.get("meta").and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or(""),
+        })
+    }
+
+    /// 履歴1件の JSON。`include_prompt` の時だけ重い prompt 全文を付ける (一覧では省略)。
+    fn history_to_json(h: &HistoryEntry, include_prompt: bool) -> Value {
+        let images: Vec<Value> = h
+            .images
+            .iter()
+            .map(|img| {
+                let filename = img.get("filename").and_then(Value::as_str).unwrap_or("");
+                let subfolder = img.get("subfolder").and_then(Value::as_str).unwrap_or("");
+                let ty = img.get("type").and_then(Value::as_str).unwrap_or("output");
+                json!({
+                    "filename": filename,
+                    "subfolder": subfolder,
+                    "type": ty,
+                    "node": img.get("node").cloned().unwrap_or(Value::Null),
+                    "url": view_url_for_server(&h.server, filename, subfolder, ty),
+                })
+            })
+            .collect();
+        let mut v = json!({
+            "id": h.id,
+            "createdAt": h.created_at,
+            "server": h.server,
+            "promptId": h.prompt_id,
+            "bundleId": h.bundle_id,
+            "bundleName": h.bundle_name,
+            "label": h.label,
+            "values": h.values,
+            "images": images,
+            "hasPrompt": !h.prompt.is_null(),
+        });
+        if include_prompt {
+            v["prompt"] = h.prompt.clone();
+        }
+        v
+    }
+
+    fn history_to_stored_json(h: &HistoryEntry) -> Value {
+        json!({
+            "id": h.id,
+            "createdAt": h.created_at,
+            "server": h.server,
+            "promptId": h.prompt_id,
+            "bundleId": h.bundle_id,
+            "bundleName": h.bundle_name,
+            "label": h.label,
+            "values": h.values,
+            "prompt": h.prompt,
+            "images": h.images,
+        })
+    }
+
+    fn history_from_json(v: &Value) -> Option<HistoryEntry> {
+        let id = v.get("id")?.as_str()?.to_owned();
+        let images = v
+            .get("images")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|img| {
+                let filename = img.get("filename")?.as_str()?.to_owned();
+                Some(json!({
+                    "filename": filename,
+                    "subfolder": img.get("subfolder").and_then(Value::as_str).unwrap_or(""),
+                    "type": img.get("type").and_then(Value::as_str).unwrap_or("output"),
+                    "node": img.get("node").cloned().unwrap_or(Value::Null),
+                }))
+            })
+            .collect();
+        Some(HistoryEntry {
+            id,
+            created_at: v.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
+            server: v.get("server").and_then(Value::as_str).unwrap_or("").to_owned(),
+            prompt_id: v.get("promptId").and_then(Value::as_str).map(str::to_owned),
+            bundle_id: v.get("bundleId").and_then(Value::as_str).map(str::to_owned),
+            bundle_name: v.get("bundleName").and_then(Value::as_str).unwrap_or("").to_owned(),
+            label: v.get("label").and_then(Value::as_str).unwrap_or("").to_owned(),
+            values: v.get("values").cloned().unwrap_or(json!({})),
+            prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
+            images,
+        })
+    }
+
+    /// 履歴を追加し、上限を超えた古い分を落とす。履歴は新しい順に保持する。
+    fn push_history(&mut self, entry: HistoryEntry) {
+        self.history.insert(0, entry);
+        self.history.truncate(MAX_HISTORY);
+    }
+
+    /// bundle を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
+    /// 追加/更新後のエントリ (コピー) を返す。
+    fn upsert_bundle(&mut self, id: String, name: String, bundle: Value, now: u64) -> SavedBundle {
+        if let Some(existing) = self.bundles.iter_mut().find(|b| b.id == id) {
+            existing.name = name;
+            existing.bundle = bundle;
+            existing.updated_at = now;
+        } else {
+            self.bundles.push(SavedBundle {
+                id: id.clone(),
+                name,
+                bundle,
+                created_at: now,
+                updated_at: now,
+            });
+            while self.bundles.len() > MAX_BUNDLES {
+                let pos = self
+                    .bundles
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, b)| b.updated_at)
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                self.bundles.remove(pos);
+            }
+        }
+        self.bundles
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| SavedBundle {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                bundle: b.bundle.clone(),
+                created_at: b.created_at,
+                updated_at: b.updated_at,
+            })
+            .unwrap_or_else(|| SavedBundle {
+                id,
+                name: String::new(),
+                bundle: Value::Null,
+                created_at: now,
+                updated_at: now,
+            })
+    }
+}
+
+fn load_store(path: &std::path::Path) -> GenerateStore {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return GenerateStore::default();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        eprintln!("warning: generate store {} は壊れているため空で起動します", path.display());
+        return GenerateStore::default();
+    };
+    let mut store = GenerateStore::default();
+    if let Some(bundles) = v.get("bundles").and_then(Value::as_array) {
+        for b in bundles {
+            let (Some(id), Some(bundle)) = (
+                b.get("id").and_then(Value::as_str),
+                b.get("bundle").cloned(),
+            ) else {
+                continue;
+            };
+            store.bundles.push(SavedBundle {
+                id: id.to_owned(),
+                name: b.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                bundle,
+                created_at: b.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
+                updated_at: b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
+            });
+        }
+    }
+    if let Some(history) = v.get("history").and_then(Value::as_array) {
+        for h in history {
+            if let Some(entry) = GenerateStore::history_from_json(h) {
+                store.history.push(entry);
+            }
+        }
+    }
+    store.history.truncate(MAX_HISTORY);
+    store
+}
+
+/// ストアをファイルへ保存する (一時ファイル + rename、失敗時はベストエフォートで諦める)。
+fn save_store(path: &std::path::Path, store: &GenerateStore) {
+    let value = json!({
+        "version": 1,
+        "bundles": store.bundles.iter().map(GenerateStore::bundle_to_json).collect::<Vec<_>>(),
+        "history": store.history.iter().map(GenerateStore::history_to_stored_json).collect::<Vec<_>>(),
+    });
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    if std::fs::write(&tmp_path, value.to_string()).is_ok() {
+        if std::fs::rename(&tmp_path, path).is_ok() {
+            return;
+        }
+    }
+    let _ = std::fs::write(path, value.to_string());
+}
+
+fn save_store_locked(state: &State, store: &GenerateStore) {
+    save_store(&state.store_path, store);
+}
+
+/// bundle の形を検証し、正規化して返す (保存・handoff 共用)。
+/// `graph` (非空のオブジェクト) が必須で、`params` が無ければ空配列を補う。
+fn validate_bundle(bundle: &Value) -> Result<Value, String> {
+    let obj = bundle
+        .as_object()
+        .ok_or_else(|| "bundle must be a JSON object".to_owned())?;
+    let graph = obj
+        .get("graph")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "bundle has no `graph` object (expected a .bundle.json)".to_owned())?;
+    if graph.is_empty() {
+        return Err("bundle `graph` is empty".to_owned());
+    }
+    if let Some(params) = obj.get("params") {
+        if !params.is_array() {
+            return Err("bundle `params` must be an array".to_owned());
+        }
+    }
+    if bundle.to_string().len() > MAX_BUNDLE_BYTES {
+        return Err(format!("bundle is too large (max {MAX_BUNDLE_BYTES} bytes)"));
+    }
+    let mut normalized = bundle.clone();
+    if normalized.get("params").is_none() {
+        normalized["params"] = json!([]);
+    }
+    Ok(normalized)
+}
+
+/// ライブラリ名の決定: 明示指定 (保存時に入力した名前) があればそれを最優先し、
+/// 無ければ bundle の meta.name、最後に既定の名前を使う。
+fn bundle_display_name(bundle: &Value, explicit: &str) -> String {
+    if !explicit.trim().is_empty() {
+        return explicit.trim().to_owned();
+    }
+    let name = bundle
+        .get("meta")
+        .and_then(|m| m.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match name {
+        Some(n) => n.to_owned(),
+        None => "unnamed bundle".to_owned(),
+    }
+}
+
+/// ComfyUI 本体から画像を取るプロキシ URL (サーバ URL を直接指定する形)。
+fn view_url_for_server(server: &str, filename: &str, subfolder: &str, ty: &str) -> String {
+    format!(
+        "/api/view?server={}&filename={}&subfolder={}&type={}",
+        percent_encode(server.trim_end_matches('/')),
+        percent_encode(filename),
+        percent_encode(subfolder),
+        percent_encode(ty),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // ルーティング
 // ---------------------------------------------------------------------------
@@ -173,6 +575,26 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/nodes/sync") => handle_nodes_sync(request, state),
         (Method::Post, "/api/schema") => handle_schema_upload(request, state),
         (Method::Get, "/api/schema") => handle_schema_info(request, state),
+        (Method::Get, "/api/generate/bundles") => handle_bundles_list(request, state),
+        (Method::Post, "/api/generate/bundles") => handle_bundle_save(request, state),
+        (Method::Get, "/api/generate/history") => handle_history_list(request, state),
+        (Method::Post, "/api/generate/history/clear") => handle_history_clear(request, state),
+        (Method::Post, "/api/generate/handoff") => handle_handoff_save(request, state),
+        (Method::Get, p) if p.starts_with("/api/generate/bundles/") => {
+            handle_bundle_get(request, state, &p["/api/generate/bundles/".len()..]);
+        }
+        (Method::Delete, p) if p.starts_with("/api/generate/bundles/") => {
+            handle_bundle_delete(request, state, &p["/api/generate/bundles/".len()..]);
+        }
+        (Method::Get, p) if p.starts_with("/api/generate/history/") => {
+            handle_history_get(request, state, &p["/api/generate/history/".len()..]);
+        }
+        (Method::Delete, p) if p.starts_with("/api/generate/history/") => {
+            handle_history_delete(request, state, &p["/api/generate/history/".len()..]);
+        }
+        (Method::Get, p) if p.starts_with("/api/generate/handoff/") => {
+            handle_handoff_get(request, state, &p["/api/generate/handoff/".len()..]);
+        }
         (Method::Get, p) if p.starts_with("/api/jobs/") => {
             handle_job(request, state, &p["/api/jobs/".len()..]);
         }
@@ -231,6 +653,207 @@ fn handle_patch(mut request: Request) {
     match comfyc_client::apply_params(bundle, values) {
         Ok(prompt) => respond_json(request, 200, prompt),
         Err(msg) => respond_json(request, 400, json!({"error": msg})),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// API: generate の bundle ライブラリ / 履歴 / handoff
+// ---------------------------------------------------------------------------
+
+fn handle_bundles_list(request: Request, state: &State) {
+    let store = state.store.lock().unwrap();
+    let mut bundles: Vec<Value> = store
+        .bundles
+        .iter()
+        .map(GenerateStore::bundle_summary_json)
+        .collect();
+    // 更新の新しい順 (切り替え用セレクトの既定を直近のものにする)
+    bundles.sort_by_key(|b| std::cmp::Reverse(b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
+    respond_json(request, 200, json!({"bundles": bundles}));
+}
+
+/// Body: `{id?, name?, bundle}`。id が既存なら更新、無ければ新規作成。
+fn handle_bundle_save(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let Some(bundle_raw) = parsed.get("bundle") else {
+        respond_json(request, 400, json!({"error": "missing `bundle`"}));
+        return;
+    };
+    let bundle = match validate_bundle(bundle_raw) {
+        Ok(b) => b,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
+    let name = bundle_display_name(&bundle, name_hint);
+    let now = now_unix();
+    let saved = {
+        let mut store = state.store.lock().unwrap();
+        let id = match parsed.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            Some(existing) if store.bundles.iter().any(|b| b.id == existing) => {
+                existing.to_owned()
+            }
+            _ => new_id(state, "bundle"),
+        };
+        let saved = store.upsert_bundle(id, name, bundle, now);
+        save_store_locked(state, &store);
+        saved
+    };
+    respond_json(
+        request,
+        200,
+        json!({
+            "id": saved.id,
+            "name": saved.name,
+            "createdAt": saved.created_at,
+            "updatedAt": saved.updated_at,
+        }),
+    );
+}
+
+fn handle_bundle_get(request: Request, state: &State, id: &str) {
+    let id = percent_decode(id);
+    let store = state.store.lock().unwrap();
+    match store.bundles.iter().find(|b| b.id == id) {
+        Some(b) => respond_json(request, 200, GenerateStore::bundle_to_json(b)),
+        None => respond_json(request, 404, json!({"error": "bundle not found"})),
+    }
+}
+
+fn handle_bundle_delete(request: Request, state: &State, id: &str) {
+    let id = percent_decode(id);
+    let mut store = state.store.lock().unwrap();
+    let before = store.bundles.len();
+    store.bundles.retain(|b| b.id != id);
+    if store.bundles.len() == before {
+        respond_json(request, 404, json!({"error": "bundle not found"}));
+        return;
+    }
+    save_store_locked(state, &store);
+    respond_json(request, 200, json!({"deleted": true, "id": id}));
+}
+
+fn handle_history_list(request: Request, state: &State) {
+    let store = state.store.lock().unwrap();
+    let entries: Vec<Value> = store
+        .history
+        .iter()
+        .map(|h| GenerateStore::history_to_json(h, false))
+        .collect();
+    respond_json(request, 200, json!({"entries": entries}));
+}
+
+fn handle_history_get(request: Request, state: &State, id: &str) {
+    let id = percent_decode(id);
+    let store = state.store.lock().unwrap();
+    match store.history.iter().find(|h| h.id == id) {
+        Some(h) => respond_json(request, 200, GenerateStore::history_to_json(h, true)),
+        None => respond_json(request, 404, json!({"error": "history entry not found"})),
+    }
+}
+
+fn handle_history_delete(request: Request, state: &State, id: &str) {
+    let id = percent_decode(id);
+    let mut store = state.store.lock().unwrap();
+    let before = store.history.len();
+    store.history.retain(|h| h.id != id);
+    if store.history.len() == before {
+        respond_json(request, 404, json!({"error": "history entry not found"}));
+        return;
+    }
+    save_store_locked(state, &store);
+    respond_json(request, 200, json!({"deleted": true, "id": id}));
+}
+
+fn handle_history_clear(request: Request, state: &State) {
+    let mut store = state.store.lock().unwrap();
+    let cleared = store.history.len();
+    store.history.clear();
+    save_store_locked(state, &store);
+    respond_json(request, 200, json!({"cleared": cleared}));
+}
+
+/// editor → generate の引き継ぎ保存。Body: `{bundle, server?, name?}` → `{id, url}`。
+fn handle_handoff_save(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let Some(bundle_raw) = parsed.get("bundle") else {
+        respond_json(request, 400, json!({"error": "missing `bundle`"}));
+        return;
+    };
+    let bundle = match validate_bundle(bundle_raw) {
+        Ok(b) => b,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
+    let name = bundle_display_name(&bundle, name_hint);
+    let server = parsed
+        .get("server")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_owned();
+    let id = new_id(state, "handoff");
+    {
+        let mut handoffs = state.handoffs.lock().unwrap();
+        if handoffs.len() >= MAX_HANDOFFS {
+            if let Some(oldest) = handoffs
+                .iter()
+                .min_by_key(|(_, h)| h.created_at)
+                .map(|(k, _)| k.clone())
+            {
+                handoffs.remove(&oldest);
+            }
+        }
+        handoffs.insert(
+            id.clone(),
+            Handoff {
+                bundle,
+                server,
+                name,
+                created_at: now_unix(),
+            },
+        );
+    }
+    respond_json(
+        request,
+        200,
+        json!({"id": id, "url": format!("/generate?handoff={id}")}),
+    );
+}
+
+/// handoff を1回だけ取り出す (取り出し後に削除)。generate ページのリダイレクト先。
+fn handle_handoff_get(request: Request, state: &State, id: &str) {
+    let id = percent_decode(id);
+    let handoff = state.handoffs.lock().unwrap().remove(&id);
+    match handoff {
+        Some(h) => respond_json(
+            request,
+            200,
+            json!({
+                "bundle": h.bundle,
+                "server": h.server,
+                "name": h.name,
+                "createdAt": h.created_at,
+            }),
+        ),
+        None => respond_json(request, 404, json!({"error": "handoff not found (expired or already used)"})),
     }
 }
 
@@ -921,7 +1544,8 @@ fn handle_run(mut request: Request, state: &State) {
         }
     };
 
-    let job_id = spawn_run_job(state, server, compiled.prompt, timeout_secs);
+    let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
+    let job_id = spawn_run_job(state, server, compiled.prompt, timeout_secs, meta);
     respond_json(request, 202, json!({"jobId": job_id, "status": "running"}));
 }
 
@@ -933,6 +1557,7 @@ fn spawn_run_job(
     server: String,
     prompt: Value,
     timeout_secs: u64,
+    meta: Option<Value>,
 ) -> String {
     let seq = state.job_seq.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -940,10 +1565,17 @@ fn spawn_run_job(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let job_id = format!("job-{seq}-{nanos}");
+    // meta 付きジョブ (generate) は成功時に履歴へ残すため、記録用コンテキストを渡す
+    let history_ctx = meta.as_ref().map(|_| HistoryCtx {
+        id: format!("history-{seq}-{nanos}"),
+        store: state.store.clone(),
+        store_path: state.store_path.clone(),
+    });
     let job = Arc::new(Mutex::new(Job {
         status: "running",
         message: "submitting…".to_owned(),
         server: server.clone(),
+        meta,
         ..Job::default()
     }));
     state
@@ -952,13 +1584,28 @@ fn spawn_run_job(
         .unwrap()
         .insert(job_id.clone(), job.clone());
     std::thread::spawn(move || {
-        run_job(job, server, prompt, Duration::from_secs(timeout_secs));
+        run_job(
+            job,
+            server,
+            prompt,
+            Duration::from_secs(timeout_secs),
+            history_ctx,
+        );
     });
     job_id
 }
 
+/// ジョブ成功時の履歴記録に必要な共有ストア参照。
+struct HistoryCtx {
+    id: String,
+    store: Arc<Mutex<GenerateStore>>,
+    store_path: PathBuf,
+}
+
 /// generate ページ用: 既存 prompt JSON をそのまま ComfyUI へ投入する。
-/// Body: `{prompt, server, timeoutSecs?}`
+/// Body: `{prompt, server, timeoutSecs?, meta?}`。
+/// `meta` (`{bundleName?, bundleId?, label?, values?}`) があれば成功時に
+/// その内容で生成履歴を1件記録する (generate ギャラリー用)。
 fn handle_submit(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
@@ -990,7 +1637,8 @@ fn handle_submit(mut request: Request, state: &State) {
         .and_then(Value::as_u64)
         .unwrap_or(600)
         .clamp(1, 3600);
-    let job_id = spawn_run_job(state, server, prompt, timeout_secs);
+    let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
+    let job_id = spawn_run_job(state, server, prompt, timeout_secs, meta);
     respond_json(request, 202, json!({"jobId": job_id, "status": "running"}));
 }
 
@@ -999,8 +1647,14 @@ fn set_job<F: FnOnce(&mut Job)>(job: &Arc<Mutex<Job>>, f: F) {
     f(&mut j);
 }
 
-fn run_job(job: Arc<Mutex<Job>>, server: String, prompt: Value, timeout: Duration) {
-    let client = comfyc_client::Client::new(server);
+fn run_job(
+    job: Arc<Mutex<Job>>,
+    server: String,
+    prompt: Value,
+    timeout: Duration,
+    history_ctx: Option<HistoryCtx>,
+) {
+    let client = comfyc_client::Client::new(server.clone());
     let progress_job = job.clone();
     let result = client.submit_and_wait_with_progress(&prompt, timeout, &mut |ev| {
         let mut j = progress_job.lock().unwrap();
@@ -1062,6 +1716,38 @@ fn run_job(job: Arc<Mutex<Job>>, server: String, prompt: Value, timeout: Duratio
                 .and_then(|a| a.get(1))
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            // generate 投入 (meta 付き) は履歴ギャラリーへ1件残す。
+            // 画像バイト列は保持せず、ファイル名と入力だけを記録する。
+            if let Some(ctx) = &history_ctx {
+                let (meta, job_pid) = {
+                    let j = job.lock().unwrap();
+                    (j.meta.clone(), j.prompt_id.clone())
+                };
+                if let Some(meta) = meta {
+                    let entry = HistoryEntry {
+                        id: ctx.id.clone(),
+                        created_at: now_unix(),
+                        server: server.clone(),
+                        prompt_id: job_pid.or_else(|| pid_from_entry.clone()),
+                        bundle_id: meta
+                            .get("bundleId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        bundle_name: meta
+                            .get("bundleName")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                        label: meta.get("label").and_then(Value::as_str).unwrap_or("").to_owned(),
+                        values: meta.get("values").cloned().unwrap_or(json!({})),
+                        prompt: prompt.clone(),
+                        images: images_from_entry(&entry),
+                    };
+                    let mut store = ctx.store.lock().unwrap();
+                    store.push_history(entry);
+                    save_store(&ctx.store_path, &store);
+                }
+            }
             set_job(&job, |j| {
                 j.status = "succeeded";
                 j.message = "done".to_owned();
@@ -1081,38 +1767,55 @@ fn run_job(job: Arc<Mutex<Job>>, server: String, prompt: Value, timeout: Duratio
     }
 }
 
+/// 履歴エントリの `outputs` から画像参照の一覧を取り出す (filename 必須)。
+/// 返却要素は `{filename, subfolder, type, node}` で url は付けない (呼び出し側で組む)。
+fn images_from_entry(entry: &Value) -> Vec<Value> {
+    let mut images = Vec::new();
+    if let Some(outputs) = entry.get("outputs").and_then(Value::as_object) {
+        for (node, node_out) in outputs {
+            let Some(list) = node_out.get("images").and_then(Value::as_array) else {
+                continue;
+            };
+            for image in list {
+                let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
+                if filename.is_empty() {
+                    continue;
+                }
+                images.push(json!({
+                    "filename": filename,
+                    "subfolder": image.get("subfolder").and_then(Value::as_str).unwrap_or(""),
+                    "type": image.get("type").and_then(Value::as_str).unwrap_or("output"),
+                    "node": node,
+                }));
+            }
+        }
+    }
+    images
+}
+
 fn job_to_json(job_id: &str, job: &Job) -> Value {
     let mut images = Vec::new();
     if let Some(entry) = &job.entry {
-        if let Some(outputs) = entry.get("outputs").and_then(Value::as_object) {
-            for node_out in outputs.values() {
-                let Some(list) = node_out.get("images").and_then(Value::as_array) else {
-                    continue;
-                };
-                for image in list {
-                    let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
-                    if filename.is_empty() {
-                        continue;
-                    }
-                    let subfolder = image.get("subfolder").and_then(Value::as_str).unwrap_or("");
-                    let ty = image.get("type").and_then(Value::as_str).unwrap_or("output");
-                    // 画像は comfyc-web 経由で配信する (ブラウザから ComfyUI を
-                    // 直接叩くと Origin チェックで 403 になるため)
-                    let url = format!(
-                        "/api/view?job={}&filename={}&subfolder={}&type={}",
-                        percent_encode(job_id),
-                        percent_encode(filename),
-                        percent_encode(subfolder),
-                        percent_encode(ty),
-                    );
-                    images.push(json!({
-                        "filename": filename,
-                        "subfolder": subfolder,
-                        "type": ty,
-                        "url": url,
-                    }));
-                }
-            }
+        for image in images_from_entry(entry) {
+            let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
+            let subfolder = image.get("subfolder").and_then(Value::as_str).unwrap_or("");
+            let ty = image.get("type").and_then(Value::as_str).unwrap_or("output");
+            // 画像は comfyc-web 経由で配信する (ブラウザから ComfyUI を
+            // 直接叩くと Origin チェックで 403 になるため)
+            let url = format!(
+                "/api/view?job={}&filename={}&subfolder={}&type={}",
+                percent_encode(job_id),
+                percent_encode(filename),
+                percent_encode(subfolder),
+                percent_encode(ty),
+            );
+            images.push(json!({
+                "filename": filename,
+                "subfolder": subfolder,
+                "type": ty,
+                "node": image.get("node").cloned().unwrap_or(Value::Null),
+                "url": url,
+            }));
         }
     }
     json!({
@@ -1141,27 +1844,35 @@ fn handle_job(request: Request, state: &State, job_id: &str) {
     }
 }
 
-/// `GET /api/view?job=<id>&filename=<name>&subfolder=<sub>&type=<type>`
-/// ジョブが投げた先の ComfyUI の `/view` をプロキシしてバイト列を返す。
+/// `GET /api/view?job=<id>&filename=<name>&subfolder=<sub>&type=<type>` または
+/// `GET /api/view?server=<url>&filename=<name>&subfolder=<sub>&type=<type>`
+/// ComfyUI の `/view` をプロキシしてバイト列を返す。job 指定は従来互換で、
+/// server 指定は履歴ギャラリー用 (comfyc-web 再起動後も履歴から画像を引ける)。
 fn handle_view(request: Request, state: &State, query: &str) {
-    let params: HashMap<String, String> = query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| (k.to_owned(), percent_decode(v)))
-        .collect();
+    let params = query_params(query);
     let job_id = params.get("job").map(String::as_str).unwrap_or("");
     let filename = params.get("filename").map(String::as_str).unwrap_or("");
-    if job_id.is_empty() || filename.is_empty() {
-        respond_text(request, 400, "text/plain; charset=utf-8", "missing job/filename");
+    let server_param = params.get("server").map(String::as_str).unwrap_or("").trim();
+    if filename.is_empty() || (job_id.is_empty() && server_param.is_empty()) {
+        respond_text(request, 400, "text/plain; charset=utf-8", "missing job/server or filename");
         return;
     }
-    let server = {
-        let jobs = state.jobs.lock().unwrap();
-        jobs.get(job_id).map(|j| j.lock().unwrap().server.clone())
-    };
-    let Some(server) = server else {
-        respond_text(request, 404, "text/plain; charset=utf-8", "job not found");
-        return;
+    let server = if !server_param.is_empty() {
+        if !(server_param.starts_with("http://") || server_param.starts_with("https://")) {
+            respond_text(request, 400, "text/plain; charset=utf-8", "invalid server url");
+            return;
+        }
+        server_param.trim_end_matches('/').to_owned()
+    } else {
+        let found = {
+            let jobs = state.jobs.lock().unwrap();
+            jobs.get(job_id).map(|j| j.lock().unwrap().server.clone())
+        };
+        let Some(server) = found else {
+            respond_text(request, 404, "text/plain; charset=utf-8", "job not found");
+            return;
+        };
+        server
     };
     let subfolder = params.get("subfolder").map(String::as_str).unwrap_or("");
     let ty = params.get("type").map(String::as_str).unwrap_or("output");
@@ -1259,6 +1970,7 @@ mod tests {
             })),
             error: None,
             server: "http://127.0.0.1:8188/".to_owned(),
+            meta: None,
         };
         let v = job_to_json("job-1", &job);
         assert_eq!(v["status"], "succeeded");

@@ -13,6 +13,22 @@ use std::time::{Duration, Instant};
 struct App {
     child: Child,
     port: u16,
+    data_dir: std::path::PathBuf,
+}
+
+/// テストごとに一意のデータディレクトリ (ストアファイル) を作る。
+fn unique_data_dir() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "comfyc-web-test-{}-{seq}-{nanos}",
+        std::process::id()
+    ))
 }
 
 const EXAMPLE_SOURCE: &str = r#"use comfy.std as n
@@ -27,12 +43,23 @@ pub graph classical_upscale() -> Image {
 
 impl App {
     fn spawn() -> App {
+        Self::spawn_with_data_dir(&unique_data_dir())
+    }
+
+    fn spawn_with_data_dir(data_dir: &std::path::Path) -> App {
         let schema = format!(
             "{}/../../docs/research/fixtures/object_info.json",
             env!("CARGO_MANIFEST_DIR")
         );
         let mut child = Command::new(env!("CARGO_BIN_EXE_comfyc-web"))
-            .args(["--port", "0", "--schema", &schema])
+            .args([
+                "--port",
+                "0",
+                "--schema",
+                &schema,
+                "--data-dir",
+                &data_dir.to_string_lossy(),
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -48,10 +75,21 @@ impl App {
             .next()
             .and_then(|p| p.trim().parse().ok())
             .unwrap_or_else(|| panic!("cannot parse port from: {line}"));
-        App { child, port }
+        App {
+            child,
+            port,
+            data_dir: data_dir.to_path_buf(),
+        }
     }
 
+    /// 終了してデータディレクトリも消す。
     fn stop(&mut self) {
+        self.stop_keep();
+        let _ = std::fs::remove_dir_all(&self.data_dir);
+    }
+
+    /// 終了するだけでデータは残す (再起動での永続化確認用)。
+    fn stop_keep(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -81,6 +119,12 @@ impl App {
             body
         );
         self.request(&req)
+    }
+
+    fn delete(&self, path: &str) -> String {
+        self.request(&format!(
+            "DELETE {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ))
     }
 }
 
@@ -403,6 +447,181 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(last.contains("o_00001_.png"), "outputs collected: {last}");
+
+    app.stop();
+}
+
+/// generate 用の最小 bundle (KSampler の seed だけ param 化)。
+fn sample_bundle() -> serde_json::Value {
+    serde_json::json!({
+        "graph": {"n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}},
+        "params": [
+            {"name": "seed", "json_path": ["n1", "inputs", "seed"],
+             "json_paths": [["n1", "inputs", "seed"]],
+             "type": {"kind": "seed"}, "default": null}
+        ],
+        "meta": {"name": "txt2img"},
+    })
+}
+
+#[test]
+fn app_generate_bundle_library_and_handoff() {
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_data_dir(&data_dir);
+
+    // 初期状態: ライブラリは空
+    let resp = app.get("/api/generate/bundles");
+    assert!(resp.contains("200"), "bundles list: {resp}");
+    assert!(json_body(&resp).contains("\"bundles\":[]"), "initially empty: {resp}");
+
+    // 保存 (新規)
+    let body = serde_json::json!({"name": "my txt2img", "bundle": sample_bundle()}).to_string();
+    let resp = app.post_json("/api/generate/bundles", &body);
+    assert!(resp.contains("200"), "save bundle: {resp}");
+    let bundle_id = extract_string(json_body(&resp), "id").expect("bundle id");
+    assert!(bundle_id.starts_with("bundle-"), "bundle id prefix: {bundle_id}");
+
+    // 一覧に載る (param 件数付き)
+    let resp = app.get("/api/generate/bundles");
+    let b = json_body(&resp);
+    assert!(b.contains("\"name\":\"my txt2img\""), "saved name listed: {b}");
+    assert!(b.contains("\"paramCount\":1"), "param count: {b}");
+
+    // 個別取得で bundle 本体が返る
+    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
+    let b = json_body(&resp);
+    assert!(resp.contains("200"), "get bundle: {resp}");
+    assert!(b.contains("\"class_type\":\"KSampler\""), "bundle graph returned: {b}");
+
+    // 同一 id で更新できる (名前も差し替わる)
+    let body = serde_json::json!({
+        "id": bundle_id, "name": "renamed txt2img", "bundle": sample_bundle(),
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/bundles", &body);
+    assert!(resp.contains("200"), "update bundle: {resp}");
+    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
+    assert!(
+        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
+        "updated name: {resp}"
+    );
+
+    // 不正な bundle は 400
+    let resp = app.post_json("/api/generate/bundles", r#"{"bundle":{"nope":1}}"#);
+    assert!(resp.contains("400"), "invalid bundle must be 400: {resp}");
+
+    // editor → generate handoff: 保存 → 1回だけ取得 → 再取得は 404
+    let body = serde_json::json!({
+        "bundle": sample_bundle(),
+        "server": "http://127.0.0.1:8188",
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/handoff", &body);
+    assert!(resp.contains("200"), "handoff save: {resp}");
+    let hb = json_body(&resp);
+    assert!(hb.contains("/generate?handoff="), "handoff url: {hb}");
+    let handoff_id = extract_string(hb, "id").expect("handoff id");
+    let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
+    let b = json_body(&resp);
+    assert!(resp.contains("200"), "handoff get: {resp}");
+    assert!(b.contains("\"server\":\"http://127.0.0.1:8188\""), "handoff server: {b}");
+    assert!(b.contains("\"name\":\"txt2img\""), "handoff name from meta: {b}");
+    let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
+    assert!(resp.contains("404"), "handoff is one-time: {resp}");
+
+    // 再起動してもライブラリが残る (ファイル永続化)
+    app.stop_keep();
+    let mut app = App::spawn_with_data_dir(&data_dir);
+    let resp = app.get("/api/generate/bundles");
+    assert!(
+        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
+        "library persists across restart: {resp}"
+    );
+
+    // 削除できる / 以後は 404
+    let resp = app.delete(&format!("/api/generate/bundles/{bundle_id}"));
+    assert!(resp.contains("200"), "delete bundle: {resp}");
+    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
+    assert!(resp.contains("404"), "deleted bundle must be 404: {resp}");
+    let resp = app.delete(&format!("/api/generate/bundles/{bundle_id}"));
+    assert!(resp.contains("404"), "double delete must be 404: {resp}");
+
+    app.stop();
+}
+
+#[test]
+fn app_submit_with_meta_records_history_and_view_by_server() {
+    let mut app = App::spawn();
+    let comfy = spawn_mock_comfyui();
+
+    // generate 経路: meta (bundleName / values) 付きで投入する
+    let body = serde_json::json!({
+        "prompt": {"1": {"class_type": "SaveImage", "inputs": {}}},
+        "server": comfy,
+        "timeoutSecs": 30,
+        "meta": {
+            "bundleName": "txt2img",
+            "bundleId": "bundle-x",
+            "values": {"seed": 777, "prompt": "hello cat"},
+        },
+    })
+    .to_string();
+    let resp = app.post_json("/api/submit", &body);
+    assert!(resp.contains("202"), "submit must accept as job: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish");
+        let last = app.get(&format!("/api/jobs/{job_id}"));
+        if last.contains("\"status\":\"succeeded\"") {
+            break;
+        }
+        assert!(!last.contains("\"status\":\"failed\""), "job failed: {last}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // 履歴に1件記録される (入力値・ファイル名・サーバ指定の view url)
+    let resp = app.get("/api/generate/history");
+    assert!(resp.contains("200"), "history list: {resp}");
+    let history: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("history json");
+    let entries = history["entries"].as_array().expect("entries array");
+    assert_eq!(entries.len(), 1, "one history entry expected: {entries:?}");
+    let entry = &entries[0];
+    assert_eq!(entry["bundleName"], "txt2img");
+    assert_eq!(entry["values"]["seed"], 777);
+    assert_eq!(entry["values"]["prompt"], "hello cat");
+    assert_eq!(entry["images"][0]["filename"], "o_00001_.png");
+    let view_url = entry["images"][0]["url"].as_str().expect("view url");
+    assert!(
+        view_url.contains("/api/view?server=http%3A%2F%2F127.0.0.1%3A"),
+        "history image must use server-based view url: {view_url}"
+    );
+    // 一覧では prompt 全文は省略される
+    assert!(entry.get("prompt").is_none(), "list omits prompt: {entry}");
+
+    // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
+    let view = app.get(view_url);
+    assert!(view.contains("200"), "view by server: {view}");
+    assert!(view.contains("PNGDATA"), "view by server body: {view}");
+
+    // 詳細取得では投入した prompt 全文が付く (input の確認用)
+    let entry_id = entry["id"].as_str().expect("entry id");
+    let resp = app.get(&format!("/api/generate/history/{entry_id}"));
+    let b = json_body(&resp);
+    assert!(resp.contains("200"), "history detail: {resp}");
+    assert!(b.contains("\"class_type\":\"SaveImage\""), "prompt in detail: {b}");
+
+    // 個別削除 → 一覧が空になる / 全消し API も空で効く
+    let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
+    assert!(resp.contains("200"), "delete history entry: {resp}");
+    let resp = app.post_json("/api/generate/history/clear", "{}");
+    assert!(resp.contains("200"), "clear history: {resp}");
+    let resp = app.get("/api/generate/history");
+    let history: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("history json");
+    assert_eq!(history["entries"].as_array().unwrap().len(), 0);
 
     app.stop();
 }
