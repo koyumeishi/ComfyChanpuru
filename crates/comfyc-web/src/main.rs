@@ -252,6 +252,8 @@ struct HistoryEntry {
     prompt: Value,
     /// [{filename, subfolder, type, node}] — url は返却時に組み立てる。
     images: Vec<Value>,
+    /// batch 実行時の情報 ({id, index, total, label})。単発生成では None。
+    batch: Option<Value>,
 }
 
 #[derive(Default)]
@@ -318,6 +320,9 @@ impl GenerateStore {
             "images": images,
             "hasPrompt": !h.prompt.is_null(),
         });
+        if let Some(batch) = &h.batch {
+            v["batch"] = batch.clone();
+        }
         if include_prompt {
             v["prompt"] = h.prompt.clone();
         }
@@ -336,6 +341,7 @@ impl GenerateStore {
             "values": h.values,
             "prompt": h.prompt,
             "images": h.images,
+            "batch": h.batch.clone().unwrap_or(Value::Null),
         })
     }
 
@@ -368,6 +374,10 @@ impl GenerateStore {
             values: v.get("values").cloned().unwrap_or(json!({})),
             prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
             images,
+            batch: v
+                .get("batch")
+                .cloned()
+                .filter(|b| b.is_object()),
         })
     }
 
@@ -568,6 +578,11 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/run") => handle_run(request, state),
         (Method::Post, "/api/submit") => handle_submit(request, state),
         (Method::Post, "/api/completion") => handle_completion(request, state),
+        (Method::Post, "/api/hover") => handle_hover(request, state),
+        (Method::Post, "/api/definition") => handle_definition(request, state),
+        (Method::Post, "/api/generate/upload-image") => handle_upload_image(request, &query),
+        (Method::Post, "/api/generate/use-as-input") => handle_use_as_input(request, state),
+        (Method::Get, "/api/generate/combo-options") => handle_combo_options(request, &query),
         (Method::Get, "/api/node") => handle_node_detail(request, state, &query),
         (Method::Get, "/api/samples") => handle_samples(request),
         (Method::Get, "/api/library") => handle_library(request, state),
@@ -618,6 +633,36 @@ fn read_body(request: &mut Request) -> Result<String, ()> {
 fn read_json(request: &mut Request) -> Result<Value, String> {
     let body = read_body(request).map_err(|_| "failed to read request body".to_owned())?;
     serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
+}
+
+/// バイナリ body (画像 upload 用) を上限付きで読む。
+const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_bytes(request: &mut Request, limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    request
+        .as_reader()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|_| "failed to read request body".to_owned())?;
+    if buf.len() > limit {
+        return Err("request body too large".to_owned());
+    }
+    Ok(buf)
+}
+
+/// server クエリ値の検証 (http/https のみ。handle_input_files と同規則)。
+fn valid_server_url(raw: &str) -> Option<String> {
+    let server = raw.trim().trim_end_matches('/').to_owned();
+    if server.is_empty() {
+        return None;
+    }
+    if server.starts_with("http://") || server.starts_with("https://") {
+        Some(server)
+    } else {
+        None
+    }
 }
 
 fn respond_text(request: Request, status: u16, content_type: &str, body: &str) {
@@ -1441,6 +1486,299 @@ fn handle_completion(mut request: Request, state: &State) {
     respond_json(request, 200, json!({"items": items}));
 }
 
+/// `POST /api/hover` `{source, offset}` — LSP の hover_at を再利用する。
+/// ついでに定義位置も返す (Ctrl+click 用。追加のパースは1回だけ)。
+fn handle_hover(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+    let offset = parsed
+        .get("offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let schema = current_schema(state);
+    let hover = comfyc_lsp::features::hover_at(source, offset, schema.as_deref());
+    let Some(hover) = hover else {
+        respond_json(request, 200, json!({"found": false}));
+        return;
+    };
+    // HoverContents は tower-lsp-server 型なので、クロス依存を増やさず
+    // JSON 化して (completion と同じ方式) markdown 文字列を取り出す。
+    let hover_json = serde_json::to_value(&hover).unwrap_or(Value::Null);
+    let marked_text = |v: &Value| -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Object(_) => v
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            _ => String::new(),
+        }
+    };
+    let markdown = match &hover_json["contents"] {
+        Value::Array(items) => items
+            .iter()
+            .map(marked_text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        other => marked_text(other),
+    };
+    let (range_start, range_end) = match &hover.range {
+        Some(r) => (
+            comfyc_lsp::features::offset_at(source, r.start),
+            comfyc_lsp::features::offset_at(source, r.end),
+        ),
+        None => (offset, offset),
+    };
+    let definition = comfyc_lsp::features::definition_at(source, offset)
+        .map(|(s, e)| json!({"start": s, "end": e}));
+    respond_json(
+        request,
+        200,
+        json!({
+            "found": true,
+            "markdown": markdown,
+            "rangeStart": range_start,
+            "rangeEnd": range_end,
+            "definition": definition,
+        }),
+    );
+}
+
+/// `POST /api/definition` `{source, offset}` — LSP の definition_at を再利用する。
+fn handle_definition(mut request: Request, state: &State) {
+    let _ = state;
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+    let offset = parsed
+        .get("offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let definition = comfyc_lsp::features::definition_at(source, offset)
+        .map(|(s, e)| json!({"start": s, "end": e}));
+    respond_json(request, 200, json!({"definition": definition}));
+}
+
+/// upload 応答 JSON を組み立てる: ComfyUI の {name, subfolder, type} +
+/// フォームへそのまま入れる `value` (subfolder/name 形式) と size。
+fn upload_response(uploaded: &Value, size: usize) -> Value {
+    let name = uploaded
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let subfolder = uploaded
+        .get("subfolder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let value = if subfolder.is_empty() {
+        name.clone()
+    } else {
+        format!("{subfolder}/{name}")
+    };
+    json!({
+        "name": name,
+        "subfolder": subfolder,
+        "type": uploaded.get("type").cloned().unwrap_or(json!("input")),
+        "value": value,
+        "size": size,
+    })
+}
+
+fn upload_extension_ok(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+/// `POST /api/generate/upload-image?server=<url>&filename=<name>`
+/// 本文は画像バイト列そのもの。ComfyUI の `/upload/image` へ中継する。
+fn handle_upload_image(mut request: Request, query: &str) {
+    let params = query_params(query);
+    let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
+        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        return;
+    };
+    let filename_raw = params.get("filename").cloned().unwrap_or_default();
+    let filename = comfyc_client::sanitize_upload_filename(&filename_raw);
+    if !upload_extension_ok(&filename) {
+        respond_json(
+            request,
+            400,
+            json!({"error": format!("unsupported image file name: {filename} (png/jpg/webp/gif/bmp/avif only)")}),
+        );
+        return;
+    }
+    let bytes = match read_bytes(&mut request, MAX_UPLOAD_BYTES) {
+        Ok(b) => b,
+        Err(e) => {
+            let status = if e.contains("too large") { 413 } else { 400 };
+            respond_json(request, status, json!({"error": e}));
+            return;
+        }
+    };
+    if bytes.is_empty() {
+        respond_json(request, 400, json!({"error": "empty image body"}));
+        return;
+    }
+    let client = comfyc_client::Client::new(server);
+    match client.upload_image(&filename, &bytes, "", true) {
+        Ok(uploaded) => {
+            let size = bytes.len();
+            respond_json(request, 200, upload_response(&uploaded, size));
+        }
+        Err(e) => respond_json(request, 502, json!({"error": e.to_string()})),
+    }
+}
+
+/// `POST /api/generate/use-as-input`
+/// Body: `{server, filename, subfolder?, type?}` または
+/// `{historyId, imageIndex?}` を受け、生成済み画像を ComfyUI の入力
+/// フォルダ (LoadImage が読める場所) へコピーしてその名前を返す。
+/// サーバ側で `/view` → `/upload/image` を合成し、バイト列はブラウザを
+/// 通らない。宛先名は `comfyc-chain_<元名>` で冪等 (連打しても1ファイル)。
+fn handle_use_as_input(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let (server_raw, filename, subfolder, ty) =
+        if let Some(history_id) = parsed.get("historyId").and_then(Value::as_str) {
+            let image_index = parsed
+                .get("imageIndex")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let store = state.store.lock().unwrap();
+            let entry = store.history.iter().find(|h| h.id == history_id);
+            let Some(entry) = entry else {
+                respond_json(request, 404, json!({"error": "history entry not found"}));
+                return;
+            };
+            let Some(img) = entry.images.get(image_index) else {
+                respond_json(request, 404, json!({"error": "history image not found"}));
+                return;
+            };
+            (
+                entry.server.clone(),
+                img.get("filename").and_then(Value::as_str).unwrap_or("").to_owned(),
+                img.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned(),
+                img.get("type").and_then(Value::as_str).unwrap_or("output").to_owned(),
+            )
+        } else {
+            (
+                parsed.get("server").and_then(Value::as_str).unwrap_or("").to_owned(),
+                parsed.get("filename").and_then(Value::as_str).unwrap_or("").to_owned(),
+                parsed.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned(),
+                parsed.get("type").and_then(Value::as_str).unwrap_or("output").to_owned(),
+            )
+        };
+    let Some(server) = valid_server_url(&server_raw) else {
+        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        return;
+    };
+    if filename.is_empty() {
+        respond_json(request, 400, json!({"error": "missing `filename`"}));
+        return;
+    }
+    let client = comfyc_client::Client::new(server);
+    let bytes = match client.download_view(&filename, &subfolder, &ty) {
+        Ok(b) => b,
+        Err(e) => {
+            respond_json(request, 502, json!({"error": format!("failed to fetch source image {filename}: {e}")}));
+            return;
+        }
+    };
+    let chained_name = format!(
+        "comfyc-chain_{}",
+        comfyc_client::sanitize_upload_filename(&filename)
+    );
+    let size = bytes.len();
+    match client.upload_image(&chained_name, &bytes, "", true) {
+        Ok(uploaded) => respond_json(request, 200, upload_response(&uploaded, size)),
+        Err(e) => respond_json(request, 502, json!({"error": e.to_string()})),
+    }
+}
+
+/// `GET /api/generate/combo-options?server=<url>&class=<Class>&input=<name>`
+/// 指定ノード入力の COMBO 選択肢をサーバから取得し直す (モデル一覧の更新用)。
+fn handle_combo_options(request: Request, query: &str) {
+    let params = query_params(query);
+    let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
+        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        return;
+    };
+    let class = params.get("class").cloned().unwrap_or_default();
+    let input = params.get("input").cloned().unwrap_or_default();
+    if class.is_empty() || input.is_empty() {
+        respond_json(request, 400, json!({"error": "missing `class` or `input`"}));
+        return;
+    }
+    let url = format!("{server}/object_info");
+    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let value: Value = match resp {
+        Ok(r) => match r.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                respond_json(request, 502, json!({"error": format!("invalid object_info JSON: {e}")}));
+                return;
+            }
+        },
+        Err(e) => {
+            respond_json(request, 502, json!({"error": format!("failed to fetch {url}: {e}")}));
+            return;
+        }
+    };
+    let options = combo_options_from_object_info(&value, &class, &input);
+    respond_json(
+        request,
+        200,
+        json!({"server": server, "class": class, "input": input, "options": options}),
+    );
+}
+
+/// `/object_info` から1入力の COMBO 選択肢を取り出す。
+/// 形式: `[["a", ...], {...}]` / `["COMBO", {"options": [...]}]`。
+fn combo_options_from_object_info(v: &Value, class: &str, input: &str) -> Vec<Value> {
+    for section in ["required", "optional"] {
+        let Some(spec) = v
+            .get(class)
+            .and_then(|c| c.pointer(&format!("/input/{section}/{input}")))
+        else {
+            continue;
+        };
+        if let Some(arr) = spec.as_array() {
+            if let Some(Value::Array(opts)) = arr.first() {
+                return opts.clone();
+            }
+            if let Some(opts) = arr
+                .get(1)
+                .and_then(|o| o.pointer("/options"))
+                .and_then(Value::as_array)
+            {
+                return opts.clone();
+            }
+        }
+    }
+    Vec::new()
+}
+
 fn schema_const_plain(v: &comfyc_schema::ConstValue) -> Value {
     use comfyc_schema::ConstValue as C;
     match v {
@@ -1833,6 +2171,10 @@ fn run_job(
                         values: meta.get("values").cloned().unwrap_or(json!({})),
                         prompt: prompt.clone(),
                         images: images_from_entry(&entry),
+                        batch: meta
+                            .get("batch")
+                            .cloned()
+                            .filter(|b| b.is_object()),
                     };
                     let mut store = ctx.store.lock().unwrap();
                     store.push_history(entry);

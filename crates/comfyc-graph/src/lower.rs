@@ -332,11 +332,17 @@ impl<'a> Builder<'a> {
                 Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
                 _ => None,
             };
+            let (declared_min, declared_max, max_exclusive) =
+                param_declared_range(&p.ty);
             self.params.push(Param {
                 index,
                 name: p.name.clone(),
                 ty: param_ty_string(&p.ty),
                 default: default_const,
+                min: declared_min,
+                max: declared_max,
+                max_exclusive,
+                element_ty: param_element_ty(&p.ty),
             });
             env.bind_current(
                 &p.name,
@@ -1008,6 +1014,56 @@ fn param_ty_string(ty: &TypeExpr) -> String {
     }
 }
 
+/// 宣言型の絞り込み範囲 (`int<64..=2048>` / `float<0.0..1.0>`) を
+/// (min, max, max_exclusive) として取り出す。`int` の排他的上限は
+/// max-1 へ丸めて包括的にし、排他は float のときだけ残す。
+/// 範囲以外の絞り込み (`str<len>=1>`) や範囲なしは (None, None, false)。
+fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue>, bool) {
+    let TypeKind::Refined { base, refinement: Refinement::Range { min, max, inclusive_end } } =
+        &ty.kind
+    else {
+        return (None, None, false);
+    };
+    let to_const = |n: &Option<NumLit>| match n {
+        Some(NumLit::Int(v)) => Some(ConstValue::Int(*v)),
+        Some(NumLit::Float(v)) => Some(ConstValue::Float(*v)),
+        None => None,
+    };
+    let is_int = base.eq_ignore_ascii_case("int");
+    let mut max = to_const(max);
+    let mut max_exclusive = false;
+    if !inclusive_end {
+        if is_int {
+            // int<64..2048> → 2047 を包括的上限にする
+            max = match &max {
+                Some(ConstValue::Int(n)) => Some(ConstValue::Int(n - 1)),
+                Some(ConstValue::Float(f)) => Some(ConstValue::Float(f.ceil() - 1.0)),
+                _ => None,
+            };
+        } else {
+            max_exclusive = true;
+        }
+    }
+    (to_const(min), max, max_exclusive)
+}
+
+/// `list<T>` の要素型の基本名。list 以外の Generic (`Raw<str>`) は None。
+fn param_element_ty(ty: &TypeExpr) -> Option<String> {
+    let TypeKind::Generic { base, arg } = &ty.kind else {
+        return None;
+    };
+    if !base.eq_ignore_ascii_case("list") {
+        return None;
+    }
+    match &arg.kind {
+        TypeKind::Name(n) => Some(n.to_ascii_lowercase()),
+        TypeKind::Generic { base, .. } => Some(base.to_ascii_lowercase()),
+        TypeKind::Refined { base, .. } => Some(base.to_ascii_lowercase()),
+        TypeKind::Tuple(_) => Some("tuple".to_owned()),
+        TypeKind::Record(_) => Some("record".to_owned()),
+    }
+}
+
 fn fmt_float(v: f64) -> String {
     if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{v:.1}")
@@ -1282,6 +1338,33 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
         assert_eq!(graph.params.len(), 2);
         assert_eq!(graph.params[0].name, "prompt");
         assert_eq!(graph.params[1].default, None);
+    }
+
+    #[test]
+    fn refined_param_range_and_list_element_are_kept() {
+        let src = r##"
+use comfy.std as n
+pub graph g(width: int<64..2048> = 512, denoise: float<0.0..1.0> = 0.6, scales: list<float>) -> Image {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = scales)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, _diags) = lower(src);
+        let by_name = |name: &str| graph.params.iter().find(|p| p.name == name).expect(name);
+        let width = by_name("width");
+        assert_eq!(width.ty, "int");
+        assert_eq!(width.min, Some(ConstValue::Int(64)));
+        // 排他上限 ..2048 は包括的 2047 へ丸める
+        assert_eq!(width.max, Some(ConstValue::Int(2047)));
+        assert!(!width.max_exclusive);
+        let denoise = by_name("denoise");
+        assert_eq!(denoise.min, Some(ConstValue::Float(0.0)));
+        assert_eq!(denoise.max, Some(ConstValue::Float(1.0)));
+        assert!(denoise.max_exclusive, "float の排他上限は排他のまま残す");
+        assert_eq!(by_name("scales").element_ty.as_deref(), Some("float"));
+        assert_eq!(by_name("scales").min, None);
     }
 
     #[test]

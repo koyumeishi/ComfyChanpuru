@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use comfyc_graph::{topological_order, ConstValue, CycleError, Graph, InputValue};
+use comfyc_graph::{topological_order, ConstValue, CycleError, Graph, InputValue, Param};
 use comfyc_schema::{
     ConstValue as SchemaConst, InputKind, InputSpec, NodeSchema, SchemaSet, TypeRef,
     WidgetSpec,
@@ -372,8 +372,9 @@ pub fn to_bundle_json(
 
     // param 使用箇所 (index → [[node_id, "inputs", input_name], ...])
     // json_path は prompt ルートからの完全パスとして記録する (patch が単純になる)。
+    // 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
     let mut usages: HashMap<u32, Vec<Value>> = HashMap::new();
-    let mut first_spec: HashMap<u32, &InputSpec> = HashMap::new();
+    let mut param_specs: HashMap<u32, Vec<&InputSpec>> = HashMap::new();
     for node in &graph.nodes {
         for (input_name, value) in &node.inputs {
             if let InputValue::Param { index } = value {
@@ -381,18 +382,13 @@ pub fn to_bundle_json(
                     .entry(*index)
                     .or_default()
                     .push(json!([node.id, "inputs", input_name]));
-                if !first_spec.contains_key(index) {
-                    if let Some(spec) = schema
-                        .get(&node.class)
-                        .and_then(|ns| {
-                            ns.inputs_required
-                                .iter()
-                                .chain(ns.inputs_optional.iter())
-                                .find(|s| &s.name == input_name)
-                        })
-                    {
-                        first_spec.insert(*index, spec);
-                    }
+                if let Some(spec) = schema.get(&node.class).and_then(|ns| {
+                    ns.inputs_required
+                        .iter()
+                        .chain(ns.inputs_optional.iter())
+                        .find(|s| &s.name == input_name)
+                }) {
+                    param_specs.entry(*index).or_default().push(spec);
                 }
             }
         }
@@ -409,7 +405,7 @@ pub fn to_bundle_json(
                 "name": p.name,
                 "json_path": first_path,
                 "json_paths": paths,
-                "type": param_type_descriptor(&p.ty, first_spec.get(&p.index).copied()),
+                "type": param_type_descriptor(p, param_specs.get(&p.index).map(Vec::as_slice).unwrap_or(&[])),
                 "default": p.default.as_ref().map(graph_const_plain).unwrap_or(Value::Null),
             });
             if p.ty.eq_ignore_ascii_case("seed") && p.default.is_none() {
@@ -442,26 +438,128 @@ pub fn to_bundle_json(
     }))
 }
 
-fn param_type_descriptor(ty: &str, spec: Option<&InputSpec>) -> Value {
-    if let Some(InputKind::Widget {
+/// param の型記述子 (bundle の `type`)。
+///
+/// enum widget へ刺さる場合は enum 記述子になる (宣言型によらない)。
+/// 数値型には使用先 widget の範囲と宣言型の絞り込みを交差させた
+/// `min`/`max` (+排他上限フラグ) と `step` を載せ、アプリ側が slider を
+/// 生成できるようにする。`tooltip` / `multiline` / `upload` /
+/// `control_after_generate` はwidget 側の情報をそのまま伝える。
+fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
+    let ty = param.ty.as_str();
+    let widgets: Vec<&WidgetSpec> = specs
+        .iter()
+        .filter_map(|s| match &s.kind {
+            InputKind::Widget { spec, .. } => Some(spec),
+            _ => None,
+        })
+        .collect();
+
+    let mut desc = if let Some(InputKind::Widget {
         ty: TypeRef::Enum { options },
         ..
-    }) = spec.map(|s| &s.kind)
+    }) = specs.first().map(|s| &s.kind)
     {
-        return json!({
+        json!({
             "kind": "enum",
             "options": options.iter().map(schema_const_plain).collect::<Vec<_>>(),
-        });
+        })
+    } else {
+        match ty.to_ascii_lowercase().as_str() {
+            "seed" => json!({ "kind": "seed" }),
+            "int" => json!({ "kind": "int" }),
+            "float" => json!({ "kind": "float" }),
+            "str" | "string" => json!({
+                "kind": "str",
+                "multiline": widgets.iter().any(|w| w.multiline),
+            }),
+            "bool" => json!({ "kind": "bool" }),
+            "list" => {
+                let mut d = json!({ "kind": "list" });
+                if let Some(elem) = &param.element_ty {
+                    d["element_kind"] = json!(elem);
+                }
+                d
+            }
+            other => json!({ "kind": "unknown", "type_name": other }),
+        }
+    };
+
+    // 数値の範囲: widget 側 (全使用箇所で交差) と宣言側の交差。
+    let kind_owned = desc
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let kind = kind_owned.as_str();
+    if matches!(kind, "int" | "float" | "seed") {
+        let widget_min = widgets
+            .iter()
+            .filter_map(|w| w.range.as_ref())
+            .filter_map(|r| r.min.as_ref())
+            .filter_map(|c| schema_const_plain(c).as_f64())
+            .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a: f64| a.max(v))));
+        let widget_max = widgets
+            .iter()
+            .filter_map(|w| w.range.as_ref())
+            .filter_map(|r| r.max.as_ref())
+            .filter_map(|c| schema_const_plain(c).as_f64())
+            .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a: f64| a.min(v))));
+        let declared_min = param.min.as_ref().map(graph_const_plain).and_then(|v| v.as_f64());
+        let declared_max = param.max.as_ref().map(graph_const_plain).and_then(|v| v.as_f64());
+        let eff_min = match (declared_min, widget_min) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        let eff_max = match (declared_max, widget_max) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(mn) = eff_min {
+            desc["min"] = number_json(mn, kind == "int");
+        }
+        if let Some(mx) = eff_max {
+            desc["max"] = number_json(mx, kind == "int");
+        }
+        // 排他上限が実際に効くのは採用された上限が宣言側のときだけ。
+        if param.max_exclusive
+            && declared_max.is_some()
+            && declared_max == eff_max
+        {
+            desc["max_exclusive"] = json!(true);
+        }
+        if let Some(step) = widgets
+            .iter()
+            .filter_map(|w| w.range.as_ref())
+            .filter_map(|r| r.step.as_ref())
+            .next()
+        {
+            desc["step"] = schema_const_plain(step);
+        }
     }
-    match ty.to_ascii_lowercase().as_str() {
-        "seed" => json!({ "kind": "seed" }),
-        "int" => json!({ "kind": "int" }),
-        "float" => json!({ "kind": "float" }),
-        "str" | "string" => json!({ "kind": "str", "multiline": false }),
-        "bool" => json!({ "kind": "bool" }),
-        "list" => json!({ "kind": "list" }),
-        other => json!({ "kind": "unknown", "type_name": other }),
+
+    if let Some(tooltip) = widgets
+        .iter()
+        .filter_map(|w| w.tooltip.as_deref())
+        .find(|t| !t.trim().is_empty())
+    {
+        desc["tooltip"] = json!(tooltip);
     }
+    if widgets.iter().any(|w| w.upload) {
+        desc["upload"] = json!(true);
+    }
+    if widgets.iter().any(|w| w.control_after_generate) {
+        desc["control_after_generate"] = json!(true);
+    }
+    desc
+}
+
+/// f64 の範囲値を JSON 数値にする。int 型では整数として出す。
+fn number_json(v: f64, as_int: bool) -> Value {
+    if as_int && v.fract() == 0.0 && v.abs() <= 9.0e15 {
+        return json!(v as i64);
+    }
+    serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number)
 }
 
 fn output_kind(outputs: &[String]) -> String {
@@ -610,6 +708,10 @@ mod tests {
                 name: "prompt".into(),
                 ty: "str".into(),
                 default: Some(C::Str("a cat".into())),
+                min: None,
+                max: None,
+                max_exclusive: false,
+                element_ty: None,
             }],
             outputs: vec!["txt2img/ksampler#0".into()],
         }
@@ -663,6 +765,10 @@ mod tests {
                 name: "prompt".into(),
                 ty: "str".into(),
                 default: Some(C::Str("hello".into())),
+                min: None,
+                max: None,
+                max_exclusive: false,
+                element_ty: None,
             }],
             outputs: vec!["n".into()],
         };
@@ -849,6 +955,10 @@ mod tests {
             name: "seed".into(),
             ty: "seed".into(),
             default: None,
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
         });
         let ksampler = graph
             .nodes
@@ -862,6 +972,10 @@ mod tests {
             name: "sampler".into(),
             ty: "str".into(),
             default: Some(C::Str("euler".into())),
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
         });
         ksampler
             .inputs
@@ -915,5 +1029,53 @@ mod tests {
             bundle["graph"]["txt2img/ksampler#0"]["class_type"],
             "KSampler"
         );
+    }
+
+    #[test]
+    fn bundle_merges_widget_and_declared_ranges() {
+        let schema = workflow_fixture_schema();
+        let mut graph = txt2img_graph();
+        // steps: widget 1..=10000 × 宣言 5..=20000 → 5..=10000
+        graph.params.push(Param {
+            index: 1,
+            name: "steps".into(),
+            ty: "int".into(),
+            default: Some(C::Int(20)),
+            min: Some(C::Int(5)),
+            max: Some(C::Int(20000)),
+            max_exclusive: false,
+            element_ty: None,
+        });
+        // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
+        graph.params.push(Param {
+            index: 2,
+            name: "cfg".into(),
+            ty: "float".into(),
+            default: Some(C::Float(8.0)),
+            min: Some(C::Float(0.0)),
+            max: Some(C::Float(20.0)),
+            max_exclusive: true,
+            element_ty: None,
+        });
+        let ksampler = graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.class == "KSampler")
+            .expect("KSampler node");
+        ksampler.inputs.insert("steps".into(), InputValue::Param { index: 1 });
+        ksampler.inputs.insert("cfg".into(), InputValue::Param { index: 2 });
+
+        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
+        let params = bundle["params"].as_array().expect("params");
+        let steps = params.iter().find(|p| p["name"] == "steps").expect("steps param");
+        assert_eq!(steps["type"]["kind"], "int");
+        assert_eq!(steps["type"]["min"], json!(5));
+        assert_eq!(steps["type"]["max"], json!(10000));
+        let cfg = params.iter().find(|p| p["name"] == "cfg").expect("cfg param");
+        assert_eq!(cfg["type"]["kind"], "float");
+        assert_eq!(cfg["type"]["min"], json!(0.0));
+        assert_eq!(cfg["type"]["max"], json!(20.0));
+        assert_eq!(cfg["type"]["max_exclusive"], json!(true));
+        assert_eq!(cfg["type"]["step"], json!(0.1));
     }
 }

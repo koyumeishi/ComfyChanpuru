@@ -822,7 +822,596 @@ pub fn hover_at(
         }
     }
 
+    let tok_text = tok.text().to_owned();
+    let mk_hover = |value: String| {
+        Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            }),
+            range: Some(range),
+        })
+    };
+
+    // 4. 宣言名 (graph/fn) と helper 呼び出し
+    for item in &file.items {
+        let Item::Decl(d) = item else { continue };
+        let is_decl_name = d.name_span.start == ts && d.name_span.end == te;
+        let is_call_site = d.name == tok_text
+            && source[te..].trim_start().starts_with('(');
+        if is_decl_name || is_call_site {
+            return mk_hover(decl_signature_hover(source, d));
+        }
+    }
+
+    // 5. フィールドアクセス (ckpt.model 等)
+    for item in &file.items {
+        let Item::Decl(d) = item else { continue };
+        if let Some((base, field)) = find_field_in_block(&d.body, ts, te) {
+            let bindings = bindings_upto(source, &file, ts);
+            let aliases = aliases_of(&file);
+            let ty = infer_field_ty(&base, &field, &bindings, &file, schema, &aliases);
+            let base_text = source
+                .get(base.span.start..base.span.end)
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            let mut value = format!("### `{}.{}`\n", base_text, field);
+            if let Some(ty) = &ty {
+                value.push_str(&format!("\n`{ty}`\n"));
+            }
+            if let Some(class) = call_class_of(&base, &bindings, &file, schema, &aliases) {
+                let out_name = schema
+                    .and_then(|s| s.get(&class))
+                    .and_then(|ns| {
+                        ns.output_names
+                            .iter()
+                            .find(|n| n.eq_ignore_ascii_case(&field))
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| field.clone());
+                value.push_str(&format!("\n`{class}` output `{out_name}`"));
+            } else if let ExprKind::Ident(base_name) = &base.kind {
+                value.push_str(&format!("\nfield of `{base_name}`"));
+            }
+            return mk_hover(value.trim_end().to_owned());
+        }
+    }
+
+    // 6. use エイリアス (宣言側と `alias.Class` の基部)
+    {
+        let aliases = aliases_of(&file);
+        if aliases.contains(&tok_text) {
+            let in_use = file.items.iter().any(|i| {
+                let Item::Use(u) = i else { return false };
+                u.span.start <= ts && te <= u.span.end
+            });
+            let before_dot = source[te..].starts_with('.');
+            if in_use || before_dot {
+                for item in &file.items {
+                    let Item::Use(u) = item else { continue };
+                    let alias = u.alias.clone().unwrap_or_else(|| {
+                        u.path.last().cloned().unwrap_or_default()
+                    });
+                    if alias == tok_text {
+                        let use_text = if u.alias.is_some() {
+                            format!("use {} as {}", u.path.join("."), tok_text)
+                        } else {
+                            format!("use {}", u.path.join("."))
+                        };
+                        return mk_hover(format!(
+                            "### `{}`\n\n`{}`",
+                            tok_text, use_text
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // 7. 変数 (パラメータ / let / for の使用箇所と宣言箇所)
+    if let Some(binding) = binding_at(&file, &tok_text, ts) {
+        let bindings = bindings_upto(source, &file, ts);
+        let aliases = aliases_of(&file);
+        let ty = binding_ty_display(&binding, &bindings, &file, schema, &aliases);
+        let mut value = format!("### `{}`\n", binding.name);
+        if let Some(ty) = &ty {
+            value.push_str(&format!("\n`{}: {}`\n", binding.name, ty));
+        }
+        let where_part = match binding.kind {
+            BindingKind::Param => format!("parameter of `{}`", binding.decl_name),
+            BindingKind::Let => format!("let binding in `{}`", binding.decl_name),
+            BindingKind::For => format!("for variable in `{}`", binding.decl_name),
+        };
+        value.push_str(&format!("\n{where_part}"));
+        let init_expr = match binding.kind {
+            BindingKind::Let => binding.init.as_ref(),
+            BindingKind::For => binding.iter.as_ref(),
+            BindingKind::Param => binding.default.as_ref(),
+        };
+        if let Some(e) = init_expr {
+            if let Some(slice) = source.get(e.span.start..e.span.end) {
+                let one_line = slice.split_whitespace().collect::<Vec<_>>().join(" ");
+                let shown: String = one_line.chars().take(80).collect();
+                let suffix = if one_line.chars().count() > 80 { "…" } else { "" };
+                let label = match binding.kind {
+                    BindingKind::Param => "default",
+                    BindingKind::For => "over",
+                    BindingKind::Let => "=",
+                };
+                value.push_str(&format!("\n\n{label} `{shown}{suffix}`"));
+            }
+        }
+        return mk_hover(value.trim_end().to_owned());
+    }
+
     None
+}
+
+// ---- hover 拡張用のスコープ/推論ヘルパー ----
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BindingKind {
+    Param,
+    Let,
+    For,
+}
+
+#[derive(Debug, Clone)]
+struct BindingInfo {
+    name: String,
+    span: Span,
+    kind: BindingKind,
+    ty: Option<TypeExpr>,
+    init: Option<Expr>,
+    iter: Option<Expr>,
+    default: Option<Expr>,
+    decl_name: String,
+}
+
+fn aliases_of(file: &File) -> HashSet<String> {
+    let mut aliases = HashSet::new();
+    for item in &file.items {
+        if let Item::Use(u) = item {
+            if let Some(alias) = &u.alias {
+                aliases.insert(alias.clone());
+            } else if let Some(last) = u.path.last() {
+                aliases.insert(last.clone());
+            }
+        }
+    }
+    aliases
+}
+
+/// `offset` を含む宣言のスコープで見える束縛を出現順に集める
+/// (パラメータ→文の順。入れ子はおよその近似でよい hover 用途)。
+fn bindings_upto(_source: &str, file: &File, offset: usize) -> Vec<BindingInfo> {
+    let mut out = Vec::new();
+    for item in &file.items {
+        let Item::Decl(d) = item else { continue };
+        if !(d.span.start <= offset && offset <= d.span.end) {
+            continue;
+        }
+        for p in &d.params {
+            out.push(BindingInfo {
+                name: p.name.clone(),
+                span: p.name_span,
+                kind: BindingKind::Param,
+                ty: Some(p.ty.clone()),
+                init: None,
+                iter: None,
+                default: p.default.clone(),
+                decl_name: d.name.clone(),
+            });
+        }
+        collect_bindings(&d.body, offset, &d.name, &mut out);
+    }
+    out
+}
+
+fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec<BindingInfo>) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { name, name_span, ty, value } => {
+                if name_span.start <= offset {
+                    out.push(BindingInfo {
+                        name: name.clone(),
+                        span: *name_span,
+                        kind: BindingKind::Let,
+                        ty: ty.clone(),
+                        init: Some(value.clone()),
+                        iter: None,
+                        default: None,
+                        decl_name: decl_name.to_owned(),
+                    });
+                }
+            }
+            StmtKind::For { var, var_span, iter, body } => {
+                if var_span.start <= offset {
+                    out.push(BindingInfo {
+                        name: var.clone(),
+                        span: *var_span,
+                        kind: BindingKind::For,
+                        ty: None,
+                        init: None,
+                        iter: Some(iter.clone()),
+                        default: None,
+                        decl_name: decl_name.to_owned(),
+                    });
+                    collect_bindings(body, offset, decl_name, out);
+                }
+            }
+            StmtKind::If { then_block, else_block, .. } => {
+                collect_bindings(then_block, offset, decl_name, out);
+                if let Some(eb) = else_block {
+                    collect_bindings(eb, offset, decl_name, out);
+                }
+            }
+            StmtKind::Expr(_) => {}
+        }
+    }
+}
+
+/// カーソルの単語を最も近い束縛へ解決する (宣言箇所そのものも含む)。
+fn binding_at(file: &File, word: &str, word_start: usize) -> Option<BindingInfo> {
+    let mut best: Option<BindingInfo> = None;
+    for item in &file.items {
+        let Item::Decl(d) = item else { continue };
+        let mut all = Vec::new();
+        for p in &d.params {
+            all.push(BindingInfo {
+                name: p.name.clone(),
+                span: p.name_span,
+                kind: BindingKind::Param,
+                ty: Some(p.ty.clone()),
+                init: None,
+                iter: None,
+                default: p.default.clone(),
+                decl_name: d.name.clone(),
+            });
+        }
+        collect_bindings(&d.body, usize::MAX, &d.name, &mut all);
+        for b in all {
+            if b.name == word && b.span.start <= word_start {
+                let better = match &best {
+                    None => true,
+                    Some(prev) => b.span.start >= prev.span.start,
+                };
+                if better {
+                    best = Some(b);
+                }
+            }
+        }
+    }
+    best
+}
+
+fn decl_signature_hover(source: &str, d: &Decl) -> String {
+    let kind_word = match d.kind {
+        DeclKind::Graph => "pub graph",
+        DeclKind::Fn => "fn",
+    };
+    let params: Vec<String> = d
+        .params
+        .iter()
+        .map(|p| {
+            let mut s = format!("{}: {}", p.name, fmt_type(&p.ty));
+            if let Some(def) = &p.default {
+                if let Some(slice) = source.get(def.span.start..def.span.end) {
+                    let one = slice.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let shown: String = one.chars().take(40).collect();
+                    s.push_str(&format!(" = {shown}"));
+                }
+            }
+            s
+        })
+        .collect();
+    let ret = match &d.ret_ty {
+        Some(t) => format!(" -> {}", fmt_type(t)),
+        None => String::new(),
+    };
+    let mut value = format!(
+        "### `{}`\n\n`{} {}({}){}`",
+        d.name,
+        kind_word,
+        d.name,
+        params.join(", "),
+        ret
+    );
+    if d.kind == DeclKind::Graph {
+        value.push_str("\n\nparameters become the bundle/generate form fields");
+    }
+    value
+}
+
+/// 名前スパンが一致するフィールド式を探し、(基部式, フィールド名) を返す。
+fn find_field_in_block(block: &Block, start: usize, end: usize) -> Option<(Expr, String)> {
+    for stmt in &block.stmts {
+        let hit = match &stmt.kind {
+            StmtKind::Let { value, .. } => find_field_in_expr(value, start, end),
+            StmtKind::Expr(e) => find_field_in_expr(e, start, end),
+            StmtKind::For { iter, body, .. } => find_field_in_expr(iter, start, end)
+                .or_else(|| find_field_in_block(body, start, end)),
+            StmtKind::If { cond, then_block, else_block } => {
+                find_field_in_expr(cond, start, end)
+                    .or_else(|| find_field_in_block(then_block, start, end))
+                    .or_else(|| {
+                        else_block.as_ref().and_then(|b| find_field_in_block(b, start, end))
+                    })
+            }
+        };
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    match &block.trailing {
+        Some(t) => find_field_in_expr(t, start, end),
+        None => None,
+    }
+}
+
+fn find_field_in_expr(expr: &Expr, start: usize, end: usize) -> Option<(Expr, String)> {
+    match &expr.kind {
+        ExprKind::Field { base, name, name_span } => {
+            if name_span.start == start && name_span.end == end {
+                return Some(((**base).clone(), name.clone()));
+            }
+            find_field_in_expr(base, start, end)
+        }
+        ExprKind::Call { callee, args } => find_field_in_expr(callee, start, end).or_else(|| {
+            args.iter()
+                .find_map(|a| find_field_in_expr(&a.value, start, end))
+        }),
+        ExprKind::List(items) => items.iter().find_map(|e| find_field_in_expr(e, start, end)),
+        ExprKind::Range { start: s, end: e, .. } => {
+            find_field_in_expr(s, start, end).or_else(|| find_field_in_expr(e, start, end))
+        }
+        ExprKind::Unary { expr, .. } => find_field_in_expr(expr, start, end),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            find_field_in_expr(lhs, start, end).or_else(|| find_field_in_expr(rhs, start, end))
+        }
+        _ => None,
+    }
+}
+
+/// 式が (alias.)Class 形式のノード呼び出しならクラス名を返す。
+/// 変数経由 (`let ckpt = n.CheckpointLoaderSimple(..); ckpt.model`) もたどる。
+fn call_class_of(
+    expr: &Expr,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+) -> Option<String> {
+    match &expr.kind {
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Field { base, name, .. } => {
+                if let ExprKind::Ident(a) = &base.kind {
+                    if aliases.contains(a) {
+                        return Some(name.clone());
+                    }
+                }
+                None
+            }
+            ExprKind::Ident(name) => {
+                if schema.is_some_and(|s| s.get(name).is_some()) {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        ExprKind::Ident(name) => {
+            let binding = bindings.iter().rev().find(|b| &b.name == name)?;
+            let init = binding.init.as_ref()?;
+            // 変数自身の初期化式をたどる (循環は init が前方参照のため起きない範囲で)
+            call_class_of(init, bindings, file, schema, aliases)
+        }
+        _ => {
+            let _ = file;
+            None
+        }
+    }
+}
+
+fn binding_ty_display(
+    binding: &BindingInfo,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+) -> Option<String> {
+    if let Some(ty) = &binding.ty {
+        return Some(fmt_type(ty));
+    }
+    match binding.kind {
+        BindingKind::Param => None,
+        BindingKind::Let => {
+            let init = binding.init.as_ref()?;
+            let mut seen = vec![binding.span.start];
+            infer_ty(init, bindings, file, schema, aliases, 0, &mut seen)
+        }
+        BindingKind::For => {
+            let iter = binding.iter.as_ref()?;
+            infer_iter_elem_ty(iter, bindings, file, schema, aliases)
+        }
+    }
+}
+
+fn infer_iter_elem_ty(
+    iter: &Expr,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+) -> Option<String> {
+    match &iter.kind {
+        ExprKind::List(items) => {
+            let first = items.first()?;
+            let mut seen = Vec::new();
+            infer_ty(first, bindings, file, schema, aliases, 0, &mut seen)
+        }
+        ExprKind::Range { start, .. } => {
+            let mut seen = Vec::new();
+            match infer_ty(start, bindings, file, schema, aliases, 0, &mut seen).as_deref() {
+                Some("float") => Some("float".to_owned()),
+                _ => Some("int".to_owned()),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn infer_field_ty(
+    base: &Expr,
+    field: &str,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+) -> Option<String> {
+    // ノード呼び出しの出力フィールド
+    if let Some(class) = call_class_of(base, bindings, file, schema, aliases) {
+        if let Some(ns) = schema.and_then(|s| s.get(&class)) {
+            if ns.outputs.len() == 1 {
+                if ns.output_names.first().is_none_or(|n| n.eq_ignore_ascii_case(field)) {
+                    return ns.outputs.first().cloned();
+                }
+            } else if let Some(idx) = ns
+                .output_names
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case(field))
+            {
+                return ns.outputs.get(idx).cloned();
+            }
+        }
+    }
+    // レコード型パラメータ / let のフィールド
+    if let ExprKind::Ident(name) = &base.kind {
+        if let Some(b) = bindings.iter().rev().find(|b| &b.name == name) {
+            if let Some(TypeExpr { kind: TypeKind::Record(fields), .. }) = &b.ty {
+                return fields
+                    .iter()
+                    .find(|(fname, _, _)| fname.eq_ignore_ascii_case(field))
+                    .map(|(_, _, fty)| fmt_type(fty));
+            }
+            if let Some(init) = &b.init {
+                if let ExprKind::Call { callee, .. } = &init.kind {
+                    if let ExprKind::Ident(fname) = &callee.kind {
+                        if let Some(decl) = file.items.iter().find_map(|i| match i {
+                            Item::Decl(d) if &d.name == fname => Some(d),
+                            _ => None,
+                        }) {
+                            if let Some(TypeExpr { kind: TypeKind::Record(fields), .. }) =
+                                &decl.ret_ty
+                            {
+                                return fields
+                                    .iter()
+                                    .find(|(n, _, _)| n.eq_ignore_ascii_case(field))
+                                    .map(|(_, _, fty)| fmt_type(fty));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 表示用の浅い型推論 (hover 専用。型検査そのものは typeck の領分)。
+fn infer_ty(
+    expr: &Expr,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+    depth: usize,
+    seen: &mut Vec<usize>,
+) -> Option<String> {
+    if depth > 5 {
+        return None;
+    }
+    match &expr.kind {
+        ExprKind::Int(_) => Some("int".to_owned()),
+        ExprKind::Float(_) => Some("float".to_owned()),
+        ExprKind::Str(_) | ExprKind::FString(_) => Some("str".to_owned()),
+        ExprKind::Bool(_) => Some("bool".to_owned()),
+        ExprKind::Ident(name) => {
+            let b = bindings.iter().rev().find(|b| &b.name == name)?;
+            if seen.contains(&b.span.start) {
+                return None;
+            }
+            if let Some(ty) = &b.ty {
+                return Some(fmt_type(ty));
+            }
+            seen.push(b.span.start);
+            let out = match b.kind {
+                BindingKind::Let => b.init.as_ref().and_then(|init| {
+                    infer_ty(init, bindings, file, schema, aliases, depth + 1, seen)
+                }),
+                BindingKind::For => b.iter.as_ref().and_then(|iter| {
+                    infer_iter_elem_ty(iter, bindings, file, schema, aliases)
+                }),
+                BindingKind::Param => None,
+            };
+            seen.pop();
+            out
+        }
+        ExprKind::Field { base, name, .. } => {
+            infer_field_ty(base, name, bindings, file, schema, aliases)
+        }
+        ExprKind::Call { callee, .. } => {
+            if let Some(class) = call_class_of(expr, bindings, file, schema, aliases) {
+                let ns = schema.and_then(|s| s.get(&class))?;
+                return Some(match ns.outputs.len() {
+                    0 => "()".to_owned(),
+                    1 => ns.outputs[0].clone(),
+                    _ => format!("({})", ns.outputs.join(", ")),
+                });
+            }
+            if let ExprKind::Ident(fname) = &callee.kind {
+                if let Some(decl) = file.items.iter().find_map(|i| match i {
+                    Item::Decl(d) if &d.name == fname => Some(d),
+                    _ => None,
+                }) {
+                    return decl.ret_ty.as_ref().map(fmt_type);
+                }
+            }
+            None
+        }
+        ExprKind::List(items) => {
+            let elem = items.first().and_then(|e| {
+                infer_ty(e, bindings, file, schema, aliases, depth + 1, seen)
+            });
+            Some(match elem {
+                Some(t) => format!("list<{t}>"),
+                None => "list".to_owned(),
+            })
+        }
+        ExprKind::Range { start, .. } => {
+            match infer_ty(start, bindings, file, schema, aliases, depth + 1, seen).as_deref() {
+                Some("float") => Some("list<float>".to_owned()),
+                _ => Some("list<int>".to_owned()),
+            }
+        }
+        ExprKind::Unary { op, expr } => match op {
+            UnOp::Not => Some("bool".to_owned()),
+            UnOp::Neg => infer_ty(expr, bindings, file, schema, aliases, depth + 1, seen),
+        },
+        ExprKind::Binary { op, lhs, .. } => match op {
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::And
+            | BinOp::Or => Some("bool".to_owned()),
+            _ => infer_ty(lhs, bindings, file, schema, aliases, depth + 1, seen),
+        },
+    }
 }
 
 fn class_hover(ns: &comfyc_schema::NodeSchema) -> String {
@@ -1328,6 +1917,58 @@ mod tests {
             panic!("expected markup hover");
         };
         assert!(m.value.contains("int<64..=2048>"), "{}", m.value);
+    }
+
+    fn hover_text(src: &str, offset: usize, schema: Option<&SchemaSet>) -> String {
+        let hover = hover_at(src, offset, schema).expect("hover expected");
+        let HoverContents::Markup(m) = hover.contents else {
+            panic!("expected markup hover");
+        };
+        m.value
+    }
+
+    #[test]
+    fn hover_shows_variable_usage_type_and_definition() {
+        let schema = test_schema();
+        // パラメータ使用箇所: 宣言型と既定値が見える
+        let src = "pub graph g(width: int<64..=2048> = 512) { let w = width }";
+        let off = src.find("= width").unwrap() + 3;
+        let text = hover_text(src, off, Some(&schema));
+        assert!(text.contains("int<64..=2048>"), "{text}");
+        assert!(text.contains("parameter of `g`"), "{text}");
+        assert!(text.contains("512"), "{text}");
+
+        // let 使用箇所: ノード呼び出しの出力型が推論される
+        let src2 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); ckpt }";
+        let off2 = src2.rfind("ckpt }").unwrap() + 2;
+        let text2 = hover_text(src2, off2, Some(&schema));
+        assert!(text2.contains("(MODEL, CLIP, VAE)"), "{text2}");
+        assert!(text2.contains("let binding in `g`"), "{text2}");
+        assert!(text2.contains("CheckpointLoaderSimple"), "{text2}");
+    }
+
+    #[test]
+    fn hover_shows_field_output_type() {
+        let schema = test_schema();
+        let src = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt.clip; c }";
+        let off = src.find("ckpt.clip").unwrap() + "ckpt.".len() + 1;
+        let text = hover_text(src, off, Some(&schema));
+        assert!(text.contains("ckpt.clip"), "{text}");
+        assert!(text.contains("CLIP"), "{text}");
+        assert!(text.contains("CheckpointLoaderSimple"), "{text}");
+    }
+
+    #[test]
+    fn hover_shows_fn_signature_and_alias() {
+        let src = "use comfy.std as n\npub fn helper(x: int) -> float { x }\npub graph main() { let y = helper(1); let z = n.KSampler(seed = y) }";
+        // helper 呼び出し箇所
+        let off = src.find("helper(1)").unwrap() + 2;
+        let text = hover_text(src, off, None);
+        assert!(text.contains("fn helper(x: int) -> float"), "{text}");
+        // alias 基部
+        let off2 = src.find("n.KSampler").unwrap();
+        let text2 = hover_text(src, off2, None);
+        assert!(text2.contains("use comfy.std as n"), "{text2}");
     }
 
     #[test]

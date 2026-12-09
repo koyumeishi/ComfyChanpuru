@@ -63,11 +63,25 @@ impl Node {
 pub struct Param {
     pub index: u32,
     pub name: String,
-    /// 型の文字列表現 (M0 では未使用。bundle 形式で確定する)。
+    /// 型の文字列表現 (基本名。`int<64..=2048>` の絞り込みは下記 min/max へ)。
     pub ty: String,
     /// prompt.json への暫定値。None の場合は入力自体を出力しない
     /// (bundle 化時に json_path で解決するため、M0 では未使用を許容)。
     pub default: Option<ConstValue>,
+    /// 宣言型の絞り込み範囲の下限 (`int<64..=2048>` の 64)。bundle の
+    /// slider 範囲として widget 側の範囲と交差させて使う。
+    #[serde(default)]
+    pub min: Option<ConstValue>,
+    /// 宣言型の絞り込み範囲の上限。`int` の排他的上限 (`..<2048>`) は
+    /// 取り込み時に max-1 へ丸めるため、排他なのは float のみ。
+    #[serde(default)]
+    pub max: Option<ConstValue>,
+    /// float の上限が排他的 (`float<0.0..1.0>`) か。UI の検証に使う。
+    #[serde(default)]
+    pub max_exclusive: bool,
+    /// `list<T>` の要素型の基本名 (`list<float>` → `"float"`)。list 型以外は None。
+    #[serde(default)]
+    pub element_ty: Option<String>,
 }
 
 /// グラフ全体。

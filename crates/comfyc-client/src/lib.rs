@@ -298,6 +298,89 @@ impl Client {
             .map_err(|e| ClientError::Http(e.to_string()))?;
         Ok(bytes)
     }
+
+    /// ComfyUI の `POST /upload/image` へ multipart で画像をアップロードする。
+    ///
+    /// `type=input` 固定で ComfyUI の入力フォルダへ置く (LoadImage が
+    /// 読める場所)。返り値はサーバの応答 JSON
+    /// (`{name, subfolder, type}`) のまま。multipart 本体は手組みする
+    /// (workspace に multipart クレートが無いため)。
+    pub fn upload_image(
+        &self,
+        filename: &str,
+        bytes: &[u8],
+        subfolder: &str,
+        overwrite: bool,
+    ) -> Result<Value, ClientError> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let boundary = format!("comfyc-boundary-{nanos}");
+        let safe_name = sanitize_upload_filename(filename);
+        let mut body: Vec<u8> = Vec::with_capacity(bytes.len() + 512);
+        let field = |body: &mut Vec<u8>, name: &str, value: &str| {
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            body.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+            );
+            body.extend_from_slice(value.as_bytes());
+            body.extend_from_slice(b"\r\n");
+        };
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(
+            format!(
+                "Content-Disposition: form-data; name=\"image\"; filename=\"{safe_name}\"\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+        field(&mut body, "type", "input");
+        field(&mut body, "subfolder", subfolder);
+        field(&mut body, "overwrite", if overwrite { "true" } else { "false" });
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+        let resp = ureq::post(&self.url("/upload/image"))
+            .timeout(Duration::from_secs(60))
+            .set(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            )
+            .send_bytes(&body);
+        match resp {
+            Ok(resp) => resp
+                .into_json()
+                .map_err(|e| ClientError::Json(e.to_string())),
+            Err(ureq::Error::Status(_, resp)) => {
+                let text = resp.into_string().unwrap_or_default();
+                let v: Value =
+                    serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text));
+                Err(ClientError::Http(format!("upload rejected: {v}")))
+            }
+            Err(e) => Err(io_err(e)),
+        }
+    }
+}
+
+/// multipart の filename 用にファイル名を安全化する (basename 化 + 引用符等の除去)。
+pub fn sanitize_upload_filename(name: &str) -> String {
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .trim_matches('"');
+    let cleaned: String = base
+        .chars()
+        .filter(|c| *c != '"' && *c != '\\' && *c != '\r' && *c != '\n' && !c.is_control())
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "upload.png".to_owned()
+    } else {
+        cleaned
+    }
 }
 
 /// bundle にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
@@ -618,6 +701,33 @@ mod tests {
             }
             other => panic!("expected PromptRejected, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn upload_image_sends_multipart_to_input() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock upload");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let req = read_http_request(&mut stream);
+            assert!(req.starts_with("POST /upload/image"), "got: {req}");
+            assert!(req.contains("filename=\"my pic.png\""), "multipart filename: {req}");
+            assert!(req.contains("name=\"type\""), "type field: {req}");
+            assert!(req.contains("input"), "type=input: {req}");
+            assert!(req.contains("PNGDATA"), "image bytes: {req}");
+            respond(&mut stream, 200, r#"{"name":"my pic.png","subfolder":"","type":"input"}"#);
+        });
+        let client =
+            Client::with_client_id(format!("http://127.0.0.1:{port}"), "test-client");
+        let v = client
+            .upload_image("my pic.png", b"PNGDATA", "", true)
+            .expect("upload");
+        assert_eq!(v["name"], "my pic.png");
+        assert_eq!(sanitize_upload_filename("a/b\\evil\".png"), "evil.png");
+        assert_eq!(sanitize_upload_filename(".."), "upload.png");
     }
 
     #[test]
