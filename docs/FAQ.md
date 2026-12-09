@@ -1,0 +1,299 @@
+# ComfyFlow FAQ — 想定疑問とその答え
+
+> 言語仕様は [`design/01-language.md`](design/01-language.md)、
+> 現在の到達点は [`PROGRESS.md`](PROGRESS.md) を参照。
+
+## 文字列について（一番よく使う型のはず）
+
+### Q. 文字列リテラルはどう書きますか？
+
+通常の文字列です。エスケープは次の通りです。
+
+```cfl
+"a cat"                    // 通常の文字列
+"line1\nline2"             // \n で改行 (実改行は文字列の中に入れられません)
+"a \"quoted\" word"        // ダブルクォートをエスケープ
+"C:\\path\\file.png"        // バックスラッシュは \\
+"smiling \u{1F600}"        // Unicode 文字は \u{...}
+```
+
+通常の文字列の中に**実改行を入れることはできません**（CF0103: unterminated string literal）。
+改行は `\n` で書くか、raw string を使います。
+
+### Q. 複数行を取れる raw string はありますか？
+
+あります。Rust 形式の raw string です。
+
+```cfl
+r"plain \n literal"          // エスケープなし (\n は2文字のまま)
+r#"contains "quotes" here"#  // 引用符を含めたいときは # を挟む
+r##"also "# inside"##        // "# を含むときは数を増やす
+```
+
+- 実改行を含められます（プロンプトやシェーダーコードの埋め込みに最適です）
+- バックスラッシュもエスケープされません。そのままの文字列になります
+- 終端は `"` の後に開きと同じ数の `#` が続くものです。
+  本文中にその並びが現れないよう、必要に応じて `#` を増やしてください
+
+```cfl
+text = r#"first line
+second line with "quotes""#
+```
+
+### Q. 文字列を埋め込む（f-string）はありますか？
+
+`f"..."` 形式があります。
+
+```cfl
+for scale in [1.5, 2.0] {
+    n.SaveImage(images = image, filename_prefix = f"x{scale}")
+}
+```
+
+ただし補間できるのは**コンパイル時定数**（リテラル、`for` 変数など）だけです。
+`param`（後から bundle で差し替えられる値）は埋め込めません（CF0314）。
+パラメータ化したい文字列は、f-string で組み立てずに引数そのものを
+`param` にしてください（例: `text = prompt`）。
+
+### Q. 文字列を結合したいです
+
+定数同士の `+` は使えます。
+
+```cfl
+"a cat" + ", sitting"
+```
+
+ただし被演算子はコンパイル時定数である必要があります。
+`param` 同士の結合のような実行時文字列演算は言語にありません。
+結合したい場合は、結合後の文字列を生成アプリ側で `param` として渡してください。
+
+### Q. ファイルを読み込めますか？（read file / include_str 的なもの）
+
+言語組み込みのファイル読み込みはありません。
+`.cfl` の意味論はコンパイル時完結で、ファイルシステムへの副作用を持ちません
+（再現性とサンドボックスのためです）。
+
+代わりに、読み込みは ComfyUI ノード側で行います。
+
+| 読み込みたいもの | 使うノード |
+|---|---|
+| 画像 | `LoadImage`（ComfyUI の `input` フォルダにあるファイルを名前で指定） |
+| マスク | `LoadImageMask` |
+| 音声 | `LoadAudio` |
+| 動画 | `LoadVideo` |
+| latent | `LoadLatent` |
+
+テキストファイル専用の読み込みノードはコアにありません。
+プロンプト等のテキストは次のいずれかで渡します。
+
+1. リテラル／raw string として `.cfl` に埋め込む
+   （LLM やスクリプトが生成する場合は、ファイル内容をそのまま埋め込むのが現実解です）
+2. `str` 型のグラフ引数（param）として宣言し、生成アプリ／bundle 経由で渡す
+
+## 複数出力を持つノードはどう表現しますか？
+
+### Q. 複数出力を bind するにはどう書きますか？
+
+出力が **1 つ**のノードは、そのまま変数に bind できます。
+
+```cfl
+up = n.ImageScaleBy(image = img.image, ...)   // IMAGE を直接受け取る
+```
+
+出力が **複数**のノードはレコード（record）として返ります。
+フィールドアクセスで各出力を取り出します。フィールド名は
+スキーマの `output_name` を小文字化したものです。
+
+```cfl
+ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+// CheckpointLoaderSimple の出力: MODEL, CLIP, VAE → フィールドは model / clip / vae
+pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+```
+
+`LoadImage`（出力 IMAGE, MASK）も同じで、`img.image` / `img.mask` です。
+
+ポイント:
+
+- **分解代入（destructuring）はありません。**
+  `let (model, clip, vae) = ckpt` のような書き方はできません。
+  必要なフィールドを都度 `ckpt.model` のように参照してください。
+  ノード自体は 1 回しか生成されません（フィールド参照は同じノードへのリンクになります）。
+- 出力が **0 個**のノード（`SaveImage` 等）は値を持ちません（Unit）。
+  変数に bind せず、式文として呼び出します。
+
+```cfl
+n.SaveImage(images = image, filename_prefix = "out")
+```
+
+### Q. ビット数や引数の順序は関係ありますか？
+
+引数の順序は無意味です。すべてキーワード引数で書きます
+（位置引数は禁止で、CF0106 になります。誤接続を防ぐためです）。
+
+```cfl
+// どちらも同じ意味
+n.KSampler(model = m, seed = 42, steps = 20)
+n.KSampler(seed = 42, model = m, steps = 20)
+```
+
+## graph / fn / 出力について
+
+### Q. `graph` と `fn` の違いは何ですか？
+
+- `pub graph` はエントリポイントです。グラフ引数（param）を宣言でき、
+  出力ノードの呼び出しがグラフの根になります。
+- `fn` は再利用可能なヘルパで、コンパイル時にインライン展開されます。
+  グラフには現れません。末尾式が戻り値になります。
+
+### Q. 末尾式（return）と出力ノードの関係は？
+
+```cfl
+pub graph classical_upscale() -> Image {
+    up = n.ImageScaleBy(...)
+    n.SaveImage(images = up, filename_prefix = "cfl_upscaled")  // ← グラフの根
+    up                                                           // ← 戻り値 (宣言型がある場合)
+}
+```
+
+- 出力ノード（`SaveImage` 等、スキーマで `output_node` のもの）の呼び出しが
+  自動でグラフの根になります。
+- ブロック末尾の式は戻り値です。宣言に `-> Image` のような戻り値型がある場合は
+  型検査されます（CF0310）。
+- **出力ノードが 1 つも無い `graph` はコンパイルエラーになります（CF0401）。**
+  末尾式だけでは不十分です。これは ComfyUI 側でも「出力なしの prompt は
+  拒否される」ことに対応します。
+
+### Q. 引数（param）には何が宣言できますか？
+
+`graph` の引数はアプリ側で差し替えられる「穴」です。
+
+```cfl
+pub graph txt2img(
+    prompt: str,
+    negative: str = "",
+    width: int<64..=2048> = 512,
+    seed: seed = random,
+) -> Image { ... }
+```
+
+- 宣言できるのはプリミティブ／列挙／`seed` 型などです。
+  ソケット型・レコード・タプルは宣言できません（CF0315）。
+  画像のようなソケット値を入口にしたい場合は、
+  `fn` の引数にするか `LoadImage` のようなノードで読み込んでください。
+- 既定値のある引数は bundle.json に param として記録され、
+  生成アプリがフォームを自動生成して値を差し替えます（再コンパイル不要）。
+- `seed` 型は `random` / `fixed(42)` / `increment(0)` を指定できます。
+
+## 動的入力（AUTOGROW / DYNAMICCOMBO / socketless）
+
+### Q. `GLSLShader` の `images` / `floats` はどう書きますか？
+
+これらは `COMFY_AUTOGROW_V3` 型の動的入力で、言語では `list<要素型>` として書きます。
+
+```cfl
+image = n.GLSLShader(
+    fragment_shader = r#"..."#,
+    size_mode = "from_input",
+    images = [img.image],
+    floats = [strength],
+)
+```
+
+lowering で `images.image0`, `floats.u_float0` のような展開名に変換されます。
+`min` が 0 の autogrow（`floats` 等）は省略できます。
+
+### Q. `size_mode = "custom"` の width/height は書けますか？
+
+現時点では書けません。`COMFY_DYNAMICCOMBO_V3` は選択肢キーの Enum としてのみ
+扱われ、選択肢ごとのサブ入力は未表現です。`from_input` のような
+サブ入力なしの選択肢はそのまま使えます。
+
+### Q. `CurveEditor` の curve のようなオブジェクト入力は？
+
+`socketless` ウィジェット（CURVE / COLOR 等）は JS エディタ専用入力で、
+言語にはオブジェクトリテラルがありません。
+表現できない既定値は省略され、サーバ側の既定値が使われます。
+`ColorToRGBInt.color` のような文字列で表せるものは通常通り書けます
+（`color = "#45edf5"`）。
+
+## デバッグについて
+
+### Q. コンパイル後のノードを step 順に追いたいです
+
+`compile --debug-map` で対応表が出力されます。
+
+```powershell
+cargo run -p cfl-cli -- compile my.cfl --schema docs/research/fixtures/object_info.json --debug-map
+```
+
+`<stem>.debug-map.json` の各 step には、実行順（トポロジカル順）・
+ノード id・クラス・ソース変数名（binding）・各入力の出所
+（定数 / リンク元の step / param）・出力ノードかどうかが並びます。
+出力ノードの step から `from_step` を辿れば、疑似 step 実行として追跡できます。
+
+注意: binding の対応付けはクラス出現順によるベストエフォートです。
+CSE で統合されたノードは代表ノード側に寄ります。
+
+### Q. decompile（逆変換）はありますか？
+
+ありません。一方向（`.cfl` → JSON）に特化しています。
+既存 workflow を `.cfl` 化したい場合は、JSON とスキーマを元に
+LLM 等で `.cfl` を書くのが想定経路です。
+対応表は `--debug-map` で代替します。
+
+## スキーマ・環境について
+
+### Q. `CF0306: has no variant` がモデル名で出ます
+
+スキーマ取得時点でそのモデルファイルがサーバに無かった場合に起きます
+（候補リストが空、または該当ファイルが含まれない）。
+サーバの models フォルダにファイルを置いて `cfl nodes sync` し直すか、
+存在するファイル名を指定してください。候補リストが空自体の場合は
+動的候補として検査をスキップします。
+
+### Q. スキーマはどこから読まれますか？
+
+次の順です。
+
+1. `--schema <パス>`
+2. 環境変数 `$CFL_OBJECT_INFO`
+3. `./comfyui.object_info.json`
+
+### Q. カスタムノードのクラスは使えますか？
+
+はい。`/object_info` に現れるクラスであれば、`n.<ClassName>(...)` で
+同じように使えます（名前空間は `use comfy.std as n` の `n` です）。
+
+### Q. 終了コードと主な診断コードは？
+
+終了コード: `0` 正常 / `1` 構文・型エラー / `2` 入出力・スキーマ失敗。
+
+| コード | 意味 |
+|---|---|
+| CF0103 | 文字列リテラルの終端が無い（改行を含む場合は raw string を使う） |
+| CF0202 | 未定義のノードクラス |
+| CF0302 | 型の不一致（ソケット型の食い違い等） |
+| CF0303 | 必須入力が欠けている |
+| CF0304 | 存在しない入力名 |
+| CF0306 | 列挙値の候補に無い値 |
+| CF0307 | 数値レンジ外 |
+| CF0314 | コンパイル時定数でなければならない式（f-string 補間、演算子等） |
+| CF0315 | graph 引数にソケット型等を指定した |
+| CF0401 | 出力ノードが無い graph（または graph 宣言が無い） |
+
+## その他
+
+### Q. コメントは書けますか？
+
+`//` の行コメントが使えます。
+
+```cfl
+// これはコメント
+img = n.LoadImage(image = "cfl_test.png")  // 行末コメントも可
+```
+
+### Q. 同じ変数名への再代入はできますか？
+
+できます。`let` 束縛と再代入は同じ構文で書けます
+（例: `latent` を KSampler の結果で上書きする書き方が可能です）。

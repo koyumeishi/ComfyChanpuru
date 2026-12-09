@@ -32,8 +32,8 @@ pub graph classical_upscale() -> Image {
   コピペの重複を排除できます
 - **パラメータ公開** — グラフ引数を `param` として宣言すると bundle に記録され、
   生成アプリ側でフォームを自動生成できます
-- **逆変換** — 既存の `workflow.json` / `prompt.json` を `.cfl` へ戻せます
-  （サブグラフ展開、意味的同値判定付き）
+- **一方向コンパイル** — `.cfl` → `prompt.json` の一方向に特化しています。
+  既存 workflow の移行は LLM 等に `.cfl` を書かせる想定で、逆変換は持ちません
 - **LSP** — 診断・補完・hover・signature help・定義ジャンプ・整形
 - **実サーバ検証済み** — 実 ComfyUI（CPU）で古典的処理グラフの実行と
   workflow.json 形状一致、WebSocket 進捗表示まで確認しています
@@ -89,6 +89,38 @@ cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
 | `*.workflow.json` | GUI で開ける UI 形式（`--workflow` 時） |
 | `*.bundle.json` | 生成アプリ用（グラフ＋パラメータスキーマ、`--bundle` 時） |
 
+compile 後の出力例（[examples/classical_upscale.prompt.json](examples/classical_upscale.prompt.json)）：
+
+```json
+{
+  "classical_upscale/LoadImage#0": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "cfl_test.png" },
+    "_meta": { "title": "LoadImage" }
+  },
+  "classical_upscale/ImageScaleBy#0": {
+    "class_type": "ImageScaleBy",
+    "inputs": {
+      "image": ["classical_upscale/LoadImage#0", 0],
+      "scale_by": 2.0,
+      "upscale_method": "nearest-exact"
+    },
+    "_meta": { "title": "ImageScaleBy" }
+  },
+  "classical_upscale/SaveImage#0": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "cfl_upscaled",
+      "images": ["classical_upscale/ImageScaleBy#0", 0]
+    },
+    "_meta": { "title": "SaveImage" }
+  }
+}
+```
+
+ノード id は `<graph名>/<Class>#<番号>` のパスベースで決定的に生成されます。
+リンクは `[<id>, <出力スロット番号>]` の 2 要素配列です。
+
 ### サーバで実行する
 
 ```powershell
@@ -108,15 +140,18 @@ cargo run -p cfl-cli -- fmt examples/classical_upscale.cfl
 cargo run -p cfl-cli -- fmt --check examples/classical_upscale.cfl  # 差分のみ検出
 ```
 
-### 既存ワークフローを .cfl へ戻す
+### 疑似 step 実行用の対応表を出す
 
 ```powershell
-cargo run -p cfl-cli -- decompile my_workflow.workflow.json --schema docs/research/fixtures/object_info.json
+cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
+  --schema docs/research/fixtures/object_info.json `
+  --debug-map
 ```
 
-サブグラフ定義（blueprint 形式）も展開して逆変換します。
-出力ノードを持たない blueprint は、入力側に `LoadImage`、
-出力側に `SaveImage` を合成して実行可能なグラフとして生成します。
+`<stem>.debug-map.json` が生成されます。トポロジカル順（実行順の近似）の
+各 step に、ノード id・クラス・ソースの変数名（binding）・入力の出所
+（定数 / リンク元 step / param）・出力ノードかどうかが並ぶ対応表です。
+「どのノードがどの順で何を受け取るか」を step 単位で追跡するデバッグに使えます。
 
 ### LSP
 
@@ -152,7 +187,6 @@ hover、signature help、定義ジャンプ、document symbols、formatting。
 | `cfl-graph` | AST → GraphIR 低下（CSE、到達不能剪定、autogrow 展開） |
 | `cfl-emit` | prompt.json / workflow.json / bundle.json 出力 |
 | `cfl-fmt` | AST プリンタによる整形 |
-| `cfl-decompile` | JSON → `.cfl` 逆変換、意味的同値判定、サブグラフ展開 |
 | `cfl-cli` | `cfl` バイナリ |
 | `cfl-lsp` | LSP サーバ |
 | `cfl-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
@@ -161,11 +195,8 @@ hover、signature help、定義ジャンプ、document symbols、formatting。
 ## 開発
 
 ```powershell
-# 全テスト (101 テスト)
+# 全テスト
 cargo test --workspace
-
-# 実在 workflow の往復検証 (15 件: blueprint 14 + default_workflow)
-cargo test -p cfl-cli --test roundtrip_real -- --nocapture
 ```
 
 - ビルド出力先は `.cargo/config.toml` で `C:\cfl-target` を指定しています
@@ -177,6 +208,7 @@ cargo test -p cfl-cli --test roundtrip_real -- --nocapture
 | ファイル | 内容 |
 |---|---|
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 現在の到達点・既知制限・次の作業順序 |
+| [docs/FAQ.md](docs/FAQ.md) | よくある疑問（文字列・複数出力・ファイル読み込み・debug 等） |
 | [docs/design/00-overview.md](docs/design/00-overview.md) | 概要とロードマップ要約 |
 | [docs/design/01-language.md](docs/design/01-language.md) | 言語仕様 |
 | [docs/design/02-architecture.md](docs/design/02-architecture.md) | アーキテクチャ・クレート構成 |
@@ -191,9 +223,8 @@ M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行って
 一方で、次の制限があります（詳細は [docs/PROGRESS.md](docs/PROGRESS.md)）。
 
 - `COMFY_DYNAMICCOMBO_V3` のサブ入力（例: `size_mode = "custom"` の width/height）は未表現
-- サブグラフ出力マップは暫定実装（ネストした複数インスタンスで衝突しうる）
 - `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる
-- blueprint の実サーバ実行は未確認（構造往復まで）
+- 言語にファイル読み込み（read file）は無い。読み込みは ComfyUI ノード側で行う（FAQ 参照）
 - M2 完了条件（実行可能 workflow 20 本の移植と実行同値）は未達成
 
 ## ライセンス
