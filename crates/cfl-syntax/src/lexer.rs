@@ -563,6 +563,30 @@ mod tests {
     }
 
     #[test]
+    fn raw_string_no_hash_is_single_multiline_token() {
+        let src = "r\"line1\nline2 #hash \\n literal\" x";
+        let (tokens, diags) = lex(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(tokens[0].kind, TokenKind::Str);
+        assert_eq!(tokens[0].text, "line1\nline2 #hash \\n literal");
+        assert_eq!(tokens[1].kind, TokenKind::Ident);
+        assert_eq!(tokens[1].text, "x");
+        assert_eq!(tokens[2].kind, TokenKind::Eof);
+    }
+
+    #[test]
+    fn raw_string_double_hash_does_not_terminate_on_quote_hash() {
+        let src = "r##\"a \"# b\nsecond \"# line\"## x";
+        let (tokens, diags) = lex(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(tokens[0].kind, TokenKind::Str);
+        assert_eq!(tokens[0].text, "a \"# b\nsecond \"# line");
+        assert_eq!(tokens[1].kind, TokenKind::Ident);
+        assert_eq!(tokens[1].text, "x");
+        assert_eq!(tokens[2].kind, TokenKind::Eof);
+    }
+
+    #[test]
     fn string_escapes_are_decoded() {
         let (tokens, diags) = lex(r##""a\nb \"q\" \\""##);
         assert!(diags.is_empty(), "{diags:?}");

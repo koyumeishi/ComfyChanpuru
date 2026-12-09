@@ -317,3 +317,52 @@ fn compile_bundle_writes_params() {
     assert_eq!(params[1]["type"]["kind"], "seed");
     assert_eq!(params[1]["control"], "randomize");
 }
+
+#[test]
+fn compile_classical_upscale_example_matches_committed_outputs() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest_dir.join("../../examples/classical_upscale.cfl");
+    let schema = manifest_dir.join("../../docs/research/fixtures/object_info.json");
+    let committed_prompt = manifest_dir.join("../../examples/classical_upscale.prompt.json");
+    let committed_workflow =
+        manifest_dir.join("../../examples/classical_upscale.workflow.json");
+
+    let dir = test_dir("classical-upscale-drift");
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) =
+        run_cfl(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let prompt_path = out_dir.join("classical_upscale.prompt.json");
+    let actual_prompt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&prompt_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", prompt_path.display())),
+    )
+    .unwrap_or_else(|e| panic!("parse {}: {e}", prompt_path.display()));
+    let expected_prompt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&committed_prompt)
+            .unwrap_or_else(|e| panic!("read {}: {e}", committed_prompt.display())),
+    )
+    .unwrap_or_else(|e| panic!("parse {}: {e}", committed_prompt.display()));
+    assert_eq!(
+        actual_prompt, expected_prompt,
+        "prompt.json must match committed examples/classical_upscale.prompt.json"
+    );
+
+    let workflow_path = out_dir.join("classical_upscale.workflow.json");
+    let actual_workflow: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&workflow_path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", workflow_path.display())),
+    )
+    .unwrap_or_else(|e| panic!("parse {}: {e}", workflow_path.display()));
+    let expected_workflow: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&committed_workflow)
+            .unwrap_or_else(|e| panic!("read {}: {e}", committed_workflow.display())),
+    )
+    .unwrap_or_else(|e| panic!("parse {}: {e}", committed_workflow.display()));
+    assert_eq!(
+        actual_workflow, expected_workflow,
+        "workflow.json must match committed examples/classical_upscale.workflow.json"
+    );
+}
