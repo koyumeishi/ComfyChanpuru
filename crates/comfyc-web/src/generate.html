@@ -84,8 +84,42 @@
   #lightboxImg.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
   #lightboxCaption { margin-top: .7rem; font-size: .95rem; word-break: break-all; text-align: center; }
   #lightboxMeta { margin-top: .3rem; color: #9fb4ff; font-size: .82rem; font-family: ui-monospace, Consolas, monospace; word-break: break-all; text-align: center; }
-  .lbTools { display: flex; gap: .5rem; margin-top: .8rem; }
+  .lbTools { display: flex; gap: .5rem; margin-top: .8rem; flex-wrap: wrap; justify-content: center; }
   .lbTools button { margin-top: 0; }
+  /* ---------- param controls: slider / color / file tools / list ---------- */
+  .numRow { display: flex; gap: .45rem; align-items: center; margin-top: .15rem; }
+  .numRow input[type=number] { width: 118px; flex: none; }
+  .numRow input[type=range] { flex: 1; accent-color: #4f7cff; padding: 0; background: transparent; border: 0; min-width: 80px; }
+  .rangeHint { font-size: .72rem; color: #8a93a5; margin-top: .15rem; }
+  input.invalid { border-color: #ff7b72 !important; outline: 1px solid #ff7b72; }
+  button.miniBtn { margin-top: 0; padding: .25rem .55rem; font-size: .8rem; background: #2b303c; border: 1px solid #3a4050; flex: none; }
+  button.miniBtn:hover { background: #363d4d; }
+  .usageHint { font-size: .68rem; background: #22262f; border: 1px solid #3a4050; color: #9fb4ff; border-radius: 8px; padding: .02rem .45rem; margin-left: .4rem; vertical-align: middle; font-family: ui-monospace, Consolas, monospace; }
+  .paramHint { font-size: .75rem; color: #8a93a5; margin-top: .12rem; }
+  .colorRow { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; flex-wrap: wrap; }
+  input[type=color].colorInput { width: 54px; height: 34px; padding: 2px; flex: none; cursor: pointer; }
+  .hsvRow { display: grid; grid-template-columns: 86px 1fr 46px; gap: .3rem .5rem; align-items: center; margin-top: .4rem; font-size: .75rem; color: #b9bec7; }
+  .hsvRow input[type=range] { width: 100%; accent-color: #4f7cff; padding: 0; background: transparent; border: 0; }
+  .hsvRow .hsvVal { font-family: ui-monospace, Consolas, monospace; text-align: right; color: #cdd3dd; }
+  .fileTools { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
+  .fileUpBtn { margin: 0; padding: .3rem .7rem; background: #2b303c; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; font-size: .8rem; display: inline-block; }
+  .fileUpBtn:hover { background: #363d4d; }
+  .fileThumb { width: 120px; border-radius: 6px; display: block; margin-top: .4rem; background: #14161b; }
+  .fileDropZone.dragOver { outline: 2px dashed #4f7cff; outline-offset: 4px; border-radius: 6px; }
+  .listItems { display: flex; flex-direction: column; gap: .3rem; margin-top: .35rem; }
+  .listItemRow { display: flex; gap: .4rem; align-items: center; }
+  .listItemRow input { flex: 1; }
+  .listItemRow button { flex: none; margin-top: 0; }
+  .batchBody { padding-top: .4rem; }
+  .batchRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; margin-top: .4rem; }
+  .batchRow > div { flex: 1; min-width: 170px; }
+  .batchRow[hidden] { display: none; }
+  .inlineCheck { display: flex; gap: .4rem; align-items: center; font-size: .85rem; color: #cdd3dd; margin: 0 0 .45rem; }
+  .inlineCheck input { width: auto; }
+  .presetRow { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; margin-top: .9rem; }
+  .presetRow > div { flex: 1; min-width: 160px; }
+  .presetRow button { margin-top: 0; }
+  #batchPanel { margin-top: .9rem; border-top: 1px solid #2b303c; padding-top: .55rem; }
 </style>
 </head>
 <body>
@@ -148,6 +182,106 @@
         <button id="generate" disabled>▶ Generate</button>
         <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
       </div>
+      <details id="batchPanel">
+        <summary>Batch / sweep / auto-generate</summary>
+        <div class="batchBody">
+          <label for="batchMode">Mode</label>
+          <select id="batchMode">
+            <option value="repeat">Repeat (same inputs, new seeds)</option>
+            <option value="sweepNumeric">Sweep one numeric parameter</option>
+            <option value="sweepEnum">Sweep enum options</option>
+            <option value="sweepList">Sweep string/file values (one per line)</option>
+            <option value="auto">Auto-generate (until Stop)</option>
+          </select>
+          <div id="batchRepeatRow" class="batchRow">
+            <div>
+              <label for="batchCount">Count</label>
+              <input type="number" id="batchCount" value="4" min="1" max="100" step="1">
+            </div>
+            <label class="inlineCheck"><input type="checkbox" id="batchVarySeed" checked> Vary seed each run</label>
+          </div>
+          <div id="batchSweepNumericRow" class="batchRow" hidden>
+            <div>
+              <label for="sweepParamNum">Parameter</label>
+              <select id="sweepParamNum"></select>
+            </div>
+            <div>
+              <label for="sweepNumMode">Values</label>
+              <select id="sweepNumMode">
+                <option value="list">comma-separated list</option>
+                <option value="range">range (from … to, in N steps)</option>
+              </select>
+            </div>
+            <div id="sweepListRow">
+              <label for="sweepValues">Values (comma separated)</label>
+              <input type="text" id="sweepValues" placeholder="0.3, 0.5, 0.7" spellcheck="false">
+            </div>
+            <div id="sweepRangeRow" style="display:none">
+              <div style="flex:1;min-width:150px">
+                <label for="sweepFrom">From</label>
+                <input type="number" id="sweepFrom" step="any">
+              </div>
+              <div style="flex:1;min-width:150px">
+                <label for="sweepTo">To</label>
+                <input type="number" id="sweepTo" step="any">
+              </div>
+              <div style="flex:1;min-width:150px">
+                <label for="sweepSteps">Steps</label>
+                <input type="number" id="sweepSteps" value="5" min="2" max="50" step="1">
+              </div>
+              <button id="sweepUseRangeBtn" class="secondary" type="button">Use parameter range</button>
+            </div>
+          </div>
+          <div id="batchSweepEnumRow" class="batchRow" hidden>
+            <div>
+              <label for="sweepParamEnum">Parameter</label>
+              <select id="sweepParamEnum"></select>
+            </div>
+            <div class="muted" style="align-self:center">One run per option.</div>
+          </div>
+          <div id="batchSweepListRow" class="batchRow" hidden>
+            <div>
+              <label for="sweepParamList">Parameter</label>
+              <select id="sweepParamList"></select>
+            </div>
+            <div>
+              <label for="sweepLines">Values (one per line)</label>
+              <textarea id="sweepLines" rows="3" spellcheck="false" placeholder="a.png&#10;b.png"></textarea>
+            </div>
+          </div>
+          <div id="batchAutoRow" class="batchRow" hidden>
+            <div>
+              <label for="batchInterval">Interval (seconds, 0 = back-to-back)</label>
+              <input type="number" id="batchInterval" value="0" min="0" step="1">
+            </div>
+            <div>
+              <label for="batchMaxRuns">Max runs (safety cap)</label>
+              <input type="number" id="batchMaxRuns" value="50" min="1" max="200" step="1">
+            </div>
+            <label class="inlineCheck"><input type="checkbox" id="batchStopOnError" checked> Stop on error</label>
+          </div>
+          <div class="genBar">
+            <button id="batchRun" class="secondary" disabled>▶ Run batch</button>
+            <button id="batchStop" class="secondary danger" disabled>■ Stop after current</button>
+          </div>
+          <div id="batchProgress" class="muted" style="margin-top:.4rem"></div>
+          <div class="muted" style="margin-top:.3rem">Runs execute one at a time through the normal pipeline; each lands in History individually and is tagged with its batch. N runs occupy N history slots (cap 200).</div>
+        </div>
+      </details>
+      <div class="presetRow">
+        <div>
+          <label for="presetSelect">Presets (per bundle)</label>
+          <select id="presetSelect"><option value="">— no preset —</option></select>
+        </div>
+        <div>
+          <label for="presetName">Preset name</label>
+          <input type="text" id="presetName" placeholder="portrait preset…" spellcheck="false">
+        </div>
+        <button id="savePresetBtn" class="secondary" type="button">Save preset</button>
+        <button id="deletePresetBtn" class="secondary danger" type="button" disabled>Delete</button>
+        <button id="copyValuesBtn" class="secondary" type="button">Copy values</button>
+        <button id="pasteValuesBtn" class="secondary" type="button">Paste values</button>
+      </div>
       <div id="progressWrap"><div id="progressBar"></div></div>
       <div id="status"></div>
       <details>
@@ -181,6 +315,7 @@
   <div id="lightboxMeta"></div>
   <div class="lbTools">
     <button id="lbPrev" class="secondary">← Prev</button>
+    <button id="lbUseInput" class="secondary" title="Copy this image into the ComfyUI input folder and set it as the current bundle's image parameter">Use as input image</button>
     <button id="lbDownload" class="secondary">Download</button>
     <button id="lbNext" class="secondary">Next →</button>
     <button id="lbClose" class="secondary">Close (Esc)</button>
@@ -197,6 +332,124 @@ let detailCache = {};
 let flatImages = [];
 let lightboxIdx = 0;
 let persistTimer = null;
+let colorControls = {};
+let lastFileParamName = null;
+let generating = false;
+let batchRunning = false;
+let batchStopRequested = false;
+
+function randomSeedValue() {
+  try {
+    const buf = new Uint32Array(2);
+    crypto.getRandomValues(buf);
+    return Number(((BigInt(buf[0]) << 32n) | BigInt(buf[1])) % (2n ** 48n));
+  } catch (e) {
+    return Math.floor(Math.random() * 2 ** 48);
+  }
+}
+function paramByName(name) {
+  return ((bundle && bundle.params) || []).find(p => p.name === name) || null;
+}
+function paramTypeOf(p) { return (p && p.type) || {}; }
+function firstUsage(p) {
+  const paths = (typeof paramPathsList === 'function') ? paramPathsList(p) : [];
+  const path = paths.find(x => Array.isArray(x) && x.length >= 3);
+  if (!path || !bundle || !bundle.graph) return null;
+  const node = bundle.graph[path[0]];
+  return { class: (node && node.class_type) || path[0], input: path[2], nodeId: path[0] };
+}
+// slider を出す範囲 (seed と巨大範囲は除外)。descriptor の min/max/step 由来。
+function numericRangeOf(p) {
+  const t = paramTypeOf(p);
+  if (t.kind === 'seed') return null;
+  const min = typeof t.min === 'number' ? t.min : null;
+  const max = typeof t.max === 'number' ? t.max : null;
+  if (min === null || max === null || !isFinite(min) || !isFinite(max) || max <= min) return null;
+  const span = max - min;
+  if (span > 1e6) return null;
+  let step = (typeof t.step === 'number' && t.step > 0) ? t.step : (t.kind === 'int' ? 1 : span / 200);
+  return { min, max, step };
+}
+function fmtRangeNum(v) {
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000);
+}
+// ---------- color helpers ----------
+const CSS_COLOR_NAMES = {
+  black: [0,0,0], white: [255,255,255], red: [255,0,0], green: [0,128,0], lime: [0,255,0],
+  blue: [0,0,255], yellow: [255,255,0], cyan: [0,255,255], aqua: [0,255,255],
+  magenta: [255,0,255], fuchsia: [255,0,255], orange: [255,165,0], purple: [128,0,128],
+  pink: [255,192,203], gray: [128,128,128], grey: [128,128,128], silver: [192,192,192],
+  brown: [165,42,42], navy: [0,0,128], teal: [0,128,128], maroon: [128,0,0], olive: [128,128,0],
+};
+function parseColorString(s) {
+  if (typeof s !== 'string') return null;
+  const v = s.trim().toLowerCase();
+  let m = v.match(/^#([0-9a-f]{6})$/);
+  if (m) return { r: parseInt(m[1].slice(0,2),16), g: parseInt(m[1].slice(2,4),16), b: parseInt(m[1].slice(4,6),16) };
+  m = v.match(/^#([0-9a-f]{3})$/);
+  if (m) return { r: parseInt(m[1][0]+m[1][0],16), g: parseInt(m[1][1]+m[1][1],16), b: parseInt(m[1][2]+m[1][2],16) };
+  m = v.match(/^#([0-9a-f]{8})$/);
+  if (m) return { r: parseInt(m[1].slice(0,2),16), g: parseInt(m[1].slice(2,4),16), b: parseInt(m[1].slice(4,6),16), a: Math.round(parseInt(m[1].slice(6,8),16) / 255 * 100) / 100 };
+  m = v.match(/^rgba?\(([^)]+)\)$/);
+  if (m) {
+    const parts = m[1].split(',').map(x => parseFloat(x));
+    if (parts.length < 3 || parts.some(isNaN)) return null;
+    const scale255 = parts.slice(0,3).some(x => x > 1);
+    const conv = (x) => Math.max(0, Math.min(255, Math.round(scale255 ? x : x * 255)));
+    const out = { r: conv(parts[0]), g: conv(parts[1]), b: conv(parts[2]) };
+    if (parts.length > 3) out.a = Math.max(0, Math.min(1, scale255 && parts[3] > 1 ? parts[3] / 100 : parts[3]));
+    return out;
+  }
+  if (CSS_COLOR_NAMES[v]) { const c = CSS_COLOR_NAMES[v]; return { r: c[0], g: c[1], b: c[2] }; }
+  return null;
+}
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60; if (h < 0) h += 360;
+  }
+  return { h: Math.round(h), s: max === 0 ? 0 : Math.round(d / max * 100), v: Math.round(max * 100) };
+}
+function hsvToRgb(h, s, v) {
+  s /= 100; v /= 100;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  let rgb;
+  if (h < 60) rgb = [c, x, 0]; else if (h < 120) rgb = [x, c, 0];
+  else if (h < 180) rgb = [0, c, x]; else if (h < 240) rgb = [0, x, c];
+  else if (h < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
+  return { r: Math.round((rgb[0] + m) * 255), g: Math.round((rgb[1] + m) * 255), b: Math.round((rgb[2] + m) * 255) };
+}
+function hexOf(r, g, b) {
+  const h2 = (x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0');
+  return '#' + h2(r) + h2(g) + h2(b);
+}
+// 色コントロールを持つ param か (形式を保持して書き戻す)
+function colorInfoFor(p) {
+  const t = paramTypeOf(p);
+  if (t.kind === 'list') {
+    const def = p.default;
+    if (Array.isArray(def) && (def.length === 3 || def.length === 4) && def.every(x => typeof x === 'number')) {
+      const is255 = def.some(x => x > 1);
+      return { format: is255 ? 'rgb_int255' : 'rgb_float', hasAlpha: def.length === 4 };
+    }
+    return null;
+  }
+  if (t.kind !== 'str') return null;
+  const usage = firstUsage(p);
+  const colorish = /color|colour|tint|hex/i.test(p.name || '') || (usage && /color|colour|tint|hex/i.test(usage.input || ''));
+  if (typeof p.default === 'string' && parseColorString(p.default)) {
+    const hasAlpha = /^rgba/i.test(p.default.trim()) || /^#[0-9a-f]{8}$/i.test(p.default.trim());
+    return { format: p.default.trim().startsWith('#') ? 'hex' : 'rgb_str', hasAlpha };
+  }
+  if (colorish) return { format: 'hex', hasAlpha: false };
+  return null;
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -260,6 +513,7 @@ function loadBundleObject(obj, sourceLabel, libraryId) {
   currentBundleLabel = (bundle.meta && bundle.meta.name) || '';
   buildForm(loadStoredValues());
   $('generate').disabled = false;
+  $('batchRun').disabled = false;
   $('resetParamsBtn').disabled = false;
   $('previewBtn').disabled = false;
   $('saveBundleBtn').disabled = false;
@@ -337,7 +591,18 @@ $('loadPasteBtn').addEventListener('click', () => {
 });
 
 // ページ上ならどこに貼っても bundle として読み込む (入力欄への貼り付けは通常動作)
+// 画像が貼られた場合はファイルパラメータへのアップロードとして扱う。
 document.addEventListener('paste', (e) => {
+  const file = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0];
+  if (file && file.type.startsWith('image/')) {
+    const target = (lastFileParamName && paramByName(lastFileParamName))
+      ? lastFileParamName : firstFileParamName();
+    if (target) {
+      e.preventDefault();
+      uploadImageFileToParam(target, file, 'clipboard paste');
+      return;
+    }
+  }
   const tag = ((e.target && e.target.tagName) || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
   const text = e.clipboardData && e.clipboardData.getData('text');
@@ -348,12 +613,19 @@ document.addEventListener('paste', (e) => {
   } catch (err) { /* bundle でなければ無視する */ }
 });
 
-// .json ファイルのドラッグ&ドロップ
+// .json ファイルのドラッグ&ドロップ (画像ファイルはファイルパラメータへ)
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
   if (!file) return;
+  if (file.type.startsWith('image/')) {
+    const target = (lastFileParamName && paramByName(lastFileParamName))
+      ? lastFileParamName : firstFileParamName();
+    if (target) { uploadImageFileToParam(target, file, 'drop'); return; }
+    status('error: load a bundle with an image parameter first, then drop an image onto it');
+    return;
+  }
   try {
     parseBundleText(await file.text(), 'drop: ' + file.name, null);
   } catch (err) {
@@ -532,15 +804,20 @@ async function populateFileSelects() {
       el.parentNode.appendChild(sel);
     }
   }
+  for (const el of targets) updateFileThumb(el.id.slice('param-'.length));
   status('image file list loaded from the server (' + files.length + ' files)');
 }
 
 function buildForm(restoreValues) {
   const form = $('params');
   form.innerHTML = '';
+  colorControls = {};
   for (const p of bundle.params || []) {
     const wrap = document.createElement('div');
     if (!hasPaths(p)) wrap.className = 'unused';
+    const t = paramTypeOf(p);
+    const isFile = isFileParam(p) || !!t.upload;
+    if (isFile) wrap.classList.add('fileDropZone');
     const label = document.createElement('label');
     label.textContent = p.name;
     label.htmlFor = 'param-' + p.name;
@@ -550,8 +827,16 @@ function buildForm(restoreValues) {
       badge.textContent = 'unused — no effect';
       label.appendChild(badge);
     }
-    const t = p.type || {};
+    const usage = firstUsage(p);
+    if (usage) {
+      const uh = document.createElement('span');
+      uh.className = 'usageHint';
+      uh.textContent = usage.class + '.' + usage.input;
+      uh.title = 'first usage in the graph';
+      label.appendChild(uh);
+    }
     let input;
+    const range = numericRangeOf(p);
     if (t.kind === 'enum') {
       input = document.createElement('select');
       for (const opt of t.options || []) {
@@ -560,29 +845,106 @@ function buildForm(restoreValues) {
         input.appendChild(o);
       }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-      if (isFileParam(p) || optionsLookLikeFiles(t.options)) input.dataset.fileParam = '1';
+      if (isFile || optionsLookLikeFiles(t.options)) input.dataset.fileParam = '1';
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = !!p.default;
     } else if (t.kind === 'str') {
-      if (t.multiline) { input = document.createElement('textarea'); input.rows = 4; }
+      if (t.multiline) { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
       else { input = document.createElement('input'); input.type = 'text'; }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-      if (!t.multiline && isFileParam(p)) input.dataset.fileParam = '1';
+      if (!t.multiline && isFile) input.dataset.fileParam = '1';
     } else if (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed') {
       input = document.createElement('input');
       input.type = 'number';
-      input.step = t.kind === 'float' ? 'any' : '1';
+      input.step = range ? String(range.step) : (t.kind === 'float' ? 'any' : '1');
+      if (typeof t.min === 'number' && t.kind !== 'seed') input.min = String(t.min);
+      if (typeof t.max === 'number' && t.kind !== 'seed' && Math.abs(t.max) < 1e15) input.max = String(t.max);
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+    } else if (t.kind === 'list') {
+      input = document.createElement('input');
+      input.type = 'text'; input.hidden = true;
+      input.value = JSON.stringify(Array.isArray(p.default) ? p.default : []);
     } else {
       input = document.createElement('input');
       input.type = 'text';
+      if (p.default !== null && p.default !== undefined) input.value = String(p.default);
     }
     input.id = 'param-' + p.name;
     input.dataset.kind = t.kind || '';
     wrap.appendChild(label);
-    wrap.appendChild(input);
+    if ((t.kind === 'int' || t.kind === 'float' || t.kind === 'seed')) {
+      const row = document.createElement('div');
+      row.className = 'numRow';
+      if (range) {
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.id = 'param-' + p.name + '-slider';
+        slider.dataset.sliderFor = p.name;
+        slider.min = String(range.min); slider.max = String(range.max); slider.step = String(range.step);
+        if (input.value !== '') slider.value = input.value;
+        slider.title = fmtRangeNum(range.min) + ' … ' + fmtRangeNum(range.max);
+        row.appendChild(slider);
+      }
+      row.appendChild(input);
+      if (range || t.kind === 'seed') {
+        const dice = document.createElement('button');
+        dice.type = 'button';
+        dice.className = 'miniBtn';
+        dice.textContent = '🎲';
+        dice.dataset.diceFor = p.name;
+        dice.title = range ? 'Random value in range' : 'Random seed';
+        row.appendChild(dice);
+      }
+      wrap.appendChild(row);
+      if (range) {
+        const hint = document.createElement('div');
+        hint.className = 'rangeHint';
+        hint.textContent = fmtRangeNum(range.min) + ' … ' + fmtRangeNum(range.max)
+          + (typeof t.step === 'number' ? ' · step ' + t.step : '')
+          + (t.max_exclusive ? ' · max exclusive' : '');
+        wrap.appendChild(hint);
+      }
+    } else {
+      wrap.appendChild(input);
+    }
+    if (t.kind === 'list') {
+      wrap.appendChild(buildListEditor(p));
+      syncListHidden(p.name);
+    }
+    const cinfo = colorInfoFor(p);
+    if (cinfo) wrap.appendChild(buildColorTools(p, cinfo));
+    if (t.kind === 'enum' && !isFile) {
+      const row = document.createElement('div');
+      row.className = 'fileTools';
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'miniBtn';
+      b.dataset.comboRefresh = p.name;
+      b.textContent = '↻ options';
+      b.title = 'Re-fetch this combo\'s options from the ComfyUI server (e.g. after adding a checkpoint)';
+      row.appendChild(b);
+      wrap.appendChild(row);
+    }
+    if (isFile) {
+      wrap.appendChild(buildFileTools(p));
+      wrap.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
+          e.preventDefault();
+          wrap.classList.add('dragOver');
+        }
+      });
+      wrap.addEventListener('dragleave', () => wrap.classList.remove('dragOver'));
+      wrap.addEventListener('drop', (e) => {
+        wrap.classList.remove('dragOver');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file && file.type.startsWith('image/')) {
+          e.preventDefault();
+          e.stopPropagation();
+          uploadImageFileToParam(p.name, file, 'drop');
+        }
+      });
+    }
     if (t.kind === 'seed' && p.control === 'randomize') {
       const cbWrap = document.createElement('div');
       const cb = document.createElement('input');
@@ -592,20 +954,405 @@ function buildForm(restoreValues) {
       cbWrap.appendChild(cb); cbWrap.appendChild(cbLabel);
       wrap.appendChild(cbWrap);
     }
+    if (t.tooltip) {
+      const hint = document.createElement('div');
+      hint.className = 'paramHint';
+      hint.textContent = t.tooltip;
+      wrap.appendChild(hint);
+    }
     form.appendChild(wrap);
   }
   if (restoreValues) applyValues(restoreValues);
   $('promptPreview').hidden = true;
+  fillBatchParamSelects();
+  loadPresets();
 }
 
+// ---------- list param editor ----------
+function listElementKind(p) {
+  const t = paramTypeOf(p);
+  if (t.element_kind) return t.element_kind;
+  const d = Array.isArray(p.default) ? p.default[0] : undefined;
+  if (typeof d === 'number') return Number.isInteger(d) ? 'int' : 'float';
+  if (typeof d === 'boolean') return 'bool';
+  return 'str';
+}
+function coerceListValue(raw, kind) {
+  if (kind === 'int') { const v = parseInt(raw, 10); return isNaN(v) ? raw : v; }
+  if (kind === 'float') { const v = parseFloat(raw); return isNaN(v) ? raw : v; }
+  if (kind === 'bool') return raw === true || raw === 'true';
+  return raw;
+}
+function listItemEls(name) {
+  return [...document.querySelectorAll('.listElem[data-list-for="' + name + '"]')];
+}
+function listItemsOf(name) {
+  return listItemEls(name).map(el => coerceListValue(el.value, el.dataset.elemKind));
+}
+function syncListHidden(name) {
+  const main = $('param-' + name);
+  if (main) main.value = JSON.stringify(listItemsOf(name));
+}
+function renderListItems(p, arr) {
+  const holder = $('param-' + p.name + '-items');
+  if (!holder) return;
+  holder.innerHTML = '';
+  const kind = listElementKind(p);
+  const items = (Array.isArray(arr) && arr.length) ? arr : [''];
+  items.forEach((v, i) => {
+    const row = document.createElement('div');
+    row.className = 'listItemRow';
+    const inp = document.createElement('input');
+    inp.type = (kind === 'int' || kind === 'float') ? 'number' : 'text';
+    if (kind === 'float') inp.step = 'any';
+    if (kind === 'bool') inp.placeholder = 'true / false';
+    inp.className = 'listElem';
+    inp.dataset.listFor = p.name;
+    inp.dataset.elemKind = kind;
+    inp.value = (v === null || v === undefined) ? '' : String(v);
+    inp.setAttribute('aria-label', p.name + ' element ' + (i + 1));
+    const rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'miniBtn'; rm.textContent = '×';
+    rm.dataset.listRemove = p.name; rm.dataset.listIndex = String(i);
+    rm.title = 'Remove element';
+    row.appendChild(inp); row.appendChild(rm);
+    holder.appendChild(row);
+  });
+}
+function setListItemsValues(name, arr) {
+  const els = listItemEls(name);
+  if (els.length === arr.length) {
+    els.forEach((el, i) => {
+      // 入力中の要素は潰さない ("0." の途中等)。同じ値ならそのままにする。
+      if (el === document.activeElement
+          && coerceListValue(el.value, el.dataset.elemKind) === arr[i]) return;
+      el.value = String(arr[i]);
+    });
+  } else {
+    const p = paramByName(name);
+    if (p) renderListItems(p, arr);
+  }
+  syncListHidden(name);
+}
+function syncListItemsFromHidden(p) {
+  const el = $('param-' + p.name);
+  if (!el) return;
+  let arr = null;
+  try { arr = JSON.parse(el.value); } catch (e) {}
+  renderListItems(p, Array.isArray(arr) ? arr : []);
+}
+function buildListEditor(p) {
+  const wrap = document.createElement('div');
+  const holder = document.createElement('div');
+  holder.className = 'listItems';
+  holder.id = 'param-' + p.name + '-items';
+  wrap.appendChild(holder);
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'miniBtn'; add.style.marginTop = '.35rem';
+  add.dataset.listAdd = p.name;
+  add.textContent = '+ Add element';
+  wrap.appendChild(add);
+  renderListItems(p, Array.isArray(p.default) ? p.default : []);
+  return wrap;
+}
+
+// ---------- color tools (native picker + HSV sliders) ----------
+function buildColorTools(p, info) {
+  const wrap = document.createElement('div');
+  wrap.className = 'colorRow';
+  const color = document.createElement('input');
+  color.type = 'color';
+  color.className = 'colorInput';
+  color.id = 'param-' + p.name + '-color';
+  color.dataset.colorFor = p.name;
+  color.title = 'Pick a color';
+  wrap.appendChild(color);
+  const tools = document.createElement('div');
+  tools.style.flex = '1';
+  tools.style.minWidth = '190px';
+  const grid = document.createElement('div');
+  grid.className = 'hsvRow';
+  const sliders = {};
+  const keys = info.hasAlpha ? ['h', 's', 'v', 'a'] : ['h', 's', 'v'];
+  for (const key of keys) {
+    const lab = document.createElement('span');
+    lab.textContent = { h: 'Hue', s: 'Saturation', v: 'Value', a: 'Alpha' }[key];
+    const sl = document.createElement('input');
+    sl.type = 'range';
+    sl.className = 'hsvSlider';
+    sl.dataset.hsvFor = p.name; sl.dataset.hsvKey = key;
+    sl.min = '0'; sl.max = key === 'h' ? '360' : '100'; sl.step = '1';
+    const val = document.createElement('span');
+    val.className = 'hsvVal';
+    val.id = 'param-' + p.name + '-hsv-' + key + 'Val';
+    sliders[key] = { sl, val };
+    grid.appendChild(lab); grid.appendChild(sl); grid.appendChild(val);
+  }
+  tools.appendChild(grid);
+  wrap.appendChild(tools);
+
+  function currentRgb() {
+    if (paramTypeOf(p).kind === 'list') {
+      const items = listItemsOf(p.name);
+      if (items.length >= 3 && items.slice(0, 3).every(x => typeof x === 'number')) {
+        const conv = (x) => info.format === 'rgb_int255' ? x : x * 255;
+        const out = { r: conv(items[0]), g: conv(items[1]), b: conv(items[2]) };
+        if (items.length > 3 && typeof items[3] === 'number') {
+          out.a = info.format === 'rgb_int255' ? items[3] / 255 : items[3];
+        }
+        return out;
+      }
+      return null;
+    }
+    const el = $('param-' + p.name);
+    return el ? parseColorString(el.value) : null;
+  }
+  function applyRgb(rgb) {
+    const r = Math.round(Math.max(0, Math.min(255, rgb.r)));
+    const g = Math.round(Math.max(0, Math.min(255, rgb.g)));
+    const b = Math.round(Math.max(0, Math.min(255, rgb.b)));
+    const a = (rgb.a === undefined || rgb.a === null) ? 1 : Math.max(0, Math.min(1, rgb.a));
+    color.value = hexOf(r, g, b);
+    const hsv = rgbToHsv(r, g, b);
+    sliders.h.sl.value = String(hsv.h); sliders.h.val.textContent = hsv.h + '°';
+    sliders.s.sl.value = String(hsv.s); sliders.s.val.textContent = hsv.s + '%';
+    sliders.v.sl.value = String(hsv.v); sliders.v.val.textContent = hsv.v + '%';
+    if (sliders.a) {
+      const av = Math.round(a * 100);
+      sliders.a.sl.value = String(av); sliders.a.val.textContent = av + '%';
+    }
+    if (paramTypeOf(p).kind === 'list') {
+      const comp = info.format === 'rgb_int255'
+        ? [r, g, b]
+        : [Math.round(r / 255 * 1000) / 1000, Math.round(g / 255 * 1000) / 1000, Math.round(b / 255 * 1000) / 1000];
+      if (info.hasAlpha) comp.push(info.format === 'rgb_int255' ? Math.round(a * 255) : Math.round(a * 1000) / 1000);
+      setListItemsValues(p.name, comp);
+    } else {
+      const el = $('param-' + p.name);
+      if (el) {
+        el.value = info.format === 'rgb_str'
+          ? (info.hasAlpha ? 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')' : 'rgb(' + r + ', ' + g + ', ' + b + ')')
+          : hexOf(r, g, b);
+      }
+    }
+  }
+  colorControls[p.name] = {
+    applyRgb,
+    refresh() { const rgb = currentRgb(); if (rgb) applyRgb(rgb); },
+  };
+  requestAnimationFrame(() => { if (colorControls[p.name]) colorControls[p.name].refresh(); });
+  return wrap;
+}
+
+// ---------- file param tools ----------
+function buildFileTools(p) {
+  const outer = document.createElement('div');
+  const tools = document.createElement('div');
+  tools.className = 'fileTools';
+  const lab = document.createElement('label');
+  lab.className = 'fileUpBtn';
+  lab.textContent = '⬆ Upload image…';
+  lab.title = 'Upload the selected file to the ComfyUI input folder';
+  const fin = document.createElement('input');
+  fin.type = 'file';
+  fin.accept = 'image/*';
+  fin.hidden = true;
+  fin.id = 'param-' + p.name + '-upload';
+  fin.dataset.uploadFor = p.name;
+  lab.appendChild(fin);
+  tools.appendChild(lab);
+  const latest = document.createElement('button');
+  latest.type = 'button'; latest.className = 'miniBtn';
+  latest.dataset.useLatest = p.name;
+  latest.textContent = 'Use latest output';
+  latest.title = 'Copy the most recent generated image into the input folder and select it';
+  tools.appendChild(latest);
+  const hint = document.createElement('span');
+  hint.className = 'muted';
+  hint.textContent = 'or drop / paste (Ctrl+V) an image';
+  tools.appendChild(hint);
+  outer.appendChild(tools);
+  const thumb = document.createElement('img');
+  thumb.className = 'fileThumb';
+  thumb.id = 'param-' + p.name + '-thumb';
+  thumb.hidden = true;
+  thumb.alt = 'selected input image';
+  thumb.loading = 'lazy';
+  thumb.addEventListener('error', () => { thumb.hidden = true; });
+  outer.appendChild(thumb);
+  return outer;
+}
+function updateFileThumb(name) {
+  const el = $('param-' + name);
+  const thumb = $('param-' + name + '-thumb');
+  if (!el || !thumb) return;
+  const v = el.value || '';
+  if (v && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(v)) {
+    const server = $('server').value.replace(/\/+$/, '');
+    thumb.src = '/api/view?server=' + encodeURIComponent(server)
+      + '&filename=' + encodeURIComponent(v) + '&subfolder=&type=input';
+    thumb.hidden = false;
+  } else {
+    thumb.hidden = true;
+  }
+}
+function firstFileParamName() {
+  const p = ((bundle && bundle.params) || []).find(x => isFileParam(x) || paramTypeOf(x).upload);
+  return p ? p.name : null;
+}
+function setFileParamValue(name, value) {
+  const el = $('param-' + name);
+  if (!el) return;
+  if (el.tagName === 'SELECT') {
+    if (![...el.options].some(o => o.value === value)) {
+      const o = document.createElement('option');
+      o.value = value; o.textContent = value;
+      el.prepend(o);
+    }
+    el.value = value;
+  } else {
+    el.value = value;
+  }
+  syncParamControl(paramByName(name));
+  scheduleStoreValues();
+}
+function defaultUploadName(file) {
+  if (file && file.name && file.name.includes('.')) return file.name;
+  const ext = ((file && file.type) || '').split('/')[1] || 'png';
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  return 'upload-' + stamp + '.' + (ext === 'jpeg' ? 'jpg' : ext);
+}
+async function uploadImageFileToParam(name, file, sourceLabel) {
+  const server = $('server').value.replace(/\/+$/, '');
+  status('uploading ' + (file.name || 'image') + ' to the ComfyUI input folder…');
+  try {
+    const resp = await fetch('/api/generate/upload-image?server=' + encodeURIComponent(server)
+      + '&filename=' + encodeURIComponent(file.name || defaultUploadName(file)), {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.value) {
+      throw new Error((data && data.error) || ('HTTP ' + resp.status));
+    }
+    setFileParamValue(name, data.value);
+    status('uploaded → input/' + data.value + ' (' + (sourceLabel || file.name) + ')');
+  } catch (e) {
+    status('error: upload failed: ' + e.message);
+  }
+}
+async function useAsInputForParam(name, refBody) {
+  const server = $('server').value.replace(/\/+$/, '');
+  status('copying previous output into the ComfyUI input folder…');
+  try {
+    const resp = await fetch('/api/generate/use-as-input', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...refBody, server }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.value) {
+      throw new Error((data && data.error) || ('HTTP ' + resp.status));
+    }
+    setFileParamValue(name, data.value);
+    status('using previous output as input: ' + data.value + ' (param "' + name + '")');
+  } catch (e) {
+    status('error: failed to use output as input: ' + e.message);
+  }
+}
+function useAsInputForEntry(entry, imageIndex) {
+  const target = (lastFileParamName && paramByName(lastFileParamName))
+    ? lastFileParamName : firstFileParamName();
+  if (!target) {
+    status('error: load a bundle with an image parameter first, then use a generated output as its input');
+    return;
+  }
+  useAsInputForParam(target, { historyId: entry.id, imageIndex: imageIndex || 0 });
+}
+async function refreshComboOptions(p) {
+  const usage = firstUsage(p);
+  const el = $('param-' + p.name);
+  if (!usage || !el || el.tagName !== 'SELECT') return;
+  const server = $('server').value.replace(/\/+$/, '');
+  status('refreshing options for ' + p.name + ' from the server…');
+  try {
+    const resp = await fetch('/api/generate/combo-options?server=' + encodeURIComponent(server)
+      + '&class=' + encodeURIComponent(usage.class) + '&input=' + encodeURIComponent(usage.input));
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !Array.isArray(data.options) || !data.options.length) {
+      throw new Error((data && data.error) || ('HTTP ' + resp.status + ' (no options)'));
+    }
+    const current = el.value;
+    el.innerHTML = '';
+    const values = data.options.map(o => String(o));
+    if (current && !values.includes(current)) {
+      const o = document.createElement('option');
+      o.value = current; o.textContent = current;
+      el.appendChild(o);
+    }
+    for (const v of values) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      el.appendChild(o);
+    }
+    if (current) el.value = current;
+    scheduleStoreValues();
+    status('options refreshed for ' + p.name + ' (' + values.length + ')');
+  } catch (e) {
+    status('error: failed to refresh options: ' + e.message);
+  }
+}
+
+// ---------- values <-> controls ----------
+function syncParamControl(p) {
+  if (!p) return;
+  const el = $('param-' + p.name);
+  if (!el) return;
+  const kind = el.dataset.kind || paramTypeOf(p).kind || '';
+  if (kind === 'int' || kind === 'float' || kind === 'seed') {
+    const sl = $('param-' + p.name + '-slider');
+    if (sl && el.value !== '') sl.value = el.value;
+  }
+  if (kind === 'list') syncListItemsFromHidden(p);
+  if (colorControls[p.name]) colorControls[p.name].refresh();
+  if (el.dataset.fileParam) updateFileThumb(p.name);
+}
 function applyValues(values) {
   for (const p of bundle.params || []) {
     if (!(p.name in values)) continue;
     const el = $('param-' + p.name);
     if (!el) continue;
     if (el.dataset.kind === 'bool') el.checked = !!values[p.name];
+    else if (el.dataset.kind === 'list') el.value = JSON.stringify(values[p.name]);
     else el.value = String(values[p.name]);
+    syncParamControl(p);
   }
+}
+function validateValues(values) {
+  for (const p of bundle.params || []) {
+    const el = $('param-' + p.name);
+    if (el) el.classList.remove('invalid');
+    const t = paramTypeOf(p);
+    if (!['int', 'float'].includes(t.kind)) continue;
+    const v = values[p.name];
+    if (v === undefined) continue;
+    let bad = null;
+    if (t.kind === 'int' && !Number.isInteger(v)) bad = p.name + ': ' + v + ' is not an integer';
+    else if (typeof t.min === 'number' && v < t.min) bad = p.name + ': ' + v + ' is below min ' + t.min;
+    else if (typeof t.max === 'number' && (t.max_exclusive ? v >= t.max : v > t.max)) bad = p.name + ': ' + v + ' is above max ' + t.max;
+    if (bad) {
+      if (el) el.classList.add('invalid');
+      return bad;
+    }
+  }
+  return null;
+}
+function collectListValue(el) {
+  try {
+    const v = JSON.parse(el.value);
+    return Array.isArray(v) ? v : el.value;
+  } catch (e) { return el.value; }
 }
 
 // 実際に投げる値 (seed randomize を実値化する)。生成時は必ず1回だけ呼んで共有する。
@@ -616,9 +1363,10 @@ function collectValues() {
     if (!el) continue;
     const kind = el.dataset.kind;
     if (kind === 'bool') { values[p.name] = el.checked; continue; }
+    if (kind === 'list') { values[p.name] = collectListValue(el); continue; }
     if (kind === 'int' || kind === 'seed') {
       const rnd = $('param-' + p.name + '-random');
-      if (rnd && rnd.checked) { values[p.name] = Math.floor(Math.random() * 2 ** 48); continue; }
+      if (rnd && rnd.checked) { values[p.name] = randomSeedValue(); continue; }
       if (el.value === '') continue;
       values[p.name] = parseInt(el.value, 10); continue;
     }
@@ -639,6 +1387,7 @@ function collectRawValues() {
     if (!el) continue;
     const kind = el.dataset.kind;
     if (kind === 'bool') { values[p.name] = el.checked; continue; }
+    if (kind === 'list') { values[p.name] = collectListValue(el); continue; }
     if (kind === 'int' || kind === 'seed') {
       if (el.value === '') continue;
       values[p.name] = parseInt(el.value, 10); continue;
@@ -651,12 +1400,120 @@ function collectRawValues() {
   }
   return values;
 }
+// randomize で振った seed は入力へ書き戻す (再現できるように)
+function writeBackRandomSeeds(values) {
+  for (const p of (bundle && bundle.params) || []) {
+    if (paramTypeOf(p).kind !== 'seed') continue;
+    const rnd = $('param-' + p.name + '-random');
+    const el = $('param-' + p.name);
+    if (rnd && rnd.checked && el && values[p.name] !== undefined) el.value = String(values[p.name]);
+  }
+}
 
-$('params').addEventListener('input', () => {
+$('params').addEventListener('input', (e) => {
+  const t = e.target;
+  const ds = t.dataset || {};
+  if (ds.sliderFor) {
+    const main = $('param-' + ds.sliderFor);
+    if (main) main.value = t.value;
+  } else if (ds.kind === 'int' || ds.kind === 'float' || ds.kind === 'seed') {
+    const sl = $('param-' + (t.id || '').slice('param-'.length) + '-slider');
+    if (sl && t.value !== '') sl.value = t.value;
+    t.classList.remove('invalid');
+  }
+  if (ds.colorFor && colorControls[ds.colorFor]) {
+    const rgb = parseColorString(t.value);
+    if (rgb) colorControls[ds.colorFor].applyRgb(rgb);
+  }
+  if (t.classList && t.classList.contains('hsvSlider') && ds.hsvFor && colorControls[ds.hsvFor]) {
+    const get = (k) => {
+      const s = document.querySelector('.hsvSlider[data-hsv-for="' + ds.hsvFor + '"][data-hsv-key="' + k + '"]');
+      return s ? parseFloat(s.value) : null;
+    };
+    const h = get('h'), s = get('s'), v = get('v'), a = get('a');
+    if (h !== null && s !== null && v !== null) {
+      const rgb = hsvToRgb(h, s, v);
+      if (a !== null) rgb.a = a / 100;
+      colorControls[ds.hsvFor].applyRgb(rgb);
+    }
+  }
+  if (t.classList && t.classList.contains('listElem') && ds.listFor) {
+    syncListHidden(ds.listFor);
+    if (colorControls[ds.listFor]) colorControls[ds.listFor].refresh();
+  }
+  if (ds.kind === 'str' && colorControls[(t.id || '').slice('param-'.length)]) {
+    colorControls[(t.id || '').slice('param-'.length)].refresh();
+  }
+  if (ds.fileParam) updateFileThumb((t.id || '').slice('param-'.length));
   scheduleStoreValues();
   $('promptPreview').hidden = true;
 });
-$('params').addEventListener('change', scheduleStoreValues);
+$('params').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.uploadFor) {
+    const file = t.files && t.files[0];
+    if (file) uploadImageFileToParam(t.dataset.uploadFor, file, 'file dialog');
+    t.value = '';
+  }
+  scheduleStoreValues();
+});
+$('params').addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.fileParam) lastFileParamName = (t.id || '').slice('param-'.length);
+});
+$('params').addEventListener('click', (e) => {
+  const t = e.target;
+  const ds = t.dataset || {};
+  if (ds.diceFor) {
+    const p = paramByName(ds.diceFor);
+    const el = $('param-' + ds.diceFor);
+    if (!p || !el) return;
+    const range = numericRangeOf(p);
+    let v;
+    if (paramTypeOf(p).kind === 'seed' || !range) {
+      v = randomSeedValue();
+    } else if (paramTypeOf(p).kind === 'int') {
+      v = range.min + Math.floor(Math.random() * (range.max - range.min + 1));
+      if (paramTypeOf(p).step) {
+        const snapped = range.min + Math.round((v - range.min) / paramTypeOf(p).step) * paramTypeOf(p).step;
+        v = Math.max(range.min, Math.min(range.max, snapped));
+      }
+    } else {
+      v = Math.round((range.min + Math.random() * (range.max - range.min)) * 1000) / 1000;
+    }
+    el.value = String(v);
+    syncParamControl(p);
+    scheduleStoreValues();
+    status(p.name + ' rolled to ' + v);
+  } else if (ds.listAdd) {
+    const p = paramByName(ds.listAdd);
+    if (!p) return;
+    const items = listItemsOf(p.name);
+    items.push('');
+    renderListItems(p, items);
+    syncListHidden(p.name);
+    scheduleStoreValues();
+  } else if (ds.listRemove) {
+    const p = paramByName(ds.listRemove);
+    if (!p) return;
+    const items = listItemsOf(p.name);
+    const idx = parseInt(ds.listIndex || '0', 10);
+    if (idx >= 0 && idx < items.length) items.splice(idx, 1);
+    renderListItems(p, items.length ? items : ['']);
+    syncListHidden(p.name);
+    scheduleStoreValues();
+  } else if (ds.comboRefresh) {
+    const p = paramByName(ds.comboRefresh);
+    if (p) refreshComboOptions(p);
+  } else if (ds.useLatest) {
+    const entry = historyEntries.find(x => (x.images || []).length);
+    if (!entry) {
+      status('error: no generated image yet — generate once, then “Use latest output” can chain it');
+      return;
+    }
+    useAsInputForParam(ds.useLatest, { historyId: entry.id, imageIndex: 0 });
+  }
+});
 
 $('resetParamsBtn').addEventListener('click', () => {
   try { localStorage.removeItem('comfyc-generate-values:' + bundleValuesKey()); } catch (e) {}
@@ -693,83 +1550,405 @@ $('previewBtn').addEventListener('click', async () => {
   }
 });
 
-async function generate() {
-  // 投入・画像取得は comfyc-web サーバ経由で行う。
-  // ブラウザから ComfyUI を直接叩くと Origin/Host チェックで 403 になるため。
+// prompt を投入して完了まで待つ (単発・batch 共用)。
+// 投入・画像取得は comfyc-web サーバ経由で行う。
+// ブラウザから ComfyUI を直接叩くと Origin/Host チェックで 403 になるため。
+async function submitAndWait(prompt, meta, labelPrefix) {
   const server = $('server').value.replace(/\/+$/, '');
-  const btn = $('generate');
-  btn.disabled = true;
+  const prefix = labelPrefix ? labelPrefix + ' — ' : '';
+  status(prefix + 'submitting...');
+  const resp = await fetch('/api/submit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ prompt, server, timeoutSecs: 600, meta }),
+  });
+  if (!resp.ok) throw new Error('submit failed: ' + resp.status + ' ' + (await resp.text()));
+  const {jobId} = await resp.json();
+  status(prefix + 'queued (job ' + jobId + ')');
+  for (;;) {
+    await sleep(700);
+    const jobResp = await fetch('/api/jobs/' + encodeURIComponent(jobId));
+    const job = await jobResp.json();
+    if (job.status === 'running') {
+      if (job.progress && job.progress.max > 0) {
+        setProgress(Math.round(5 + 90 * job.progress.value / job.progress.max), true);
+        status(prefix + 'running ' + job.progress.value + '/' + job.progress.max + ' (node ' + (job.progress.node ?? '?') + ')');
+      } else {
+        setProgress(10, true);
+        status(prefix + (job.message || 'running…'));
+      }
+      continue;
+    }
+    if (job.status !== 'succeeded') {
+      throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
+    }
+    setProgress(100, true);
+    status(prefix + 'done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
+    return job;
+  }
+}
+
+// 1回分の生成 (patch → submit → 履歴反映)。batch の各回もこれを使う。
+async function runOne(overrides, metaExtra, runLabel) {
+  const values = { ...collectValues(), ...(overrides || {}) };
+  const invalid = validateValues(values);
+  if (invalid) throw new Error(invalid);
+  status((runLabel ? runLabel + ' — ' : '') + 'patching params...');
+  const prompt = await patchPrompt(values);
+  const meta = {
+    bundleName: currentBundleLabel,
+    bundleId: currentLibraryId,
+    label: currentBundleLabel,
+    values,
+    ...(metaExtra || {}),
+  };
+  const job = await submitAndWait(prompt, meta, runLabel);
+  writeBackRandomSeeds(values);
+  storeValues(collectRawValues());
+  // サーバ側で履歴に記録済みのはず。取り直してギャラリーへ反映する。
+  const refreshed = await refreshHistory();
+  if (!refreshed) {
+    // 履歴 API が届かない場合はジョブ結果からローカルに仮表示する
+    historyEntries.unshift({
+      id: 'local-' + job.id,
+      createdAt: Math.floor(Date.now() / 1000),
+      server: $('server').value.replace(/\/+$/, ''),
+      promptId: job.promptId || null,
+      bundleId: currentLibraryId,
+      bundleName: currentBundleLabel,
+      label: currentBundleLabel,
+      values,
+      prompt,
+      batch: (metaExtra && metaExtra.batch) || null,
+      images: (job.images || []).map(img => ({...img})),
+    });
+    renderHistory();
+  }
+  return job;
+}
+
+async function generate() {
+  if (generating || batchRunning) return;
+  generating = true;
+  $('generate').disabled = true;
   setProgress(2, true);
   try {
-    status('patching params...');
-    const values = collectValues();
-    const prompt = await patchPrompt(values);
-
-    status('submitting...');
-    const resp = await fetch('/api/submit', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        prompt, server, timeoutSecs: 600,
-        meta: {
-          bundleName: currentBundleLabel,
-          bundleId: currentLibraryId,
-          label: currentBundleLabel,
-          values,
-        },
-      }),
-    });
-    if (!resp.ok) throw new Error('submit failed: ' + resp.status + ' ' + (await resp.text()));
-    const {jobId} = await resp.json();
-    status('queued (job ' + jobId + ')');
-
-    for (;;) {
-      await new Promise(r => setTimeout(r, 700));
-      const jobResp = await fetch('/api/jobs/' + encodeURIComponent(jobId));
-      const job = await jobResp.json();
-      if (job.status === 'running') {
-        if (job.progress && job.progress.max > 0) {
-          setProgress(Math.round(5 + 90 * job.progress.value / job.progress.max), true);
-          status('running ' + job.progress.value + '/' + job.progress.max + ' (node ' + (job.progress.node ?? '?') + ')');
-        } else {
-          setProgress(10, true);
-          status(job.message || 'running…');
-        }
-        continue;
-      }
-      if (job.status !== 'succeeded') {
-        throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
-      }
-      setProgress(100, true);
-      status('done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
-      storeValues(collectRawValues());
-      // サーバ側で履歴に記録済みのはず。取り直してギャラリーへ反映する。
-      const refreshed = await refreshHistory();
-      if (!refreshed) {
-        // 履歴 API が届かない場合はジョブ結果からローカルに仮表示する
-        historyEntries.unshift({
-          id: 'local-' + jobId,
-          createdAt: Math.floor(Date.now() / 1000),
-          server,
-          promptId: job.promptId || null,
-          bundleId: currentLibraryId,
-          bundleName: currentBundleLabel,
-          label: currentBundleLabel,
-          values,
-          images: (job.images || []).map(img => ({...img})),
-        });
-        renderHistory();
-      }
-      break;
-    }
+    await runOne({}, null, null);
   } catch (e) {
     status('error: ' + e.message);
   } finally {
-    btn.disabled = false;
+    generating = false;
+    $('generate').disabled = batchRunning;
     setTimeout(() => setProgress(0, false), 1200);
   }
 }
 $('generate').addEventListener('click', generate);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning && !generating) {
+    e.preventDefault();
+    generate();
+  }
+});
+
+// ---------- batch / sweep / auto ----------
+function setBatchRunning(on) {
+  batchRunning = on;
+  $('batchRun').disabled = on || !bundle;
+  $('batchStop').disabled = !on;
+  $('generate').disabled = on || generating;
+}
+function seedOverrides() {
+  const overrides = {};
+  for (const p of bundle.params || []) {
+    if (paramTypeOf(p).kind === 'seed') overrides[p.name] = randomSeedValue();
+  }
+  return overrides;
+}
+function parseSweepNumericValues(p) {
+  const t = paramTypeOf(p);
+  if ($('sweepNumMode').value === 'range') {
+    const from = parseFloat($('sweepFrom').value);
+    const to = parseFloat($('sweepTo').value);
+    const steps = Math.round(parseFloat($('sweepSteps').value));
+    if (isNaN(from) || isNaN(to) || !steps || steps < 2 || steps > 50) {
+      throw new Error('sweep range needs from, to and 2..50 steps');
+    }
+    const decimals = (() => {
+      const s = String(t.step ?? '');
+      const dot = s.indexOf('.');
+      return dot >= 0 ? s.length - dot - 1 : 0;
+    })();
+    const out = [];
+    for (let i = 0; i < steps; i++) {
+      let v = from + (to - from) * (steps === 1 ? 0 : i / (steps - 1));
+      v = t.kind === 'int' ? Math.round(v) : Math.round(v * 10 ** Math.max(decimals, 6)) / 10 ** Math.max(decimals, 6);
+      out.push(v);
+    }
+    return out;
+  }
+  const parts = $('sweepValues').value.split(/[,\s]+/).filter(x => x !== '');
+  if (!parts.length) throw new Error('enter at least one sweep value');
+  return parts.map(x => {
+    const v = t.kind === 'int' ? parseInt(x, 10) : parseFloat(x);
+    if (isNaN(v)) throw new Error('sweep value is not a number: ' + x);
+    return v;
+  });
+}
+function buildBatchRuns() {
+  const mode = $('batchMode').value;
+  let runs = [];
+  if (mode === 'repeat') {
+    const count = Math.round(parseFloat($('batchCount').value));
+    if (!count || count < 1 || count > 100) throw new Error('count must be 1..100');
+    const vary = $('batchVarySeed').checked;
+    for (let i = 0; i < count; i++) {
+      runs.push({ label: 'run ' + (i + 1), overrides: vary ? seedOverrides() : {} });
+    }
+  } else if (mode === 'sweepNumeric') {
+    const p = paramByName($('sweepParamNum').value);
+    if (!p) throw new Error('pick a numeric parameter to sweep');
+    runs = parseSweepNumericValues(p).map(v => ({
+      label: p.name + '=' + v,
+      overrides: { [p.name]: v },
+    }));
+  } else if (mode === 'sweepEnum') {
+    const p = paramByName($('sweepParamEnum').value);
+    if (!p) throw new Error('pick an enum parameter to sweep');
+    runs = (paramTypeOf(p).options || []).map(o => ({
+      label: p.name + '=' + o,
+      overrides: { [p.name]: String(o) },
+    }));
+  } else if (mode === 'sweepList') {
+    const p = paramByName($('sweepParamList').value);
+    if (!p) throw new Error('pick a parameter to sweep');
+    const lines = $('sweepLines').value.split('\n').map(x => x.trim()).filter(x => x !== '');
+    if (!lines.length) throw new Error('enter at least one value (one per line)');
+    const kind = paramTypeOf(p).kind;
+    runs = lines.map(line => {
+      let v = line;
+      if (kind === 'int') v = parseInt(line, 10);
+      else if (kind === 'float') v = parseFloat(line);
+      return { label: p.name + '=' + line, overrides: { [p.name]: v } };
+    });
+  }
+  if (runs.length > 100) throw new Error('batch is capped at 100 runs (got ' + runs.length + ')');
+  return runs;
+}
+async function runBatch() {
+  if (!bundle || batchRunning || generating) return;
+  const mode = $('batchMode').value;
+  if (mode === 'auto') { await runAuto(); return; }
+  let runs;
+  try {
+    runs = buildBatchRuns();
+  } catch (e) {
+    status('error: ' + e.message);
+    return;
+  }
+  if (!runs.length) { status('error: batch produced no runs'); return; }
+  if (!confirm('Run ' + runs.length + ' generation(s) sequentially? Each takes as long as a normal Generate, and each occupies one History slot.')) return;
+  batchStopRequested = false;
+  setBatchRunning(true);
+  const batchId = 'batch-' + Date.now().toString(36);
+  let done = 0, failed = 0;
+  try {
+    for (let i = 0; i < runs.length; i++) {
+      if (batchStopRequested) break;
+      const run = runs[i];
+      const label = 'batch ' + (i + 1) + '/' + runs.length + (run.label ? ' · ' + run.label : '');
+      $('batchProgress').textContent = label + '…';
+      setProgress(Math.round(100 * i / runs.length), true);
+      try {
+        await runOne(run.overrides, { batch: { id: batchId, index: i + 1, total: runs.length, label: run.label || '' } }, label);
+        done++;
+      } catch (e) {
+        failed++;
+        status('batch run ' + (i + 1) + ' failed: ' + e.message);
+      }
+    }
+    const msg = 'batch finished: ' + done + ' succeeded' + (failed ? ', ' + failed + ' failed' : '') + ' / ' + runs.length
+      + (batchStopRequested ? ' (stopped)' : '');
+    $('batchProgress').textContent = msg;
+    status(msg);
+  } finally {
+    setBatchRunning(false);
+    setTimeout(() => setProgress(0, false), 1200);
+  }
+}
+async function runAuto() {
+  const maxRuns = Math.min(200, Math.max(1, Math.round(parseFloat($('batchMaxRuns').value)) || 50));
+  const interval = Math.max(0, parseFloat($('batchInterval').value) || 0);
+  const stopOnError = $('batchStopOnError').checked;
+  if (!confirm('Auto-generate up to ' + maxRuns + ' run(s) with fresh seeds until you press Stop? This keeps the GPU busy the whole time.')) return;
+  batchStopRequested = false;
+  setBatchRunning(true);
+  const batchId = 'batch-' + Date.now().toString(36);
+  const startedAt = Date.now();
+  let done = 0, failed = 0;
+  try {
+    for (let i = 0; i < maxRuns && !batchStopRequested; i++) {
+      const label = 'auto ' + (i + 1) + '/' + maxRuns;
+      const elapsed = Math.round((Date.now() - startedAt) / 1000);
+      $('batchProgress').textContent = label + ' · elapsed ' + elapsed + 's · stop after current to end';
+      try {
+        await runOne(seedOverrides(), { batch: { id: batchId, index: i + 1, total: maxRuns, label: 'auto' } }, label);
+        done++;
+      } catch (e) {
+        failed++;
+        status(label + ' failed: ' + e.message);
+        if (stopOnError) break;
+      }
+      if (interval > 0 && i + 1 < maxRuns && !batchStopRequested) {
+        await sleep(interval * 1000);
+      }
+    }
+    const msg = 'auto-generate finished: ' + done + ' succeeded' + (failed ? ', ' + failed + ' failed' : '');
+    $('batchProgress').textContent = msg;
+    status(msg);
+  } finally {
+    setBatchRunning(false);
+    setTimeout(() => setProgress(0, false), 1200);
+  }
+}
+$('batchRun').addEventListener('click', runBatch);
+$('batchStop').addEventListener('click', () => {
+  batchStopRequested = true;
+  $('batchStop').disabled = true;
+  $('batchProgress').textContent = 'stopping after the current run…';
+});
+$('batchMode').addEventListener('change', (e) => {
+  const mode = e.target.value;
+  $('batchRepeatRow').hidden = mode !== 'repeat';
+  $('batchSweepNumericRow').hidden = mode !== 'sweepNumeric';
+  $('batchSweepEnumRow').hidden = mode !== 'sweepEnum';
+  $('batchSweepListRow').hidden = mode !== 'sweepList';
+  $('batchAutoRow').hidden = mode !== 'auto';
+});
+$('sweepNumMode').addEventListener('change', (e) => {
+  const range = e.target.value === 'range';
+  $('sweepListRow').style.display = range ? 'none' : '';
+  $('sweepRangeRow').style.display = range ? 'contents' : 'none';
+});
+$('sweepUseRangeBtn').addEventListener('click', () => {
+  const p = paramByName($('sweepParamNum').value);
+  if (!p) return;
+  const t = paramTypeOf(p);
+  const range = numericRangeOf(p);
+  const el = $('param-' + p.name);
+  const cur = el && el.value !== '' ? parseFloat(el.value) : null;
+  $('sweepFrom').value = String(typeof t.min === 'number' ? t.min : (cur !== null ? cur : 0));
+  $('sweepTo').value = String(typeof t.max === 'number' ? t.max : (cur !== null ? cur * 2 : 1));
+  status('sweep range filled from ' + p.name + (range ? ' (' + range.min + ' … ' + range.max + ')' : ''));
+});
+function fillBatchParamSelects() {
+  const fill = (selId, params) => {
+    const sel = $(selId);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (!params.length) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = '(none in this bundle)';
+      sel.appendChild(o);
+      return;
+    }
+    for (const p of params) {
+      const o = document.createElement('option');
+      o.value = p.name; o.textContent = p.name;
+      sel.appendChild(o);
+    }
+    if (params.some(p => p.name === prev)) sel.value = prev;
+  };
+  const all = (bundle && bundle.params) || [];
+  fill('sweepParamNum', all.filter(p => ['int', 'float'].includes(paramTypeOf(p).kind)));
+  fill('sweepParamEnum', all.filter(p => paramTypeOf(p).kind === 'enum'));
+  fill('sweepParamList', all.filter(p => ['str', 'list'].includes(paramTypeOf(p).kind)));
+}
+
+// ---------- presets (per bundle, localStorage) ----------
+function presetsKey() { return 'comfyc-generate-presets:' + bundleValuesKey(); }
+function readPresets() {
+  try {
+    const raw = localStorage.getItem(presetsKey());
+    const v = raw ? JSON.parse(raw) : {};
+    return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+  } catch (e) { return {}; }
+}
+function writePresets(presets) {
+  try { localStorage.setItem(presetsKey(), JSON.stringify(presets)); } catch (e) {}
+}
+function loadPresets(selectName) {
+  const sel = $('presetSelect');
+  if (!sel || !bundle) return;
+  const prev = selectName || sel.value;
+  const presets = readPresets();
+  sel.innerHTML = '';
+  const ph = document.createElement('option');
+  ph.value = ''; ph.textContent = '— no preset —';
+  sel.appendChild(ph);
+  for (const name of Object.keys(presets).sort()) {
+    const o = document.createElement('option');
+    o.value = name; o.textContent = name;
+    sel.appendChild(o);
+  }
+  if (prev && presets[prev]) sel.value = prev;
+  $('deletePresetBtn').disabled = !sel.value;
+}
+$('savePresetBtn').addEventListener('click', () => {
+  if (!bundle) return;
+  const name = $('presetName').value.trim() || $('presetSelect').value;
+  if (!name) { status('error: type a preset name first'); return; }
+  const presets = readPresets();
+  presets[name] = collectRawValues();
+  writePresets(presets);
+  loadPresets(name);
+  $('presetName').value = '';
+  status('preset saved: ' + name);
+});
+$('presetSelect').addEventListener('change', (e) => {
+  $('deletePresetBtn').disabled = !e.target.value;
+  if (!e.target.value) return;
+  const presets = readPresets();
+  const values = presets[e.target.value];
+  if (values) {
+    applyValues(values);
+    scheduleStoreValues();
+    status('preset applied: ' + e.target.value);
+  }
+});
+$('deletePresetBtn').addEventListener('click', () => {
+  const name = $('presetSelect').value;
+  if (!name) return;
+  const presets = readPresets();
+  delete presets[name];
+  writePresets(presets);
+  loadPresets();
+  status('preset deleted: ' + name);
+});
+$('copyValuesBtn').addEventListener('click', async () => {
+  if (!bundle) return;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(collectRawValues(), null, 2));
+    status('values copied to clipboard');
+  } catch (e) {
+    status('error: clipboard write failed: ' + e.message);
+  }
+});
+$('pasteValuesBtn').addEventListener('click', async () => {
+  if (!bundle) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    const obj = JSON.parse(text);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('expected a JSON object of param values');
+    const known = new Set((bundle.params || []).map(p => p.name));
+    const unknown = Object.keys(obj).filter(k => !known.has(k));
+    applyValues(obj);
+    scheduleStoreValues();
+    status('values pasted' + (unknown.length ? ' (ignored unknown keys: ' + unknown.join(', ') + ')' : ''));
+  } catch (e) {
+    status('error: failed to paste values: ' + e.message);
+  }
+});
 
 // ---------- history gallery ----------
 function valuesChips(values, limit) {
@@ -891,7 +2070,8 @@ function renderHistory() {
 
     const sub = document.createElement('div');
     sub.className = 'histSub';
-    sub.textContent = [fmtDate(entry.createdAt), entry.promptId ? 'prompt ' + entry.promptId : '', entry.server || '']
+    sub.textContent = [fmtDate(entry.createdAt), entry.promptId ? 'prompt ' + entry.promptId : '', entry.server || '',
+      entry.batch ? 'batch ' + (entry.batch.index || '?') + '/' + (entry.batch.total || '?') + (entry.batch.label ? ' · ' + entry.batch.label : '') : '']
       .filter(Boolean).join(' · ');
     card.appendChild(sub);
 
@@ -910,7 +2090,52 @@ function renderHistory() {
 
     if ((entry.images || []).length) {
       actions.appendChild(mkBtn('Expand', () => openLightbox(entry.id, 0)));
+      actions.appendChild(mkBtn('Use as input', () => useAsInputForEntry(entry, 0), {
+        title: 'Copy this image into the ComfyUI input folder and set it as the current bundle\'s image parameter',
+      }));
+      actions.appendChild(mkBtn('Download', () => {
+        const img = entry.images[0];
+        const a = document.createElement('a');
+        a.href = img.url;
+        a.download = img.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }));
     }
+
+    actions.appendChild(mkBtn('Re-run', async () => {
+      if (generating || batchRunning) { status('error: another generation is running'); return; }
+      generating = true;
+      $('generate').disabled = true;
+      setProgress(2, true);
+      try {
+        const detail = await fetchHistoryDetail(entry);
+        if (!detail.prompt) throw new Error('the submitted prompt is not stored for this entry');
+        await submitAndWait(detail.prompt, {
+          bundleName: entry.bundleName || currentBundleLabel,
+          bundleId: entry.bundleId || currentLibraryId,
+          label: entry.label || entry.bundleName || '',
+          values: entry.values || {},
+        }, 're-run');
+        await refreshHistory();
+      } catch (e) {
+        status('error: re-run failed: ' + e.message);
+      } finally {
+        generating = false;
+        $('generate').disabled = batchRunning;
+        setTimeout(() => setProgress(0, false), 1200);
+      }
+    }));
+
+    actions.appendChild(mkBtn('Copy values', async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(entry.values || {}, null, 2));
+        status('values copied to clipboard');
+      } catch (e) {
+        status('error: clipboard write failed: ' + e.message);
+      }
+    }));
 
     const panel = document.createElement('div');
     panel.className = 'inputsPanel';
@@ -1032,6 +2257,14 @@ function closeLightbox() {
 $('lbClose').addEventListener('click', closeLightbox);
 $('lbPrev').addEventListener('click', () => showLightbox(lightboxIdx - 1));
 $('lbNext').addEventListener('click', () => showLightbox(lightboxIdx + 1));
+$('lbUseInput').addEventListener('click', () => {
+  const cur = flatImages[lightboxIdx];
+  if (!cur) return;
+  const idx = (cur.entry.images || []).findIndex(
+    im => im.filename === cur.img.filename && im.subfolder === cur.img.subfolder);
+  useAsInputForEntry(cur.entry, idx >= 0 ? idx : 0);
+  closeLightbox();
+});
 $('lbDownload').addEventListener('click', () => {
   const cur = flatImages[lightboxIdx];
   if (!cur) return;

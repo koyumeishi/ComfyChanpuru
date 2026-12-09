@@ -61,7 +61,38 @@
   #gutter { width: 52px; flex: none; overflow: hidden; background: #101216; color: #666e7d; text-align: right; padding: 8px 8px 8px 0; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; user-select: none; white-space: pre; }
   #gutter .err { color: #ff7b72; font-weight: bold; }
   #gutter .warn { color: #e3b341; }
-  #source { flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: #1b1e24; color: #e8eaed; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+  /* ---------- syntax highlight overlay (transparent textarea over <pre>) ---------- */
+  .codefont { padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; letter-spacing: 0; }
+  #editorWrap { position: relative; flex: 1; min-width: 0; background: #1b1e24; }
+  #hl { position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+  #source { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; background: transparent; color: transparent; caret-color: #e8eaed; z-index: 1; overflow-x: auto; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; }
+  #source::selection { background: rgba(79,124,255,.35); }
+  #editorWrap.hl-off #source { color: #e8eaed; }
+  #editorWrap.hl-off #hl { display: none; }
+  #mirror { position: fixed; left: -9999px; top: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+  .tok-kw { color: #c586c0; }
+  .tok-type { color: #4ec9b0; }
+  .tok-class { color: #dcdcaa; }
+  .tok-fn { color: #dcdcaa; }
+  .tok-str { color: #ce9178; }
+  .tok-num { color: #b5cea8; }
+  .tok-bool { color: #569cd6; }
+  .tok-com { color: #6a9955; font-style: italic; }
+  .tok-decl { color: #9cdcfe; font-weight: bold; }
+  .tok-var { color: #9cdcfe; }
+  .tok-field { color: #9fb4ff; }
+  .tok-arg { color: #9cdcfe; }
+  .tok-attr { color: #dcdcaa; }
+  .tok-punct { color: #8a93a5; }
+  .tok-cur { background: rgba(79,124,255,.18); }
+  .tok-hov { background: rgba(79,124,255,.32); border-radius: 2px; }
+  .diagE { text-decoration: underline wavy #ff7b72; text-underline-offset: 3px; }
+  .diagW { text-decoration: underline wavy #e3b341; text-underline-offset: 3px; }
+  #hoverPopup { position: absolute; z-index: 60; background: #22262f; border: 1px solid #3a4050; border-radius: 6px; max-height: 320px; overflow-y: auto; min-width: 200px; max-width: 400px; box-shadow: 0 8px 24px rgba(0,0,0,.55); padding: .5rem .65rem; font-size: .82rem; pointer-events: none; }
+  #hoverPopup .hovH { font-weight: 700; font-size: .9rem; margin-bottom: .25rem; }
+  #hoverPopup code { font-family: ui-monospace, Consolas, monospace; font-size: .8rem; background: #1b1e24; border-radius: 4px; padding: .02rem .3rem; color: #dcdcaa; }
+  #hoverPopup .hoverHint { margin-top: .45rem; color: #8a93a5; font-size: .72rem; }
+  .hlToggle { display: inline-flex; gap: .25rem; align-items: center; font-size: .82rem; color: #b9bec7; cursor: pointer; }
   #sidePane { flex: 1; display: flex; flex-direction: column; min-width: 320px; }
   .tabs { display: flex; gap: .3rem; padding: .45rem .6rem 0; border-bottom: 1px solid #2b303c; flex-wrap: wrap; align-items: flex-end; }
   .tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; flex: none; }
@@ -116,6 +147,7 @@
     <select id="sampleSelect" title="Load a sample file (replaces the editor content)"><option value="">Samples…</option></select>
     <button id="formatBtn">Format</button>
     <button id="checkBtn">Check</button>
+    <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
     <div class="sep"></div>
     <label for="server">ComfyUI:</label>
     <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
@@ -149,9 +181,14 @@
   </section>
   <section id="editorPane">
     <div id="gutter">1</div>
-    <textarea id="source" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
-    <div id="completionPopup" class="hidden"></div>
+    <div id="editorWrap">
+      <pre id="hl" class="codefont" aria-hidden="true"><code id="hlCode"></code></pre>
+      <textarea id="source" class="codefont" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
+      <div id="hoverPopup" class="hidden"></div>
+      <div id="completionPopup" class="hidden"></div>
+    </div>
   </section>
+  <div id="mirror" class="codefont" aria-hidden="true"></div>
   <section id="sidePane">
     <div class="tabs">
       <button data-tab="diags" class="active">Diagnostics <span id="diagCount"></span></button>
@@ -250,13 +287,29 @@ function updateGutter() {
   gutterEl.innerHTML = html;
   gutterEl.scrollTop = sourceEl.scrollTop;
 }
-function syncScroll() { gutterEl.scrollTop = sourceEl.scrollTop; gutterEl.scrollLeft = 0; }
+function syncScroll() {
+  gutterEl.scrollTop = sourceEl.scrollTop; gutterEl.scrollLeft = 0;
+  const hl = $('hl');
+  hl.scrollTop = sourceEl.scrollTop; hl.scrollLeft = sourceEl.scrollLeft;
+}
 function updateCursor() {
   const pos = sourceEl.selectionStart;
   const upto = sourceEl.value.slice(0, pos);
   const line = upto.split('\n').length;
   const col = pos - upto.lastIndexOf('\n');
   $('cursorPos').textContent = 'Ln ' + line + ', Col ' + col;
+  scheduleHighlight();
+}
+function jumpToUtf16Range(start, end) {
+  sourceEl.focus();
+  sourceEl.setSelectionRange(start, end);
+  const line = sourceEl.value.slice(0, start).split('\n').length - 1;
+  sourceEl.scrollTop = Math.max(0, (line - 2) * 19);
+  updateCursor();
+}
+function jumpToByteRange(byteStart, byteEnd) {
+  const src = sourceEl.value;
+  jumpToUtf16Range(byteToUtf16(src, byteStart), Math.max(byteToUtf16(src, byteStart) + 1, byteToUtf16(src, byteEnd)));
 }
 function jumpTo(line, column) {
   const lines = sourceEl.value.split('\n');
@@ -268,6 +321,297 @@ function jumpTo(line, column) {
   sourceEl.scrollTop = Math.max(0, (line - 3) * 19);
   updateCursor();
 }
+
+// ---------- syntax highlighting (overlay <pre> + transparent textarea) ----------
+// textarea の value は権威のまま保持し、ここでは #hl の中身しか書かない
+// (undo / IME / 補完挿入に干渉しない)。トークン分類はクライアント側で
+// lexer.rs の規則を鏡写しにする (即時反映・サーバ往復なし)。
+let hlEnabled = true;
+try { hlEnabled = localStorage.getItem('comfyc-editor-highlight') !== '0'; } catch (e) {}
+let hlDiagRanges = [];
+let hlHoverRange = null;
+let hlComposing = false;
+let hlRafPending = false;
+let hlLastTokens = [];
+
+function utf8ByteLen(cp) { return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; }
+// UTF-16 index → UTF-8 バイトオフセット (サーバは後者で話す)
+function utf16ToByte(src, idx) {
+  let b = 0, u = 0;
+  for (const ch of src) {
+    const ul = ch.length;
+    if (u + ul > idx) break;
+    u += ul;
+    b += utf8ByteLen(ch.codePointAt(0));
+  }
+  return b;
+}
+// UTF-8 バイトオフセット → UTF-16 index
+function byteToUtf16(src, boff) {
+  let b = 0, u = 0;
+  for (const ch of src) {
+    const bl = utf8ByteLen(ch.codePointAt(0));
+    if (b + bl > boff) break;
+    b += bl;
+    u += ch.length;
+  }
+  return u;
+}
+
+const HL_KEYWORDS = new Set(['pub', 'use', 'as', 'graph', 'fn', 'let', 'for', 'in', 'if', 'else']);
+const HL_BOOLS = new Set(['true', 'false', 'True', 'False']);
+const HL_PUNCT3 = ['..=', '->'];
+const HL_PUNCT2 = ['..', '==', '!=', '<=', '>=', '&&', '||', '|>'];
+const HL_PUNCT1 = '(){}[],:;.=<>+-*/%!@#';
+
+// lexer.rs と同等の手書きスキャナ (UTF-16 index 単位)
+function tokenizeChanpuru(src) {
+  const toks = [];
+  const n = src.length;
+  let i = 0;
+  const isDigit = (c) => c >= '0' && c <= '9';
+  const isIdentStart = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_';
+  const isIdent = (c) => isIdentStart(c) || isDigit(c);
+  function scanQuoted(start, quotePos) {
+    // quotePos は '"' の位置。エスケープを処理し、改行で早打ち (未閉文字列の回復)
+    let j = quotePos + 1;
+    while (j < n) {
+      const c = src[j];
+      if (c === '\\') { j += 2; continue; }
+      if (c === '"') return j + 1;
+      if (c === '\n') return j;
+      j++;
+    }
+    return n;
+  }
+  while (i < n) {
+    const c = src[i];
+    if (c === ' ' || c === '\t' || c === '\r' || c === '\n') { i++; continue; }
+    if (c === '/' && src[i + 1] === '/') {
+      let j = src.indexOf('\n', i);
+      if (j < 0) j = n;
+      toks.push({ start: i, end: j, text: src.slice(i, j), kind: 'comment' });
+      i = j; continue;
+    }
+    // raw string: r"..." / r#"..."# / r##"..."##
+    if (c === 'r') {
+      let h = i + 1;
+      while (src[h] === '#') h++;
+      if (src[h] === '"') {
+        const hashes = src.slice(i + 1, h);
+        const close = '"' + hashes;
+        const endAt = src.indexOf(close, h + 1);
+        if (endAt >= 0) {
+          const end = endAt + close.length;
+          toks.push({ start: i, end, text: src.slice(i, end), kind: 'str' });
+          i = end; continue;
+        }
+      }
+    }
+    if (c === 'f' && src[i + 1] === '"' && !isIdent(src[i - 1] || '')) {
+      const end = scanQuoted(i, i + 1);
+      toks.push({ start: i, end, text: src.slice(i, end), kind: 'str' });
+      i = end; continue;
+    }
+    if (c === '"') {
+      const end = scanQuoted(i, i);
+      toks.push({ start: i, end, text: src.slice(i, end), kind: 'str' });
+      i = end; continue;
+    }
+    if (isDigit(c)) {
+      let j = i;
+      while (j < n && (isDigit(src[j]) || src[j] === '_')) j++;
+      if (src[j] === '.' && isDigit(src[j + 1])) {
+        j++;
+        while (j < n && (isDigit(src[j]) || src[j] === '_')) j++;
+      }
+      if (src[j] === 'e' || src[j] === 'E') {
+        let k = j + 1;
+        if (src[k] === '+' || src[k] === '-') k++;
+        if (isDigit(src[k])) { while (k < n && isDigit(src[k])) k++; j = k; }
+      }
+      toks.push({ start: i, end: j, text: src.slice(i, j), kind: 'num' });
+      i = j; continue;
+    }
+    if (isIdentStart(c)) {
+      let j = i + 1;
+      while (j < n && isIdent(src[j])) j++;
+      const text = src.slice(i, j);
+      const kind = HL_BOOLS.has(text) ? 'bool' : HL_KEYWORDS.has(text) ? 'kw' : 'ident';
+      toks.push({ start: i, end: j, text, kind });
+      i = j; continue;
+    }
+    const three = src.slice(i, i + 3);
+    if (HL_PUNCT3.includes(three)) {
+      toks.push({ start: i, end: i + 3, text: three, kind: 'punct' });
+      i += 3; continue;
+    }
+    const two = src.slice(i, i + 2);
+    if (HL_PUNCT2.includes(two)) {
+      toks.push({ start: i, end: i + 2, text: two, kind: 'punct' });
+      i += 2; continue;
+    }
+    if (HL_PUNCT1.includes(c)) {
+      toks.push({ start: i, end: i + 1, text: c, kind: 'punct' });
+      i++; continue;
+    }
+    i++; // その他の文字 (日本語の括弧等) は平文として流す
+  }
+  return toks;
+}
+
+// 文脈付き分類: [{start,end,cls}] (UTF-16, ソート済み・重なりなし)
+function classifyTokens(src, toks) {
+  const aliases = new Set();
+  for (const m of src.matchAll(/^[ \t]*use[ \t]+([A-Za-z_][A-Za-z0-9_.]*)(?:[ \t]+as[ \t]+([A-Za-z_][A-Za-z0-9_]*))?/gm)) {
+    aliases.add(m[2] || m[1].split('.').pop());
+  }
+  const declFnNames = new Set();
+  const declNameIdx = new Set();
+  const declaredVars = new Set();
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i], prev = toks[i - 1];
+    if (!prev) continue;
+    if ((prev.text === 'graph' || prev.text === 'fn') && t.kind === 'ident') {
+      declFnNames.add(t.text); declNameIdx.add(i);
+    }
+    if ((prev.text === 'let' || prev.text === 'for') && t.kind === 'ident') {
+      declaredVars.add(t.text);
+    }
+    if (t.kind === 'ident' && toks[i + 1] && toks[i + 1].text === ':'
+        && (prev.text === '(' || prev.text === ',')) {
+      declaredVars.add(t.text);
+    }
+  }
+  const spans = [];
+  const parenStack = []; // 'decl' | 'call' | 'attr'
+  let braceDepth = 0;
+  let frame = null; // {kind:'ret'|'param', paren, brace, angle}
+  const innermostParen = () => parenStack[parenStack.length - 1] || null;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i], prev = toks[i - 1] || null, prev2 = toks[i - 2] || null, next = toks[i + 1] || null;
+    // 型モードの終了・開始判定
+    if (frame) {
+      if (frame.kind === 'ret' && frame.angle === 0 && t.text === '{' && braceDepth === frame.brace) frame = null;
+      else if (frame.angle === 0 && (t.text === '=' || t.text === ',') && parenStack.length === frame.paren) frame = null;
+      else if (frame.angle === 0 && t.text === ')' && parenStack.length === frame.paren) frame = null;
+    }
+    if (!frame && t.text === '->') {
+      frame = { kind: 'ret', paren: parenStack.length, brace: braceDepth, angle: 0 };
+    } else if (!frame && t.text === ':' && t.kind === 'punct'
+        && (innermostParen() === 'decl' || (prev2 && prev2.text === 'let'))) {
+      frame = { kind: 'param', paren: parenStack.length, brace: braceDepth, angle: 0 };
+    }
+    if (frame && t.text === '<' && t.kind === 'punct') frame.angle++;
+    if (frame && t.text === '>' && t.kind === 'punct' && frame.angle > 0) frame.angle--;
+    if (t.text === '{') braceDepth++;
+    if (t.text === '}') braceDepth = Math.max(0, braceDepth - 1);
+    if (t.text === '(') {
+      let ctx = 'call';
+      if (prev && (declFnNames.has(prev.text) || prev.text === 'graph' || prev.text === 'fn')) ctx = 'decl';
+      else if (prev && prev2 && prev2.text === '@') ctx = 'attr';
+      parenStack.push(ctx);
+    }
+
+    let cls = '';
+    if (t.kind === 'comment') cls = 'tok-com';
+    else if (t.kind === 'str') cls = 'tok-str';
+    else if (t.kind === 'num') cls = 'tok-num';
+    else if (t.kind === 'bool') cls = 'tok-bool';
+    else if (t.kind === 'punct') cls = 'tok-punct';
+    else { // ident / kw
+      const isArgName = next && next.text === '=' && (innermostParen() === 'call' || innermostParen() === 'attr');
+      if (prev && prev.text === '.' && prev2) {
+        cls = (aliases.has(prev2.text) && next && next.text === '(') ? 'tok-class' : 'tok-field';
+      } else if (isArgName) cls = 'tok-arg';
+      else if (frame) cls = t.text === 'len' ? 'tok-kw' : 'tok-type';
+      else if (prev && prev.text === '@') cls = 'tok-attr';
+      else if (prev && prev.text === '[' && prev2 && prev2.text === '#') cls = 'tok-attr';
+      else if (declNameIdx.has(i)) cls = 'tok-fn';
+      else if (prev && (prev.text === 'let' || prev.text === 'for')) cls = 'tok-decl';
+      else if (prev && prev.text === 'as') cls = 'tok-decl';
+      else if (t.kind === 'kw') cls = 'tok-kw';
+      else if (next && next.text === '(' && declFnNames.has(t.text)) cls = 'tok-fn';
+      else if (next && next.text === '(' && t.text[0] >= 'A' && t.text[0] <= 'Z') cls = 'tok-class';
+      else if (declaredVars.has(t.text)) cls = 'tok-var';
+      else if (/^[A-Z][A-Z0-9_]*$/.test(t.text)) cls = 'tok-type';
+    }
+    if (cls) spans.push({ start: t.start, end: t.end, cls });
+    if (t.text === ')') parenStack.pop();
+  }
+  return spans;
+}
+
+function currentWordRanges(src, toks) {
+  const pos = sourceEl.selectionStart || 0;
+  const tok = toks.find(t => (t.kind === 'ident' || t.kind === 'kw')
+    && pos >= t.start && pos <= t.end);
+  if (!tok) return [];
+  return toks
+    .filter(t => (t.kind === 'ident' || t.kind === 'kw') && t.text === tok.text)
+    .map(t => ({ start: t.start, end: t.end }));
+}
+
+function renderHighlightNow() {
+  const hl = $('hl'), code = $('hlCode');
+  if (!hlEnabled) { code.textContent = ''; return; }
+  const src = sourceEl.value;
+  if (src.length > 200000) { code.textContent = src + ' '; hlLastTokens = []; return; }
+  const toks = tokenizeChanpuru(src);
+  hlLastTokens = toks;
+  const spans = classifyTokens(src, toks);
+  const curRanges = currentWordRanges(src, toks);
+  const cuts = new Set([0, src.length]);
+  for (const s of spans) { cuts.add(s.start); cuts.add(s.end); }
+  for (const d of hlDiagRanges) { cuts.add(d.start); cuts.add(d.end); }
+  for (const r of curRanges) { cuts.add(r.start); cuts.add(r.end); }
+  if (hlHoverRange) { cuts.add(hlHoverRange.start); cuts.add(hlHoverRange.end); }
+  const sorted = [...cuts].filter(x => x >= 0 && x <= src.length).sort((a, b) => a - b);
+  let html = '';
+  let si = 0, di = 0, ci = 0;
+  for (let k = 0; k + 1 < sorted.length; k++) {
+    const a = sorted[k], b = sorted[k + 1];
+    if (b <= a) continue;
+    while (si < spans.length && spans[si].end <= a) si++;
+    while (di < hlDiagRanges.length && hlDiagRanges[di].end <= a) di++;
+    while (ci < curRanges.length && curRanges[ci].end <= a) ci++;
+    const classes = [];
+    if (si < spans.length && spans[si].start <= a && a < spans[si].end) classes.push(spans[si].cls);
+    if (di < hlDiagRanges.length && hlDiagRanges[di].start <= a && a < hlDiagRanges[di].end) classes.push(hlDiagRanges[di].cls);
+    if (ci < curRanges.length && curRanges[ci].start <= a && a < curRanges[ci].end) classes.push('tok-cur');
+    if (hlHoverRange && hlHoverRange.start <= a && a < hlHoverRange.end) classes.push('tok-hov');
+    const text = escapeHtml(src.slice(a, b));
+    html += classes.length ? '<span class="' + classes.join(' ') + '">' + text + '</span>' : text;
+  }
+  code.innerHTML = html + ' ';
+  hl.scrollTop = sourceEl.scrollTop;
+  hl.scrollLeft = sourceEl.scrollLeft;
+}
+
+function scheduleHighlight() {
+  if (hlComposing || hlRafPending) return;
+  hlRafPending = true;
+  requestAnimationFrame(() => { hlRafPending = false; renderHighlightNow(); });
+}
+
+function applyHlEnabled() {
+  $('editorWrap').classList.toggle('hl-off', !hlEnabled);
+  $('hlToggle').checked = hlEnabled;
+  scheduleHighlight();
+}
+$('hlToggle').addEventListener('change', (e) => {
+  hlEnabled = e.target.checked;
+  try { localStorage.setItem('comfyc-editor-highlight', hlEnabled ? '1' : '0'); } catch (err) {}
+  applyHlEnabled();
+});
+sourceEl.addEventListener('compositionstart', () => {
+  hlComposing = true;
+  $('hlCode').textContent = sourceEl.value + ' ';
+});
+sourceEl.addEventListener('compositionend', () => {
+  hlComposing = false;
+  scheduleHighlight();
+});
 
 // ---------- diagnostics ----------
 function renderDiags(diags) {
@@ -296,10 +640,23 @@ function renderDiags(diags) {
     const msg = document.createElement('span'); msg.textContent = d.message;
     div.appendChild(code); div.appendChild(pos); div.appendChild(msg);
     div.title = 'click to jump';
-    div.addEventListener('click', () => jumpTo(d.line, d.column));
+    div.addEventListener('click', () => {
+      if (typeof d.start === 'number') jumpToByteRange(d.start, d.end);
+      else jumpTo(d.line, d.column);
+    });
     list.appendChild(div);
   }
+  // 波下線用範囲 (バイトオフセット → UTF-16)。編集すると無効化される (input 側で clear)
+  hlDiagRanges = currentDiags
+    .filter(d => typeof d.start === 'number' && d.end > d.start)
+    .map(d => ({
+      start: byteToUtf16(sourceEl.value, d.start),
+      end: byteToUtf16(sourceEl.value, d.end),
+      cls: d.severity === 'error' ? 'diagE' : 'diagW',
+    }))
+    .sort((a, b) => a.start - b.start);
   updateGutter();
+  scheduleHighlight();
 }
 
 async function postJson(url, body) {
@@ -314,8 +671,10 @@ async function postJson(url, body) {
 }
 
 async function check() {
+  const sent = sourceEl.value;
   try {
-    const { data } = await postJson('/api/check', { source: sourceEl.value });
+    const { data } = await postJson('/api/check', { source: sent });
+    if (sourceEl.value !== sent) { scheduleCheck(); return; } // 応答中に編集されたら捨てる
     if (data && data.diagnostics) renderDiags(data.diagnostics);
   } catch (e) { /* server unreachable: keep last diagnostics */ }
 }
@@ -791,6 +1150,8 @@ $('sampleSelect').addEventListener('change', (e) => {
   sourceEl.value = s.source;
   saveLocal();
   updateGutter();
+  hlDiagRanges = [];
+  scheduleHighlight();
   scheduleCheck();
   sourceEl.focus();
 });
@@ -829,13 +1190,14 @@ function positionComp() {
   const y = line * lineHeight - sourceEl.scrollTop + lineHeight;
   let left = sourceEl.offsetLeft + 8 + x;
   let top = sourceEl.offsetTop + 8 + y;
-  const paneW = $('editorPane').clientWidth;
+  const paneW = $('editorWrap').clientWidth;
   if (left + 300 > paneW) left = Math.max(8, paneW - 310);
   compPopup.style.left = left + 'px';
   compPopup.style.top = top + 'px';
 }
 
 function renderComp() {
+  hideHover();
   compPopup.innerHTML = '';
   compItems.forEach((it, i) => {
     const div = document.createElement('div');
@@ -881,13 +1243,7 @@ function acceptComp(i) {
 // selectionStart は UTF-16 単位。サーバ側は UTF-8 バイトオフセットで解釈するため、
 // 日本語などマルチバイト文字の途中に当たってサーバが panic しないよう変換する。
 function byteOffsetOfCursor() {
-  const pos = sourceEl.selectionStart || 0;
-  let bytes = 0;
-  for (const ch of sourceEl.value.slice(0, pos)) {
-    const cp = ch.codePointAt(0);
-    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-  }
-  return bytes;
+  return utf16ToByte(sourceEl.value, sourceEl.selectionStart || 0);
 }
 
 async function requestCompletion() {
@@ -915,10 +1271,165 @@ function completionWanted() {
   return /[A-Za-z0-9_.(,=]/.test(ch);
 }
 
+// ---------- hover (型・定義情報) / go-to-definition ----------
+let hoverTimer = null;
+let hoverSeq = 0;
+let hoverLastMouse = null;
+let hoverLastKey = '';
+let hoverDefinition = null;
+let hoverDefinitionFor = null; // {start,end(byte), source}
+const mirrorEl = $('mirror');
+let mirrorCache = { lineIdx: -1, text: null };
+
+function setMirrorLine(lineIdx, lines) {
+  if (mirrorCache.lineIdx === lineIdx && mirrorCache.text === lines[lineIdx]) return;
+  mirrorEl.textContent = lines[lineIdx] || '';
+  mirrorCache = { lineIdx, text: lines[lineIdx] || '' };
+}
+
+// マウス座標 → UTF-16 index。行は行高割り算、列は mirror の実レイアウトで二分探索。
+function pointToUtf16Index(clientX, clientY) {
+  const src = sourceEl.value;
+  const rect = sourceEl.getBoundingClientRect();
+  const cs = getComputedStyle(sourceEl);
+  const lineHeight = parseFloat(cs.lineHeight) || 19;
+  const padTop = parseFloat(cs.paddingTop) || 8;
+  const padLeft = parseFloat(cs.paddingLeft) || 8;
+  const relY = clientY - rect.top + sourceEl.scrollTop - padTop;
+  const lineIdx = Math.floor(relY / lineHeight);
+  const lines = src.split('\n');
+  if (lineIdx < 0 || lineIdx >= lines.length) return -1;
+  const relX = clientX - rect.left + sourceEl.scrollLeft - padLeft;
+  if (relX < 0) return -1;
+  setMirrorLine(lineIdx, lines);
+  const line = lines[lineIdx];
+  const baseLeft = mirrorEl.getBoundingClientRect().left;
+  let lo = 0, hi = line.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    const range = document.createRange();
+    range.setStart(mirrorEl.firstChild, mid);
+    range.setEnd(mirrorEl.firstChild, mid);
+    const r = range.getBoundingClientRect();
+    if (r.right - baseLeft <= relX) lo = mid; else hi = mid - 1;
+  }
+  let idx = lo;
+  for (let i = 0; i < lineIdx; i++) idx += lines[i].length + 1;
+  return idx;
+}
+
+function wordRangeAt(src, idx) {
+  const isWord = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  let s = idx, e = idx;
+  if (!isWord(src[e]) && isWord(src[e - 1])) { s = e - 1; }
+  while (s > 0 && isWord(src[s - 1])) s--;
+  while (e < src.length && isWord(src[e])) e++;
+  return e > s ? { start: s, end: e, text: src.slice(s, e) } : null;
+}
+
+function renderHoverMarkdown(md) {
+  const inline = (s) => s
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  return escapeHtml(md).split('\n').map(line => {
+    if (!line.trim()) return '';
+    if (line.startsWith('### ')) return '<div class="hovH">' + inline(line.slice(4)) + '</div>';
+    if (line.startsWith('- ')) return '<div>• ' + inline(line.slice(2)) + '</div>';
+    return '<div>' + inline(line) + '</div>';
+  }).join('');
+}
+
+function hideHover() {
+  clearTimeout(hoverTimer);
+  hoverSeq++;
+  hoverLastKey = '';
+  hoverDefinition = null;
+  hoverDefinitionFor = null;
+  $('hoverPopup').classList.add('hidden');
+  if (hlHoverRange) { hlHoverRange = null; scheduleHighlight(); }
+}
+
+function scheduleHover() {
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(fireHover, 300);
+}
+
+async function fireHover() {
+  if (!hoverLastMouse) return;
+  if (!$('completionPopup').classList.contains('hidden')) return;
+  const src = sourceEl.value;
+  const idx = pointToUtf16Index(hoverLastMouse.x, hoverLastMouse.y);
+  if (idx < 0) { hideHover(); return; }
+  const word = wordRangeAt(src, idx);
+  if (!word) { hideHover(); return; }
+  const key = word.start + ':' + word.end + ':' + src.length;
+  if (key === hoverLastKey && !$('hoverPopup').classList.contains('hidden')) return;
+  hoverLastKey = key;
+  hlHoverRange = { start: word.start, end: word.end };
+  scheduleHighlight();
+  const seq = ++hoverSeq;
+  const byteOff = utf16ToByte(src, word.start);
+  try {
+    const { data } = await postJson('/api/hover', { source: src, offset: byteOff });
+    if (seq !== hoverSeq || sourceEl.value !== src) return;
+    if (!data || !data.found) { hideHover(); return; }
+    hoverDefinition = data.definition || null;
+    hoverDefinitionFor = data.definition ? { start: word.start, end: word.end, source: src } : null;
+    const popup = $('hoverPopup');
+    popup.innerHTML = renderHoverMarkdown(data.markdown || '')
+      + (data.definition ? '<div class="hoverHint">Ctrl+click to jump to definition</div>' : '');
+    popup.classList.remove('hidden');
+    const wrapRect = $('editorWrap').getBoundingClientRect();
+    let left = hoverLastMouse.x - wrapRect.left + 14;
+    let top = hoverLastMouse.y - wrapRect.top + 18;
+    const pw = popup.offsetWidth, ph = popup.offsetHeight;
+    if (left + pw > wrapRect.width) left = Math.max(4, wrapRect.width - pw - 4);
+    if (top + ph > wrapRect.height) top = Math.max(4, hoverLastMouse.y - wrapRect.top - ph - 10);
+    popup.style.left = left + 'px';
+    popup.style.top = top + 'px';
+  } catch (e) { hideHover(); }
+}
+
+async function jumpToDefinitionAtUtf16(idx) {
+  const src = sourceEl.value;
+  const word = wordRangeAt(src, idx);
+  if (!word) return;
+  let def = null;
+  if (hoverDefinitionFor && hoverDefinitionFor.source === src
+      && idx >= hoverDefinitionFor.start && idx <= hoverDefinitionFor.end) {
+    def = hoverDefinition;
+  }
+  if (!def) {
+    const { data } = await postJson('/api/definition', {
+      source: src, offset: utf16ToByte(src, word.start),
+    });
+    if (data) def = data.definition;
+  }
+  if (!def || typeof def.start !== 'number') return;
+  jumpToByteRange(def.start, def.end);
+}
+
+sourceEl.addEventListener('mousemove', (e) => {
+  hoverLastMouse = { x: e.clientX, y: e.clientY };
+  if (!$('completionPopup').classList.contains('hidden')) return;
+  scheduleHover();
+});
+sourceEl.addEventListener('mouseleave', hideHover);
+sourceEl.addEventListener('mousedown', async (e) => {
+  if (!((e.ctrlKey || e.metaKey) && e.button === 0)) return;
+  const idx = pointToUtf16Index(e.clientX, e.clientY);
+  if (idx < 0) return;
+  e.preventDefault();
+  await jumpToDefinitionAtUtf16(idx);
+});
+
 // ---------- wiring ----------
 sourceEl.addEventListener('input', () => {
   saveLocal();
   updateGutter();
+  hlDiagRanges = [];
+  hideHover();
+  scheduleHighlight();
   scheduleCheck();
   if (outputs.prompt && !outputStale) {
     // コンパイル後に編集されたら Compile ボタンを目立たせて再コンパイルを促す
@@ -932,11 +1443,20 @@ sourceEl.addEventListener('input', () => {
   else if (completionWanted()) scheduleCompletion();
   else closeComp();
 });
-sourceEl.addEventListener('scroll', () => { syncScroll(); if (!compPopup.classList.contains('hidden')) positionComp(); });
+sourceEl.addEventListener('scroll', () => { syncScroll(); hideHover(); if (!compPopup.classList.contains('hidden')) positionComp(); });
 sourceEl.addEventListener('click', updateCursor);
 sourceEl.addEventListener('keyup', updateCursor);
 sourceEl.addEventListener('blur', () => setTimeout(closeComp, 150));
 sourceEl.addEventListener('keydown', (e) => {
+  if (e.key === 'F12') {
+    e.preventDefault();
+    jumpToDefinitionAtUtf16(sourceEl.selectionStart || 0);
+    return;
+  }
+  if (e.key === 'Escape' && !$('hoverPopup').classList.contains('hidden')) {
+    hideHover();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
     e.preventDefault();
     compSuppress = false;
@@ -986,6 +1506,8 @@ $('openFile').addEventListener('change', async (e) => {
   sourceEl.value = await f.text();
   saveLocal();
   updateGutter();
+  hlDiagRanges = [];
+  scheduleHighlight();
   scheduleCheck();
 });
 $('downloadBtn').addEventListener('click', () => downloadText('workflow.chanpuru', sourceEl.value));
@@ -997,6 +1519,8 @@ $('formatBtn').addEventListener('click', async () => {
     sourceEl.value = data.source;
     saveLocal();
     updateGutter();
+    hlDiagRanges = [];
+    scheduleHighlight();
     scheduleCheck();
   }
 });
@@ -1065,6 +1589,7 @@ $('schemaFile').addEventListener('change', async (e) => {
 });
 
 // ---------- init ----------
+applyHlEnabled();
 setLibDetailOpen(libDetailOpen);
 restoreLocal();
 if (!sourceEl.value) sourceEl.value = SAMPLE;

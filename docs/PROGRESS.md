@@ -93,8 +93,9 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - **M2 完了条件は未達成。** 実在の実行可能 workflow 20 本の移植と実サーバ実行同値が
   本来の条件であり、検証はまだ途上にある。
 - **LSP の残り**: salsa による増分パース、code action、実エディタでの確認。
-- **アプリの残り**: エディタ側のシンタックスハイライトや補完（現状は行番号＋診断表示のみ）、
-  seed 制御の完全対応。編集内容の永続化は localStorage（ソース・サーバ URL）で対応済み。
+- **アプリの残り**: seed 制御の完全対応。編集内容の永続化は localStorage
+  （ソース・サーバ URL）で対応済み。シンタックスハイライト・hover・補完は
+  Web エディタに実装済み（下記「Web エディタ/generate 改善」参照）。
 
 ## Web エディタ（comfyc-web）の追加
 
@@ -129,6 +130,34 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - generate フォーム化の条件は README の Web UI 節に明記した
   （宣言パラメータであること、widget 入力への使用箇所があること、
   列挙 widget へは `Raw<str>` 宣言、等）。
+
+## Web エディタ / generate 改善（2026-12-10 追加）
+
+subagent 2件との検討（editor: overlay ハイライト＋hover、bundle: 実ユーザーの
+ワークフロー想定）の結果を採用し、以下を実装した。
+
+- **エディタのシンタックスハイライト**: 透明 textarea＋overlay `<pre>` 方式。
+  クライアント側トークナイザが lexer 規則を鏡写しし、型位置・`alias.Class`・
+  引数名・宣言名等を文脈分類する。診断範囲は波下線、カーソル単語の全出現を
+  ハイライト。Highlight チェックで切替可（localStorage 記憶）。
+- **Hover（型・定義情報）**: `POST /api/hover` が LSP `hover_at` を再利用。
+  従来のクラス・引数に加え、変数使用箇所（パラメータ宣言型・let の推論型・
+  初期化式）、`ckpt.model` 等のフィールド出力型、fn/graph シグネチャ、
+  use エイリアスにも対応。**Ctrl+クリック / F12** で定義ジャンプ
+  （`POST /api/definition`）。座標変換は mirror レイアウト方式。
+- **bundle の範囲情報**: `comfyc-graph::Param` が宣言の絞り込み範囲
+  （`int<64..=2048>` 等）と `list<T>` 要素型を保持し、emit が widget 側の
+  `min`/`max`/`step`（全使用箇所で交差）・`tooltip`・`multiline`（従来常時
+  false だった bug を修正）・`upload` を descriptor に載せる。
+- **generate フォーム**: 数値 slider＋範囲検証、🎲 ボタンと random seed の
+  入力書き戻し、色パラメータ（hex/`rgb()`/RGB リスト）のカラーピッカー＋
+  HSV スライダ、list 編集器、enum の ↻ options 、画像パラメータの
+  upload（選択/drag&drop/クリップボード貼り付け→`POST /upload/image` 中継）と
+  サムネイル、「直前の生成画像を入力にする」chain（`/use-as-input`）。
+- **Batch / sweep / 自動生成**: 単発生成を `runOne` に切り出し、繰り返し
+  （seed 毎回変更）・数値/enum/文字列の sweep（リスト指定または範囲ステップ）・
+  上限付き自動生成を逐次実行するキューを実装。履歴には batch 情報を記録。
+  bundle ごとのプリセット（localStorage）と値の Copy/Paste JSON も追加。
 
 ## 次の作業順序（提案）
 

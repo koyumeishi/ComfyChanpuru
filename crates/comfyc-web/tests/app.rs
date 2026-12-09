@@ -153,6 +153,21 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("/api/generate/handoff"),
         "editor must hand bundles off to /generate: {editor}"
     );
+    // ハイライト overlay + hover (型/定義情報) + Ctrl+click ジャンプ
+    for needle in [
+        "id=\"hlCode\"",
+        "id=\"hoverPopup\"",
+        "tokenizeChanpuru",
+        "pointToUtf16Index",
+        "jumpToDefinitionAtUtf16",
+        "/api/hover",
+        "/api/definition",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must contain {needle}: {editor}"
+        );
+    }
     // ライブラリ詳細 (hint) は閉じられること
     for needle in ["id=\"libDetailClose\"", "id=\"libDetailShow\"", "setLibDetailOpen"] {
         assert!(
@@ -177,6 +192,26 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/input-files",
         "populateFileSelects",
         "isFileParam",
+        // slider / 範囲 / 色pick / 画像upload・chain / batch queue / presets
+        "batchMode",
+        "batchRun",
+        "batchStop",
+        "sweepParamNum",
+        "sweepParamEnum",
+        "sweepParamList",
+        "sliderFor",
+        "buildColorTools",
+        "colorInput",
+        "hsvSlider",
+        "uploadImageFileToParam",
+        "useAsInputForEntry",
+        "/api/generate/upload-image",
+        "/api/generate/use-as-input",
+        "/api/generate/combo-options",
+        "refreshComboOptions",
+        "presetSelect",
+        "Use as input",
+        "Re-run",
     ] {
         assert!(
             generate.contains(needle),
@@ -299,10 +334,21 @@ fn spawn_mock_comfyui() -> String {
                 200,
                 r#"{"prompt_id":"mock-prompt-1","number":0,"node_errors":{}}"#.to_owned(),
             )
+        } else if first.starts_with("POST /upload/image") {
+            // multipart の filename="..." をそのまま返す (アップロード成功の代替)
+            let name = req
+                .split("filename=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or("uploaded.png");
+            (
+                200,
+                format!(r#"{{"name":"{name}","subfolder":"","type":"input"}}"#),
+            )
         } else if first.starts_with("GET /object_info") {
             (
                 200,
-                r#"{"LoadImage":{"input":{"required":{"image":[["b.jpg","a.png","a.png"]]}},"output":["IMAGE"],"output_name":["IMAGE"]},"LoadImageMask":{"input":{"required":{"image":["COMBO",{"options":["c.webp"]}]}},"output":["MASK"],"output_name":["MASK"]}}"#.to_owned(),
+                r#"{"LoadImage":{"input":{"required":{"image":[["b.jpg","a.png","a.png"]]}},"output":["IMAGE"],"output_name":["IMAGE"]},"LoadImageMask":{"input":{"required":{"image":["COMBO",{"options":["c.webp"]}]}},"output":["MASK"],"output_name":["MASK"]},"CheckpointLoaderSimple":{"input":{"required":{"ckpt_name":[["m1.safetensors","m2.safetensors"]]}},"output":["MODEL"],"output_name":["MODEL"]}}"#.to_owned(),
             )
         } else if first.starts_with("GET /view") {
             (200, "PNGDATA".to_owned())
@@ -709,6 +755,76 @@ fn app_input_files_endpoint_lists_server_images() {
     // server 無しは 400
     let resp = app.get("/api/generate/input-files");
     assert!(resp.contains("400"), "missing server must be 400: {resp}");
+
+    app.stop();
+}
+
+#[test]
+fn app_hover_definition_upload_chain_and_combo_endpoints() {
+    let mut app = App::spawn();
+    let comfy = spawn_mock_comfyui();
+    let enc = comfy.replace(':', "%3A").replace('/', "%2F");
+
+    // hover: クラス名上でノード情報の markdown が返る
+    let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
+    let offset = src.find("KSampler").unwrap() + 2;
+    let body = serde_json::json!({"source": src, "offset": offset}).to_string();
+    let resp = app.post_json("/api/hover", &body);
+    assert!(resp.contains("200"), "hover response: {resp}");
+    let b = json_body(&resp);
+    assert!(b.contains("\"found\":true"), "hover found: {b}");
+    assert!(b.contains("KSampler"), "hover markdown: {b}");
+
+    // definition: パラメータ使用箇所から宣言へジャンプできる
+    let src2 = "use comfy.std as n\npub graph g(prompt: str) { let t = n.CLIPTextEncode(text = prompt, clip = ckpt) }";
+    let use_off = src2.find("text = prompt").unwrap() + "text = ".len() + 2;
+    let body = serde_json::json!({"source": src2, "offset": use_off}).to_string();
+    let resp = app.post_json("/api/definition", &body);
+    assert!(resp.contains("200"), "definition response: {resp}");
+    let v: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("definition json");
+    let def_start = v["definition"]["start"]
+        .as_u64()
+        .expect("definition start present");
+    assert!(
+        (def_start as usize) < use_off,
+        "definition must precede use: start={def_start} use={use_off}"
+    );
+
+    // upload-image: 生バイト列を ComfyUI /upload/image へ中継する
+    let req = format!(
+        "POST /api/generate/upload-image?server={enc}&filename=my%20pic.png HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA"
+    );
+    let resp = app.request(&req);
+    assert!(resp.contains("200"), "upload response: {resp}");
+    assert!(
+        json_body(&resp).contains("\"value\":\"my pic.png\""),
+        "uploaded value: {resp}"
+    );
+
+    // use-as-input: 生成済み画像 (output) を input へコピーして名前が返る
+    let body = serde_json::json!({
+        "server": comfy,
+        "filename": "o_00001_.png",
+        "subfolder": "",
+        "type": "output",
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/use-as-input", &body);
+    assert!(resp.contains("200"), "use-as-input response: {resp}");
+    assert!(
+        json_body(&resp).contains("comfyc-chain_o_00001_.png"),
+        "chained name: {resp}"
+    );
+
+    // combo-options: 任意の COMBO 入力の選択肢をサーバから取り直せる
+    let resp = app.get(&format!(
+        "/api/generate/combo-options?server={enc}&class=CheckpointLoaderSimple&input=ckpt_name"
+    ));
+    assert!(resp.contains("200"), "combo response: {resp}");
+    assert!(
+        json_body(&resp).contains("m1.safetensors"),
+        "combo options: {resp}"
+    );
 
     app.stop();
 }
