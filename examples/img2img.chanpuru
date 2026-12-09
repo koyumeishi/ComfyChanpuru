@@ -7,12 +7,12 @@ pub graph img2img(
     denoise: float = 0.6,
     seed: seed = random,
 ) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    img = n.LoadImage(image = "example.png")
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip)
-    latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)
-    latent = n.KSampler(
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let img = n.LoadImage(image = "example.png")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip)
+    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)
+    let latent = n.KSampler(
         model = ckpt.model,
         positive = pos,
         negative = neg,
@@ -24,7 +24,7 @@ pub graph img2img(
         scheduler = "normal",
         denoise = denoise,
     )
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "img2img")
     image
 }

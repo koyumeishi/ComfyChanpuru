@@ -450,11 +450,18 @@ impl Lowerer {
                 Some(t) => (t.text().to_owned(), token_span(t)),
                 None => (String::new(), span),
             };
+            // 裸の束縛は文法エラー (宣言には `let` が必須)。
+            // 回復として Let ノードは作るので、整形器だけは `let` を補って整形できる。
+            self.diag(
+                "CCP0107",
+                name_span,
+                format!("variable declaration requires `let`; write `let {name} = ...`"),
+            );
             let value = match cur.next_elem() {
                 Some(e) => self.expr(e.clone()),
                 None => self.dummy_expr(span),
             };
-            StmtKind::Let { name, name_span, has_let: false, ty: None, value }
+            StmtKind::Let { name, name_span, ty: None, value }
         } else {
             match cur.next_elem() {
                 Some(e) => StmtKind::Expr(self.expr(e.clone())),
@@ -479,7 +486,7 @@ impl Lowerer {
             Some(e) => self.expr(e.clone()),
             None => self.dummy_expr(span),
         };
-        StmtKind::Let { name, name_span, has_let: true, ty, value }
+        StmtKind::Let { name, name_span, ty, value }
     }
 
     fn dummy_expr(&self, span: Span) -> Expr {
@@ -833,23 +840,23 @@ pub graph txt2img(
     width: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
                         seed = seed, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
     for scale in [1.5, 2.0] {
-        up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
+        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
         n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
     }
     if prompt == "x" {
-        latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
+        let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
                             seed = seed, steps = 1, cfg = 1.0,
                             sampler_name = "euler", scheduler = "normal", denoise = 1.0)
     }
     @bypass(if = true)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "hires")
     image
 }
@@ -976,6 +983,35 @@ pub graph txt2img(
             diags.iter().any(|d| d.code == "CCP0106"),
             "positional arg must be CCP0106, got {diags:?}"
         );
+    }
+
+    #[test]
+    fn bare_binding_is_ccp0107() {
+        let (file, diags) = crate::parse_source("pub graph g() { x = 1\n y }");
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0107"),
+            "bare binding must be CCP0107, got {diags:?}"
+        );
+        // 回復として束縛ノードは作られる (整形器が let を補えるよう)
+        let decl = the_decl(&file);
+        assert_eq!(decl.body.stmts.len(), 1);
+        assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Let { name, .. } if name == "x"));
+        // let 付きは診断なし
+        let (_f, diags) = crate::parse_source("pub graph g() { let x = 1\n y }");
+        assert!(!diags.iter().any(|d| d.code == "CCP0107"), "{diags:?}");
+    }
+
+    #[test]
+    fn bom_prefixed_source_parses() {
+        // Windows エディタ由来の BOM 付きファイルで panic しないこと
+        let src = "\u{feff}pub graph g() { let x = 1\n x }";
+        let (file, diags) = crate::parse_source(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(file.items.len(), 1);
+        let (green, cdiags) = crate::cst::parse_cst(src);
+        assert!(cdiags.is_empty(), "{cdiags:?}");
+        let root = crate::cst::SyntaxNode::new_root(green);
+        assert_eq!(root.text().to_string(), src, "CST must stay lossless with BOM");
     }
 
     #[test]

@@ -119,7 +119,7 @@ fn lsp_initialize_and_diagnostics_smoke() {
 
     client.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     client.send(
-        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/smoke.chanpuru","languageId":"comfychanpuru","version":1,"text":"pub graph g() { x = }"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/smoke.chanpuru","languageId":"comfychanpuru","version":1,"text":"pub graph g() { let x = }"}}}"#,
     );
     let diag_msg = recv_until(&client.rx, "publishDiagnostics");
     assert!(diag_msg.contains("CCP01"), "diagnostics must carry CCP codes: {diag_msg}");

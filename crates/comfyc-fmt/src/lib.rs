@@ -18,7 +18,12 @@ use comfyc_syntax::cst::CommentSpan;
 /// 戻り値は末尾改行込みの正規形 (ソースが空の場合は空文字列)。
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     let (file, diags) = comfyc_syntax::parse_source(src);
-    if diags.iter().any(|d| d.severity == Severity::Error) {
+    // `let` 無しの束縛 (CCP0107) だけが原因のエラーなら、整形で `let` を補えるので通す。
+    // それ以外の構文エラーは従来通り Err。
+    let blocking = diags
+        .iter()
+        .any(|d| d.severity == Severity::Error && d.code != "CCP0107");
+    if blocking {
         return Err(diags);
     }
     let mut comments = CommentCursor::new(src);
@@ -299,7 +304,7 @@ fn format_stmt(
     }
     let pad = spaces(indent);
     match &stmt.kind {
-        StmtKind::Let { name, has_let, ty, value, .. } => match ty {
+        StmtKind::Let { name, ty, value, .. } => match ty {
             Some(t) => {
                 lines.push(format!(
                     "{pad}let {name}: {} = {}",
@@ -307,12 +312,9 @@ fn format_stmt(
                     fmt_expr(value, indent)
                 ));
             }
-            None if *has_let => {
-                // 書かれた `let` は消さない (型なしでも保持する)
-                lines.push(format!("{pad}let {name} = {}", fmt_expr(value, indent)));
-            }
             None => {
-                lines.push(format!("{pad}{name} = {}", fmt_expr(value, indent)));
+                // 束縛には常に `let` (裸の束縛は CCP0107 の回復形としてここに来る)
+                lines.push(format!("{pad}let {name} = {}", fmt_expr(value, indent)));
             }
         },
         StmtKind::Expr(e) => {
@@ -682,8 +684,8 @@ mod tests {
 
     #[test]
     fn comments_are_preserved_in_place() {
-        let src = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\") // モデル指定\n    // 空白行前のコメント\n\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos // 末尾補足\n}\n";
-        let expected = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\")  // モデル指定\n    // 空白行前のコメント\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos  // 末尾補足\n}\n";
+        let src = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\") // モデル指定\n    // 空白行前のコメント\n\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos // 末尾補足\n}\n";
+        let expected = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\")  // モデル指定\n    // 空白行前のコメント\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos  // 末尾補足\n}\n";
         assert_eq!(fmt(src), expected);
         assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
     }
@@ -696,10 +698,10 @@ mod tests {
             "\n",
             "pub graph g() -> Image {\n",
             "    // 最初の文の前\n",
-            "    img = n.LoadImage(image = \"x.png\")\n",
+            "    let img = n.LoadImage(image = \"x.png\")\n",
             "    for i in 0..2 {\n",
             "        // ループ内\n",
-            "        up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0) // 拡大\n",
+            "        let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0) // 拡大\n",
             "    }\n",
             "    img\n",
             "}\n",
@@ -743,10 +745,10 @@ mod tests {
     #[test]
     fn wrapped_call_args_are_indented() {
         // 折り返した呼び出しの引数が文頭インデント+4で揃うこと (実機報告の再現)
-        let src = "pub graph img2img(prompt: str, denoise: float = 0.6, seed: seed = random) -> Image {\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n    img = n.LoadImage(image = \"example.png\")\n    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip)\n    latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)\n    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent, seed = seed, steps = 20, cfg = 7.0, sampler_name = \"euler\", scheduler = \"normal\", denoise = denoise)\n    image = n.VAEDecode(samples = latent, vae = ckpt.vae)\n    n.SaveImage(images = image, filename_prefix = \"img2img\")\n    image\n}\n";
+        let src = "pub graph img2img(prompt: str, denoise: float = 0.6, seed: seed = random) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n    let img = n.LoadImage(image = \"example.png\")\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    let neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip)\n    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)\n    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent, seed = seed, steps = 20, cfg = 7.0, sampler_name = \"euler\", scheduler = \"normal\", denoise = denoise)\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)\n    n.SaveImage(images = image, filename_prefix = \"img2img\")\n    image\n}\n";
         let out = fmt(src);
         assert!(
-            out.contains("    latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n"),
+            out.contains("    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n"),
             "wrapped args must be indented by 8:\n{out}"
         );
         assert!(
@@ -757,17 +759,18 @@ mod tests {
     }
 
     #[test]
-    fn let_keyword_and_type_hint_are_preserved() {
-        // 書かれた `let` は消さない。裸の束縛も裸のまま。型注釈は let でのみ書ける。
-        let src = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    a + b + steps\n}\n";
-        let expected = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    a + b + steps\n}\n";
+    fn let_is_required_and_type_hint_is_preserved() {
+        // 束縛には常に `let`。裸の束縛 (CCP0107) は整形時に `let` が補われる。
+        // 型注釈は let でのみ書ける。
+        let src = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    let a = a + b + steps\n    a\n}\n";
+        let expected = "pub graph g() -> int {\n    let a = 1\n    let b = 2\n    let steps: int = 20\n    let a = a + b + steps\n    a\n}\n";
         assert_eq!(fmt(src), expected);
     }
 
     #[test]
     fn messy_input_becomes_canonical() {
         let src = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
-        let expected = "use comfy.std as n\n\npub graph g(a: str, b: int = 3) -> Image {\n    ckpt = n.CheckpointLoaderSimple(ckpt_name = \"x\")\n    image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae)\n    image\n}\n";
+        let expected = "use comfy.std as n\n\npub graph g(a: str, b: int = 3) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"x\")\n    let image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae)\n    image\n}\n";
         assert_eq!(fmt(src), expected);
     }
 
@@ -781,18 +784,18 @@ pub graph txt2img(
     width: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
                         seed = seed, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
     for scale in [1.5, 2.0] {
-        up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
+        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
         n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
     }
     @bypass(if = true)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "hires")
     image
 }
@@ -830,10 +833,10 @@ pub graph txt2img(
 
     #[test]
     fn precedence_parens_are_preserved() {
-        let src = "pub fn f(a: int, b: int, c: int) { x = (a + b) * c }";
+        let src = "pub fn f(a: int, b: int, c: int) { let x = (a + b) * c }";
         let out = fmt(src);
         assert!(out.contains("(a + b) * c"), "parens must be kept: {out}");
-        let src2 = "pub fn f(a: int, b: int, c: int) { x = a + b * c }";
+        let src2 = "pub fn f(a: int, b: int, c: int) { let x = a + b * c }";
         let out2 = fmt(src2);
         assert!(out2.contains("a + b * c"), "no parens needed: {out2}");
         assert!(!out2.contains("(b * c)"), "redundant parens must be dropped: {out2}");

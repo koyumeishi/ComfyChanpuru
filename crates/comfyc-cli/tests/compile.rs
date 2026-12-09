@@ -94,14 +94,14 @@ const VALID_SOURCE: &str = r##"
 use comfy.std as n
 
 pub graph txt2img() -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
-    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
                         seed = 42, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "out")
     image
 }
@@ -229,10 +229,10 @@ fn compile_autogrow_and_raw_string_expand_to_dotted_inputs() {
 use comfy.std as n
 
 pub graph g() {
-    img = n.LoadImage(image = "test.png")
-    s = n.PrimitiveFloat(value = 0.5)
-    out = n.GLSLShader(
-        fragment_shader = r#"void main() { fragColor0 = texture(u_image0, v_texCoord); }"#,
+    let img = n.LoadImage(image = "test.png")
+    let s = n.PrimitiveFloat(value = 0.5)
+    let out = n.GLSLShader(
+        fragment_shader = r#"void main() { let fragColor0 = texture(u_image0, v_texCoord); }"#,
         size_mode = "from_input",
         images = [img.image],
         floats = [s],

@@ -276,7 +276,6 @@ fn interleave(source: &str, tokens: &[Token]) -> Vec<Leaf> {
 }
 
 fn push_trivia(leaves: &mut Vec<Leaf>, gap: &str, base: usize) {
-    let bytes = gap.as_bytes();
     let mut i = 0;
     while i < gap.len() {
         if gap[i..].starts_with("//") {
@@ -288,11 +287,13 @@ fn push_trivia(leaves: &mut Vec<Leaf>, gap: &str, base: usize) {
             });
             i = end;
         } else {
-            let mut j = i + 1;
+            // 空白 (BOM を含む) を文字単位で進める。バイト単位で進めると
+            // マルチバイト文字の途中で切って panic する。
+            let mut j = i;
             while j < gap.len() {
-                let b = bytes[j];
-                if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
-                    j += 1;
+                let ch = gap[j..].chars().next().unwrap();
+                if matches!(ch, ' ' | '\t' | '\r' | '\n' | '\u{feff}') {
+                    j += ch.len_utf8();
                 } else {
                     break;
                 }
@@ -1069,14 +1070,14 @@ pub graph txt2img(
     width: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
     // hires fix
-    latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20)
+    let latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20)
     for scale in [1.5, 2.0] {
         n.SaveImage(images = latent, filename_prefix = f"x{scale}")
     }
     @bypass(if = true)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     image
 }
 "##;

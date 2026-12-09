@@ -1678,18 +1678,18 @@ mod tests {
 use comfy.std as n
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
                         seed = seed, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
     for scale in [1.5, 2.0] {
-        up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
+        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
         n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
     }
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "hires")
     image
 }
@@ -1758,8 +1758,8 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     #[test]
     fn undefined_class_is_ccp0202() {
         let src = VALID.replace(
-            "latent = n.EmptyLatentImage",
-            "latent = n.NoSuchNode(width = 512, height = 512, batch_size = 1)\n    latent = n.EmptyLatentImage",
+            "let latent = n.EmptyLatentImage",
+            "let latent = n.NoSuchNode(width = 512, height = 512, batch_size = 1)\n    let latent = n.EmptyLatentImage",
         );
         assert_has(&src, "CCP0202");
     }
@@ -1776,10 +1776,10 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 use comfy.std as n
 pub graph g(flag: bool = true) -> Image {
     if flag {
-        latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
     }
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }
@@ -1793,10 +1793,10 @@ pub graph g(flag: bool = true) -> Image {
 use comfy.std as n
 pub graph g() -> Image {
     if 1 < 2 {
-        latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
     }
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }
@@ -1828,9 +1828,9 @@ pub graph g() -> Image {
         let src = r##"
 use comfy.std as n
 pub graph g(width: int = 512) -> Image {
-    latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1)
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }

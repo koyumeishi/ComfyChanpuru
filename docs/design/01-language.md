@@ -157,10 +157,10 @@ Widget { ty: bool, bool_map: Some(BoolMap { on: "enable", off: "disable" }) }
 
 ### 3.3 型推論
 
-- 束縛は `x = e`（裸）が標準形で、`let x = e` も同じ意味として受理する
-  （整形器は書かれた形を保持する）。同名への再束縛は既存の束縛を置き換える。
-- `let` の型注釈は省略可能。右辺から推論する。注釈は `let` 形式のみ
-  （`let x: T = e`）で、代入可能性を検査し、束縛の型は注釈側になる。
+- 束縛はすべて `let x = e` の形で書く（再束縛も `let` で書く）。
+  裸の `x = e` は CCP0107 エラー。同名への再束縛は既存の束縛を置き換える。
+- `let` の型注釈は省略可能。右辺から推論する。注釈があると代入可能性を検査し、
+  束縛の型は注釈側になる。
 - ジェネリクスは v0 では導入しない (ノードは具体型のみ)。ヘルパ関数は
   モノモルフィゼーションで十分。`fn first<T>(xs: list<T>) -> T` 程度は将来。
 
@@ -188,25 +188,25 @@ pub graph txt2img(
     height: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
 
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip)
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip)
 
-    latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1)
-    latent = n.KSampler(
+    let latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1)
+    let latent = n.KSampler(
         model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
         seed = seed, steps = 20, cfg = 8.0,
         sampler_name = "euler", scheduler = "normal", denoise = 1.0,
     )
 
     // hires fix
-    up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 2.0)
-    up = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = up,
+    let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 2.0)
+    let up = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = up,
                     seed = seed, steps = 12, cfg = 8.0,
                     sampler_name = "dpmpp_2m", scheduler = "karras", denoise = 0.55)
 
-    image = n.VAEDecode(samples = up, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = up, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "hires")
     image
 }
@@ -277,14 +277,14 @@ input が ソケット入力のとき
 ```rust
 // 静的に展開される (グラフには 3 ノード現れる)
 for scale in [1.5, 2.0] {
-    up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
+    let up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
     n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae),
                 filename_prefix = f"x{scale}")
 }
 
 // 条件もコンパイル時定数のみ
 if color_grade {
-    image = n.ColorCorrect(image = image, saturation = 1.1, ...)
+    let image = n.ColorCorrect(image = image, saturation = 1.1, ...)
 }
 ```
 

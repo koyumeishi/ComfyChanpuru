@@ -1240,7 +1240,7 @@ mod tests {
         // 日本語コメントがあるソースで、文字の途中を指すオフセットや
         // UTF-16 単位のオフセット (旧 Web editor の selectionStart そのまま) が
         // 来ても panic しないこと (2026-12-10 の実機パニック再発防止)。
-        let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { x = n.KS }";
+        let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { let x = n.KS }";
         let schema = test_schema();
         let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
         let _ = completion_items(src, inside, Some(&schema));
@@ -1260,7 +1260,7 @@ mod tests {
 
     #[test]
     fn completes_classes_after_alias_dot() {
-        let src = "use comfy.std as n\npub graph g() { x = n.KS }";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KS }";
         let offset = src.find("n.KS").unwrap() + 4;
         let items = completion_items(src, offset, Some(&test_schema()));
         assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
@@ -1268,7 +1268,7 @@ mod tests {
 
     #[test]
     fn completes_arg_names_inside_call() {
-        let src = "use comfy.std as n\npub graph g() { x = n.KSampler(";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(";
         let items = completion_items(src, src.len(), Some(&test_schema()));
         let labels = labels(&items);
         assert!(labels.contains(&"model"), "{labels:?}");
@@ -1278,7 +1278,7 @@ mod tests {
 
     #[test]
     fn completes_enum_values_in_string() {
-        let src = "use comfy.std as n\npub graph g() { x = n.KSampler(sampler_name = \"eu\") }";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(sampler_name = \"eu\") }";
         let offset = src.find("\"eu\"").unwrap() + 3;
         let items = completion_items(src, offset, Some(&test_schema()));
         assert!(labels(&items).contains(&"euler"), "{:?}", labels(&items));
@@ -1286,7 +1286,7 @@ mod tests {
 
     #[test]
     fn completes_variables_in_value_position() {
-        let src = "use comfy.std as n\npub graph g(prompt: str) { ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\")\n x = n.CLIPTextEncode(text = prompt, clip = ) }";
+        let src = "use comfy.std as n\npub graph g(prompt: str) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\")\n let x = n.CLIPTextEncode(text = prompt, clip = ) }";
         let offset = src.find("clip = )").unwrap() + "clip = ".len();
         let items = completion_items(src, offset, Some(&test_schema()));
         let labels = labels(&items);
@@ -1296,7 +1296,7 @@ mod tests {
 
     #[test]
     fn hover_shows_class_documentation() {
-        let src = "use comfy.std as n\npub graph g() { x = n.KSampler(seed = 1) }";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
         let offset = src.find("KSampler").unwrap() + 2;
         let hover = hover_at(src, offset, Some(&test_schema())).expect("hover");
         let HoverContents::Markup(m) = hover.contents else {
@@ -1309,7 +1309,7 @@ mod tests {
 
     #[test]
     fn hover_shows_arg_documentation() {
-        let src = "use comfy.std as n\npub graph g() { x = n.KSampler(seed = 1) }";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
         let offset = src.find("seed =").unwrap() + 2;
         let hover = hover_at(src, offset, Some(&test_schema())).expect("hover");
         let HoverContents::Markup(m) = hover.contents else {
@@ -1334,14 +1334,14 @@ mod tests {
     fn signature_help_tracks_current_arg() {
         let schema = test_schema();
         // seed の値位置 → active は seed (index 1)
-        let src = "use comfy.std as n\npub graph g() { x = n.KSampler(seed = 1) }";
+        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
         let offset = src.find("seed = 1").unwrap() + "seed = ".len();
         let help = signature_help(src, offset, Some(&schema)).expect("signature help");
         assert_eq!(help.active_parameter, Some(1));
         assert!(help.signatures[0].label.contains("KSampler(model, seed, steps"));
 
         // カンマの後 (st...) → 次の未使用引数 steps (index 2)
-        let src2 = "use comfy.std as n\npub graph g() { x = n.KSampler(model = m, st }";
+        let src2 = "use comfy.std as n\npub graph g() { let x = n.KSampler(model = m, st }";
         let offset2 = src2.find("st }").unwrap() + 2;
         let help2 = signature_help(src2, offset2, Some(&schema)).expect("signature help");
         assert_eq!(help2.active_parameter, Some(2));
@@ -1361,7 +1361,7 @@ mod tests {
 
     #[test]
     fn definition_jumps_to_let_and_param() {
-        let src = "use comfy.std as n\npub graph g(prompt: str) { ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\"); t = n.CLIPTextEncode(text = prompt, clip = ckpt.clip) }";
+        let src = "use comfy.std as n\npub graph g(prompt: str) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\"); let t = n.CLIPTextEncode(text = prompt, clip = ckpt.clip) }";
         // prompt 使用箇所 → パラメータ宣言
         let off = src.find("text = prompt").unwrap() + "text = ".len() + 2;
         let (s, e) = definition_at(src, off).expect("prompt def");
@@ -1376,7 +1376,7 @@ mod tests {
 
     #[test]
     fn definition_jumps_alias_and_decl() {
-        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main() { y = helper(1); z = n.KSampler(seed = y) }";
+        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main() { let y = helper(1); let z = n.KSampler(seed = y) }";
         // n → use エイリアス ("n.KSampler" の 'n' の上にカーソルがある場合)
         let off = src.rfind("n.KSampler").unwrap();
         let (s, e) = definition_at(src, off).expect("alias def");
@@ -1391,7 +1391,7 @@ mod tests {
 
     #[test]
     fn document_symbols_are_hierarchical() {
-        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main(width: int = 512) { ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); for i in 0..3 { y = n.KSampler(seed = i) }; ckpt }";
+        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main(width: int = 512) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); for i in 0..3 { let y = n.KSampler(seed = i) }; ckpt }";
         let syms = document_symbols(src);
         assert_eq!(syms.len(), 3, "use + fn + graph: {syms:?}");
         assert_eq!(syms[0].name, "n");

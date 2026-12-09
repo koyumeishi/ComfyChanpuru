@@ -202,13 +202,12 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StmtKind {
-    /// `let x = e` および裸の代入 `x = e` (再代入を含む)。両者は同じ意味で、
-    /// `has_let` は整形器が書かれた形を保つための記録。型注釈 (`ty`) は
-    /// `let` 形式でのみ書ける。
+    /// `let x = e` の束縛 (再束縛も `let` で書く)。
+    /// 裸の `x = e` は CCP0107 エラー (回復時にのみこのノードが作られる)。
+    /// 型注釈 (`ty`) は `let` 形式でのみ書ける。
     Let {
         name: String,
         name_span: Span,
-        has_let: bool,
         ty: Option<TypeExpr>,
         value: Expr,
     },

@@ -1226,18 +1226,18 @@ mod tests {
 use comfy.std as n
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
                         seed = seed, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
     for scale in [1.5, 2.0] {
-        up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
+        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
         n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
     }
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "hires")
     image
 }
@@ -1289,14 +1289,14 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
         let src = r##"
 use comfy.std as n
 pub graph g() -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
                         seed = 1, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }
@@ -1320,15 +1320,15 @@ pub graph g() -> Image {
         let src = r##"
 use comfy.std as n
 pub graph g() -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
     #[no_cse]
-    b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
+    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
                         seed = 1, steps = 20, cfg = 8.0,
                         sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }
@@ -1342,10 +1342,10 @@ pub graph g() -> Image {
         let src = r##"
 use comfy.std as n
 pub graph g() -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    extra = n.CLIPTextEncode(text = "unused", clip = ckpt.clip)
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let extra = n.CLIPTextEncode(text = "unused", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }
@@ -1360,10 +1360,10 @@ pub graph g() -> Image {
         let src = r##"
 use comfy.std as n
 pub graph g() -> Image {
-    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
     @bypass(if = true)
-    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
     n.SaveImage(images = image, filename_prefix = "x")
     image
 }

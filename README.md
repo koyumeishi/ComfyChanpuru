@@ -12,8 +12,8 @@ use comfy.std as n
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU 実行用)。
 pub graph classical_upscale() -> Image {
-    img = n.LoadImage(image = "cfl_test.png")
-    up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
+    let img = n.LoadImage(image = "cfl_test.png")
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
     n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")
     up
 }

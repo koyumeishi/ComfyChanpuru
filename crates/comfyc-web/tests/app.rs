@@ -34,8 +34,8 @@ fn unique_data_dir() -> std::path::PathBuf {
 const EXAMPLE_SOURCE: &str = r#"use comfy.std as n
 
 pub graph classical_upscale() -> Image {
-    img = n.LoadImage(image = "cfl_test.png")
-    up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
+    let img = n.LoadImage(image = "cfl_test.png")
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
     n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")
     up
 }
@@ -404,7 +404,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
     }
 
     // completion: `n.` の後にクラス名候補 (KSampler) が来る
-    let src = "use comfy.std as n\npub graph g() { x = n.KS";
+    let src = "use comfy.std as n\npub graph g() { let x = n.KS";
     let body = serde_json::json!({"source": src, "offset": src.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "completion response: {resp}");
@@ -413,7 +413,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
     assert!(b.contains("\"kind\":\"class\""), "class kind: {b}");
 
     // completion: 呼び出し内では引数名候補
-    let src2 = "use comfy.std as n\npub graph g() { x = n.KSampler(";
+    let src2 = "use comfy.std as n\npub graph g() { let x = n.KSampler(";
     let body = serde_json::json!({"source": src2, "offset": src2.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "arg completion response: {resp}");
@@ -652,7 +652,7 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
     // 再現: 日本語コメントのあるソースで文字の途中を指す offset が来ると
     // features.rs が char boundary panic でプロセスごと落ちていた。
     let mut app = App::spawn();
-    let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { x = n.KS }";
+    let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { let x = n.KS }";
     let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
     let body = serde_json::json!({"source": src, "offset": inside}).to_string();
     let resp = app.post_json("/api/completion", &body);

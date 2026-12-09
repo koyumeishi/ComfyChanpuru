@@ -102,10 +102,10 @@ pub fn hires_fix(
     denoise: float<0..=1> = 0.55,
     scale: float = 2.0,
 ) -> LATENT {
-    base = n.KSampler(model = ckpt.model, positive, negative, latent_image = latent,
+    let base = n.KSampler(model = ckpt.model, positive, negative, latent_image = latent,
                       seed, steps, cfg, denoise = 1.0,
                       sampler_name = "euler", scheduler = "normal")
-    up = n.LatentUpscaleBy(samples = base, upscale_method = "nearest-exact", scale_by = scale)
+    let up = n.LatentUpscaleBy(samples = base, upscale_method = "nearest-exact", scale_by = scale)
     n.KSampler(model = ckpt.model, positive, negative, latent_image = up,
                seed, steps = steps * 3 / 5, cfg, denoise, sampler_name = "dpmpp_2m",
                scheduler = "karras")
@@ -133,9 +133,9 @@ pub fn image_to_latent(image: IMAGE, vae: VAE) -> LATENT { n.VAEEncode(pixels = 
 ### 3.4 「1 出力を複数が使う」の扱い
 
 ```rust
-ckpt = n.CheckpointLoaderSimple(ckpt_name = "...")
-pos = n.CLIPTextEncode(text = p, clip = ckpt.clip)
-neg = n.CLIPTextEncode(text = n_, clip = ckpt.clip)
+let ckpt = n.CheckpointLoaderSimple(ckpt_name = "...")
+let pos = n.CLIPTextEncode(text = p, clip = ckpt.clip)
+let neg = n.CLIPTextEncode(text = n_, clip = ckpt.clip)
 ```
 → CheckpointLoader は 1 ノード、`clip` 出力が 2 箇所から参照される (ファンアウト)。
 これは自然に表現できる。**同じ呼び出しを 2 回書いた場合は 2 ノード** になる

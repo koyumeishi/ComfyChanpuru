@@ -114,6 +114,11 @@ struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     fn run(&mut self) {
         while self.pos < self.bytes.len() {
+            // BOM (U+FEFF) は空白として読み飛ばす (Windows エディタ由来のファイル対策)
+            if self.bytes[self.pos..].starts_with(&[0xEF, 0xBB, 0xBF]) {
+                self.pos += 3;
+                continue;
+            }
             let b = self.bytes[self.pos];
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => {
@@ -533,7 +538,7 @@ mod tests {
 
     #[test]
     fn unterminated_string_reports_ccp0103() {
-        let (_tokens, diags) = lex("\"abc\nx = 1");
+        let (_tokens, diags) = lex("\"abc\nlet x = 1");
         assert!(diags.iter().any(|d| d.code == "CCP0103"), "{diags:?}");
     }
 
@@ -555,7 +560,7 @@ mod tests {
         assert_eq!(tokens[1].kind, TokenKind::Ident);
         assert_eq!(tokens[1].text, "x");
         // CST の原文保持 (tree.text == source) も崩れない
-        let src = "pub graph g() { x = r#\"multi\nline\"# }";
+        let src = "pub graph g() { let x = r#\"multi\nline\"# }";
         let (green, cdiags) = crate::cst::parse_cst(src);
         assert!(cdiags.is_empty(), "{cdiags:?}");
         let tree = crate::cst::SyntaxNode::new_root(green);

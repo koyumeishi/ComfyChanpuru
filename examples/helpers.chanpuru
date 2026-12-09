@@ -10,10 +10,10 @@ pub fn scale_by(img: Image, factor: float) -> Image {
 }
 
 pub graph multi_scale() -> Image {
-    img = n.LoadImage(image = "cfl_test.png")
-    last = img.image
+    let img = n.LoadImage(image = "cfl_test.png")
+    let last = img.image
     for factor in [1.5, 2.0] {
-        last = scale_by(img = last, factor = factor)
+        let last = scale_by(img = last, factor = factor)
         n.SaveImage(images = last, filename_prefix = f"scaled_{factor}")
     }
     last
