@@ -108,6 +108,62 @@ fn roundtrip_one(workflow: &Path, work: &Path, schema: &Path, tag: &str) -> Resu
     }
 }
 
+/// フィクスチャの object_info はモデル未配置環境で取得したため、
+/// default_workflow が参照するモデルファイルが候補に無い。
+/// 往復検証の対象は構造なので、テスト用コピーにモデル名を補完する
+/// (製品の型検査は変更しない)。
+fn augmented_schema(work: &Path, schema: &Path) -> PathBuf {
+    let text = std::fs::read_to_string(schema).expect("read schema fixture");
+    let mut root: Value = serde_json::from_str(&text).expect("parse schema fixture");
+    let additions: &[(&str, &str, &[&str])] = &[
+        ("UNETLoader", "unet_name", &["z_image_turbo_bf16.safetensors"]),
+        ("CLIPLoader", "clip_name", &["qwen_3_4b.safetensors"]),
+        ("VAELoader", "vae_name", &["ae.safetensors"]),
+        (
+            "CheckpointLoaderSimple",
+            "ckpt_name",
+            &["v1-5-pruned-emaonly.safetensors"],
+        ),
+    ];
+    for (class, input, values) in additions {
+        for value in *values {
+            ensure_combo_option(&mut root, class, input, value);
+        }
+    }
+    let out = work.join("object_info.augmented.json");
+    std::fs::write(&out, serde_json::to_string(&root).unwrap()).unwrap();
+    out
+}
+
+fn ensure_combo_option(root: &mut Value, class: &str, input: &str, value: &str) {
+    let Some(spec) = root
+        .get_mut(class)
+        .and_then(|n| n.get_mut("input"))
+        .and_then(|i| i.get_mut("required"))
+        .and_then(|r| r.get_mut(input))
+    else {
+        return;
+    };
+    let Some(arr) = spec.as_array_mut() else { return };
+    // 旧形式: [[files...], opts?]
+    if let Some(first) = arr.first_mut() {
+        if let Some(opts_arr) = first.as_array_mut() {
+            if !opts_arr.iter().any(|v| v.as_str() == Some(value)) {
+                opts_arr.push(Value::String(value.to_owned()));
+            }
+            return;
+        }
+    }
+    // 新形式: ["COMBO", {"options": [...]}]
+    if let Some(opts) = arr.get_mut(1).and_then(Value::as_object_mut) {
+        if let Some(options) = opts.get_mut("options").and_then(Value::as_array_mut) {
+            if !options.iter().any(|v| v.as_str() == Some(value)) {
+                options.push(Value::String(value.to_owned()));
+            }
+        }
+    }
+}
+
 #[test]
 fn real_workflows_roundtrip() {
     let schema = schema_path();
@@ -122,6 +178,7 @@ fn real_workflows_roundtrip() {
     }
     let work = std::env::temp_dir().join("cfl-roundtrip-test");
     std::fs::create_dir_all(&work).unwrap();
+    let schema = augmented_schema(&work, &schema);
 
     let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
