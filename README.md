@@ -215,8 +215,32 @@ cargo run -p comfyc-web -- --schema docs/research/fixtures/object_info.json
 - **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
   進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）
 
-bundle.json からパラメータフォームで生成する従来のページは
+bundle.json からパラメータフォームで生成するページは
 `/generate` にあります。
+
+`/generate` の機能:
+
+- **Bundle ライブラリ** — よく使う bundle をサーバ側ストアに保存し、セレクトで
+  切り替えて使えます（保存・更新・削除つき）。前回開いた bundle と、bundle ごとの
+  入力値（seed の randomize 中の生入力も含む）は次回起動時に自動で復元されます
+- **bundle の読み込み3系統** — file から開く従来の方法に加え、JSON をテキストエリアへ
+  貼る／ページ上へ貼る（Ctrl+V）／`.json` ファイルをドラッグ&ドロップすることでも
+  読み込めます。`{graph, params}` 形式の bundle のほか、prompt JSON
+  （ノード id → `{class_type, inputs}`）を貼った場合は param 無しの bundle として扱います
+- **Editor からのリダイレクト** — Editor の Output タブにある
+  **Send to Generate ↗** が、コンパイル済み bundle（未コンパイルならその場でコンパイル）を
+  サーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます
+- **履歴ギャラリー** — 生成が成功するたびに入力値・投入した prompt・生成先サーバ・
+  画像ファイルの参照が履歴に残り、サムネイル一覧で振り返れます。画像の実ファイルは
+  保存せず、表示時に ComfyUI サーバの `/view` をプロキシ取得します
+  （comfyc-web を再起動しても、履歴からは取得し直せます）。
+  各カードから **Expand** で拡大表示（前後移動・クリックで原寸ズーム・ダウンロード）、
+  **Inputs** で使用した入力値と prompt JSON の確認、
+  **Reuse inputs** でライブラリ上の bundle へその値を流し込んで再生成、の操作ができます。
+  履歴は bundle 名・入力値・ファイル名で絞り込めます
+- 保存先は `--data-dir`（環境変数 `$COMFYC_WEB_DATA_DIR`、既定は
+  `./.comfyc-web/generate-store.json`）です。上限は bundle 100 件・履歴 200 件で、
+  超過時は古いものから間引きます
 
 エディタの左サイドバーにはスキーマ内のノードクラスを検索できる
 **Node Library** があり、選択すると入出力の詳細が表示され、
@@ -242,7 +266,8 @@ bundle.json からパラメータフォームで生成する従来のページ�
 3. **ノードの widget 入力へ渡されること**。bundle には宣言パラメータ全件が
    `params` として載りますが、実際にフォーム値が効くのは
    `json_paths`（使用箇所）があるものだけです。未使用のパラメータは
-   フォーム欄だけ出て、値を変えてもグラフに反映されません。
+   フォーム欄だけ出て、値を変えてもグラフに反映されません
+   （`/generate` のフォームでは `unused — no effect` バッジが付きます）。
 4. **コントロールの種別**:
    - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
      選択肢はその widget の定義から来ます。通常の `str` 型パラメータを

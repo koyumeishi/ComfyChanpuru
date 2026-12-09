@@ -105,9 +105,15 @@ Round 29 では、実在 workflow フィクスチャ 15 件
   `/api/compile` で prompt/workflow/bundle プレビュー、`/api/format` で整形、
   **Run** は `/api/run` がサーバ側でコンパイル→`comfyc-client` で投入し、
   ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。
-- `/generate` — 従来の bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
+- `/generate` — bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
   経由のサーバ側ジョブ（結果画像も `/api/view` プロキシ）に統一し、
   ブラウザ直叩きで発生する ComfyUI の Origin/Host チェック 403 を回避する。
+  bundle はライブラリとして保存して切り替えられ（file / paste（ページ上への
+  Ctrl+V・drop）/ Editor の **Send to Generate ↗** からの handoff で投入可）、
+  前回 bundle と bundle ごとの入力値は自動復元される。生成成功時は入力値・
+  prompt・画像参照が履歴に残り、ギャラリーで拡大表示・入力確認・再利用ができる
+  （画像実体は保持せず ComfyUI の `/view` を都度取得。ストアは
+  `--data-dir` / `$COMFYC_WEB_DATA_DIR` / `./.comfyc-web/generate-store.json`）。
 - スキーマは `--schema` / `$COMFYC_OBJECT_INFO` /
   `./comfyui.object_info.json` / リポジトリ内フィクスチャの順に探索し、
   起動後の `POST /api/nodes/sync`（サーバから取得）や

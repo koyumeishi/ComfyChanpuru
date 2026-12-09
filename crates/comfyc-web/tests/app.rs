@@ -144,14 +144,35 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "editor must contain source textarea: {editor}"
     );
     assert!(editor.contains("/api/run"), "editor must post runs to /api/run");
+    // editor → generate の引き継ぎボタン (handoff API を叩く)
+    assert!(
+        editor.contains("id=\"sendGenBtn\""),
+        "editor must have a Send-to-Generate button: {editor}"
+    );
+    assert!(
+        editor.contains("/api/generate/handoff"),
+        "editor must hand bundles off to /generate: {editor}"
+    );
 
-    // `/generate` は従来の bundle 生成ページ
+    // `/generate` は bundle 生成ページ (file / paste / library / 履歴ギャラリー)
     let generate = app.get("/generate");
     assert!(generate.contains("200"), "generate response: {generate}");
-    assert!(
-        generate.contains("bundleFile"),
-        "generate must contain form: {generate}"
-    );
+    for needle in [
+        "bundleFile",        // file から開く (従来)
+        "bundlePaste",       // paste で入力
+        "loadPasteBtn",      // paste 読み込みボタン
+        "bundleSelect",      // 保存済み bundle の切り替え
+        "saveBundleBtn",     // ライブラリへ保存
+        "historySearch",     // 履歴の絞り込み
+        "lightbox",          // 画像拡大表示
+        "/api/generate/bundles",
+        "/api/generate/history",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate page must contain {needle}: {generate}"
+        );
+    }
 
     // `/api/schema` はフィクスチャで起動済み
     let schema = app.get("/api/schema");

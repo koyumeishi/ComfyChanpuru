@@ -137,6 +137,7 @@
         <span style="flex:1"></span>
         <button id="copyOutBtn">Copy</button>
         <button id="downloadOutBtn">Download</button>
+        <button id="sendGenBtn" title="Compile (if needed), hand the bundle to the Generate page and open it there">Send to Generate ↗</button>
       </div>
       <pre class="out" id="outView">(compile to see output)</pre>
     </div>
@@ -932,6 +933,32 @@ $('copyOutBtn').addEventListener('click', async () => {
 $('downloadOutBtn').addEventListener('click', () => {
   const v = outputs[currentOut];
   if (v) downloadText('workflow.' + currentOut + '.json', JSON.stringify(v, null, 2) + '\n');
+});
+
+// editor → generate へのリダイレクト: コンパイル済み bundle が無ければコンパイルし、
+// サーバ側の handoff に預けて Generate ページ (別タブ) で受け取る。
+$('sendGenBtn').addEventListener('click', async () => {
+  let b = outputs.bundle;
+  if (!b) {
+    const data = await compile();
+    if (data) b = data.bundle;
+  }
+  if (!b) return; // compile() が診断タブを開いて理由を表示済み
+  const server = $('server').value.replace(/\/+$/, '');
+  const btn = $('sendGenBtn');
+  btn.disabled = true;
+  try {
+    const { ok, data } = await postJson('/api/generate/handoff', { bundle: b, server });
+    if (!ok || !data || !data.url) {
+      throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
+    }
+    window.open(data.url, '_blank');
+  } catch (e) {
+    showTab('output');
+    $('outView').textContent = 'failed to send bundle to Generate: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $('syncBtn').addEventListener('click', async () => {

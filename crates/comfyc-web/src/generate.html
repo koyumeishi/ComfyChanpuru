@@ -4,61 +4,401 @@
 <meta charset="utf-8">
 <title>ComfyChanpuru — Generate</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; background: #16181d; color: #e8eaed; }
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 920px; padding: 0 1rem 3rem; background: #16181d; color: #e8eaed; }
   h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  section { margin-top: 1.2rem; }
   label { display: block; margin: .6rem 0 .2rem; font-size: .9rem; color: #b9bec7; }
-  input[type=text], textarea, select, input[type=number] { width: 100%; box-sizing: border-box; padding: .45rem; background: #22262f; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; }
-  button { margin-top: 1rem; padding: .6rem 1.4rem; background: #4f7cff; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 1rem; }
+  input[type=text], textarea, select, input[type=number], input[type=file] { width: 100%; box-sizing: border-box; padding: .45rem; background: #22262f; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: .82rem; }
+  button { margin-top: .8rem; padding: .6rem 1.4rem; background: #4f7cff; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 1rem; }
   button:disabled { opacity: .5; cursor: wait; }
-  #status { margin-top: .8rem; color: #9fb4ff; min-height: 1.2em; }
-  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .8rem; margin-top: 1rem; }
-  #gallery img { width: 100%; border-radius: 8px; }
-  .row { display: flex; gap: .6rem; align-items: end; }
-  .row > div { flex: 1; }
+  button.secondary { background: #2b303c; border: 1px solid #3a4050; font-size: .85rem; padding: .4rem .9rem; margin-top: .4rem; }
+  button.secondary:hover { background: #363d4d; }
+  button.small { font-size: .78rem; padding: .25rem .6rem; margin-top: 0; }
+  button.danger { color: #ffb4ac; }
+  #status { margin-top: .8rem; color: #9fb4ff; min-height: 1.2em; white-space: pre-wrap; }
+  .muted { color: #8a93a5; font-size: .85rem; }
+  .row { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 180px; }
+  .row > button { flex: none; }
   nav a { color: #9fb4ff; }
+  details { margin-top: .6rem; }
+  details summary { cursor: pointer; color: #9fb4ff; font-size: .9rem; }
+  .badge { font-size: .68rem; background: #3a4050; color: #b9bec7; border-radius: 8px; padding: .05rem .45rem; margin-left: .4rem; vertical-align: middle; }
+  .unused label { color: #6b7280; }
+  #meta { margin-top: .7rem; color: #cdd3dd; font-size: .9rem; }
+  #progressWrap { height: 10px; background: #2b303c; border-radius: 5px; overflow: hidden; margin-top: .8rem; display: none; }
+  #progressBar { height: 100%; width: 0%; background: #4f7cff; transition: width .3s; }
+  pre.prompt { margin: .5rem 0 0; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-all; background: #1b1e24; border: 1px solid #2b303c; border-radius: 6px; padding: .6rem; max-height: 420px; overflow: auto; }
+  /* ---------- history gallery ---------- */
+  .histTools { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
+  .histTools > div { flex: 1; min-width: 200px; }
+  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .9rem; margin-top: 1rem; }
+  .histCard { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .7rem; }
+  .histThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .45rem; }
+  .histThumbs img { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: #14161b; }
+  .histThumbs img.broken { opacity: .35; cursor: default; }
+  .histTitle { font-weight: 600; margin-top: .55rem; word-break: break-all; }
+  .histSub { color: #8a93a5; font-size: .78rem; margin-top: .12rem; word-break: break-all; }
+  .chips { margin-top: .45rem; display: flex; flex-wrap: wrap; gap: .3rem; }
+  .chip { font-family: ui-monospace, Consolas, monospace; font-size: .72rem; background: #22262f; border: 1px solid #3a4050; border-radius: 10px; padding: .1rem .5rem; color: #cdd3dd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .histActions { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .6rem; }
+  .inputsPanel { margin-top: .6rem; border-top: 1px solid #2b303c; padding-top: .55rem; font-size: .82rem; }
+  .inputsPanel table { width: 100%; border-collapse: collapse; }
+  .inputsPanel td, .inputsPanel th { padding: .14rem .3rem; text-align: left; vertical-align: top; border-bottom: 1px solid #22262f; word-break: break-all; }
+  .inputsPanel td:first-child { font-family: ui-monospace, Consolas, monospace; color: #9fb4ff; width: 34%; }
+  /* ---------- lightbox ---------- */
+  #lightbox { position: fixed; inset: 0; background: rgba(8,9,12,.92); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
+  #lightbox.hidden { display: none; }
+  #lightboxStage { max-width: 100%; max-height: calc(100vh - 170px); overflow: auto; text-align: center; }
+  #lightboxImg { max-width: 100%; max-height: calc(100vh - 170px); border-radius: 8px; cursor: zoom-in; }
+  #lightboxImg.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
+  #lightboxCaption { margin-top: .7rem; font-size: .95rem; word-break: break-all; text-align: center; }
+  #lightboxMeta { margin-top: .3rem; color: #9fb4ff; font-size: .82rem; font-family: ui-monospace, Consolas, monospace; word-break: break-all; text-align: center; }
+  .lbTools { display: flex; gap: .5rem; margin-top: .8rem; }
+  .lbTools button { margin-top: 0; }
 </style>
 </head>
 <body>
 <nav><a href="/">← ComfyChanpuru Editor</a></nav>
 <h1>ComfyChanpuru — Generate</h1>
-<div class="row">
-  <div>
-    <label for="server">ComfyUI server</label>
-    <input type="text" id="server" value="http://127.0.0.1:8188">
+
+<section>
+  <div class="row">
+    <div>
+      <label for="server">ComfyUI server</label>
+      <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+    </div>
   </div>
-  <div>
-    <label for="bundleFile">Bundle (.bundle.json)</label>
-    <input type="file" id="bundleFile" accept=".json,application/json">
+</section>
+
+<section>
+  <h2>Bundle</h2>
+  <div class="row">
+    <div>
+      <label for="bundleSelect">Saved bundles (library)</label>
+      <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
+    </div>
+    <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
+  </div>
+  <div class="row">
+    <div>
+      <label for="saveName">Save current bundle as</label>
+      <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
+    </div>
+    <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
+  </div>
+  <div class="row">
+    <div>
+      <label for="bundleFile">Open a bundle file (.bundle.json)</label>
+      <input type="file" id="bundleFile" accept=".json,application/json">
+    </div>
+  </div>
+  <details open>
+    <summary>Paste bundle JSON (or a prompt JSON)</summary>
+    <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
+    <textarea id="bundlePaste" rows="6" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
+    <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
+  </details>
+  <div id="meta"></div>
+</section>
+
+<section>
+  <form id="params"></form>
+  <button id="generate" disabled>Generate</button>
+  <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
+  <details>
+    <summary>Preview the patched prompt (POST /api/patch)</summary>
+    <button id="previewBtn" class="secondary" disabled>Preview prompt</button>
+    <pre class="prompt" id="promptPreview" hidden></pre>
+  </details>
+  <div id="progressWrap"><div id="progressBar"></div></div>
+  <div id="status"></div>
+</section>
+
+<section>
+  <h2>History</h2>
+  <div class="histTools">
+    <div>
+      <label for="historySearch">Filter history</label>
+      <input type="text" id="historySearch" placeholder="bundle name / values / filename…" spellcheck="false">
+    </div>
+    <button id="refreshHistoryBtn" class="secondary">Refresh</button>
+    <button id="clearHistoryBtn" class="secondary danger">Clear all</button>
+  </div>
+  <div id="historyEmpty" class="muted" style="margin-top:.8rem"></div>
+  <div id="gallery"></div>
+</section>
+
+<div id="lightbox" class="hidden" role="dialog" aria-label="image viewer">
+  <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
+  <div id="lightboxCaption"></div>
+  <div id="lightboxMeta"></div>
+  <div class="lbTools">
+    <button id="lbPrev" class="secondary">← Prev</button>
+    <button id="lbDownload" class="secondary">Download</button>
+    <button id="lbNext" class="secondary">Next →</button>
+    <button id="lbClose" class="secondary">Close (Esc)</button>
   </div>
 </div>
-<div id="meta"></div>
-<form id="params"></form>
-<button id="generate" disabled>Generate</button>
-<div id="status"></div>
-<div id="gallery"></div>
+
 <script>
 let bundle = null;
+let currentLibraryId = null;
+let currentBundleLabel = '';
+let libraryCache = [];
+let historyEntries = [];
+let detailCache = {};
+let flatImages = [];
+let lightboxIdx = 0;
+let persistTimer = null;
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
+const fmtDate = (unixSecs) => {
+  if (!unixSecs) return '';
+  return new Date(unixSecs * 1000).toLocaleString();
+};
+const trunc = (s, n) => { s = String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
+
+// ---------- server URL persistence ----------
+try {
+  const srv = localStorage.getItem('comfyc-generate-server');
+  if (srv) $('server').value = srv;
+} catch (e) {}
+$('server').addEventListener('change', () => {
+  try { localStorage.setItem('comfyc-generate-server', $('server').value); } catch (e) {}
+});
+
+// ---------- bundle loading ----------
+function normalizeBundle(obj) {
+  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    if (obj.graph && typeof obj.graph === 'object' && !Array.isArray(obj.graph)) {
+      if (!Array.isArray(obj.params)) obj = {...obj, params: []};
+      return obj;
+    }
+    // prompt JSON (ノード id → {class_type, inputs}) として扱う
+    const vals = Object.values(obj);
+    if (vals.length && vals.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
+      return {graph: obj, params: [], meta: {name: 'pasted prompt'}};
+    }
+  }
+  throw new Error('not a bundle — expected {"graph": {...}, "params": [...]} (.bundle.json) or a prompt object');
+}
+
+function bundleValuesKey() {
+  if (currentLibraryId) return 'lib:' + currentLibraryId;
+  // transient な bundle は内容の簡易ハッシュでキーを作る (再読込時の値復元用)
+  let h = 5381;
+  const s = JSON.stringify(bundle || {});
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return 'hash:' + h.toString(36);
+}
+function loadStoredValues() {
+  try {
+    const raw = localStorage.getItem('comfyc-generate-values:' + bundleValuesKey());
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+function storeValues(values) {
+  try { localStorage.setItem('comfyc-generate-values:' + bundleValuesKey(), JSON.stringify(values)); } catch (e) {}
+}
+function scheduleStoreValues() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => { if (bundle) storeValues(collectRawValues()); }, 300);
+}
+
+function loadBundleObject(obj, sourceLabel, libraryId) {
+  bundle = normalizeBundle(obj);
+  currentLibraryId = libraryId || null;
+  currentBundleLabel = (bundle.meta && bundle.meta.name) || '';
+  buildForm(loadStoredValues());
+  $('generate').disabled = false;
+  $('resetParamsBtn').disabled = false;
+  $('previewBtn').disabled = false;
+  $('saveBundleBtn').disabled = false;
+  if (!currentBundleLabel) currentBundleLabel = sourceLabel;
+  $('saveName').value = currentBundleLabel;
+  const nUnused = (bundle.params || []).filter(p => !hasPaths(p)).length;
+  $('meta').textContent =
+    'bundle: ' + (bundle.meta?.name || '(unnamed)') +
+    ' / params: ' + (bundle.params || []).length +
+    (nUnused ? ' (' + nUnused + ' unused — no effect)' : '') +
+    ' / source: ' + sourceLabel;
+  if (libraryId) {
+    try { localStorage.setItem('comfyc-generate-last-bundle-id', libraryId); } catch (e) {}
+  }
+  $('promptPreview').hidden = true;
+  status('bundle loaded (' + sourceLabel + ')');
+}
+
+function hasPaths(p) {
+  return (Array.isArray(p.json_paths) && p.json_paths.length > 0) || !!p.json_path;
+}
+
+function parseBundleText(text, sourceLabel, libraryId) {
+  const obj = JSON.parse(text);
+  loadBundleObject(obj, sourceLabel, libraryId || null);
+}
 
 $('bundleFile').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  bundle = JSON.parse(await file.text());
-  buildForm();
-  $('generate').disabled = false;
-  $('meta').textContent = 'bundle: ' + (bundle.meta?.name || '') + ' / params: ' + (bundle.params || []).length;
-  status('bundle loaded');
+  try {
+    parseBundleText(await file.text(), 'file: ' + file.name, null);
+  } catch (err) {
+    status('error: failed to load bundle file ' + file.name + ': ' + err.message);
+  }
 });
 
-function buildForm() {
+$('loadPasteBtn').addEventListener('click', () => {
+  const text = $('bundlePaste').value.trim();
+  if (!text) { status('error: paste area is empty'); return; }
+  try {
+    parseBundleText(text, 'paste', null);
+  } catch (err) {
+    status('error: failed to parse pasted bundle: ' + err.message);
+  }
+});
+
+// ページ上ならどこに貼っても bundle として読み込む (入力欄への貼り付けは通常動作)
+document.addEventListener('paste', (e) => {
+  const tag = ((e.target && e.target.tagName) || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  const text = e.clipboardData && e.clipboardData.getData('text');
+  if (!text || !text.trim().startsWith('{')) return;
+  try {
+    parseBundleText(text, 'paste', null);
+    e.preventDefault();
+  } catch (err) { /* bundle でなければ無視する */ }
+});
+
+// .json ファイルのドラッグ&ドロップ
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!file) return;
+  try {
+    parseBundleText(await file.text(), 'drop: ' + file.name, null);
+  } catch (err) {
+    status('error: failed to load dropped file ' + file.name + ': ' + err.message);
+  }
+});
+
+// ---------- library ----------
+async function loadLibrary(selectId) {
+  let data;
+  try {
+    const resp = await fetch('/api/generate/bundles');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    data = await resp.json();
+  } catch (e) {
+    status('error: failed to load bundle library: ' + e.message);
+    return;
+  }
+  libraryCache = data.bundles || [];
+  const sel = $('bundleSelect');
+  sel.innerHTML = '';
+  const ph = document.createElement('option');
+  ph.value = ''; ph.textContent = '— select a saved bundle —';
+  sel.appendChild(ph);
+  for (const b of libraryCache) {
+    const opt = document.createElement('option');
+    opt.value = b.id;
+    opt.textContent = b.name + ' (' + (b.paramCount || 0) + ' params' + (b.updatedAt ? ' · ' + fmtDate(b.updatedAt) : '') + ')';
+    opt.title = b.name;
+    sel.appendChild(opt);
+  }
+  if (selectId) sel.value = selectId;
+  $('deleteBundleBtn').disabled = !sel.value;
+}
+
+async function loadLibraryBundle(id) {
+  const resp = await fetch('/api/generate/bundles/' + encodeURIComponent(id));
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const data = await resp.json();
+  loadBundleObject(data.bundle, 'library: ' + data.name, data.id);
+  $('saveName').value = data.name;
+  currentBundleLabel = data.name;
+  $('bundleSelect').value = data.id;
+  $('deleteBundleBtn').disabled = false;
+}
+
+$('bundleSelect').addEventListener('change', async (e) => {
+  const id = e.target.value;
+  $('deleteBundleBtn').disabled = !id;
+  if (!id) return;
+  try {
+    await loadLibraryBundle(id);
+  } catch (err) {
+    status('error: failed to load saved bundle: ' + err.message);
+  }
+});
+
+$('saveBundleBtn').addEventListener('click', async () => {
+  if (!bundle) return;
+  const name = $('saveName').value.trim();
+  const body = {bundle};
+  if (currentLibraryId) body.id = currentLibraryId;
+  if (name) body.name = name;
+  const btn = $('saveBundleBtn');
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/generate/bundles', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const data = await resp.json();
+    currentLibraryId = data.id;
+    currentBundleLabel = data.name || currentBundleLabel;
+    await loadLibrary(data.id);
+    $('deleteBundleBtn').disabled = false;
+    storeValues(collectRawValues());
+    status('saved to library: ' + (data.name || data.id));
+  } catch (err) {
+    status('error: failed to save bundle: ' + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('deleteBundleBtn').addEventListener('click', async () => {
+  const id = $('bundleSelect').value;
+  if (!id) return;
+  const entry = libraryCache.find(b => b.id === id);
+  if (!confirm('Delete saved bundle "' + (entry ? entry.name : id) + '" from the library?')) return;
+  try {
+    const resp = await fetch('/api/generate/bundles/' + encodeURIComponent(id), {method: 'DELETE'});
+    const text = await resp.text();
+    if (!resp.ok) throw new Error(text);
+    if (currentLibraryId === id) currentLibraryId = null;
+    await loadLibrary();
+    status('deleted saved bundle: ' + (entry ? entry.name : id));
+  } catch (err) {
+    status('error: failed to delete bundle: ' + err.message);
+  }
+});
+
+// ---------- param form ----------
+function buildForm(restoreValues) {
   const form = $('params');
   form.innerHTML = '';
   for (const p of bundle.params || []) {
     const wrap = document.createElement('div');
+    if (!hasPaths(p)) wrap.className = 'unused';
     const label = document.createElement('label');
     label.textContent = p.name;
+    label.htmlFor = 'param-' + p.name;
+    if (!hasPaths(p)) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = 'unused — no effect';
+      label.appendChild(badge);
+    }
     const t = p.type || {};
     let input;
     if (t.kind === 'enum') {
@@ -101,8 +441,21 @@ function buildForm() {
     }
     form.appendChild(wrap);
   }
+  if (restoreValues) applyValues(restoreValues);
+  $('promptPreview').hidden = true;
 }
 
+function applyValues(values) {
+  for (const p of bundle.params || []) {
+    if (!(p.name in values)) continue;
+    const el = $('param-' + p.name);
+    if (!el) continue;
+    if (el.dataset.kind === 'bool') el.checked = !!values[p.name];
+    else el.value = String(values[p.name]);
+  }
+}
+
+// 実際に投げる値 (seed randomize を実値化する)。生成時は必ず1回だけ呼んで共有する。
 function collectValues() {
   const values = {};
   for (const p of bundle.params || []) {
@@ -125,27 +478,93 @@ function collectValues() {
   return values;
 }
 
+// 保存用 (randomize の実値を焼き込まない入力そのものの値)
+function collectRawValues() {
+  const values = {};
+  for (const p of (bundle && bundle.params) || []) {
+    const el = $('param-' + p.name);
+    if (!el) continue;
+    const kind = el.dataset.kind;
+    if (kind === 'bool') { values[p.name] = el.checked; continue; }
+    if (kind === 'int' || kind === 'seed') {
+      if (el.value === '') continue;
+      values[p.name] = parseInt(el.value, 10); continue;
+    }
+    if (kind === 'float') {
+      if (el.value === '') continue;
+      values[p.name] = parseFloat(el.value); continue;
+    }
+    values[p.name] = el.value;
+  }
+  return values;
+}
+
+$('params').addEventListener('input', () => {
+  scheduleStoreValues();
+  $('promptPreview').hidden = true;
+});
+$('params').addEventListener('change', scheduleStoreValues);
+
+$('resetParamsBtn').addEventListener('click', () => {
+  try { localStorage.removeItem('comfyc-generate-values:' + bundleValuesKey()); } catch (e) {}
+  buildForm(null);
+  status('params reset to bundle defaults');
+});
+
+// ---------- generate ----------
+function setProgress(pct, show) {
+  $('progressWrap').style.display = show ? 'block' : 'none';
+  $('progressBar').style.width = (pct || 0) + '%';
+}
+
+async function patchPrompt(values) {
+  const resp = await fetch('/api/patch', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({bundle, values}),
+  });
+  if (!resp.ok) throw new Error('patch failed: ' + (await resp.text()));
+  return resp.json();
+}
+
+$('previewBtn').addEventListener('click', async () => {
+  if (!bundle) return;
+  try {
+    const prompt = await patchPrompt(collectValues());
+    const pre = $('promptPreview');
+    pre.textContent = JSON.stringify(prompt, null, 2);
+    pre.hidden = false;
+    status('prompt preview updated');
+  } catch (e) {
+    status('error: ' + e.message);
+  }
+});
+
 async function generate() {
   // 投入・画像取得は comfyc-web サーバ経由で行う。
   // ブラウザから ComfyUI を直接叩くと Origin/Host チェックで 403 になるため。
   const server = $('server').value.replace(/\/+$/, '');
   const btn = $('generate');
   btn.disabled = true;
+  setProgress(2, true);
   try {
     status('patching params...');
-    const patchResp = await fetch('/api/patch', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({bundle, values: collectValues()}),
-    });
-    if (!patchResp.ok) throw new Error('patch failed: ' + (await patchResp.text()));
-    const prompt = await patchResp.json();
+    const values = collectValues();
+    const prompt = await patchPrompt(values);
 
     status('submitting...');
     const resp = await fetch('/api/submit', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({prompt, server, timeoutSecs: 600}),
+      body: JSON.stringify({
+        prompt, server, timeoutSecs: 600,
+        meta: {
+          bundleName: currentBundleLabel,
+          bundleId: currentLibraryId,
+          label: currentBundleLabel,
+          values,
+        },
+      }),
     });
     if (!resp.ok) throw new Error('submit failed: ' + resp.status + ' ' + (await resp.text()));
     const {jobId} = await resp.json();
@@ -156,20 +575,37 @@ async function generate() {
       const jobResp = await fetch('/api/jobs/' + encodeURIComponent(jobId));
       const job = await jobResp.json();
       if (job.status === 'running') {
-        if (job.progress) status('running ' + job.progress.value + '/' + job.progress.max + ' (node ' + (job.progress.node ?? '?') + ')');
-        else status(job.message || 'running…');
+        if (job.progress && job.progress.max > 0) {
+          setProgress(Math.round(5 + 90 * job.progress.value / job.progress.max), true);
+          status('running ' + job.progress.value + '/' + job.progress.max + ' (node ' + (job.progress.node ?? '?') + ')');
+        } else {
+          setProgress(10, true);
+          status(job.message || 'running…');
+        }
         continue;
       }
       if (job.status !== 'succeeded') {
         throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
       }
+      setProgress(100, true);
       status('done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
-      for (const img of job.images || []) {
-        const el = document.createElement('img');
-        el.src = img.url; // /api/view プロキシ経由
-        el.alt = img.filename;
-        el.title = img.filename;
-        $('gallery').prepend(el);
+      storeValues(collectRawValues());
+      // サーバ側で履歴に記録済みのはず。取り直してギャラリーへ反映する。
+      const refreshed = await refreshHistory();
+      if (!refreshed) {
+        // 履歴 API が届かない場合はジョブ結果からローカルに仮表示する
+        historyEntries.unshift({
+          id: 'local-' + jobId,
+          createdAt: Math.floor(Date.now() / 1000),
+          server,
+          promptId: job.promptId || null,
+          bundleId: currentLibraryId,
+          bundleName: currentBundleLabel,
+          label: currentBundleLabel,
+          values,
+          images: (job.images || []).map(img => ({...img})),
+        });
+        renderHistory();
       }
       break;
     }
@@ -177,9 +613,329 @@ async function generate() {
     status('error: ' + e.message);
   } finally {
     btn.disabled = false;
+    setTimeout(() => setProgress(0, false), 1200);
   }
 }
 $('generate').addEventListener('click', generate);
+
+// ---------- history gallery ----------
+function valuesChips(values, limit) {
+  const box = document.createElement('div');
+  box.className = 'chips';
+  const entries = Object.entries(values || {});
+  for (const [k, v] of entries.slice(0, limit || 8)) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.textContent = k + ': ' + trunc(typeof v === 'string' ? v : JSON.stringify(v), 42);
+    chip.title = k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v));
+    box.appendChild(chip);
+  }
+  if (entries.length > (limit || 8)) {
+    const more = document.createElement('span');
+    more.className = 'chip';
+    more.textContent = '+' + (entries.length - (limit || 8)) + ' more';
+    box.appendChild(more);
+  }
+  return box;
+}
+
+async function fetchHistoryDetail(entry) {
+  if (detailCache[entry.id]) return detailCache[entry.id];
+  if (String(entry.id).startsWith('local-')) return entry;
+  const resp = await fetch('/api/generate/history/' + encodeURIComponent(entry.id));
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const detail = await resp.json();
+  detailCache[entry.id] = detail;
+  return detail;
+}
+
+function renderInputsPanel(panel, detail) {
+  panel.innerHTML = '';
+  const table = document.createElement('table');
+  const rows = [['server', detail.server || ''], ['prompt_id', detail.promptId || ''], ['date', fmtDate(detail.createdAt)]];
+  for (const [k, v] of Object.entries(detail.values || {})) {
+    rows.push([k, typeof v === 'string' ? v : JSON.stringify(v)]);
+  }
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr');
+    const tdK = document.createElement('td'); tdK.textContent = k;
+    const tdV = document.createElement('td'); tdV.textContent = String(v);
+    tr.appendChild(tdK); tr.appendChild(tdV);
+    table.appendChild(tr);
+  }
+  panel.appendChild(table);
+  if (detail.prompt) {
+    const det = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = 'submitted prompt JSON';
+    const pre = document.createElement('pre');
+    pre.className = 'prompt';
+    pre.textContent = JSON.stringify(detail.prompt, null, 2);
+    det.appendChild(sum); det.appendChild(pre);
+    panel.appendChild(det);
+  } else {
+    const note = document.createElement('div');
+    note.className = 'muted';
+    note.textContent = '(prompt not stored for this entry)';
+    panel.appendChild(note);
+  }
+}
+
+function renderHistory() {
+  const gallery = $('gallery');
+  gallery.innerHTML = '';
+  const q = ($('historySearch').value || '').toLowerCase();
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const filtered = historyEntries.filter(entry => {
+    if (!tokens.length) return true;
+    const hay = [
+      entry.bundleName, entry.label, entry.promptId, entry.server,
+      JSON.stringify(entry.values || {}),
+      (entry.images || []).map(i => i.filename).join(' '),
+    ].join(' ').toLowerCase();
+    return tokens.every(t => hay.includes(t));
+  });
+  const empty = $('historyEmpty');
+  if (!historyEntries.length) {
+    empty.textContent = 'No generations yet — generated images and their inputs will appear here.';
+  } else if (!filtered.length) {
+    empty.textContent = 'No history entries match the filter.';
+  } else {
+    empty.textContent = '';
+  }
+
+  for (const entry of filtered) {
+    const card = document.createElement('div');
+    card.className = 'histCard';
+
+    const thumbs = document.createElement('div');
+    thumbs.className = 'histThumbs';
+    (entry.images || []).forEach((img, imgIdx) => {
+      const el = document.createElement('img');
+      el.src = img.url;
+      el.alt = img.filename;
+      el.title = img.filename + ' — click to enlarge';
+      el.loading = 'lazy';
+      el.addEventListener('error', () => {
+        el.classList.add('broken');
+        el.title = img.filename + ' (could not load from the ComfyUI server — file may have moved)';
+      });
+      el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
+      thumbs.appendChild(el);
+    });
+    if (!(entry.images || []).length) {
+      const none = document.createElement('div');
+      none.className = 'muted';
+      none.textContent = '(no image outputs)';
+      thumbs.appendChild(none);
+    }
+    card.appendChild(thumbs);
+
+    const title = document.createElement('div');
+    title.className = 'histTitle';
+    title.textContent = entry.bundleName || entry.label || '(generation)';
+    card.appendChild(title);
+
+    const sub = document.createElement('div');
+    sub.className = 'histSub';
+    sub.textContent = [fmtDate(entry.createdAt), entry.promptId ? 'prompt ' + entry.promptId : '', entry.server || '']
+      .filter(Boolean).join(' · ');
+    card.appendChild(sub);
+
+    card.appendChild(valuesChips(entry.values, 6));
+
+    const actions = document.createElement('div');
+    actions.className = 'histActions';
+    const mkBtn = (text, fn, opts) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.className = 'secondary small' + (opts && opts.danger ? ' danger' : '');
+      if (opts && opts.disabled) { b.disabled = true; b.title = opts.title || ''; }
+      b.addEventListener('click', fn);
+      return b;
+    };
+
+    if ((entry.images || []).length) {
+      actions.appendChild(mkBtn('Expand', () => openLightbox(entry.id, 0)));
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'inputsPanel';
+    panel.hidden = true;
+    actions.appendChild(mkBtn('Inputs', async () => {
+      if (!panel.hidden) { panel.hidden = true; return; }
+      panel.hidden = false;
+      if (!panel.childNodes.length) {
+        panel.textContent = 'loading…';
+        try {
+          renderInputsPanel(panel, await fetchHistoryDetail(entry));
+        } catch (e) {
+          panel.textContent = 'failed to load inputs: ' + e.message;
+        }
+      }
+    }));
+
+    const inLibrary = entry.bundleId && libraryCache.some(b => b.id === entry.bundleId);
+    actions.appendChild(mkBtn('Reuse inputs', async () => {
+      try {
+        await loadLibraryBundle(entry.bundleId);
+        applyValues(entry.values || {});
+        storeValues(collectRawValues());
+        status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.bundleName || 'generation') + ')');
+        window.scrollTo({top: 0, behavior: 'smooth'});
+      } catch (e) {
+        status('error: failed to reuse inputs: ' + e.message);
+      }
+    }, {disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs'}));
+
+    actions.appendChild(mkBtn('Delete', async () => {
+      if (!confirm('Delete this history entry? (the image file on the ComfyUI server is not touched)')) return;
+      try {
+        const resp = await fetch('/api/generate/history/' + encodeURIComponent(entry.id), {method: 'DELETE'});
+        const text = await resp.text();
+        if (!resp.ok) throw new Error(text);
+        delete detailCache[entry.id];
+        await refreshHistory();
+      } catch (e) {
+        status('error: failed to delete history entry: ' + e.message);
+      }
+    }, {danger: true}));
+
+    card.appendChild(actions);
+    card.appendChild(panel);
+    gallery.appendChild(card);
+  }
+}
+
+async function refreshHistory() {
+  try {
+    const resp = await fetch('/api/generate/history');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    historyEntries = data.entries || [];
+    detailCache = {};
+    renderHistory();
+    return true;
+  } catch (e) {
+    $('historyEmpty').textContent = 'failed to load history: ' + e.message;
+    return false;
+  }
+}
+
+$('historySearch').addEventListener('input', renderHistory);
+$('refreshHistoryBtn').addEventListener('click', refreshHistory);
+$('clearHistoryBtn').addEventListener('click', async () => {
+  if (!confirm('Clear all generation history? (image files on the ComfyUI server are not touched)')) return;
+  try {
+    const resp = await fetch('/api/generate/history/clear', {method: 'POST'});
+    const text = await resp.text();
+    if (!resp.ok) throw new Error(text);
+    await refreshHistory();
+    status('history cleared');
+  } catch (e) {
+    status('error: failed to clear history: ' + e.message);
+  }
+});
+
+// ---------- lightbox ----------
+function openLightbox(entryId, imgIdx) {
+  flatImages = [];
+  let start = -1;
+  for (const e of historyEntries) {
+    for (let i = 0; i < (e.images || []).length; i++) {
+      if (e.id === entryId && start < 0) start = flatImages.length + imgIdx;
+      flatImages.push({img: e.images[i], entry: e});
+    }
+  }
+  if (!flatImages.length) return;
+  showLightbox(start >= 0 ? start : 0);
+}
+
+function showLightbox(idx) {
+  if (!flatImages.length) return;
+  lightboxIdx = ((idx % flatImages.length) + flatImages.length) % flatImages.length;
+  const {img, entry} = flatImages[lightboxIdx];
+  const imageEl = $('lightboxImg');
+  imageEl.src = img.url;
+  imageEl.alt = img.filename;
+  imageEl.classList.remove('zoomed');
+  $('lightboxCaption').textContent =
+    img.filename + ' — ' + (entry.bundleName || entry.label || '(generation)') +
+    (entry.createdAt ? ' · ' + fmtDate(entry.createdAt) : '') +
+    ' (' + (lightboxIdx + 1) + ' / ' + flatImages.length + ')';
+  const vs = Object.entries(entry.values || {}).slice(0, 5)
+    .map(([k, v]) => k + '=' + trunc(typeof v === 'string' ? v : JSON.stringify(v), 36))
+    .join(' · ');
+  $('lightboxMeta').textContent = vs + (entry.promptId ? ' · prompt ' + entry.promptId : '');
+  $('lbDownload').disabled = false;
+  $('lightbox').classList.remove('hidden');
+}
+
+function closeLightbox() {
+  $('lightbox').classList.add('hidden');
+  $('lightboxImg').src = '';
+}
+
+$('lbClose').addEventListener('click', closeLightbox);
+$('lbPrev').addEventListener('click', () => showLightbox(lightboxIdx - 1));
+$('lbNext').addEventListener('click', () => showLightbox(lightboxIdx + 1));
+$('lbDownload').addEventListener('click', () => {
+  const cur = flatImages[lightboxIdx];
+  if (!cur) return;
+  const a = document.createElement('a');
+  a.href = cur.img.url;
+  a.download = cur.img.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+$('lightboxImg').addEventListener('click', (e) => {
+  e.currentTarget.classList.toggle('zoomed');
+});
+$('lightbox').addEventListener('click', (e) => {
+  if (e.target === $('lightbox')) closeLightbox();
+});
+document.addEventListener('keydown', (e) => {
+  if ($('lightbox').classList.contains('hidden')) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowLeft') showLightbox(lightboxIdx - 1);
+  else if (e.key === 'ArrowRight') showLightbox(lightboxIdx + 1);
+});
+
+// ---------- init: handoff (?handoff=) / direct (?bundle=) / last library bundle ----------
+(async function init() {
+  await loadLibrary();
+  const params = new URLSearchParams(location.search);
+  const handoffId = params.get('handoff');
+  if (handoffId) {
+    try {
+      const resp = await fetch('/api/generate/handoff/' + encodeURIComponent(handoffId));
+      if (!resp.ok) throw new Error('HTTP ' + resp.status + ' (expired or already used — send it again from the editor)');
+      const data = await resp.json();
+      if (data.server) {
+        $('server').value = data.server;
+        try { localStorage.setItem('comfyc-generate-server', data.server); } catch (e) {}
+      }
+      loadBundleObject(data.bundle, 'editor', null);
+      if (data.name) { currentBundleLabel = data.name; $('saveName').value = data.name; }
+      status('bundle received from the editor — Save to library to keep it');
+    } catch (e) {
+      status('error: failed to receive bundle from the editor: ' + e.message);
+    }
+    history.replaceState(null, '', location.pathname);
+    await refreshHistory();
+    return;
+  }
+  const bundleId = params.get('bundle');
+  let targetId = bundleId;
+  if (!targetId) {
+    try { targetId = localStorage.getItem('comfyc-generate-last-bundle-id'); } catch (e) {}
+  }
+  if (targetId && libraryCache.some(b => b.id === targetId)) {
+    try { await loadLibraryBundle(targetId); } catch (e) { /* fall through with an empty form */ }
+  }
+  await refreshHistory();
+})();
 </script>
 </body>
 </html>
