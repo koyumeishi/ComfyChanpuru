@@ -1,0 +1,1109 @@
+//! lossless CST (rowan) ビルダ。
+//!
+//! 字句解析結果 (有意トークン) の合間に原文の空白・コメントを trivia として
+//! 挿入し、構文木全体で原文を再現可能にする (`text == source`)。
+//! 現在の AST パーサ (`parser` モジュール) とは別に構築しており、
+//! AST への低下 (lowering) は次ステップで切り替える。
+//! 診断コードは AST パーサと揃えてある (CF0101/CF0102/CF0106)。
+
+use crate::ast::{Diagnostic, Span};
+use crate::lexer::{lex, Token, TokenKind};
+
+/// CST のノード/トークン種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u16)]
+pub enum SyntaxKind {
+    // trivia
+    Whitespace,
+    Comment,
+    // トークン (lexer と対応)
+    Ident,
+    Int,
+    Float,
+    Str,
+    FStr,
+    Bool,
+    Pub,
+    Use,
+    As,
+    Graph,
+    Fn,
+    Let,
+    For,
+    In,
+    If,
+    Else,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Semi,
+    Dot,
+    Eq,
+    EqEq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Arrow,
+    DotDot,
+    DotDotEq,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Bang,
+    AndAnd,
+    OrOr,
+    PipeGt,
+    At,
+    Hash,
+    // ノード
+    File,
+    UseDecl,
+    Decl,
+    Params,
+    Param,
+    Type,
+    Block,
+    Stmt,
+    BinExpr,
+    UnaryExpr,
+    RangeExpr,
+    FieldExpr,
+    CallExpr,
+    ListExpr,
+    ParenExpr,
+    ArgList,
+    Arg,
+    Attr,
+}
+
+impl SyntaxKind {
+    pub fn is_trivia(self) -> bool {
+        matches!(self, SyntaxKind::Whitespace | SyntaxKind::Comment)
+    }
+
+    /// 名前として使えるトークンか (キーワード含む)。
+    pub fn is_name(self) -> bool {
+        matches!(
+            self,
+            SyntaxKind::Ident
+                | SyntaxKind::Pub
+                | SyntaxKind::Use
+                | SyntaxKind::As
+                | SyntaxKind::Graph
+                | SyntaxKind::Fn
+                | SyntaxKind::Let
+                | SyntaxKind::For
+                | SyntaxKind::In
+                | SyntaxKind::If
+                | SyntaxKind::Else
+        )
+    }
+}
+
+impl From<TokenKind> for SyntaxKind {
+    fn from(k: TokenKind) -> Self {
+        match k {
+            TokenKind::Ident => SyntaxKind::Ident,
+            TokenKind::Int => SyntaxKind::Int,
+            TokenKind::Float => SyntaxKind::Float,
+            TokenKind::Str => SyntaxKind::Str,
+            TokenKind::FStr => SyntaxKind::FStr,
+            TokenKind::Bool => SyntaxKind::Bool,
+            TokenKind::Pub => SyntaxKind::Pub,
+            TokenKind::Use => SyntaxKind::Use,
+            TokenKind::As => SyntaxKind::As,
+            TokenKind::Graph => SyntaxKind::Graph,
+            TokenKind::Fn => SyntaxKind::Fn,
+            TokenKind::Let => SyntaxKind::Let,
+            TokenKind::For => SyntaxKind::For,
+            TokenKind::In => SyntaxKind::In,
+            TokenKind::If => SyntaxKind::If,
+            TokenKind::Else => SyntaxKind::Else,
+            TokenKind::LParen => SyntaxKind::LParen,
+            TokenKind::RParen => SyntaxKind::RParen,
+            TokenKind::LBrace => SyntaxKind::LBrace,
+            TokenKind::RBrace => SyntaxKind::RBrace,
+            TokenKind::LBracket => SyntaxKind::LBracket,
+            TokenKind::RBracket => SyntaxKind::RBracket,
+            TokenKind::Comma => SyntaxKind::Comma,
+            TokenKind::Colon => SyntaxKind::Colon,
+            TokenKind::Semi => SyntaxKind::Semi,
+            TokenKind::Dot => SyntaxKind::Dot,
+            TokenKind::Eq => SyntaxKind::Eq,
+            TokenKind::EqEq => SyntaxKind::EqEq,
+            TokenKind::NotEq => SyntaxKind::NotEq,
+            TokenKind::Lt => SyntaxKind::Lt,
+            TokenKind::LtEq => SyntaxKind::LtEq,
+            TokenKind::Gt => SyntaxKind::Gt,
+            TokenKind::GtEq => SyntaxKind::GtEq,
+            TokenKind::Arrow => SyntaxKind::Arrow,
+            TokenKind::DotDot => SyntaxKind::DotDot,
+            TokenKind::DotDotEq => SyntaxKind::DotDotEq,
+            TokenKind::Plus => SyntaxKind::Plus,
+            TokenKind::Minus => SyntaxKind::Minus,
+            TokenKind::Star => SyntaxKind::Star,
+            TokenKind::Slash => SyntaxKind::Slash,
+            TokenKind::Percent => SyntaxKind::Percent,
+            TokenKind::Bang => SyntaxKind::Bang,
+            TokenKind::AndAnd => SyntaxKind::AndAnd,
+            TokenKind::OrOr => SyntaxKind::OrOr,
+            TokenKind::PipeGt => SyntaxKind::PipeGt,
+            TokenKind::At => SyntaxKind::At,
+            TokenKind::Hash => SyntaxKind::Hash,
+            // EOF は CST に含めない (interleave 側で除外する)
+            TokenKind::Eof => SyntaxKind::Whitespace,
+        }
+    }
+}
+
+/// rowan 言語型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CstLanguage;
+
+impl rowan::Language for CstLanguage {
+    type Kind = SyntaxKind;
+
+    fn kind_from_raw(raw: rowan::SyntaxKind) -> Self::Kind {
+        // SAFETY: SyntaxKind は #[repr(u16)] で、raw は kind_to_raw 経由でのみ
+        // 生成されるため範囲内の値に限られる。
+        unsafe { std::mem::transmute::<u16, SyntaxKind>(raw.0) }
+    }
+
+    fn kind_to_raw(kind: Self::Kind) -> rowan::SyntaxKind {
+        rowan::SyntaxKind(kind as u16)
+    }
+}
+
+/// rowan の生の SyntaxKind へ変換する。
+fn raw_kind(kind: SyntaxKind) -> rowan::SyntaxKind {
+    rowan::SyntaxKind(kind as u16)
+}
+
+pub type SyntaxNode = rowan::SyntaxNode<CstLanguage>;
+pub type SyntaxToken = rowan::SyntaxToken<CstLanguage>;
+
+#[derive(Debug, Clone)]
+struct Leaf {
+    kind: SyntaxKind,
+    text: String,
+    start: usize,
+}
+
+impl Leaf {
+    fn span(&self) -> Span {
+        Span::new(self.start, self.start + self.text.len())
+    }
+}
+
+/// ソースを lossless CST としてパースする。
+/// 字句診断と構文診断を合わせて位置順で返す。
+pub fn parse_cst(source: &str) -> (rowan::GreenNode, Vec<Diagnostic>) {
+    let (tokens, mut diags) = lex(source);
+    let leaves = interleave(source, &tokens);
+    let mut builder = Builder {
+        leaves,
+        pos: 0,
+        green: rowan::GreenNodeBuilder::new(),
+        diags: Vec::new(),
+        source_len: source.len(),
+    };
+    builder.file();
+    let green = builder.green.finish();
+    diags.extend(builder.diags);
+    diags.sort_by_key(|d| (d.span.start, d.code.clone()));
+    (green, diags)
+}
+
+fn interleave(source: &str, tokens: &[Token]) -> Vec<Leaf> {
+    let mut leaves: Vec<Leaf> = Vec::new();
+    let mut prev_end = 0usize;
+    for tok in tokens {
+        if tok.kind == TokenKind::Eof {
+            break;
+        }
+        push_trivia(&mut leaves, &source[prev_end..tok.span.start], prev_end);
+        leaves.push(Leaf {
+            kind: tok.kind.into(),
+            text: source[tok.span.start..tok.span.end].to_owned(),
+            start: tok.span.start,
+        });
+        prev_end = tok.span.end;
+    }
+    push_trivia(&mut leaves, &source[prev_end..], prev_end);
+    leaves
+}
+
+fn push_trivia(leaves: &mut Vec<Leaf>, gap: &str, base: usize) {
+    let bytes = gap.as_bytes();
+    let mut i = 0;
+    while i < gap.len() {
+        if gap[i..].starts_with("//") {
+            let end = gap[i..].find('\n').map(|p| i + p).unwrap_or(gap.len());
+            leaves.push(Leaf {
+                kind: SyntaxKind::Comment,
+                text: gap[i..end].to_owned(),
+                start: base + i,
+            });
+            i = end;
+        } else {
+            let mut j = i + 1;
+            while j < gap.len() {
+                let b = bytes[j];
+                if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            // 最初の1文字は必ず消費する (空白でない文字が来ても進めるため)
+            if j == i {
+                j = i + gap[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            }
+            leaves.push(Leaf {
+                kind: SyntaxKind::Whitespace,
+                text: gap[i..j].to_owned(),
+                start: base + i,
+            });
+            i = j;
+        }
+    }
+}
+
+struct Builder {
+    leaves: Vec<Leaf>,
+    pos: usize,
+    green: rowan::GreenNodeBuilder<'static>,
+    diags: Vec<Diagnostic>,
+    source_len: usize,
+}
+
+impl Builder {
+    // ---- トークン操作 ----
+
+    fn sig_leaf(&self, nth: usize) -> Option<&Leaf> {
+        let mut seen = 0;
+        for leaf in self.leaves.iter().skip(self.pos) {
+            if leaf.kind.is_trivia() {
+                continue;
+            }
+            if seen == nth {
+                return Some(leaf);
+            }
+            seen += 1;
+        }
+        None
+    }
+
+    fn at(&self, kind: SyntaxKind) -> bool {
+        self.sig_leaf(0).is_some_and(|l| l.kind == kind)
+    }
+
+    fn at_name(&self) -> bool {
+        self.sig_leaf(0).is_some_and(|l| l.kind.is_name())
+    }
+
+    fn at_eof(&self) -> bool {
+        self.sig_leaf(0).is_none()
+    }
+
+    fn cur_span(&self) -> Span {
+        self.sig_leaf(0)
+            .map(|l| l.span())
+            .unwrap_or(Span::new(self.source_len, self.source_len))
+    }
+
+    fn emit_trivia(&mut self) {
+        while self.pos < self.leaves.len() && self.leaves[self.pos].kind.is_trivia() {
+            let leaf = self.leaves[self.pos].clone();
+            self.green.token(raw_kind(leaf.kind), &leaf.text);
+            self.pos += 1;
+        }
+    }
+
+    fn bump(&mut self) -> SyntaxKind {
+        self.emit_trivia();
+        if self.pos < self.leaves.len() {
+            let leaf = self.leaves[self.pos].clone();
+            self.green.token(raw_kind(leaf.kind), &leaf.text);
+            self.pos += 1;
+            leaf.kind
+        } else {
+            SyntaxKind::Whitespace
+        }
+    }
+
+    fn eat(&mut self, kind: SyntaxKind) -> bool {
+        if self.at(kind) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, kind: SyntaxKind) -> bool {
+        if self.eat(kind) {
+            return true;
+        }
+        let code = if matches!(kind, SyntaxKind::RParen | SyntaxKind::RBrace | SyntaxKind::RBracket) {
+            "CF0102"
+        } else {
+            "CF0101"
+        };
+        self.err(code, self.cur_span(), format!("expected {kind:?}"));
+        false
+    }
+
+    fn err(&mut self, code: &str, span: Span, message: impl Into<String>) {
+        self.diags.push(Diagnostic::error(code, span, message));
+    }
+
+    fn start(&mut self, kind: SyntaxKind) {
+        self.green.start_node(raw_kind(kind));
+    }
+
+    fn finish(&mut self) {
+        self.green.finish_node();
+    }
+
+    fn sync_to_comma_or_rparen(&mut self) {
+        while !self.at_eof() && !self.at(SyntaxKind::Comma) && !self.at(SyntaxKind::RParen) {
+            self.bump();
+        }
+    }
+
+    // ---- 構文 (構造のみ。意味解釈は AST 低下側) ----
+
+    fn file(&mut self) {
+        self.start(SyntaxKind::File);
+        while !self.at_eof() {
+            if self.eat(SyntaxKind::Semi) {
+                continue;
+            }
+            let before = self.pos;
+            if self.at(SyntaxKind::Use) {
+                self.use_decl();
+            } else if self.at(SyntaxKind::Pub)
+                || self.at(SyntaxKind::Graph)
+                || self.at(SyntaxKind::Fn)
+                || self.at(SyntaxKind::At)
+                || self.at(SyntaxKind::Hash)
+            {
+                self.decl();
+            } else {
+                let span = self.cur_span();
+                self.err("CF0101", span, "unexpected token at top level");
+                self.bump();
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        // 末尾の trivia も含めて原文を再現する
+        self.emit_trivia();
+        self.finish();
+    }
+
+    fn attrs(&mut self) {
+        loop {
+            if self.at(SyntaxKind::At) {
+                self.start(SyntaxKind::Attr);
+                self.bump();
+                if self.at_name() {
+                    self.bump();
+                } else {
+                    let span = self.cur_span();
+                    self.err("CF0101", span, "expected attribute name after '@'");
+                }
+                if self.at(SyntaxKind::LParen) {
+                    self.arg_list();
+                }
+                self.finish();
+            } else if self.at(SyntaxKind::Hash) {
+                self.start(SyntaxKind::Attr);
+                self.bump();
+                if self.eat(SyntaxKind::LBracket) {
+                    if self.at_name() {
+                        self.bump();
+                    } else {
+                        let span = self.cur_span();
+                        self.err("CF0101", span, "expected attribute name");
+                    }
+                    let _ = self.expect(SyntaxKind::RBracket);
+                } else {
+                    let span = self.cur_span();
+                    self.err("CF0101", span, "expected '[' after '#'");
+                }
+                self.finish();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn use_decl(&mut self) {
+        self.start(SyntaxKind::UseDecl);
+        self.attrs();
+        self.bump(); // use
+        if self.at(SyntaxKind::Ident) {
+            self.bump();
+            while self.at(SyntaxKind::Dot) {
+                self.bump();
+                if self.at(SyntaxKind::Ident) {
+                    self.bump();
+                } else {
+                    let span = self.cur_span();
+                    self.err("CF0101", span, "expected identifier in use path");
+                    break;
+                }
+            }
+        } else {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected module path after 'use'");
+            self.finish();
+            return;
+        }
+        if self.eat(SyntaxKind::As) {
+            if self.at(SyntaxKind::Ident) {
+                self.bump();
+            } else {
+                let span = self.cur_span();
+                self.err("CF0101", span, "expected alias after 'as'");
+            }
+        }
+        self.eat(SyntaxKind::Semi);
+        self.finish();
+    }
+
+    fn decl(&mut self) {
+        self.start(SyntaxKind::Decl);
+        self.attrs();
+        self.eat(SyntaxKind::Pub);
+        if !(self.eat(SyntaxKind::Graph) || self.eat(SyntaxKind::Fn)) {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected 'graph' or 'fn'");
+            self.finish();
+            return;
+        }
+        if self.at(SyntaxKind::Ident) {
+            self.bump();
+        } else {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected declaration name");
+            self.finish();
+            return;
+        }
+        if self.at(SyntaxKind::LParen) {
+            self.params();
+        } else {
+            let _ = self.expect(SyntaxKind::LParen);
+        }
+        if self.eat(SyntaxKind::Arrow) {
+            self.type_node();
+        }
+        self.block(true);
+        self.finish();
+    }
+
+    fn params(&mut self) {
+        self.start(SyntaxKind::Params);
+        self.bump(); // (
+        loop {
+            if self.eat(SyntaxKind::RParen) {
+                break;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CF0102", span, "missing closing ')'");
+                break;
+            }
+            if !self.param() {
+                self.sync_to_comma_or_rparen();
+                if self.at_eof() {
+                    let span = self.cur_span();
+                    self.err("CF0102", span, "missing closing ')'");
+                    break;
+                }
+            }
+            if self.eat(SyntaxKind::Comma) {
+                continue;
+            }
+            if self.at(SyntaxKind::RParen) {
+                continue;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CF0102", span, "missing closing ')'");
+                break;
+            }
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected ',' or ')' in parameter list");
+            break;
+        }
+        self.finish();
+    }
+
+    fn param(&mut self) -> bool {
+        self.start(SyntaxKind::Param);
+        if !self.at(SyntaxKind::Ident) {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected parameter name");
+            self.finish();
+            return false;
+        }
+        self.bump();
+        if !self.eat(SyntaxKind::Colon) {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected ':' after parameter name");
+            self.finish();
+            return false;
+        }
+        self.type_node();
+        if self.eat(SyntaxKind::Eq) {
+            self.expr(0);
+        }
+        self.finish();
+        true
+    }
+
+    fn type_node(&mut self) {
+        self.start(SyntaxKind::Type);
+        match self.sig_leaf(0).map(|l| l.kind) {
+            Some(SyntaxKind::LParen) => {
+                self.bump();
+                if !self.at(SyntaxKind::RParen) {
+                    loop {
+                        self.type_node();
+                        if self.eat(SyntaxKind::Comma) {
+                            if self.at(SyntaxKind::RParen) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                let _ = self.expect(SyntaxKind::RParen);
+            }
+            Some(SyntaxKind::LBrace) => {
+                self.bump();
+                while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
+                    if !self.at_name() {
+                        let span = self.cur_span();
+                        self.err("CF0101", span, "expected field name in record type");
+                        break;
+                    }
+                    self.bump();
+                    let _ = self.expect(SyntaxKind::Colon);
+                    self.type_node();
+                    if !self.eat(SyntaxKind::Comma) {
+                        break;
+                    }
+                }
+                let _ = self.expect(SyntaxKind::RBrace);
+            }
+            _ if self.at_name() => {
+                self.bump();
+                if self.at(SyntaxKind::Lt) {
+                    let next = self.sig_leaf(1).map(|l| l.kind);
+                    let len_cmp = self.sig_leaf(1).is_some_and(|l| {
+                        l.kind == SyntaxKind::Ident && l.text == "len"
+                    }) && matches!(
+                        self.sig_leaf(2).map(|l| l.kind),
+                        Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
+                    );
+                    if matches!(
+                        next,
+                        Some(
+                            SyntaxKind::Int
+                                | SyntaxKind::Float
+                                | SyntaxKind::Minus
+                                | SyntaxKind::DotDot
+                                | SyntaxKind::DotDotEq
+                        )
+                    ) {
+                        self.bump(); // <
+                        self.num_lit();
+                        if !(self.eat(SyntaxKind::DotDotEq) || self.eat(SyntaxKind::DotDot)) {
+                            let span = self.cur_span();
+                            self.err("CF0101", span, "expected '..' or '..=' in range type");
+                        }
+                        self.num_lit();
+                        let _ = self.expect(SyntaxKind::Gt);
+                    } else if len_cmp {
+                        self.bump(); // <
+                        self.bump(); // len
+                        if !(self.eat(SyntaxKind::GtEq) || self.eat(SyntaxKind::LtEq)) {
+                            let span = self.cur_span();
+                            self.err("CF0101", span, "expected '>=' or '<=' after 'len'");
+                        }
+                        if self.num_lit().is_none() {
+                            let span = self.cur_span();
+                            self.err("CF0101", span, "expected number after 'len' comparison");
+                        }
+                        let _ = self.expect(SyntaxKind::Gt);
+                    } else {
+                        self.bump(); // <
+                        self.type_node();
+                        let _ = self.expect(SyntaxKind::Gt);
+                    }
+                }
+            }
+            _ => {
+                let span = self.cur_span();
+                self.err("CF0101", span, "expected a type");
+                if !matches!(
+                    self.sig_leaf(0).map(|l| l.kind),
+                    Some(
+                        SyntaxKind::RParen
+                            | SyntaxKind::RBrace
+                            | SyntaxKind::Comma
+                    ) | None
+                ) {
+                    self.bump();
+                }
+            }
+        }
+        self.finish();
+    }
+
+    fn num_lit(&mut self) -> Option<SyntaxKind> {
+        self.eat(SyntaxKind::Minus);
+        match self.sig_leaf(0).map(|l| l.kind) {
+            Some(k @ (SyntaxKind::Int | SyntaxKind::Float)) => {
+                self.bump();
+                Some(k)
+            }
+            _ => None,
+        }
+    }
+
+    fn block(&mut self, top: bool) {
+        self.start(SyntaxKind::Block);
+        if !self.eat(SyntaxKind::LBrace) {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected '{'");
+            self.finish();
+            return;
+        }
+        loop {
+            if self.eat(SyntaxKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CF0102", span, "missing closing '}'");
+                break;
+            }
+            if self.eat(SyntaxKind::Semi) {
+                continue;
+            }
+            let before = self.pos;
+            let trailing = self.stmt(top);
+            if self.pos == before {
+                self.bump();
+            }
+            if trailing {
+                if self.eat(SyntaxKind::RBrace) {
+                    break;
+                }
+                if self.at_eof() {
+                    let span = self.cur_span();
+                    self.err("CF0102", span, "missing closing '}'");
+                    break;
+                }
+                let span = self.cur_span();
+                self.err("CF0101", span, "unexpected token after trailing expression");
+                while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
+                    self.bump();
+                }
+                self.eat(SyntaxKind::RBrace);
+                break;
+            }
+        }
+        self.finish();
+    }
+
+    /// 戻り値: 末尾式として EXPR が直接 BLOCK の子になったか。
+    fn stmt(&mut self, top: bool) -> bool {
+        let bare_expr = !self.at(SyntaxKind::At)
+            && !self.at(SyntaxKind::Hash)
+            && !self.at(SyntaxKind::For)
+            && !self.at(SyntaxKind::If)
+            && !self.at(SyntaxKind::Let)
+            && !(self.at(SyntaxKind::Ident)
+                && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Eq));
+        if bare_expr {
+            let checkpoint = self.green.checkpoint();
+            self.expr(0);
+            if top && self.at(SyntaxKind::RBrace) {
+                return true;
+            }
+            self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::Stmt));
+            self.green.finish_node();
+            return false;
+        }
+
+        self.start(SyntaxKind::Stmt);
+        self.attrs();
+
+        if self.at(SyntaxKind::For) {
+            self.bump();
+            if self.at(SyntaxKind::Ident) {
+                self.bump();
+            } else {
+                let span = self.cur_span();
+                self.err("CF0101", span, "expected loop variable after 'for'");
+            }
+            let _ = self.expect(SyntaxKind::In);
+            self.expr(0);
+            self.block(false);
+        } else if self.at(SyntaxKind::If) {
+            self.bump();
+            self.expr(0);
+            self.block(false);
+            if self.eat(SyntaxKind::Else) {
+                if self.at(SyntaxKind::If) {
+                    self.stmt(false);
+                } else {
+                    self.block(false);
+                }
+            }
+        } else if self.at(SyntaxKind::Let) {
+            self.bump();
+            self.let_tail();
+        } else if self.at(SyntaxKind::Ident)
+            && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Eq)
+        {
+            self.bump(); // name
+            self.bump(); // =
+            self.expr(0);
+        } else {
+            self.expr(0);
+        }
+        self.finish();
+        false
+    }
+
+    fn let_tail(&mut self) {
+        if self.at(SyntaxKind::Ident) {
+            self.bump();
+        } else {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected variable name after 'let'");
+            return;
+        }
+        if self.eat(SyntaxKind::Colon) {
+            self.type_node();
+        }
+        if !self.eat(SyntaxKind::Eq) {
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected '=' in let binding");
+            return;
+        }
+        self.expr(0);
+    }
+
+    fn expr(&mut self, min_bp: u8) {
+        // 後置・二項のラップはすべて式開始前の checkpoint を再利用する
+        // (同じ位置への複数回の start_node_at が正しい入れ子になる)。
+        let checkpoint = self.green.checkpoint();
+        self.prefix();
+        loop {
+            if self.at(SyntaxKind::Dot) {
+                self.bump();
+                if self.at_name() {
+                    self.bump();
+                    self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::FieldExpr));
+                    self.green.finish_node();
+                    continue;
+                }
+                let span = self.cur_span();
+                self.err("CF0101", span, "expected field name after '.'");
+                break;
+            }
+            if self.at(SyntaxKind::LParen) {
+                self.arg_list();
+                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::CallExpr));
+                self.green.finish_node();
+                continue;
+            }
+            if self.at(SyntaxKind::DotDot) || self.at(SyntaxKind::DotDotEq) {
+                // 範囲式 `a..b` / `a..=b`: コンパイル時のリスト展開専用。
+                // 型の絞り込み `int<64..=2048>` は type_node 側で処理される。
+                let inclusive = self.at(SyntaxKind::DotDotEq);
+                self.bump();
+                self.expr(8);
+                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::RangeExpr));
+                let _ = inclusive;
+                self.green.finish_node();
+                continue;
+            }
+            if self.at(SyntaxKind::PipeGt) {
+                let span = self.cur_span();
+                self.err("CF0101", span, "pipeline operator '|>' is not supported yet");
+                self.bump();
+                break;
+            }
+            let Some((_, l_bp, r_bp)) =
+                self.sig_leaf(0).and_then(|l| binop_info(l.kind))
+            else {
+                break;
+            };
+            if l_bp < min_bp {
+                break;
+            }
+            self.bump();
+            self.expr(r_bp);
+            self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::BinExpr));
+            self.green.finish_node();
+        }
+    }
+
+    fn prefix(&mut self) {
+        match self.sig_leaf(0).map(|l| l.kind) {
+            Some(SyntaxKind::Minus) | Some(SyntaxKind::Bang) => {
+                let checkpoint = self.green.checkpoint();
+                self.bump();
+                self.expr(7);
+                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::UnaryExpr));
+                self.green.finish_node();
+            }
+            Some(
+                SyntaxKind::Int
+                | SyntaxKind::Float
+                | SyntaxKind::Str
+                | SyntaxKind::FStr
+                | SyntaxKind::Bool
+                | SyntaxKind::Ident,
+            ) => {
+                self.bump();
+            }
+            Some(SyntaxKind::LParen) => {
+                self.start(SyntaxKind::ParenExpr);
+                self.bump();
+                self.expr(0);
+                let _ = self.expect(SyntaxKind::RParen);
+                self.finish();
+            }
+            Some(SyntaxKind::LBracket) => {
+                self.start(SyntaxKind::ListExpr);
+                self.bump();
+                loop {
+                    if self.eat(SyntaxKind::RBracket) {
+                        break;
+                    }
+                    if self.at_eof() {
+                        let span = self.cur_span();
+                        self.err("CF0102", span, "missing closing ']'");
+                        break;
+                    }
+                    let before = self.pos;
+                    self.expr(0);
+                    if self.eat(SyntaxKind::Comma) {
+                        continue;
+                    }
+                    if self.at(SyntaxKind::RBracket) {
+                        continue;
+                    }
+                    if self.at_eof() {
+                        let span = self.cur_span();
+                        self.err("CF0102", span, "missing closing ']'");
+                        break;
+                    }
+                    if self.pos == before {
+                        self.bump();
+                    } else {
+                        let span = self.cur_span();
+                        self.err("CF0101", span, "expected ',' or ']' in list literal");
+                        break;
+                    }
+                }
+                self.finish();
+            }
+            _ => {
+                let span = self.cur_span();
+                self.err("CF0101", span, "unexpected token");
+                if !matches!(
+                    self.sig_leaf(0).map(|l| l.kind),
+                    Some(
+                        SyntaxKind::RBrace
+                            | SyntaxKind::RParen
+                            | SyntaxKind::RBracket
+                            | SyntaxKind::Comma
+                    ) | None
+                ) {
+                    self.bump();
+                }
+            }
+        }
+    }
+
+    fn arg_list(&mut self) {
+        self.start(SyntaxKind::ArgList);
+        self.bump(); // (
+        loop {
+            if self.eat(SyntaxKind::RParen) {
+                break;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CF0102", span, "missing closing ')'");
+                break;
+            }
+            self.arg();
+            if self.eat(SyntaxKind::Comma) {
+                continue;
+            }
+            if self.at(SyntaxKind::RParen) {
+                continue;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CF0102", span, "missing closing ')'");
+                break;
+            }
+            let span = self.cur_span();
+            self.err("CF0101", span, "expected ',' or ')' in argument list");
+            break;
+        }
+        self.finish();
+    }
+
+    fn arg(&mut self) {
+        self.start(SyntaxKind::Arg);
+        if self.at_name()
+            && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Eq)
+        {
+            self.bump(); // name
+            self.bump(); // =
+        } else {
+            let span = self.cur_span();
+            self.err(
+                "CF0106",
+                span,
+                "positional arguments are not allowed; use name = value",
+            );
+        }
+        self.expr(0);
+        self.finish();
+    }
+}
+
+fn binop_info(kind: SyntaxKind) -> Option<((), u8, u8)> {
+    Some(match kind {
+        SyntaxKind::OrOr => ((), 1, 2),
+        SyntaxKind::AndAnd => ((), 2, 3),
+        SyntaxKind::EqEq => ((), 3, 4),
+        SyntaxKind::NotEq => ((), 3, 4),
+        SyntaxKind::Lt => ((), 4, 5),
+        SyntaxKind::LtEq => ((), 4, 5),
+        SyntaxKind::Gt => ((), 4, 5),
+        SyntaxKind::GtEq => ((), 4, 5),
+        SyntaxKind::Plus => ((), 5, 6),
+        SyntaxKind::Minus => ((), 5, 6),
+        SyntaxKind::Star => ((), 6, 7),
+        SyntaxKind::Slash => ((), 6, 7),
+        SyntaxKind::Percent => ((), 6, 7),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(source: &str) -> (SyntaxNode, Vec<Diagnostic>) {
+        let (green, diags) = parse_cst(source);
+        (SyntaxNode::new_root(green), diags)
+    }
+
+    const SAMPLE: &str = r##"
+use comfy.std as n
+
+/// 2 パス txt2img
+pub graph txt2img(
+    prompt: str,
+    width: int<64..=2048> = 512,
+    seed: seed = random,
+) -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    // hires fix
+    latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20)
+    for scale in [1.5, 2.0] {
+        n.SaveImage(images = latent, filename_prefix = f"x{scale}")
+    }
+    @bypass(if = true)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    image
+}
+"##;
+
+    #[test]
+    fn cst_is_lossless() {
+        let (node, diags) = root(SAMPLE);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(node.text().to_string(), SAMPLE);
+    }
+
+    #[test]
+    fn cst_preserves_comments_as_trivia() {
+        let (node, _diags) = root(SAMPLE);
+        let comments: Vec<String> = node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == SyntaxKind::Comment)
+            .map(|t| t.text().to_owned())
+            .collect();
+        assert!(comments.iter().any(|c| c.contains("hires fix")), "{comments:?}");
+        assert!(comments.iter().any(|c| c.contains("2 パス")), "{comments:?}");
+    }
+
+    #[test]
+    fn cst_structure_spot_checks() {
+        let (node, _diags) = root(SAMPLE);
+        assert_eq!(node.kind(), SyntaxKind::File);
+        let decl = node
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::Decl)
+            .expect("DECL node");
+        let decl_text = decl.text().to_string();
+        assert!(decl_text.contains("pub graph txt2img"), "{decl_text}");
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Params));
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Type));
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Block));
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::CallExpr));
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::FieldExpr));
+        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Attr));
+    }
+
+    #[test]
+    fn cst_error_input_still_builds_tree() {
+        let src = "pub graph g( { ";
+        let (node, diags) = root(src);
+        assert!(!diags.is_empty());
+        assert_eq!(node.text().to_string(), src);
+    }
+
+    #[test]
+    fn cst_significant_tokens_match_lexer() {
+        let (node, _diags) = root(SAMPLE);
+        let cst_count = node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .count();
+        let (tokens, _) = lex(SAMPLE);
+        let lex_count = tokens.iter().filter(|t| t.kind != TokenKind::Eof).count();
+        assert_eq!(cst_count, lex_count);
+    }
+}

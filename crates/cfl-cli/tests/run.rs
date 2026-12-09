@@ -1,0 +1,214 @@
+//! `cfl run` の統合テスト (モック ComfyUI サーバで実行フローを検証する)。
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const SCHEMA_JSON: &str = r#"{
+  "CheckpointLoaderSimple": {
+    "input": { "required": { "ckpt_name": ["COMBO", {"options": ["v1-5-pruned-emaonly.safetensors"]}] } },
+    "output": ["MODEL", "CLIP", "VAE"],
+    "output_name": ["MODEL", "CLIP", "VAE"]
+  },
+  "CLIPTextEncode": {
+    "input": { "required": {
+      "text": ["STRING", {"multiline": true, "default": ""}],
+      "clip": ["CLIP", {}]
+    }},
+    "output": ["CONDITIONING"],
+    "output_name": ["CONDITIONING"]
+  },
+  "EmptyLatentImage": {
+    "input": { "required": {
+      "width": ["INT", {"default": 512, "min": 16, "max": 16384}],
+      "height": ["INT", {"default": 512, "min": 16, "max": 16384}],
+      "batch_size": ["INT", {"default": 1, "min": 1, "max": 4096}]
+    }},
+    "output": ["LATENT"],
+    "output_name": ["LATENT"]
+  },
+  "KSampler": {
+    "input": { "required": {
+      "model": ["MODEL", {}],
+      "seed": ["INT", {"default": 0, "min": 0, "max": 1000000000000000, "control_after_generate": true}],
+      "steps": ["INT", {"default": 20, "min": 1, "max": 10000}],
+      "cfg": ["FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}],
+      "sampler_name": [["euler", "heun", "dpmpp_2m"]],
+      "scheduler": ["COMBO", {"options": ["normal", "karras"]}],
+      "denoise": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}],
+      "positive": ["CONDITIONING", {}],
+      "negative": ["CONDITIONING", {}],
+      "latent_image": ["LATENT", {}]
+    }},
+    "output": ["LATENT"],
+    "output_name": ["LATENT"]
+  },
+  "VAEDecode": {
+    "input": { "required": {
+      "samples": ["LATENT", {}],
+      "vae": ["VAE", {}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE"]
+  },
+  "SaveImage": {
+    "input": {
+      "required": { "images": ["IMAGE", {}] },
+      "optional": { "filename_prefix": ["STRING", {"default": "ComfyUI"}] }
+    },
+    "output": [],
+    "output_name": [],
+    "output_node": true
+  }
+}"#;
+
+const SOURCE: &str = r##"
+use comfy.std as n
+
+pub graph txt2img() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = 42, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "out")
+    image
+}
+"##;
+
+fn serve(routes: Vec<(&'static str, &'static str, String)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut idx = 0;
+        while idx < routes.len() {
+            let (method, prefix, body) = &routes[idx];
+            let (mut stream, _) = match listener.accept() {
+                Ok(conn) => conn,
+                Err(_) => continue,
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut req: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                match stream.read(&mut tmp) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        req.extend_from_slice(&tmp[..n]);
+                        let header_end = req
+                            .windows(4)
+                            .position(|w| w == b"\r\n\r\n")
+                            .map(|p| p + 4);
+                        if let Some(he) = header_end {
+                            let head = String::from_utf8_lossy(&req[..he]).into_owned();
+                            let len: usize = head
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .map(|v| v.trim().to_owned())
+                                })
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(0);
+                            if req.len() >= he + len {
+                                break;
+                            }
+                        }
+                        if req.len() > 1_000_000 {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let req_text = String::from_utf8_lossy(&req).into_owned();
+            if req_text.is_empty() {
+                continue;
+            }
+            let first_line = req_text.lines().next().unwrap_or("");
+            // WS ハンドシェイク試行は410で退け、ルートとしては消費しない
+            if first_line.contains("/ws?") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            }
+            assert!(
+                first_line.starts_with(*method) && first_line.contains(*prefix),
+                "expected {method} {prefix}, got: {first_line}"
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            idx += 1;
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn test_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cfl-run-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, content).expect("write file");
+    path
+}
+
+#[test]
+fn run_compiles_submits_and_downloads() {
+    let dir = test_dir("ok");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.cfl", SOURCE);
+    let out_dir = dir.join("out");
+
+    let server = serve(vec![
+        (
+            "POST",
+            "/prompt",
+            r#"{"prompt_id":"run-1","number":0,"node_errors":{}}"#.to_owned(),
+        ),
+        (
+            "GET",
+            "/history/run-1",
+            r#"{"run-1":{"prompt":[],"outputs":{"save":{"images":[{"filename":"out_00001_.png","subfolder":"","type":"output"}]}},"status":{"status_str":"success","completed":true}}}"#.to_owned(),
+        ),
+        ("GET", "/view", "PNGDATA".to_owned()),
+    ]);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_cfl"))
+        .args([
+            "run",
+            &source.display().to_string(),
+            "--server",
+            &server,
+            "--schema",
+            &schema.display().to_string(),
+            "--out-dir",
+            &out_dir.display().to_string(),
+            "--timeout",
+            "30",
+        ])
+        .output()
+        .expect("run cfl");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "stdout={stdout} stderr={stderr}");
+    assert!(stdout.contains("prompt_id: run-1"), "stdout={stdout}");
+
+    let saved = out_dir.join("out_00001_.png");
+    assert!(saved.exists(), "downloaded file must exist");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"PNGDATA");
+}

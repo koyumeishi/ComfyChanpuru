@@ -1,0 +1,22 @@
+[package]
+name = "cfl-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "cfl"
+path = "src/main.rs"
+
+[dependencies]
+cfl-client = { path = "../cfl-client" }
+cfl-decompile = { path = "../cfl-decompile" }
+cfl-emit = { path = "../cfl-emit" }
+cfl-fmt = { path = "../cfl-fmt" }
+cfl-graph = { path = "../cfl-graph" }
+cfl-schema = { path = "../cfl-schema" }
+cfl-syntax = { path = "../cfl-syntax" }
+cfl-typeck = { path = "../cfl-typeck" }
+clap.workspace = true
+codespan-reporting.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

@@ -1,0 +1,8 @@
+# ビルド成果物 (target-dir は .cargo/config.toml で C:\cfl-target を指定)
+target/
+**/target/
+
+# 一時作業ファイル (検査スクリプト・生成物)
+/tmp/
+*.log
+*.bak

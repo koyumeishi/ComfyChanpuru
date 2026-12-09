@@ -1,0 +1,361 @@
+# 01. 言語設計 (ComfyFlow)
+
+> ステータス: ドラフト (構文・名称・主要様式は決定済み — 2026-12-09 ユーザー判断、§6)
+> 前提: ComfyUI の API 形式 prompt JSON を出力する、型付き静的検証可能な言語。
+
+---
+
+## 0. 位置づけ
+
+ComfyUI のノードグラフは本質的に **型付きのデータフロー DAG** である。
+したがって言語も「データフロープログラム」として設計する。
+
+| 概念 | ComfyUI (GUI) | 本言語 |
+|---|---|---|
+| ノード | キャンバス上の箱 | 関数呼び出し |
+| ソケット | ポート | 型付きの値 |
+| リンク | ドラッグで接続 | 変数束縛 (let) |
+| ウィジェット | 入力欄 | リテラル / 定数 |
+| サブグラフ | (GUI 側で実験的) | 関数呼び出しをインライン展開 |
+| グループ / 整理 | グループ | モジュール / 関数 |
+| Bypass / Mute | 右クリック | コンパイル時デコレータ |
+| 出力ノード | 出力ノード | 出力ノード call をルートとして収集 |
+
+**最重要の設計判断: 言語はステージング (staged) であり、プログラムは「グラフを構築する純粋なビルダー」である。**
+実行時 (= 画像生成時) に走るのは言語コードではなく、生成された JSON グラフである。
+したがって:
+
+- `if` / `for` / 変数 / 文字列補間 / 関数は **すべてコンパイル時に評価**される。
+- 実行時に変化させたい値は **`param` (型付きの穴)** として宣言し、グラフに差し込む。
+- これにより「型は静的に完全に分かる」という性質が保たれる (LSP と相性が良い)。
+
+これは ComfyScript (Python の実行時ライブラリ) との決定的な違いである。
+ComfyScript は Python の動的実行なので型検査ができない。本言語は
+「グラフ構築」と「グラフ実行」を分離することで、構築側に完全な静的型を与える。
+
+---
+
+## 1. ゴール / 非ゴール
+
+### ゴール (v0)
+
+1. `.cfl` テキスト → ComfyUI API 形式 prompt JSON にコンパイルできる。
+2. 型エラー・引数エラー・列挙値エラー・数値レンジ違反を **保存時 (LSP) に** 検出する。
+3. `workflow.json` (UI 形式 / API 形式) → `.cfl` へ逆変換できる (移行と往復テストのため)。
+4. 生成アプリに埋め込める: コンパイル成果物は「グラフ」+「型付きパラメータスキーマ」。
+5. 出力される node id は **決定的** (同一ソース → 同一 JSON)。キャッシュ再利用率を保つ。
+
+### 非ゴール (v0)
+
+- Python の全機能 (クラス、例外、I/O)。グラフ構築に不要。
+- 実行時ループ / 再帰。グラフは DAG なので再帰は静的に禁止。
+- カスタムノードの `VALIDATE_INPUTS` (Python 述語) の完全再現。→ 警告に留める。
+- GUI の完全再現 (ノード位置、色、個人設定)。
+
+---
+
+## 2. 実行モデル (ステージング)
+
+```
+ソース (.cfl)
+   │  parse
+   ▼
+AST ──(build-time eval)──► グラフ IR (ノード列 + エッジ + パラメータ穴)
+   │                                  │
+   │                                  ├─► prompt.json        (API / 実行用)
+   │                                  ├─► workflow.json      (UI 形式 / 目視確認用)
+   │                                  └─► bundle.json        (アプリ用: グラフ + param schema)
+   ▼
+型検査 (静的) — eval と同時に、または eval 前に HIR 上で
+```
+
+- 評価順は **データフロー依存** で自動決定 (トポロジカルソート)。書いた順序に依存しない。
+- 値には 2 種類しかない:
+  - **定数 (Const)**: コンパイル時に確定する値 (int / float / str / bool / tuple / record / list)。
+  - **ハンドル (Handle)**: ノード出力を指す。型はソケット型。
+- 同じ定数が widget 入力に渡れば **インライン値** になり、ソケット入力に渡れば
+  **PrimitiveNode を自動挿入**してリンクする (GUI と同じ挙動)。
+- ノード出力は 1 回だけ生成される (let 束縛で共有 = ファンアウト)。
+
+---
+
+## 3. 型システム
+
+### 3.1 型の種類
+
+| 種別 | 例 | 由来 |
+|---|---|---|
+| ソケット型 | `MODEL` `CLIP` `VAE` `CONDITIONING` `LATENT` `IMAGE` `MASK` … | `/object_info` の `output` / 入力型 |
+| プリミティブ | `int` `float` `str` `bool` | widget 入力 |
+| 列挙型 (combo) | `"euler" \| "dpmpp_2m" \| …` | `[[...]]` 形式の選択肢 |
+| 絞り込み型 | `int<1..=10000>` `float<0.0..=100.0>` `str<len>=1>` | `min` / `max` / `step` |
+| タプル | `(MODEL, CLIP, VAE)` | 複数出力ノード |
+| レコード | `{model: MODEL, clip: CLIP, vae: VAE}` | 名前付き複数出力 (`output_name`) |
+| リスト | `list<IMAGE>` | `output_is_list` / `INPUT_IS_LIST` |
+| ワイルドカード | `any` | `"*"` 型 |
+
+列挙型は **名前付き型として自動生成** する (例: `SamplerName`, `Scheduler`, `CkptName`)。
+これにより補完・タイポ修正 (did-you-mean) が効く。これが GUI に対する最大の優位点。
+
+### 3.2 代入可能性 (subtyping) の方針
+
+- ソケット型は **公称型 (nominal)**。`IMAGE` と `MASK` は別。暗黙変換しない。
+  - GUI が許す緩い接続 (例: `IMAGE`→`MASK`) は **明示変換ノード** を要求する。
+    `n.ImageToMask(image)` のようなヘルパを標準ライブラリに用意する。
+- `any` (`*`) は双方向に代入可能だが、**警告を出す** (`#allow(any)` で抑制)。
+- 定数の昇格: `int` リテラルは `float` 入力に渡せる (Python と同じ)。逆は不可。
+- 列挙型はリテラル文字列の集合。列挙型 → `str` は可、`str` → 列挙型は不可 (実行時検証が必要)。
+- レンジ型は包含関係で判定: `int<1..=100>` は `int<1..=10000>` に代入可。
+  **定数なら値そのもので判定**し、範囲外はコンパイルエラー。
+
+### 3.2.1 語彙レジストリ (canonical vocabulary)
+
+ComfyScript は「値集合が一致する任意の enum を流用」し、さらに
+全 combo 引数を `Enum | str` に緩めている。これだと
+「ノード A の sampler と B の sampler が偶然同じだから同じ型」になり、
+`| str` が唯一の検査を消してしまう (→ `docs/research/priorart-comfyscript.md` §7)。
+
+本言語では **正準語彙レジストリ** を明示的に持つ:
+
+```rust
+// 語彙 = 名前 + 値集合。スキーマの combo はここへ「束ねられる」
+vocab SamplerName  { euler, euler_ancestral, heun, dpm_2, ... }
+vocab SchedulerName { normal, karras, exponential, sgm_uniform, ... }
+vocab CkptName      { ... }   // 動的 (ファイル一覧) — @dynamic
+```
+
+- スキーマ同期時に「値集合が既知語彙と一致する combo 入力」を自動で束ねる。
+- 一致しない combo は **匿名列挙型** として per-input に生成する
+  (`KSampler.sampler_name` 用の `enum#KSampler.sampler_name`)。
+- **`| str` のような暗黙の緩和はしない。** 生の文字列を通したい場合は
+  `Raw[T]` を明示的に使う:
+  ```rust
+  n.KSampler(sampler_name = Raw<SamplerName>("my_custom_sampler"))
+  ```
+  これは CF0306 を抑制するのではなく、**型として別物** にして
+  「検査を放棄した」ことをコード上に残す。
+
+### 3.2.2 bool-enum の吸収
+
+`[False, True]` や `{enable/disable, on/off, true/false, yes/no}` という
+combo は遍在する。これを `Literal` にすると使いにくいので、
+スキーマ正規化時に **`bool` へ潰し、逆写像を保持する**:
+
+```
+Widget { ty: bool, bool_map: Some(BoolMap { on: "enable", off: "disable" }) }
+```
+
+- ソースでは `True` / `False` を書く。
+- emit 時に `bool_map` で `"enable"` へ変換する。
+- 逆変換 (decompile) でも `bool` に戻す。
+
+### 3.3 型推論
+
+- `let` の型注釈は省略可能。右辺から推論する。
+- ジェネリクスは v0 では導入しない (ノードは具体型のみ)。ヘルパ関数は
+  モノモルフィゼーションで十分。`fn first<T>(xs: list<T>) -> T` 程度は将来。
+
+---
+
+## 4. 構文 (候補と採用決定)
+
+3 案を比較した結果、**案 A (Rust 風 + キーワード引数) を正式採用**する
+(2026-12-09 決定 — §6)。案 B はインデント解析の複雑さ、案 C は多入力ノードでの
+可読性低下のため見送る。案 C のパイプラインは将来の糖衣として再検討可能。
+
+### 案 A: Rust 風 + キーワード引数 (採用)
+
+Rust の型注釈・ブロック・`fn` を使いつつ、グラフ記述に必須の
+キーワード引数だけ Python 風の `name=value` にする。
+
+```rust
+use comfy.std as n
+
+/// 2 パス txt2img
+pub graph txt2img(
+    prompt: str,
+    negative: str = "",
+    width: int<64..=2048> = 512,
+    height: int<64..=2048> = 512,
+    seed: seed = random,
+) -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+
+    pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip)
+
+    latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1)
+    latent = n.KSampler(
+        model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+        seed = seed, steps = 20, cfg = 8.0,
+        sampler_name = "euler", scheduler = "normal", denoise = 1.0,
+    )
+
+    // hires fix
+    up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 2.0)
+    up = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = up,
+                    seed = seed, steps = 12, cfg = 8.0,
+                    sampler_name = "dpmpp_2m", scheduler = "karras", denoise = 0.55)
+
+    image = n.VAEDecode(samples = up, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "hires")
+    image
+}
+```
+
+- 末尾の式が戻り値。
+- `ckpt.clip` はレコードのフィールドアクセス (複数出力ノードの出力名)。
+- `n.SaveImage` は出力ノード。呼ぶだけでグラフの根になる。
+
+### 案 B: Python 風 (インデント) — 見送り
+
+```python
+from comfy.std import *
+
+graph txt2img(prompt: str, negative: str = "", width: int = 512, seed: seed = random) -> Image:
+    ckpt = CheckpointLoaderSimple(ckpt_name="v1-5-pruned-emaonly.safetensors")
+    pos = CLIPTextEncode(text=prompt, clip=ckpt.clip)
+    neg = CLIPTextEncode(text=negative, clip=ckpt.clip)
+    latent = EmptyLatentImage(width=width, height=height, batch_size=1)
+    latent = KSampler(model=ckpt.model, positive=pos, negative=neg, latent_image=latent,
+                      seed=seed, steps=20, cfg=8.0,
+                      sampler_name="euler", scheduler="normal", denoise=1.0)
+    image = VAEDecode(samples=latent, vae=ckpt.vae)
+    SaveImage(images=image, filename_prefix="txt2img")
+    return image
+```
+
+### 案 C: パイプライン記法 (`|>`) を併用 — 見送り (将来の糖衣候補)
+
+```rust
+pub graph hires(prompt: str, seed: seed = random) -> Image =
+    n.CheckpointLoaderSimple(ckpt_name = "...")
+        |> (ckpt => n.CLIPTextEncode(text = prompt, clip = ckpt.clip))
+        // …
+```
+
+パイプラインは線形な変換には綺麗だが、KSampler のように 4 本の入力を
+持つノードでは可読性が落ちる。**案 A の糖衣** として後付け可能なので v0 では見送り。
+
+---
+
+## 5. 意味論の詳細
+
+### 5.1 ノード呼び出し
+
+`n.KSampler(...)` の解決手順:
+
+1. クラス名 `KSampler` をスキーマ DB (`/object_info`) から引く。無ければエラー。
+2. 引数を入力名で照合。未知の入力名 → エラー (did-you-mean 付き)。
+3. `required` で未指定かつデフォルト無し → エラー。`optional` は省略可。
+4. 値の型を入力型に照らして検査 (定数なら値域・列挙値も)。
+5. 引数の順序は意味を持たない (全てキーワード引数)。位置引数は禁止 (誤接続防止)。
+   - 例外: 支配的な入力 1 個だけを取る糖衣は将来検討。
+
+### 5.2 定数 vs リンクの決定
+
+```
+input が widget 入力 (primitive / combo) のとき
+  ├─ 値が Const  → JSON に値をインライン
+  └─ 値が Handle → リンク [node_id, slot]
+input が ソケット入力のとき
+  ├─ 値が Handle → リンク
+  └─ 値が Const  → PrimitiveNode を挿入してリンク (警告: 型が合わない場合はエラー)
+```
+
+### 5.3 制御構文 (すべてコンパイル時)
+
+```rust
+// 静的に展開される (グラフには 3 ノード現れる)
+for scale in [1.5, 2.0] {
+    up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
+    n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae),
+                filename_prefix = f"x{scale}")
+}
+
+// 条件もコンパイル時定数のみ
+if color_grade {
+    image = n.ColorCorrect(image = image, saturation = 1.1, ...)
+}
+```
+
+- `for` の反復対象は **コンパイル時に確定するコレクション** のみ。
+  `param` を回すことはできない (その場合はアプリ側で複数回キューする)。
+- 整数範囲 `0..3` / `0..=2` も反復対象として使える。これは sugar ではなく
+  `list<int>` の定数式として型検査・低下される (上限 256 件まで)。
+  型の絞り込み `int<64..=2048>` とは別物 (型注釈側の表記)。
+- 無制限ループは展開上限 (`#limit(unroll=256)`) を超えるとエラー (暴走防止)。
+
+### 5.4 param / seed
+
+- `param` はグラフの穴。型は primitive / combo / list のみ。**ソケット型は不可**。
+- `seed` は専用型。`random` / `fixed(n)` / `increment(from)` を指定でき、
+  アプリ側の `control_after_generate` 相当として manifest に記録する
+  (JSON には送らない — フロントエンド専用機能のため)。
+
+### 5.5 Bypass / Mute の表現
+
+```rust
+@bypass(if = use_hires)   // コンパイル時に解決。bypass 時は同型の入力を素通し
+@mute(if = false)         // mute 時はノードごと削除
+```
+
+GUI の bypass は「型が一致する入力を出力へ素通し」という暗黙の挙動なので、
+言語では **明示的に型検査** できる (これは GUI に対する明確な優位点)。
+
+### 5.6 モジュールと名前空間
+
+- `use comfy.std as n` → 標準ノード。
+- カスタムノードは配布元 (python_module / category) で名前空間を切る:
+  `use pack.impact as impact` → `impact.FaceDetailer(...)`。
+- 名前衝突はこれで解決。エイリアス必須。
+
+### 5.7 node id の決定性と CSE
+
+API JSON の id は文字列。**ソース上のパスから決定的に生成**する:
+
+```
+<graph名>/<呼び出しの字句パス>#<展開インデックス>
+例: txt2img/KSampler#1, txt2img/for[2]/LatentUpscaleBy#0
+```
+
+- 同一ソース → 同一 id (再現性・キャッシュ効率)。
+- 無関係な箇所の編集で他の id が変わらない (ハッシュではなくパス)。
+- id 衝突時はサフィックス。
+
+**CSE (共通部分式除去) は id とは別レイヤで行う。**
+ComfyScript は object identity で重複排除するため「同一呼び出しを 2 回書くと 2 ノード」
+になる (→ `docs/research/priorart-comfyscript.md` §7)。本言語では:
+
+```
+パス id を振る (ソースの同一性)
+  ↓
+(class_type, resolved_inputs) のハッシュが一致するノードを 1 つに併合
+  ↓
+代表 id = 最初に現れたパスの id。他はエイリアスとして記録 (hover で表示)
+```
+
+- **既定で CSE 有効**。`#[no_cse]` で個別に無効化できる (意図的に重複させたい稀なケース)。
+- CSE 後も `origin: Span` を全エイリアス分保持し、LSP のホバーで
+  「このノードは 3 箇所から共有されています」を出せるようにする。
+- 併合は **定数まで含めた完全一致のみ**。`param` を含むノードは併合しない
+  (実行時に別値になり得るため)。
+
+---
+
+## 6. 決定事項 (2026-12-09 ユーザー判断)
+
+1. **構文: 案 A (Rust 風 + キーワード引数)** を採用。案 B / C は見送り (§4)。
+2. **言語名と拡張子: ComfyFlow / `.cfl`** (Comfy Flow Language) で確定。
+   CLI 名は `cfl`。
+3. **`graph` と `fn` の 2 種を置く。** `pub graph` はエントリポイント
+   (param を宣言でき、グラフの根となる)、`fn` は再利用可能なヘルパ
+   (コンパイル時にインライン展開される)。
+4. **出力表現: 暗黙ルート + 末尾式 return の併用。** 出力ノード
+   (`SaveImage` 等) の呼び出しが自動でグラフの根となり、ブロック末尾の式が
+   `graph` / `fn` の戻り値になる。
+
+### 残る未決事項
+
+5. エディタ内プレビュー: グラフをどう可視化するか (Mermaid / 自前 canvas)。
+   M5 (生成アプリ) の検討時に判断する。

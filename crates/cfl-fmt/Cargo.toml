@@ -1,0 +1,7 @@
+[package]
+name = "cfl-fmt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cfl-syntax = { path = "../cfl-syntax" }

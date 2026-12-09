@@ -1,0 +1,383 @@
+# 02. アーキテクチャ
+
+> ステータス: ドラフト。実装スタック (§8) は選定中。
+
+---
+
+## 1. 全体像
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ エディタ (VSCode / Web)                                       │
+│   textDocument/didChange ──► LSP ──► diagnostics, completion  │
+└──────────────────────────────────────────────────────────────┘
+                                  │ (LSP over stdio)
+┌─────────────────────────────────▼────────────────────────────┐
+│ cfl-lsp (サーバ)                                              │
+│   document store (VFS) / incremental parse                    │
+├──────────────────────────────────────────────────────────────┤
+│ cfl-analyzer (中核ライブラリ)                                 │
+│   lexer → parser → AST → HIR → typeck → graph IR → emit       │
+│                        ▲                                      │
+│                        │ Schema DB                            │
+│              ┌─────────┴──────────┐                           │
+│              │ object_info.json   │ ← ComfyUI から取得/更新    │
+│              └────────────────────┘                           │
+└──────────────────────────────────────────────────────────────┘
+                                  │
+                    ┌─────────────┴─────────────┐
+                    ▼                           ▼
+          prompt.json (API)            bundle.json (アプリ用)
+                    │
+                    ▼
+          ComfyUI HTTP API  (/prompt, /ws, /history)
+```
+
+---
+
+## 2. クレート構成 (Rust の場合)
+
+| クレート | 責務 | 依存 |
+|---|---|---|
+| `cfl-syntax` | lexer, parser, AST, rowan による lossless CST | 最小 |
+| `cfl-schema` | `object_info` → 型モデル / 列挙型 / レンジ型の生成、バージョン管理 | serde |
+| `cfl-hir` | AST → HIR (名前解決済み・型注釈付き) | syntax, schema |
+| `cfl-typeck` | 型検査、定数評価 (const-eval)、診断 | hir, schema |
+| `cfl-graph` | HIR → グラフ IR (ノード/エッジ/パラメータ穴)、トポロジカル整列、id 決定 | typeck |
+| `cfl-emit` | グラフ IR → prompt.json / workflow.json / bundle.json | graph |
+| `cfl-fmt` | フォーマッタ | syntax |
+| `cfl-decompile` | workflow.json → ソース (往復テスト用) | emit, graph |
+| `cfl-cli` | `cfl compile / check / fmt / watch / nodes / sync` | 全部 |
+| `cfl-lsp` | LSP サーバ | analyzer 全部 |
+| `cfl-client` | ComfyUI HTTP/WS クライアント (queue, 進捗, 履歴, 画像取得) | graph |
+| `cfl-app` | 生成用アプリ (UI + cfl-client + bundle 実行) | client |
+
+**設計原則**: `cfl-analyzer` 系は **I/O を持たない純粋ライブラリ**にする。
+そうすれば同じコードが (a) CLI、(b) LSP、(c) WASM でブラウザ内、(d) アプリ内に載る。
+
+---
+
+## 3. コンパイルパイプライン
+
+```
+bytes
+  │ lexer (logos / 手書き)
+  ▼
+tokens
+  │ parser (再帰下降 + Pratt)
+  ▼
+CST (rowan)  ──────────────► formatter / semantic tokens
+  │ lower
+  ▼
+AST (typed, 所有権あり)
+  │ resolve (スコープ、use 文、関数シグネチャ)
+  ▼
+HIR
+  │ const-eval & typeck (単一パスで相互再帰)
+  ▼
+THIR (型付き・定数畳み込み済み)
+  │ graph build (ノード発行、DCE、トポロジカル整列)
+  ▼
+GraphIR  ──► emit ──► prompt.json / workflow.json / bundle.json
+```
+
+### 3.1 なぜ CST と AST を分けるか
+
+- LSP の編集耐性: 壊れたソースでも CST は常に作れる → 補完が効く。
+- フォーマッタは CST 上で動く (コメント・空白を保持)。
+- AST は意味解析用に簡略化した所有権付き構造。
+
+### 3.2 定数評価と型検査を同時に行う理由
+
+`KSampler(steps = 20 + 5)` のように定数式が引数に来るため、
+型検査の時点で定数値を確定させる必要がある。よって:
+
+- `ConstValue` を型検査の結果に持たせる (`ty + Option<ConstValue>`)。
+- 定数でない式 (`Handle`) は型だけを持つ。
+- レンジ検査・列挙検査は定数があるときだけ厳密に行い、無いときは型で判定。
+
+### 3.3 診断
+
+`cfl-typeck` は診断を **収集して返す** (最初のエラーで止めない)。
+各診断は以下を持つ:
+
+```rust
+struct Diagnostic {
+    span: Span,              // ソース位置
+    code: DiagCode,          // CF0101 など
+    severity: Error | Warning | Hint,
+    message: String,
+    labels: Vec<(Span, String)>,
+    fixes: Vec<Fix>,         // quickfix (LSP code action)
+}
+```
+
+エラーコード表は `docs/design/04-diagnostics.md`。
+
+---
+
+## 4. スキーマ DB (`/object_info`)
+
+### 4.1 取得とキャッシュ
+
+```
+cfl nodes sync --server http://127.0.0.1:8188
+```
+- `GET /object_info` を取得し、`comfyui.object_info.json` として保存。
+- 併せて **fingerprint** を記録: `sha256(sorted(class_name + input 構造))`。
+- サーバの `object_info` は起動ごとに変わり得るので、LSP 起動時に
+  サーバへ問い合わせ、fingerprint が変わっていれば **通知 + 差分表示**。
+- サーバに繋がらない場合はキャッシュで動く (オフラインで型検査可能)。
+
+### 4.2 正規化
+
+`/object_info` の生 JSON は書き方が揺れる (`[[...]]` 旧形式 vs `["COMBO", {options}]` 新形式、
+multi-type 文字列 `"FLOAT,INT"`、`"*"`)。これを一度だけ正規化する:
+
+```rust
+enum InputKind {
+    Socket { ty: TypeRef },              // ソケット接続専用
+    Widget { ty: TypeRef, widget: WidgetSpec },  // 値もリンクも可
+    Hidden { origin: HiddenOrigin },
+}
+
+struct WidgetSpec {
+    default: Option<ConstValue>,
+    range: Option<Range>,        // min/max/step/round
+    options: Option<Vec<ConstValue>>,  // COMBO
+    multiline: bool,
+    upload: bool,                // image_upload
+    dynamic: bool,               // 動的 combo (ファイル一覧など)
+}
+```
+
+正規化ルール (ComfyUI master ソースで検証済み — 詳細は
+[../research/object-info-schema.md](../research/object-info-schema.md)):
+- `["INT", {min,max,default}]` → `Widget{ ty: int<min..=max>, ... }`
+- 裸リスト `["a","b","c"]` / `["COMBO", {options:[...]}]` → `Widget{ ty: enum{...} }`
+- `["COMBO", {"remote": {...}}]` (新形式) → `str` + CF05xx 警告 (候補不明)
+- `["IMAGE", {}]` → `Socket{ IMAGE }`
+- `"FLOAT,INT"` → `Union(float, int)`
+- `"*"` → `Any`
+- `forceInput: true` → widget を落として `Socket` 扱い
+- `hidden` グループ (`unique_id`, `prompt`, `dynprompt`, `extra_pnginfo`,
+  `auth_token_comfy_org`, `api_key_comfy_org`, `comfy_usage_source`, `execution_list`)
+  は言語からは設定不可 (自動注入)。宣言有無に関わらず emit しない。
+- `input_order` は widget 出力順の権威ソース (`preserve_order` で読む)。
+- `control_after_generate: true` → bundle param の `control` へ (API には出さない)。
+- `tooltip` (入力単位) / `DESCRIPTION` / `OUTPUT_TOOLTIPS` → LSP hover。
+- `DEPRECATED: true` → 使用時 CF06xx 警告。
+- v3 API ノードも `GET_NODE_INFO_V1()` により **v1 形として返る** ため、
+  schema 側は v1 形のみ parse すればよい。
+
+### 4.3 動的 combo の扱い
+
+2 系統ある (検証済み):
+1. **サーバ起動時に解決されるもの** (`folder_paths.get_filename_list` 等):
+   object_info に静的リストとして載るが、サーバ再起動で内容が変わり得る
+   → fingerprint 差分検出 (02 §4.4) で対応。
+2. **remote COMBO** (`{"remote": {"route": ...}}`, LoadImageOutput で確認):
+   候補が object_info に載らない。ソースでは `str` として受け、**値は検査しない**
+   (存在チェックは任意の `cfl check --online`)。
+将来 `image = @input.foo.png` のようなファイル参照リテラルを用意する。
+
+### 4.4 スキーマのバージョンと互換性
+
+- bundle に `schema_fingerprint` を埋める。
+- アプリは起動時にサーバの fingerprint と比較し、不一致なら警告 + 再コンパイル促し。
+- カスタムノードの削除・改名を検出するため、**クラス名の集合差分** を diagnostics に出す。
+
+---
+
+## 5. グラフ IR
+
+```rust
+struct Graph {
+    nodes: Vec<Node>,
+    params: Vec<Param>,          // アプリが差し替える穴
+    outputs: Vec<NodeId>,        // 出力ノード
+}
+
+struct Node {
+    id: NodeId,                  // 決定的文字列 id
+    class: ClassRef,             // "KSampler" / "impact.FaceDetailer"
+    inputs: BTreeMap<InputName, InputValue>,
+    // provenance: ソース上の span (hover / go-to-definition / 逆引き用)
+    origin: Option<Span>,
+    aliases: Vec<Span>,          // CSE で併合された他の出現位置
+}
+
+enum InputValue {
+    Const(ConstValue),
+    Link { node: NodeId, slot: u8 },
+    Param { index: u32 },
+    Defaulted,                   // 省略 (JSON に出さない)
+}
+```
+
+### 5.1 トポロジカル整列と id 決定性
+
+- 並び順は「DFS のポストオーダー」で決定的に。
+- id はソースパスから生成 (01 §5.7)。
+- CSE は別レイヤ (01 §5.7)。パス id を振ってから併合する。
+- **出力:** `prompt.json` は `{"<id>": {"class_type": ..., "inputs": {...}}}`。
+  id の順序は JSON オブジェクトなので意味は無いが、差分を見やすくするためソートして出す。
+
+### 5.2 到達可能性
+
+出力ノードから辿れないノードは **コンパイル時に警告** (`unused node`)。
+ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ。
+
+### 5.3 キャッシュ効率
+
+- ノード id が安定 → ComfyUI の実行キャッシュが効く。
+- 定数もソースから決定的に決まる → 同一入力なら同一ハッシュ。
+- `seed` が `random` のときは **コンパイル時に乱数を固定しない**。
+  代わりに `param` としてアプリ側が毎回埋める (もしくは `randomize` 指定で
+  送信時に生成)。これにより「グラフは同じ、seed だけ違う」を表現できる。
+
+---
+
+## 6. LSP 機能
+
+| 機能 | 実装 | 優先度 |
+|---|---|---|
+| diagnostics (parse/type/range/combo) | typeck | P0 |
+| completion (ノード名、引数名、列挙値) | schema + resolve | P0 |
+| hover (ノード説明、引数の説明、型) | schema (`description`, `tooltip`) | P0 |
+| signature help (引数一覧、required マーク) | schema | P0 |
+| go-to-definition (変数、use、ノード定義) | resolve | P0 |
+| document symbols (graph 一覧) | AST | P1 |
+| semantic tokens (ソケット型で色分け) | CST | P1 |
+| code action (did-you-mean、型変換ノード挿入、引数補完) | typeck | P1 |
+| inlay hints (引数型、出力型、id) | THIR | P1 |
+| formatting | cfl-fmt | P1 |
+| rename (変数、graph 名) | resolve | P2 |
+| compile-on-save → JSON プレビュー | emit | P1 |
+| グラフのプレビュー (Mermaid / canvas) | graph | P2 |
+| 逆方向: JSON → ソース (decompile) | decompile | P2 |
+
+### 6.1 補完の UX (最重要)
+
+`n.CheckpointLoaderSimple(ckpt_name = "|")` の位置で:
+
+1. `ckpt_name` の combo 候補 (モデル一覧) を **ファイル名でフィルタ**して出す。
+2. 候補には分類ラベル (checkpoints / loras …) を付ける。
+3. 不正値なら diagnostics に「近い候補 3 件」を出す。
+
+`n.|` の位置で:
+1. ノード名を fuzzy 検索 (`KSampl` → `KSampler`, `KSamplerAdvanced`)。
+2. カテゴリ (`sampling`, `loaders`) でグループ化。
+3. 直前に使ったノードを優先。
+
+`n.KSampler(|)` の位置で:
+1. 未指定の `required` 引数を先に、`optional` を後に。
+2. 既に指定済みの引数は出さない。
+3. 各引数の型とデフォルトをラベルに表示。
+
+### 6.2 サーバとの連携
+
+LSP 起動時に `--server` が指定されていれば:
+- `GET /object_info` を取得 (fingerprint 比較)。
+- `GET /models`, `/embeddings` で combo 候補を最新化。
+- 以降はポーリングせず、変更検知は手動コマンド (`cfl nodes sync`) か
+  `--watch-schema` 指定時のみ。
+
+> 補完候補を毎回サーバに問い合わせる設計は遅い。**スキーマをローカルに持つ**のが正解。
+
+---
+
+## 7. 生成アプリ (最終形)
+
+### 7.1 構成
+
+```
+┌────────────────────────────────────────────┐
+│ UI (Web / Tauri / egui)                    │
+│  ├ パラメータパネル  ← bundle.params (型から自動生成) │
+│  ├ プレビュー / ギャラリー ← /view, /history       │
+│  ├ キュー状態       ← /ws (progress, executed)     │
+│  └ ソースエディタ (任意) ← cfl-lsp (WASM or 別プロセス)│
+├────────────────────────────────────────────┤
+│ cfl-runtime                                 │
+│  ├ bundle 読込 → param を実値で埋める → prompt.json │
+│  ├ POST /prompt (client_id)                 │
+│  ├ WS 購読 → UI へ進捗                      │
+│  └ 結果取得 (/history, /view)               │
+└────────────────────────────────────────────┘
+```
+
+### 7.2 「graph mode ではない」の意味
+
+ユーザはノードを触らない。触るのは **bundle が公開したパラメータだけ**。
+よって bundle の `params` スキーマが UI 生成の唯一の情報源になる:
+
+```json
+{
+  "params": [
+    {"name": "prompt", "type": "str", "multiline": true, "default": ""},
+    {"name": "width",  "type": "int", "range": {"min": 64, "max": 2048, "step": 8}, "default": 512},
+    {"name": "seed",   "type": "seed", "default": "random", "control": "randomize"},
+    {"name": "sampler_name", "type": "enum", "options": ["euler", "dpmpp_2m"], "default": "euler"}
+  ],
+  "outputs": [{"node": "txt2img/SaveImage#0", "kind": "image"}]
+}
+```
+
+→ アプリ側はこの JSON からフォームを自動生成できる。型情報がそのまま UI になる。
+
+### 7.3 実行時のパラメータ埋め込み
+
+`param` は graph IR の `InputValue::Param { index }`。
+実行時に `index → 実値` を解決して `prompt.json` を組み立てる。
+**コンパイルは 1 回、実行は何度でも** — これがパフォーマンス上の要点。
+
+---
+
+## 8. 実装スタック (選定中)
+
+要件:
+- Windows で動く (現状 Rust のみ導入済み)。
+- LSP サーバとして動く。
+- コアをブラウザ (WASM) でも動かせるとなお良い (アプリ内エディタ用)。
+- パーサ/型検査の記述が苦痛でないこと。
+
+候補と評価は `docs/design/05-stack.md` (リサーチ結果を反映して確定)。
+
+暫定方針: **Rust コア + WASM + 薄いシェル**。
+理由: (a) 現環境で即ビルドできる、(b) 単一バイナリ配布、(c) 同一コードを
+CLI/LSP/アプリで共有、(d) rowan/salsa という LSP の実績ある部品がある。
+
+---
+
+## 9. テスト戦略
+
+| 層 | 手法 |
+|---|---|
+| lexer/parser | `insta` スナップショット (入力 → CST の S 式) |
+| 型検査 | テーブル駆動: `tests/typeck/*.cfl` + 期待診断 (`//~ ERROR CF0102`) |
+| codegen | ゴールデン: `tests/codegen/*.cfl` → `*.prompt.json` |
+| 往復 | `workflow.json` → decompile → compile → 同値 (意味的同値で比較) |
+| LSP | `tower-lsp` を stdio で起動し JSON-RPC を流す統合テスト |
+| スキーマ | 実サーバの `object_info` を複数バージョン分フィクスチャ化 |
+| 回帰 | 実在ワークフロー 20 本をコーパスに |
+
+### 9.1 意味的同値比較
+
+JSON は id が異なり得るので、比較は **正規化**してから:
+1. id をトポロジカル順の連番に振り直す。
+2. キーをソート。
+3. 浮動小数は `1e-6` の相対誤差で比較。
+4. ウィジェットのデフォルト省略は「サーバ側デフォルトと同じ」なら同値とみなす。
+
+---
+
+## 10. リスク
+
+| リスク | 影響 | 対策 |
+|---|---|---|
+| カスタムノードの型が信用できない (`*`, 動的 INPUT_TYPES) | 型検査が通っても実行時に落ちる | `any` を警告、`cfl check --online` で実サーバ検証 |
+| `OUTPUT_IS_LIST` の実行時型変化 | 静的型と実値がズレる | 型に `list<T>` を明示、`INPUT_IS_LIST` ノードは専用型 |
+| サブグラフ非対応 | 大きなワークフローで平坦化が辛い | 言語側の関数で吸収 (インライン展開) |
+| ノード id の不安定性 | キャッシュミス | パスベース id (01 §5.7) |
+| UI 形式 workflow.json の仕様変更 | decompile が壊れる | 変換はベストエフォート、API 形式を正とする |

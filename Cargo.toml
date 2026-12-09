@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cfl-schema",
+    "crates/cfl-graph",
+    "crates/cfl-emit",
+    "crates/cfl-syntax",
+    "crates/cfl-typeck",
+    "crates/cfl-cli",
+    "crates/cfl-fmt",
+    "crates/cfl-decompile",
+    "crates/cfl-lsp",
+    "crates/cfl-client",
+    "crates/cfl-app",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+# preserve_order は必須 (widget 順序 = JSON キー順序を保持するため)。
+# 詳細: docs/design/02-architecture.md §4.2, docs/research/rust-stack.md
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# schema fingerprint (sha256) 用。docs/design/02-architecture.md §4.1/§4.4
+sha2 = "0.10"
+# CLI・診断表示 (docs/research/rust-stack.md のピン留め)
+clap = { version = "4.6.9", features = ["derive"] }
+codespan-reporting = "0.13.1"
+# nodes sync の HTTP 取得用 (同期・軽量・rustls で https 可)。
+# 本格的な実行クライアント (WS 含む) は M5 の cfl-client で別途選定する。
+ureq = { version = "2", default-features = false, features = ["rustls", "json"] }
+# lossless CST (M1/M3 の基盤)
+rowan = "0.17"
+# cfl-app の軽量HTTPサーバ
+tiny_http = "0.12"
+# ComfyUI WS (/ws) 進捗受信 (同期クライアント)
+tungstenite = "0.28"

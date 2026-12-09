@@ -1,0 +1,114 @@
+# 00. ComfyFlow — 概要とロードマップ
+
+ComfyUI のノードグラフを **テキストで書く** ための、型付き言語 + LSP + コンパイラ。
+最終的には、この言語を内蔵した「ノードを触らない画像生成アプリ」を作る。
+
+> 言語名: **ComfyFlow** / 拡張子 `.cfl` / CLI 名 `cfl`  (2026-12-09 確定)
+
+---
+
+## なぜ作るか
+
+ComfyUI のワークフローは本質的に **型付きのデータフロー DAG** であり、
+JSON にシリアライズして HTTP API に投げているだけである。
+それなら「型付きのテキスト言語」で書けるはずで、そうすれば:
+
+| GUI の痛点 | 言語で解決 |
+|---|---|
+| ノードが増えると読めない | `let` 束縛・関数・モジュール |
+| 型の合わない接続が実行時まで分からない | **LSP が保存時に即指摘** |
+| 同じ処理のコピペ (hires fix 等) | 関数 + ループで 1 箇所に |
+| combo の選択肢をいちいち探す | 補完・タイポ修正 |
+| 差分が読めない (JSON) | テキスト diff |
+| パラメータを外に出せない | `param` で明示的に公開 → アプリの UI になる |
+
+既存の ComfyScript (Python) は「動的言語の実行時ライブラリ」なので
+静的検査ができない。**グラフ構築 (コンパイル時) と グラフ実行 (生成時) を分離** すれば、
+構築側に完全な静的型を与えられる — これが本プロジェクトの核。
+
+---
+
+## 成果物
+
+| 種別 | 内容 |
+|---|---|
+| `cfl` (CLI) | `check` / `compile` / `fmt` / `nodes sync` / `decompile` / `run` |
+| `cfl-lsp` | 診断・補完・hover・定義ジャンプ・整形 |
+| `*.prompt.json` | ComfyUI API 形式 (`POST /prompt`) |
+| `*.workflow.json` | GUI で開ける UI 形式 |
+| `*.bundle.json` | 生成アプリ用 (グラフ + パラメータスキーマ) |
+| 生成アプリ | bundle を読み、パラメータ UI を自動生成して実行 |
+
+---
+
+## ドキュメント
+
+| ファイル | 内容 |
+|---|---|
+| [01-language.md](01-language.md) | 言語仕様 (型システム・構文・意味論) |
+| [02-architecture.md](02-architecture.md) | クレート構成・パイプライン・LSP 機能 |
+| [03-json-format.md](03-json-format.md) | 出力 JSON の仕様と逆変換 |
+| [04-diagnostics.md](04-diagnostics.md) | 診断コード一覧と文面 |
+| [05-stack.md](05-stack.md) | 実装言語・クレート選定 |
+| [06-stdlib.md](06-stdlib.md) | 標準ライブラリ (ヘルパ関数) の方針 |
+| [07-roadmap.md](07-roadmap.md) | マイルストーン |
+| `../research/` | 調査メモ (先行事例・API 実体・型規則) |
+
+---
+
+## ロードマップ (要約)
+
+| M | 内容 | 完了条件 |
+|---|---|---|
+| **M0** | スキーマ取得とグラフ IR の骨格 | `/object_info` → 型モデル化、手書き IR → prompt.json |
+| **M1** | パーサ + 型検査 | テキスト → 型エラー検出 (LSP 無し、CLI のみ) |
+| **M2** | JSON 出力の完成 | 実在ワークフロー 20 本が compile → 実行で同結果 |
+| **M3** | LSP | VSCode/Neovim で補完・診断・hover が動く |
+| **M4** | 逆変換 | workflow.json → .cfl → 同値な JSON |
+| **M5** | bundle + 生成アプリ | パラメータ UI 自動生成で画像生成できる |
+
+---
+
+## 現状
+
+- [x] 環境調査 (Rust のみ / ComfyUI サーバ無し)
+- [x] 言語設計ドラフト (構文 3 案、型システム、意味論)
+- [x] アーキテクチャ設計
+- [x] JSON 出力仕様
+- [x] 診断カタログ
+- [x] 先行事例の詳細調査 ([priorart-comfyscript.md](../research/priorart-comfyscript.md))
+- [x] クレート確定 ([rust-stack.md](../research/rust-stack.md) — バージョンピン済み)
+- [x] スキーマ実体の検証 ([object-info-schema.md](../research/object-info-schema.md) —
+      master の server.py / nodes.py / execution.py を直接検証)
+- [ ] 実サーバでの object_info / workflow.json 突き合わせ
+      (**M0 blocker A**: 実サーバ検証で代替済み。実ワークフロー20本の
+      compile→実行同結果の完全確認のみ残る)
+- [x] 構文の最終決定 — 案A (Rust風+キーワード引数)、ComfyFlow/.cfl、
+      graph+fn 2種、暗黙ルート+末尾式return (01 §6、2026-12-09)
+- [x] M0 骨格 — Cargo workspace + `cfl-schema` (object_info 正規化 + fingerprint) /
+      `cfl-graph` (グラフ IR) / `cfl-emit` (prompt.json + UI形式 workflow.json)。
+      テスト 99 件通過 (ワークスペース全体)
+- [x] 実サーバでの検証 (ブロッカーA 解消) — CPU ComfyUI を実機検証に使用。
+      実スキーマ1114クラスで正規化・compile が成功し、古典的処理グラフの
+      実行 (POST /prompt → 32×32 出力) と workflow.json 形状の完全一致を確認
+      ([object-info-schema.md](../research/object-info-schema.md) §9)
+- [x] M1 途中 — `cfl-syntax` lexer + ASTパーサ (12テスト)、
+      `cfl-typeck` 型検査+定数評価 (12テスト)、
+      `cfl-cli check` (codespan表示、統合テスト3件)。
+      rowan CST 全面移行済み (ビルダ＋AST低下。サンプル20本検証は実機で実施中)
+- [x] M2 完了条件以外すべて — `cfl-graph::lower` (展開/パスID/CSE/剪定) +
+      `cfl compile` (prompt.json + UI形式) + `cfl-fmt` + 往復テスト基盤。
+      M2完了条件 (実在workflow 20本の移植) は実サーバ突き合わせと合わせて実施
+- [x] M4 ほぼ完了 — `cfl-decompile` (prompt/workflow → .cfl、意味的同値判定) +
+      `cfl decompile` + 変数名推測 + 到達不能コメント化
+- [x] `cfl nodes sync` — ureq (rustls) で `/object_info` 取得・保存・
+      fingerprint 差分表示 (統合テスト2件)
+- [x] M3 ほぼ完了 — `cfl-lsp` サーバ骨格 + 診断公開 (150msデバウンス) +
+      formatting + completion + hover + signature help + 定義ジャンプ +
+      document symbols。
+      残りは salsa による増分パースとエディタ実機確認
+- [x] M5 基盤 — bundle.json 出力 (`cfl compile --bundle`) と `cfl-client`
+      (submit / history / download / WebSocket 進捗) + `cfl run`
+      (WS 進捗表示、接続失敗時は履歴ポーリングへ自動フォールバック) +
+      Web アプリ `cfl-app` (bundle→フォーム自動生成→実行→結果表示)。
+      実サーバでE2E検証済み。残りはアプリの見た目・永続化

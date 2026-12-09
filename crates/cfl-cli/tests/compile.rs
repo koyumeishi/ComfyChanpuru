@@ -1,0 +1,206 @@
+//! `cfl compile` の統合テスト (バイナリを実際に起動する)。
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SCHEMA_JSON: &str = r#"{
+  "CheckpointLoaderSimple": {
+    "input": { "required": { "ckpt_name": ["COMBO", {"options": ["v1-5-pruned-emaonly.safetensors"]}] } },
+    "output": ["MODEL", "CLIP", "VAE"],
+    "output_name": ["MODEL", "CLIP", "VAE"]
+  },
+  "CLIPTextEncode": {
+    "input": { "required": {
+      "text": ["STRING", {"multiline": true, "default": ""}],
+      "clip": ["CLIP", {}]
+    }},
+    "output": ["CONDITIONING"],
+    "output_name": ["CONDITIONING"]
+  },
+  "EmptyLatentImage": {
+    "input": { "required": {
+      "width": ["INT", {"default": 512, "min": 16, "max": 16384}],
+      "height": ["INT", {"default": 512, "min": 16, "max": 16384}],
+      "batch_size": ["INT", {"default": 1, "min": 1, "max": 4096}]
+    }},
+    "output": ["LATENT"],
+    "output_name": ["LATENT"]
+  },
+  "KSampler": {
+    "input": { "required": {
+      "model": ["MODEL", {}],
+      "seed": ["INT", {"default": 0, "min": 0, "max": 1000000000000000, "control_after_generate": true}],
+      "steps": ["INT", {"default": 20, "min": 1, "max": 10000}],
+      "cfg": ["FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}],
+      "sampler_name": [["euler", "heun", "dpmpp_2m"]],
+      "scheduler": ["COMBO", {"options": ["normal", "karras"]}],
+      "denoise": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}],
+      "positive": ["CONDITIONING", {}],
+      "negative": ["CONDITIONING", {}],
+      "latent_image": ["LATENT", {}]
+    }},
+    "output": ["LATENT"],
+    "output_name": ["LATENT"]
+  },
+  "VAEDecode": {
+    "input": { "required": {
+      "samples": ["LATENT", {}],
+      "vae": ["VAE", {}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE"]
+  },
+  "SaveImage": {
+    "input": {
+      "required": { "images": ["IMAGE", {}] },
+      "optional": { "filename_prefix": ["STRING", {"default": "ComfyUI"}] }
+    },
+    "output": [],
+    "output_name": [],
+    "output_node": true
+  }
+}"#;
+
+const VALID_SOURCE: &str = r##"
+use comfy.std as n
+
+pub graph txt2img() -> Image {
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
+    neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = 42, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "out")
+    image
+}
+"##;
+
+fn test_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cfl-compile-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, content).expect("write file");
+    path
+}
+
+fn run_cfl(args: &[String]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_cfl"))
+        .args(args)
+        .output()
+        .expect("run cfl binary");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn compile_args(source: &Path, schema: &Path, out_dir: &Path, extra: &[&str]) -> Vec<String> {
+    let mut args = vec![
+        "compile".to_owned(),
+        source.display().to_string(),
+        "--schema".to_owned(),
+        schema.display().to_string(),
+        "--out-dir".to_owned(),
+        out_dir.display().to_string(),
+    ];
+    args.extend(extra.iter().map(|s| (*s).to_owned()));
+    args
+}
+
+#[test]
+fn compile_valid_writes_prompt_and_workflow() {
+    let dir = test_dir("valid");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.cfl", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, stdout, stderr) = run_cfl(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+
+    let prompt_path = out_dir.join("txt2img.prompt.json");
+    assert!(prompt_path.exists(), "prompt.json must be written");
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prompt_path).unwrap()).unwrap();
+    let classes: Vec<&str> = prompt
+        .as_object()
+        .expect("prompt object")
+        .values()
+        .filter_map(|n| n["class_type"].as_str())
+        .collect();
+    assert!(classes.contains(&"KSampler"), "classes={classes:?}");
+    assert!(classes.contains(&"SaveImage"), "classes={classes:?}");
+
+    let workflow_path = out_dir.join("txt2img.workflow.json");
+    assert!(workflow_path.exists(), "workflow.json must be written");
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&workflow_path).unwrap()).unwrap();
+    assert!(
+        workflow["nodes"].as_array().is_some_and(|n| !n.is_empty()),
+        "workflow must have nodes"
+    );
+}
+
+#[test]
+fn compile_type_error_writes_nothing() {
+    let dir = test_dir("typeerr");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let bad = VALID_SOURCE.replace("steps = 20", "steps = 0");
+    let source = write(&dir, "bad.cfl", &bad);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_cfl(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("CF0307"), "stderr={stderr}");
+    assert!(
+        !out_dir.join("bad.prompt.json").exists(),
+        "prompt.json must not be written on type errors"
+    );
+}
+
+#[test]
+fn compile_without_graph_decl_is_cf0401() {
+    let dir = test_dir("nograph");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "only_fn.cfl", "pub fn helper() { 42 }\n");
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_cfl(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("CF0401"), "stderr={stderr}");
+}
+
+#[test]
+fn compile_bundle_writes_params() {
+    let dir = test_dir("bundle");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let src = VALID_SOURCE.replace(
+        "pub graph txt2img()",
+        "pub graph txt2img(prompt: str, seed: seed = random)",
+    );
+    let source = write(&dir, "txt2img.cfl", &src);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) =
+        run_cfl(&compile_args(&source, &schema, &out_dir, &["--bundle"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let bundle_path = out_dir.join("txt2img.bundle.json");
+    assert!(bundle_path.exists(), "bundle.json must be written");
+    let bundle: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&bundle_path).unwrap()).unwrap();
+    assert!(bundle["schema_fingerprint"].as_str().is_some());
+    let params = bundle["params"].as_array().expect("params");
+    assert_eq!(params.len(), 2, "params: {params:?}");
+    assert_eq!(params[0]["name"], "prompt");
+    assert_eq!(params[1]["name"], "seed");
+    assert_eq!(params[1]["type"]["kind"], "seed");
+    assert_eq!(params[1]["control"], "randomize");
+}

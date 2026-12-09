@@ -1,0 +1,6 @@
+# プロジェクト専用の target-dir。
+# グローバル設定 (~/.cargo/config.toml) の C:\target は他プロジェクトと共有されるため、
+# このワークスペースでは使わない (プロジェクト側の設定がグローバルより優先される)。
+# パスは sccache の都合で浅く保つ。
+[build]
+target-dir = "C:\\cfl-target"
