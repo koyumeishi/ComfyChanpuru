@@ -182,6 +182,10 @@ pub struct NodeSchema {
     pub output_names: Vec<String>,
     pub output_node: bool,
     pub deprecated: bool,
+    /// 提供元モジュール (`python_module`、例: `comfy_extras.nodes_images`、
+    /// `custom_nodes.impact_pack`)。無いエントリは空。
+    #[serde(default)]
+    pub python_module: String,
 }
 
 /// 正規化済みスキーマ一式 (キー = クラス名)。
@@ -263,6 +267,11 @@ fn normalize_node(class: &str, entry: &Value) -> Option<NodeSchema> {
             .get("category")
             .and_then(Value::as_str)
             .unwrap_or("sd")
+            .to_owned(),
+        python_module: entry
+            .get("python_module")
+            .and_then(Value::as_str)
+            .unwrap_or("")
             .to_owned(),
         output_node: flag(entry, "output_node"),
         deprecated: flag(entry, "deprecated"),

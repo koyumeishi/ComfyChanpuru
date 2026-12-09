@@ -165,6 +165,7 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/completion") => handle_completion(request, state),
         (Method::Get, "/api/node") => handle_node_detail(request, state, &query),
         (Method::Get, "/api/samples") => handle_samples(request),
+        (Method::Get, "/api/library") => handle_library(request, state),
         (Method::Get, "/api/view") => handle_view(request, state, &query),
         (Method::Post, "/api/nodes/sync") => handle_nodes_sync(request, state),
         (Method::Post, "/api/schema") => handle_schema_upload(request, state),
@@ -781,6 +782,29 @@ fn input_spec_json(spec: &cfl_schema::InputSpec, required: bool) -> Value {
     }
 }
 
+/// Node Library 用: 全クラスの概要 (名前・表示名・カテゴリ・提供元) を返す。
+/// サイドバーはこれを Category (スラッシュ階層) / Provider (ドット階層) に
+/// グルーピングしてツリー表示する。
+fn handle_library(request: Request, state: &State) {
+    let Some(schema) = current_schema(state) else {
+        respond_json(request, 200, json!({"loaded": false, "nodes": []}));
+        return;
+    };
+    let nodes: Vec<Value> = schema
+        .nodes
+        .values()
+        .map(|ns| {
+            json!({
+                "name": ns.class,
+                "displayName": ns.display_name,
+                "category": ns.category,
+                "provider": ns.python_module,
+            })
+        })
+        .collect();
+    respond_json(request, 200, json!({"loaded": true, "nodes": nodes}));
+}
+
 fn handle_node_detail(request: Request, state: &State, query: &str) {
     let name = query
         .split('&')
@@ -820,6 +844,7 @@ fn handle_node_detail(request: Request, state: &State, query: &str) {
             "name": ns.class,
             "displayName": ns.display_name,
             "category": ns.category,
+            "provider": ns.python_module,
             "description": ns.description,
             "outputNode": ns.output_node,
             "deprecated": ns.deprecated,

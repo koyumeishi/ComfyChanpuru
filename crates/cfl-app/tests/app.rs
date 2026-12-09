@@ -363,6 +363,14 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let resp = app.get("/api/node?name=NoSuchNodeXyz");
     assert!(resp.contains("404"), "unknown node must be 404: {resp}");
 
+    // library: 分類用メタデータ (category / provider) が全件返る
+    let resp = app.get("/api/library");
+    assert!(resp.contains("200"), "library response: {resp}");
+    let b = json_body(&resp);
+    assert!(b.contains("\"name\":\"KSampler\""), "library entry: {b}");
+    assert!(b.contains("\"provider\":\"nodes\""), "KSampler provider: {b}");
+    assert!(b.contains("\"category\":\"model/sampling\""), "KSampler category: {b}");
+
     app.stop();
 }
 

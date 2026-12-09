@@ -31,6 +31,14 @@
   .libItem:hover { background: #2b303c; }
   .libItem.sel { background: #4f7cff; }
   .libMore { padding: .22rem .6rem; color: #b9bec7; font-size: .75rem; }
+  .libModes { display: flex; gap: .3rem; margin-top: .45rem; }
+  .libModes button { flex: 1; padding: .25rem 0; font-size: .75rem; }
+  .libModes button.active { background: #4f7cff; border-color: #4f7cff; color: #fff; }
+  .libGroup { padding: .28rem .6rem; cursor: pointer; font-size: .8rem; color: #cdd3dd; display: flex; align-items: center; gap: .35rem; user-select: none; white-space: nowrap; }
+  .libGroup:hover { background: #232833; }
+  .libGroup .chev { width: 12px; flex: none; font-size: .7rem; color: #9fb4ff; text-align: center; }
+  .libGroup .glabel { overflow: hidden; text-overflow: ellipsis; }
+  .libGroup .cnt { margin-left: auto; font-size: .7rem; color: #8a93a5; background: #22262f; border-radius: 8px; padding: 0 .4rem; flex: none; }
   #libDetail { max-height: 46%; overflow-y: auto; border-top: 1px solid #2b303c; padding: .55rem .65rem; font-size: .8rem; }
   #libDetail h3 { margin: 0 0 .25rem; font-size: .92rem; font-family: ui-monospace, Consolas, monospace; }
   #libDetail .muted { color: #b9bec7; font-size: .75rem; }
@@ -100,6 +108,11 @@
     <div class="libHead">
       <strong style="font-size:.85rem">Node Library</strong>
       <input type="text" id="libSearch" placeholder="filter nodes… (e.g. KSampler)" spellcheck="false">
+      <div class="libModes">
+        <button data-libmode="category">Category</button>
+        <button data-libmode="provider">Provider</button>
+        <button data-libmode="flat">Flat</button>
+      </div>
     </div>
     <div id="libList"></div>
     <div id="libDetail"><span class="muted">スキーマ内のノードクラスを検索できます。名前を選ぶと入出力の詳細が表示され、「Insert call」でカーソル位置に呼び出しを挿入します（ダブルクリックでも挿入）。</span></div>
@@ -400,24 +413,133 @@ async function refreshSchemaInfo() {
     $('schemaInfo').textContent = info.loaded
       ? 'schema: ' + info.classes + ' node classes' + (info.fingerprint ? ' (' + info.fingerprint.slice(0, 19) + '…)' : '')
       : 'schema: none — use “Sync nodes” or load an object_info file';
-    nodeNames = info.names || [];
-    renderLibList($('libSearch').value || '');
+    loadLibrary();
   } catch (e) {
     $('schemaInfo').textContent = 'schema: server unreachable';
   }
 }
 
-// ---------- node library (sidebar) ----------
-let nodeNames = [];
+// ---------- node library (sidebar: 階層ツリー) ----------
+let libNodes = [];
 let libSelected = null;
+let libMode = 'category';
+try { libMode = localStorage.getItem('cfl-lib-mode') || 'category'; } catch (e) {}
+let libExpanded = new Set();
+let libSeeded = false;
 
-function renderLibList(query) {
+async function loadLibrary() {
+  try {
+    const resp = await fetch('/api/library');
+    const data = await resp.json();
+    libNodes = data.nodes || [];
+  } catch (e) {
+    libNodes = [];
+  }
+  libSeeded = false;
+  libExpanded = new Set();
+  renderLib();
+}
+
+function libSegments(node) {
+  if (libMode === 'provider') {
+    const segs = (node.provider || '').split('.').filter(Boolean);
+    return segs.length ? segs : ['(unknown provider)'];
+  }
+  const segs = (node.category || '').split('/').filter(Boolean);
+  return segs.length ? segs : ['(uncategorized)'];
+}
+
+function leafMatches(node, q) {
+  if (!q) return true;
+  const hay = (node.name + ' ' + (node.displayName || '') + ' ' + (node.category || '') + ' ' + (node.provider || '')).toLowerCase();
+  return q.split(/\s+/).every(tok => hay.includes(tok));
+}
+
+// [{label,key,children:[],leaves:[],count}] のツリーを作る
+function buildLibTree(query) {
+  const q = (query || '').toLowerCase();
+  const root = { label: '', key: '', children: [], leaves: [], count: 0 };
+  const byKey = new Map();
+  function groupFor(path) {
+    let node = root;
+    let key = '';
+    for (const seg of path) {
+      key = key ? key + '/' + seg : seg;
+      let child = byKey.get(key);
+      if (!child) {
+        child = { label: seg, key, children: [], leaves: [], count: 0 };
+        byKey.set(key, child);
+        node.children.push(child);
+      }
+      node = child;
+    }
+    return node;
+  }
+  for (const n of libNodes) {
+    if (!leafMatches(n, q)) continue;
+    const g = groupFor(libSegments(n));
+    g.leaves.push(n);
+    let cur = g;
+    while (cur && cur !== root) { cur.count++; cur = byKeyParent(cur, byKey, root); }
+    root.count++;
+  }
+  return root;
+
+  function byKeyParent(node, map, rootNode) {
+    const idx = node.key.lastIndexOf('/');
+    if (idx < 0) return rootNode;
+    return map.get(node.key.slice(0, idx)) || rootNode;
+  }
+}
+
+function renderLibLeaf(container, node, depth) {
+  const div = document.createElement('div');
+  div.className = 'libItem' + (node.name === libSelected ? ' sel' : '');
+  div.style.paddingLeft = (14 + depth * 14) + 'px';
+  div.textContent = node.name;
+  div.title = node.name + (node.displayName && node.displayName !== node.name ? ' — ' + node.displayName : '');
+  div.dataset.name = node.name;
+  container.appendChild(div);
+}
+
+function renderLibTreeInto(container, tree, depth, query) {
+  const searching = !!query;
+  // 件数の多いグループを上にする
+  const groups = [...tree.children].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  for (const g of groups) {
+    const open = searching || libExpanded.has(g.key);
+    const head = document.createElement('div');
+    head.className = 'libGroup';
+    head.style.paddingLeft = (8 + depth * 14) + 'px';
+    head.dataset.groupKey = g.key;
+    const chev = document.createElement('span');
+    chev.className = 'chev';
+    chev.textContent = open ? '▾' : '▸';
+    const label = document.createElement('span');
+    label.className = 'glabel';
+    label.textContent = g.label;
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = g.count;
+    head.appendChild(chev); head.appendChild(label); head.appendChild(cnt);
+    head.title = g.key + ' (' + g.count + ')';
+    container.appendChild(head);
+    if (open) {
+      renderLibTreeInto(container, g, depth + 1, query);
+      const leaves = [...g.leaves].sort((a, b) => a.name.localeCompare(b.name));
+      for (const leaf of leaves) renderLibLeaf(container, leaf, depth + 1);
+    }
+  }
+}
+
+function renderFlat(query) {
   const list = $('libList');
   const q = (query || '').toLowerCase();
-  const filtered = q ? nodeNames.filter(n => n.toLowerCase().includes(q)) : nodeNames;
+  const names = libNodes.map(n => n.name);
+  const filtered = q ? names.filter(n => n.toLowerCase().includes(q)) : names;
   const CAP = 250;
   list.innerHTML = '';
-  if (!nodeNames.length) {
+  if (!libNodes.length) {
     const div = document.createElement('div');
     div.className = 'libMore';
     div.textContent = 'no schema loaded — use “Sync nodes”';
@@ -430,8 +552,6 @@ function renderLibList(query) {
     div.textContent = name;
     div.title = name;
     div.dataset.name = name;
-    div.addEventListener('click', () => selectNode(name));
-    div.addEventListener('dblclick', () => { selectNode(name); insertCall(name); });
     list.appendChild(div);
   }
   if (filtered.length > CAP) {
@@ -441,6 +561,67 @@ function renderLibList(query) {
     list.appendChild(div);
   }
 }
+
+function renderLib() {
+  document.querySelectorAll('.libModes button').forEach(b => {
+    b.classList.toggle('active', b.dataset.libmode === libMode);
+  });
+  const query = $('libSearch').value || '';
+  if (libMode === 'flat') {
+    renderFlat(query);
+    return;
+  }
+  const list = $('libList');
+  list.innerHTML = '';
+  if (!libNodes.length) {
+    const div = document.createElement('div');
+    div.className = 'libMore';
+    div.textContent = 'no schema loaded — use “Sync nodes”';
+    list.appendChild(div);
+    return;
+  }
+  const tree = buildLibTree(query);
+  if (!libSeeded && !query) {
+    // 初期表示: 第1階層だけ開く
+    for (const g of tree.children) libExpanded.add(g.key);
+    libSeeded = true;
+  }
+  if (!tree.count) {
+    const div = document.createElement('div');
+    div.className = 'libMore';
+    div.textContent = 'no nodes match “' + query + '”';
+    list.appendChild(div);
+    return;
+  }
+  renderLibTreeInto(list, tree, 0, query);
+}
+
+// クリック委譲: グループ見出しは開閉、ノード名は詳細表示、ダブルクリックで挿入
+$('libList').addEventListener('click', (e) => {
+  const group = e.target.closest('.libGroup');
+  if (group) {
+    const key = group.dataset.groupKey;
+    if (libExpanded.has(key)) libExpanded.delete(key); else libExpanded.add(key);
+    renderLib();
+    return;
+  }
+  const item = e.target.closest('.libItem');
+  if (item) selectNode(item.dataset.name);
+});
+$('libList').addEventListener('dblclick', (e) => {
+  const item = e.target.closest('.libItem');
+  if (item) insertCall(item.dataset.name);
+});
+
+document.querySelectorAll('.libModes button').forEach(b => {
+  b.addEventListener('click', () => {
+    libMode = b.dataset.libmode;
+    try { localStorage.setItem('cfl-lib-mode', libMode); } catch (err) {}
+    libExpanded = new Set();
+    libSeeded = false;
+    renderLib();
+  });
+});
 
 async function selectNode(name) {
   libSelected = name;
@@ -459,7 +640,7 @@ async function selectNode(name) {
     detail.appendChild(h);
     const sub = document.createElement('div');
     sub.className = 'muted';
-    sub.textContent = [d.displayName, d.category].filter(x => x && x !== d.name).join(' · ');
+    sub.textContent = [d.displayName, d.category, d.provider].filter(x => x && x !== d.name).join(' · ');
     detail.appendChild(sub);
     if (d.description) {
       const p = document.createElement('div');
@@ -524,7 +705,7 @@ function insertCall(className) {
   updateCursor();
 }
 
-$('libSearch').addEventListener('input', (e) => renderLibList(e.target.value));
+$('libSearch').addEventListener('input', () => renderLib());
 
 // ---------- samples ----------
 let samplesCache = [];
