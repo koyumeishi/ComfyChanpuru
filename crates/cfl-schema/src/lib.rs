@@ -715,6 +715,68 @@ mod tests {
         assert_ne!(fp, changed.fingerprint());
     }
 
+    #[test]
+    fn normalizes_autogrow_dynamiccombo_and_socketless() {
+        let set = normalize_object_info(&json!({
+            "GLSLShader": {
+                "input": { "required": {
+                    "fragment_shader": ["STRING", {"default": "void main(){}"}],
+                    "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "from_input", "inputs": {"required": {}}},
+                        {"key": "custom", "inputs": {"required": {"width": ["INT", {"default": 512}]}}}
+                    ]}],
+                    "images": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {"image": ["IMAGE", {}]}},
+                        "prefix": "image", "min": 1, "max": 5
+                    }}],
+                    "floats": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {"float": ["FLOAT", {"default": 0.0, "forceInput": true}]}},
+                        "prefix": "u_float", "min": 0, "max": 20
+                    }}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE0"]
+            },
+            "CurveEditor": {
+                "input": { "required": {
+                    "curve": ["CURVE", {"default": {"points": [[0.0, 0.0], [1.0, 1.0]]}, "socketless": true}]
+                }},
+                "output": ["CURVE"],
+                "output_name": ["curve"]
+            }
+        }));
+
+        let glsl = set.get("GLSLShader").expect("GLSLShader");
+        let images = input(&set, "GLSLShader", "images");
+        let tpl = images.autogrow_template().expect("images autogrow");
+        assert_eq!(tpl.prefix, "image");
+        assert_eq!(tpl.min, 1);
+        assert_eq!(tpl.max, 5);
+        assert_eq!(tpl.element_ty, "IMAGE");
+        assert!(images.ty_is_image() == false, "base autogrow itself is a list widget");
+
+        let floats = input(&set, "GLSLShader", "floats");
+        let ftpl = floats.autogrow_template().expect("floats autogrow");
+        assert_eq!(ftpl.element_ty, "FLOAT");
+        assert_eq!(ftpl.min, 0);
+
+        match &input(&set, "GLSLShader", "size_mode").kind {
+            InputKind::Widget { ty: TypeRef::Enum { options }, spec } => {
+                assert!(spec.dynamic_choices.is_some());
+                assert_eq!(options.len(), 2);
+            }
+            other => panic!("size_mode must be a dynamiccombo Enum widget, got {other:?}"),
+        }
+
+        match &input(&set, "CurveEditor", "curve").kind {
+            InputKind::Widget { ty: TypeRef::Any, spec } => {
+                assert!(spec.socketless, "CURVE must be socketless widget");
+            }
+            other => panic!("CurveEditor.curve must be socketless Any widget, got {other:?}"),
+        }
+        let _ = glsl;
+    }
+
     /// 実機の `object_info` (docs/research/fixtures) で正規化が壊れないこと。
     /// フィクスチャは `cfl nodes sync` で再生成できる。
     #[test]
