@@ -135,6 +135,10 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
 ノード id は `<graph名>/<Class>#<番号>` のパスベースで決定的に生成されます。
 リンクは `[<id>, <出力スロット番号>]` の 2 要素配列です。
 
+同じコンパイルで `--workflow` を付けると、GUI で開ける UI 形式の
+[examples/classical_upscale.workflow.json](examples/classical_upscale.workflow.json)
+も出力されます（ノード・リンク・`widgets_values` を含む完全なファイルです）。
+
 ### サーバで実行する
 
 ```powershell
@@ -162,10 +166,23 @@ cargo run -p cfl-cli -- compile examples/classical_upscale.cfl `
   --debug-map
 ```
 
-`<stem>.debug-map.json` が生成されます。トポロジカル順（実行順の近似）の
-各 step に、ノード id・クラス・ソースの変数名（binding）・入力の出所
-（定数 / リンク元 step / param）・出力ノードかどうかが並ぶ対応表です。
-「どのノードがどの順で何を受け取るか」を step 単位で追跡するデバッグに使えます。
+`<stem>.debug-map.json` が生成され、同時に step 一覧が標準出力にも表示されます。
+トポロジカル順（実行順の近似）の各 step に、ノード id・クラス・ソースの変数名
+（binding）・入力の出所（定数 / リンク元 step / param）・出力ノードかどうかが
+並ぶ対応表です。「どのノードがどの順で何を受け取るか」を step 単位で追跡する
+デバッグ（疑似 step 実行）に使えます。リンク入力は `<入口><-#<元step>.<スロット>`
+の形で表示されます（例: `image<-#0.0` は step 0 の出力スロット 0）。
+
+```text
+debug-map: graph classical_upscale (3 steps)
+#0 img = LoadImage [classical_upscale/LoadImage#0]  image="cfl_test.png"
+#1 up = ImageScaleBy [classical_upscale/ImageScaleBy#0]  image<-#0.0, scale_by=2.0, upscale_method="nearest-exact"
+#2 - = SaveImage [classical_upscale/SaveImage#0] (output)  filename_prefix="cfl_upscaled", images<-#1.0
+```
+
+生成される JSON の実例は
+[examples/classical_upscale.debug-map.json](examples/classical_upscale.debug-map.json)
+です（詳細は [docs/FAQ.md](docs/FAQ.md) のデバッグ節）。
 
 ### LSP
 
@@ -215,7 +232,7 @@ cargo test --workspace
 
 - ビルド出力先は `.cargo/config.toml` で `C:\cfl-target` を指定しています
   （グローバル設定の共有 target と分離するため）。
-- 変更は小さく区切ってコミットします（スキーマ / 型検査 / decompile / テスト / ドキュメント等）。
+- 変更は小さく区切ってコミットします（スキーマ / 型検査 / テスト / ドキュメント等）。
 
 ## ドキュメント
 
@@ -226,7 +243,7 @@ cargo test --workspace
 | [docs/design/00-overview.md](docs/design/00-overview.md) | 概要とロードマップ要約 |
 | [docs/design/01-language.md](docs/design/01-language.md) | 言語仕様 |
 | [docs/design/02-architecture.md](docs/design/02-architecture.md) | アーキテクチャ・クレート構成 |
-| [docs/design/03-json-format.md](docs/design/03-json-format.md) | JSON 出力仕様と逆変換 |
+| [docs/design/03-json-format.md](docs/design/03-json-format.md) | JSON 出力仕様 |
 | [docs/design/04-diagnostics.md](docs/design/04-diagnostics.md) | 診断コード一覧 |
 | [docs/design/07-roadmap.md](docs/design/07-roadmap.md) | マイルストーン |
 | [docs/research/](docs/research/) | 先行事例・API 実体の調査メモ |

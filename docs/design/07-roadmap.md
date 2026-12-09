@@ -68,7 +68,7 @@
 - [x] `cfl-emit`: API 形式 / UI 形式 (bundle は M5)
 - [x] `cfl-cli compile` (prompt.json + `--workflow`)
 - [x] `cfl-fmt` — ASTプリンタによる整形 (コメント保持は rowan CST 移行時に)
-- [x] 往復テスト基盤 (02 §9.1 の意味的同値比較 — `cfl-decompile::semantically_equivalent`)
+- [x] 往復テスト基盤 (02 §9.1 の意味的同値比較) — **廃止済み** (一方向化で撤去し、compile のゴールデン比較に置換)
 
 **完了条件**: 実在の workflow 20 本を手で `.cfl` に移植し、
 compile 結果が元と意味的同値になる。

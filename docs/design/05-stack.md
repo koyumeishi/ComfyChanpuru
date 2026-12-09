@@ -72,7 +72,6 @@ crates/
   cfl-graph/       HIR → GraphIR (ノード発行, DCE, トポロジカル整列, id 決定)
   cfl-emit/        GraphIR → prompt.json / workflow.json / bundle.json
   cfl-fmt/         フォーマッタ
-  cfl-decompile/   JSON → ソース
   cfl-cli/         `cfl` バイナリ
   cfl-lsp/         LSP サーババイナリ
   cfl-wasm/        wasm-bindgen ラッパ (ブラウザ用)

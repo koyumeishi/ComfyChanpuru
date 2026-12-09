@@ -1,0 +1,65 @@
+{
+  "format": "cfl-debug-map/1",
+  "graph": "classical_upscale",
+  "schema_fingerprint": "sha256:9b9f6b9920a65de1820676e87c006be7e7d831435836bf4461e1fe8e7cd26b27",
+  "outputs": [
+    "classical_upscale/SaveImage#0"
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "id": "classical_upscale/LoadImage#0",
+      "class": "LoadImage",
+      "binding": "img",
+      "output_node": false,
+      "inputs": {
+        "image": {
+          "kind": "const",
+          "value": "cfl_test.png"
+        }
+      }
+    },
+    {
+      "step": 1,
+      "id": "classical_upscale/ImageScaleBy#0",
+      "class": "ImageScaleBy",
+      "binding": "up",
+      "output_node": false,
+      "inputs": {
+        "image": {
+          "kind": "link",
+          "from": "classical_upscale/LoadImage#0",
+          "from_step": 0,
+          "slot": 0
+        },
+        "scale_by": {
+          "kind": "const",
+          "value": 2.0
+        },
+        "upscale_method": {
+          "kind": "const",
+          "value": "nearest-exact"
+        }
+      }
+    },
+    {
+      "step": 2,
+      "id": "classical_upscale/SaveImage#0",
+      "class": "SaveImage",
+      "binding": null,
+      "output_node": true,
+      "inputs": {
+        "filename_prefix": {
+          "kind": "const",
+          "value": "cfl_upscaled"
+        },
+        "images": {
+          "kind": "link",
+          "from": "classical_upscale/ImageScaleBy#0",
+          "from_step": 1,
+          "slot": 0
+        }
+      }
+    }
+  ]
+}

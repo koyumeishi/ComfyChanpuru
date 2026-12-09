@@ -92,7 +92,8 @@ raw string には補間機能がありません。
 プロンプト等のテキストは次のいずれかで渡します。
 
 1. リテラル／raw string として `.cfl` に埋め込む
-   （LLM やスクリプトが生成する場合は、ファイル内容をそのまま埋め込むのが現実解です）
+   （LLM やスクリプトが生成する場合は、ファイル内容をそのまま埋め込むのが現実解です。
+   埋め込みを行う専用の CLI ヘルパは現状ありません）
 2. `str` 型のグラフ引数（param）として宣言し、生成アプリ／bundle 経由で渡す
 
 ## 複数出力を持つノードはどう表現しますか？
@@ -124,6 +125,11 @@ image = n.VAEDecode(samples = latent, vae = ckpt.vae)
   `let (model, clip, vae) = ckpt` のような書き方はできません。
   必要なフィールドを都度 `ckpt.model` のように参照してください。
   ノード自体は 1 回しか生成されません（フィールド参照は同じノードへのリンクになります）。
+- **添字アクセスもありません。** `ckpt[0]` のような書き方はできません
+  （言語に Index 演算子はなく、`[` はリストリテラル専用です）。
+  出力の取り出しは常にフィールド名で行います。
+- フィールド名はスキーマの `output_name` を小文字化したものが基本ですが、
+  参照側は大小文字を区別しません（`ckpt.Model` でも解決されます）。
 - 出力が **0 個**のノード（`SaveImage` 等）は値を持ちません（Unit）。
   変数に bind せず、式文として呼び出します。
 
@@ -236,6 +242,27 @@ cargo run -p cfl-cli -- compile my.cfl --schema docs/research/fixtures/object_in
 ノード id・クラス・ソース変数名（binding）・各入力の出所
 （定数 / リンク元の step / param）・出力ノードかどうかが並びます。
 出力ノードの step から `from_step` を辿れば、疑似 step 実行として追跡できます。
+同じ対応表は標準出力にもテキストで表示されます（例は README 参照）。
+
+JSON の形は以下の通りです（`format` は `"cfl-debug-map/1"`）。
+
+| トップレベル | 内容 |
+|---|---|
+| `graph` / `schema_fingerprint` | graph 名 / 使用したスキーマの指紋 |
+| `outputs` | 出力ノードの id 一覧 |
+| `steps[].step` / `id` / `class` | step 番号（0 起点の連番）/ ノード id / クラス名 |
+| `steps[].binding` | ソースの変数名（式文の場合は `null`） |
+| `steps[].output_node` | 出力ノードかどうか |
+| `steps[].inputs.<名>` | 入力ごとの出所。下表の `kind` を持つ |
+
+| `inputs.<名>.kind` | 意味 |
+|---|---|
+| `const` | 定数（`value`。長い文字列・長いリストは切詰め表示） |
+| `link` | 他ステップへのリンク（`from` / `from_step` / `slot`） |
+| `param` | graph 引数（`index` / `name` / `default`） |
+| `defaulted` | 省略されサーバ側既定値に委ねられた入力 |
+
+実例: [examples/classical_upscale.debug-map.json](../examples/classical_upscale.debug-map.json)
 
 注意: binding の対応付けはクラス出現順によるベストエフォートです。
 CSE で統合されたノードは代表ノード側に寄ります。

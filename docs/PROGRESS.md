@@ -42,7 +42,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `cfl run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、94 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、100 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 

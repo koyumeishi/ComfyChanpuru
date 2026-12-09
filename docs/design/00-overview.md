@@ -47,7 +47,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 |---|---|
 | [01-language.md](01-language.md) | 言語仕様 (型システム・構文・意味論) |
 | [02-architecture.md](02-architecture.md) | クレート構成・パイプライン・LSP 機能 |
-| [03-json-format.md](03-json-format.md) | 出力 JSON の仕様と逆変換 |
+| [03-json-format.md](03-json-format.md) | 出力 JSON の仕様 |
 | [04-diagnostics.md](04-diagnostics.md) | 診断コード一覧と文面 |
 | [05-stack.md](05-stack.md) | 実装言語・クレート選定 |
 | [06-stdlib.md](06-stdlib.md) | 標準ライブラリ (ヘルパ関数) の方針 |
@@ -64,7 +64,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | **M1** | パーサ + 型検査 | テキスト → 型エラー検出 (LSP 無し、CLI のみ) |
 | **M2** | JSON 出力の完成 | 実在ワークフロー 20 本が compile → 実行で同結果 |
 | **M3** | LSP | VSCode/Neovim で補完・診断・hover が動く |
-| **M4** | 逆変換 | workflow.json → .cfl → 同値な JSON |
+| **M4** | 逆変換 — **廃止** | 一方向化に伴い撤去 (デバッグは `--debug-map` で代替) |
 | **M5** | bundle + 生成アプリ | パラメータ UI 自動生成で画像生成できる |
 
 ---
@@ -87,7 +87,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
       graph+fn 2種、暗黙ルート+末尾式return (01 §6、2026-12-09)
 - [x] M0 骨格 — Cargo workspace + `cfl-schema` (object_info 正規化 + fingerprint) /
       `cfl-graph` (グラフ IR) / `cfl-emit` (prompt.json + UI形式 workflow.json)。
-      テスト 99 件通過 (ワークスペース全体)
+      テスト 100 件通過 (ワークスペース全体。examples の
+      prompt/workflow 出力とのドリフト検知テストを含む)
 - [x] 実サーバでの検証 (ブロッカーA 解消) — CPU ComfyUI を実機検証に使用。
       実スキーマ1114クラスで正規化・compile が成功し、古典的処理グラフの
       実行 (POST /prompt → 32×32 出力) と workflow.json 形状の完全一致を確認
@@ -97,7 +98,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
       `cfl-cli check` (codespan表示、統合テスト3件)。
       rowan CST 全面移行済み (ビルダ＋AST低下。サンプル20本検証は実機で実施中)
 - [x] M2 完了条件以外すべて — `cfl-graph::lower` (展開/パスID/CSE/剪定) +
-      `cfl compile` (prompt.json + UI形式) + `cfl-fmt` + 往復テスト基盤。
+      `cfl compile` (prompt.json + UI形式) + `cfl-fmt`。
+      往復テスト基盤は一方向化に伴い撤去し、compile のゴールデン比較に置換。
       M2完了条件 (実在workflow 20本の移植) は実サーバ突き合わせと合わせて実施
 - [x] M4 は廃止 — 逆変換 (decompile) は一方向化に伴い撤去。
       デバッグは `compile --debug-map` の対応表で代替する

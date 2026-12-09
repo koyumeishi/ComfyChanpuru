@@ -46,8 +46,7 @@
 | `cfl-graph` | HIR → グラフ IR (ノード/エッジ/パラメータ穴)、トポロジカル整列、id 決定 | typeck |
 | `cfl-emit` | グラフ IR → prompt.json / workflow.json / bundle.json | graph |
 | `cfl-fmt` | フォーマッタ | syntax |
-| `cfl-decompile` | workflow.json → ソース (往復テスト用) | emit, graph |
-| `cfl-cli` | `cfl compile / check / fmt / watch / nodes / sync` | 全部 |
+| `cfl-cli` | `cfl` (`compile` / `check` / `fmt` / `run` / `nodes sync`) | 全部 |
 | `cfl-lsp` | LSP サーバ | analyzer 全部 |
 | `cfl-client` | ComfyUI HTTP/WS クライアント (queue, 進捗, 履歴, 画像取得) | graph |
 | `cfl-app` | 生成用アプリ (UI + cfl-client + bundle 実行) | client |
@@ -255,7 +254,7 @@ ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ
 | rename (変数、graph 名) | resolve | P2 |
 | compile-on-save → JSON プレビュー | emit | P1 |
 | グラフのプレビュー (Mermaid / canvas) | graph | P2 |
-| 逆方向: JSON → ソース (decompile) | decompile | P2 |
+| ~~逆方向: JSON → ソース (decompile)~~ | 廃止（一方向化） | — |
 
 ### 6.1 補完の UX (最重要)
 
@@ -357,7 +356,7 @@ CLI/LSP/アプリで共有、(d) rowan/salsa という LSP の実績ある部品
 | lexer/parser | `insta` スナップショット (入力 → CST の S 式) |
 | 型検査 | テーブル駆動: `tests/typeck/*.cfl` + 期待診断 (`//~ ERROR CF0102`) |
 | codegen | ゴールデン: `tests/codegen/*.cfl` → `*.prompt.json` |
-| 往復 | `workflow.json` → decompile → compile → 同値 (意味的同値で比較) |
+| 一方向compile | `.cfl` → prompt.json のゴールデン比較 (往復は廃止) |
 | LSP | `tower-lsp` を stdio で起動し JSON-RPC を流す統合テスト |
 | スキーマ | 実サーバの `object_info` を複数バージョン分フィクスチャ化 |
 | 回帰 | 実在ワークフロー 20 本をコーパスに |
@@ -380,4 +379,4 @@ JSON は id が異なり得るので、比較は **正規化**してから:
 | `OUTPUT_IS_LIST` の実行時型変化 | 静的型と実値がズレる | 型に `list<T>` を明示、`INPUT_IS_LIST` ノードは専用型 |
 | サブグラフ非対応 | 大きなワークフローで平坦化が辛い | 言語側の関数で吸収 (インライン展開) |
 | ノード id の不安定性 | キャッシュミス | パスベース id (01 §5.7) |
-| UI 形式 workflow.json の仕様変更 | decompile が壊れる | 変換はベストエフォート、API 形式を正とする |
+| UI 形式 workflow.json の仕様変更 | workflow.json 出力が壊れる | API 形式を正とし、UI 形式はベストエフォートとする |
