@@ -41,6 +41,11 @@
   .libGroup .cnt { margin-left: auto; font-size: .7rem; color: #8a93a5; background: #22262f; border-radius: 8px; padding: 0 .4rem; flex: none; }
   #libDetail { max-height: 46%; overflow-y: auto; border-top: 1px solid #2b303c; padding: .55rem .65rem; font-size: .8rem; }
   #libDetail h3 { margin: 0 0 .25rem; font-size: .92rem; font-family: ui-monospace, Consolas, monospace; }
+  .libDetailHead { display: flex; align-items: center; gap: .4rem; margin-bottom: .3rem; }
+  #libDetailTitle { font-weight: 600; font-size: .8rem; color: #cdd3dd; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #libDetailClose { flex: none; padding: .05rem .5rem; font-size: .95rem; line-height: 1.25; }
+  #libDetailShow { flex: none; width: 100%; text-align: left; border: 0; border-top: 1px solid #2b303c; border-radius: 0; background: #14161b; color: #9fb4ff; font-size: .75rem; padding: .4rem .65rem; cursor: pointer; }
+  #libDetailShow:hover { background: #1b1e24; }
   #libDetail .muted { color: #b9bec7; font-size: .75rem; }
   #libDetail table { width: 100%; border-collapse: collapse; margin-top: .3rem; }
   #libDetail td, #libDetail th { padding: .14rem .2rem; text-align: left; vertical-align: top; border-bottom: 1px solid #22262f; }
@@ -133,7 +138,14 @@
       </div>
     </div>
     <div id="libList"></div>
-    <div id="libDetail"><span class="muted">スキーマ内のノードクラスを検索できます。名前を選ぶと入出力の詳細が表示され、「Insert call」でカーソル位置に呼び出しを挿入します（ダブルクリックでも挿入）。</span></div>
+    <div id="libDetail">
+      <div class="libDetailHead">
+        <span id="libDetailTitle">Node details</span>
+        <button id="libDetailClose" title="Close details">×</button>
+      </div>
+      <div id="libDetailBody"><span class="muted">スキーマ内のノードクラスを検索できます。名前を選ぶと入出力の詳細が表示され、「Insert call」でカーソル位置に呼び出しを挿入します（ダブルクリックでも挿入）。閉じるときは右上の × か、選択中の名前の再クリックで。</span></div>
+    </div>
+    <button id="libDetailShow" class="hidden" title="Show node details">▸ Node details</button>
   </section>
   <section id="editorPane">
     <div id="gutter">1</div>
@@ -449,6 +461,8 @@ async function refreshSchemaInfo() {
 // ---------- node library (sidebar: 階層ツリー) ----------
 let libNodes = [];
 let libSelected = null;
+let libDetailOpen = true;
+try { libDetailOpen = localStorage.getItem('comfyc-lib-detail') !== 'closed'; } catch (e) {}
 let libMode = 'category';
 try { libMode = localStorage.getItem('comfyc-lib-mode') || 'category'; } catch (e) {}
 let libExpanded = new Set();
@@ -650,21 +664,40 @@ document.querySelectorAll('.libModes button').forEach(b => {
   });
 });
 
-async function selectNode(name) {
+// Node details の開閉。閉じると一覧が全面に広がり、下端の細バーから再表示できる。
+// 選択中ノードを再クリックしても閉じる。状態は localStorage に保存する。
+function setLibDetailOpen(open) {
+  libDetailOpen = open;
+  $('libDetail').classList.toggle('hidden', !open);
+  $('libDetailShow').classList.toggle('hidden', open);
+  try { localStorage.setItem('comfyc-lib-detail', open ? 'open' : 'closed'); } catch (e) {}
+}
+$('libDetailClose').addEventListener('click', () => setLibDetailOpen(false));
+$('libDetailShow').addEventListener('click', () => {
+  setLibDetailOpen(true);
+  if (libSelected) selectNode(libSelected, true);
+});
+
+async function selectNode(name, force) {
+  // 選択中のノードを再クリックしたら詳細を閉じる (force 時は開いたまま再描画)
+  if (!force && libSelected === name && libDetailOpen) {
+    setLibDetailOpen(false);
+    return;
+  }
   libSelected = name;
+  setLibDetailOpen(true);
   document.querySelectorAll('.libItem').forEach(el => {
     el.classList.toggle('sel', el.dataset.name === name);
   });
-  const detail = $('libDetail');
+  const detail = $('libDetailBody');
+  $('libDetailTitle').textContent = name;
   detail.innerHTML = '<span class="muted">loading ' + name + '…</span>';
   try {
     const resp = await fetch('/api/node?name=' + encodeURIComponent(name));
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const d = await resp.json();
     detail.innerHTML = '';
-    const h = document.createElement('h3');
-    h.textContent = d.name;
-    detail.appendChild(h);
+    $('libDetailTitle').textContent = d.name;
     const sub = document.createElement('div');
     sub.className = 'muted';
     sub.textContent = [d.displayName, d.category, d.provider].filter(x => x && x !== d.name).join(' · ');
@@ -1032,6 +1065,7 @@ $('schemaFile').addEventListener('change', async (e) => {
 });
 
 // ---------- init ----------
+setLibDetailOpen(libDetailOpen);
 restoreLocal();
 if (!sourceEl.value) sourceEl.value = SAMPLE;
 updateGutter();
