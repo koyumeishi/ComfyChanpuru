@@ -106,7 +106,9 @@ Round 29 では、実在 workflow フィクスチャ 15 件
   起動後の `POST /api/nodes/sync`（サーバから取得）や
   `POST /api/schema`（object_info アップロード）で差し替え可能。
 - 左サイドバーの **Node Library**: ノードクラス検索＋詳細（`/api/node`）＋
-  呼出し挿入。入力中の補完は `cfl-lsp` の `features` を lib 化して共有し、
+  呼出し挿入。表示は Category（スラッシュ階層）/ Provider
+  （`python_module`、cfl-schema で保持）/ Flat のツリー切替対応。
+  入力中の補完は `cfl-lsp` の `features` を lib 化して共有し、
   `/api/completion` 経由で LSP と同一ロジックの候補を出す。
 - サンプルは `examples/` の 4 本（classical_upscale / txt2img / img2img /
   helpers）を `/api/samples` で配信し、エディタの Samples メニューから読める。
