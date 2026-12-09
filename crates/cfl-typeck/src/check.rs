@@ -513,6 +513,13 @@ impl<'a> Checker<'a> {
     }
 
     fn check_unary(&mut self, op: UnOp, t: Typed, span: Span) -> Typed {
+        if t.konst.is_none() && !t.ty.is_unknown() {
+            self.diag(
+                "CF0314",
+                span,
+                "unary operand must be a compile-time constant".to_owned(),
+            );
+        }
         let ty = t.ty.unraw().clone();
         match op {
             UnOp::Neg => {
@@ -554,6 +561,14 @@ impl<'a> Checker<'a> {
     }
 
     fn check_binary(&mut self, op: BinOp, l: Typed, r: Typed, span: Span) -> Typed {
+        // 二項演算はコンパイル時定数のみ (lower 側 CF0314 と合わせる)
+        if l.konst.is_none() || r.konst.is_none() {
+            self.diag(
+                "CF0314",
+                span,
+                "operands must be compile-time constants".to_owned(),
+            );
+        }
         let lt = l.ty.unraw().clone();
         let rt = r.ty.unraw().clone();
         match op {
@@ -633,6 +648,7 @@ impl<'a> Checker<'a> {
     fn check_fstring(&mut self, raw: &str, span: Span, env: &mut Env) -> Typed {
         let mut out = String::new();
         let mut all_const = true;
+        let mut nonconst_diag_done = false;
         let bytes = raw.as_bytes();
         let mut i = 0;
         while i < raw.len() {
@@ -652,7 +668,18 @@ impl<'a> Checker<'a> {
                                     Some(ConstValue::Bool(b)) => {
                                         out.push_str(if *b { "true" } else { "false" })
                                     }
-                                    _ => all_const = false,
+                                    _ => {
+                                        all_const = false;
+                                        if !nonconst_diag_done {
+                                            nonconst_diag_done = true;
+                                            self.diag(
+                                                "CF0314",
+                                                span,
+                                                "f-string interpolation must be a compile-time constant"
+                                                    .to_owned(),
+                                            );
+                                        }
+                                    }
                                 }
                             }
                             None => {
@@ -1781,5 +1808,33 @@ pub graph g() -> Image {
     fn nonconst_for_iterator_is_cf0314() {
         let src = VALID.replace("for scale in [1.5, 2.0]", "for scale in prompt");
         assert_has(&src, "CF0314");
+    }
+
+    #[test]
+    fn nonconst_fstring_interpolation_is_cf0314_at_check() {
+        // 以前は check を通り compile (lower) で初めて CF0314 になった。
+        let src = VALID.replace("text = prompt", "text = f\"hi {prompt}\"");
+        assert_has(&src, "CF0314");
+    }
+
+    #[test]
+    fn nonconst_binary_operands_are_cf0314_at_check() {
+        let src = VALID.replace("text = prompt", "text = prompt + \"x\"");
+        assert_has(&src, "CF0314");
+    }
+
+    #[test]
+    fn nonconst_unary_operand_is_cf0314_at_check() {
+        let src = r##"
+use comfy.std as n
+pub graph g(width: int = 512) -> Image {
+    latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1)
+    ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(src, "CF0314");
     }
 }
