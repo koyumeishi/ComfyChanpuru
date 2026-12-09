@@ -1139,6 +1139,19 @@ impl<'a> Checker<'a> {
                 }
             }
             SchemaTypeRef::Enum { options } => {
+                // 候補が空の COMBO はサーバ側で動的に決まる (CustomCombo の
+                // choice、ファイル一覧が空のローダ等) ため値検査をスキップする。
+                if options.is_empty() {
+                    let ok = matches!(actual, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. });
+                    if !ok {
+                        self.diag(
+                            "CF0302",
+                            span,
+                            format!("type mismatch for {ctx}: expected a string, found `{actual}`"),
+                        );
+                    }
+                    return;
+                }
                 if let Some(ConstValue::Str(s)) = &typed.konst {
                     if !raw
                         && !options
@@ -1267,6 +1280,13 @@ impl<'a> Checker<'a> {
 
         // 列挙型への定数文字列のメンバー検査は専用コードにする
         if let Ty::Enum { options } = &exp {
+            // 候補が空の Enum は動的候補として扱い、メンバー検査をスキップする。
+            if options.is_empty() {
+                let ok = matches!(act, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. });
+                if ok {
+                    return;
+                }
+            }
             if let Some(ConstValue::Str(s)) = &typed.konst {
                 if !raw
                     && !options
