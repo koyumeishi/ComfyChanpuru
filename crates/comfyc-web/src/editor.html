@@ -65,6 +65,9 @@
   .codefont { padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; letter-spacing: 0; }
   #editorWrap { position: relative; flex: 1; min-width: 0; background: #1b1e24; }
   #hl { position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+  /* <code> の UA スタイル (generic monospace) が継承より優先され、textarea とフォントが
+     食い違うとハイライト層がキャレットからずれる。必ず textarea と同じ書体にする。 */
+  #hl code { font-family: inherit; }
   #source { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; background: transparent; color: transparent; caret-color: #e8eaed; z-index: 1; overflow-x: auto; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; }
   #source::selection { background: rgba(79,124,255,.35); }
   #editorWrap.hl-off #source { color: #e8eaed; }
@@ -1303,7 +1306,13 @@ function pointToUtf16Index(clientX, clientY) {
   if (relX < 0) return -1;
   setMirrorLine(lineIdx, lines);
   const line = lines[lineIdx];
-  const baseLeft = mirrorEl.getBoundingClientRect().left;
+  // mirror は .codefont の padding (8px) を持つため、素の rect.left はテキスト開始位置より
+  // padding 分だけ左にずれる。relX は textarea の padding を差し引いた値なので、
+  // mirror 側も padding (+ border) を差し引いてテキスト原点を揃える。
+  const mirrorCs = getComputedStyle(mirrorEl);
+  const baseLeft = mirrorEl.getBoundingClientRect().left
+    + (parseFloat(mirrorCs.borderLeftWidth) || 0)
+    + (parseFloat(mirrorCs.paddingLeft) || 0);
   let lo = 0, hi = line.length;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
