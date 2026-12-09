@@ -185,7 +185,12 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 
 ---
 
-## 5. 逆変換 (decompile)
+## 5. 逆変換 (decompile) — 廃止
+
+> **注 (2026-12-09)**: 逆変換は廃止した。製品は `.cfl` → JSON の一方向に特化する
+> (既存 workflow の移行は LLM 等が `.cfl` を書く想定)。
+> デバッグ用途は `cfl compile --debug-map` の対応表で代替する。
+> 以下の記述は廃止前の設計記録として残す。
 
 `workflow.json` (UI 形式) または `prompt.json` (API 形式) → `.cfl`。
 
@@ -211,16 +216,14 @@ id は変わるが、グラフ構造と値が一致すれば合格。
 - `Reroute` / `PrimitiveNode` は解決して消す。
 - `Note` / `MarkdownNote` はコメントとして残す (任意)。
 
-### 5.4 サブグラフ / 動的入力の扱い (実装済み)
+### 5.4 サブグラフ / 動的入力の扱い (言語側は実装済み)
 
-- `definitions.subgraphs` のインスタンスは再帰的に展開する
-  (境界入力は外側リンクで解決し、境界出力はインスタンス出力スロットへ書き換える)。
-- 出力ノードを持たない blueprint (サブグラフテンプレート) は
-  未接続の境界入力に `LoadImage`、境界出力に `SaveImage` を合成して
-  実行可能なグラフとして逆変換する (設計A)。
+> 注: インスタンス展開と合成端末は廃止した decompile 側の機能だった。
+> 以下は言語として残っている autogrow 等の扱いのみ現行仕様として読むこと。
+
 - `COMFY_AUTOGROW_V3` (GLSLShader の `images`/`floats` 等) は
-  言語の `list<要素型>` として表し、lowering で `images.image0` 等の
-  展開名へ変換する。decompile では逆に展開名を list 引数へ束ね直す。
+  言語の `list<要素型>` として書き、lowering で `images.image0` 等の
+  展開名へ変換する。
 - `COMFY_DYNAMICCOMBO_V3` (`size_mode` 等) は選択肢キーの Enum として扱う。
   選択肢ごとのサブ入力 (width/height 等) は未表現。
 - `socketless` ウィジェット (CURVE/COLOR 等) はウィジェットとして扱い、

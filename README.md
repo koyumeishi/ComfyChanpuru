@@ -95,25 +95,39 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
 {
   "classical_upscale/LoadImage#0": {
     "class_type": "LoadImage",
-    "inputs": { "image": "cfl_test.png" },
-    "_meta": { "title": "LoadImage" }
+    "inputs": {
+      "image": "cfl_test.png"
+    },
+    "_meta": {
+      "title": "LoadImage"
+    }
   },
   "classical_upscale/ImageScaleBy#0": {
     "class_type": "ImageScaleBy",
     "inputs": {
-      "image": ["classical_upscale/LoadImage#0", 0],
+      "image": [
+        "classical_upscale/LoadImage#0",
+        0
+      ],
       "scale_by": 2.0,
       "upscale_method": "nearest-exact"
     },
-    "_meta": { "title": "ImageScaleBy" }
+    "_meta": {
+      "title": "ImageScaleBy"
+    }
   },
   "classical_upscale/SaveImage#0": {
     "class_type": "SaveImage",
     "inputs": {
       "filename_prefix": "cfl_upscaled",
-      "images": ["classical_upscale/ImageScaleBy#0", 0]
+      "images": [
+        "classical_upscale/ImageScaleBy#0",
+        0
+      ]
     },
-    "_meta": { "title": "SaveImage" }
+    "_meta": {
+      "title": "SaveImage"
+    }
   }
 }
 ```

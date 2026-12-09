@@ -95,9 +95,12 @@ Typing 中に 100ms 以内に診断が出ること。
 
 ---
 
-## M4: 逆変換 (1 週間相当)
+## M4: 逆変換 (1 週間相当) — 廃止
 
-- [x] `cfl-decompile`: API 形式 / UI 形式 → `.cfl` (+ `cfl decompile`)
+> 注 (2026-12-09): 逆変換は廃止し、一方向コンパイルに単純化した。
+> デバッグは `compile --debug-map` の対応表で行う。以下は履歴として残す。
+
+- [x] `cfl-decompile`: API 形式 / UI 形式 → `.cfl` (+ `cfl decompile`) （廃止済み）
 - [x] 変数名の自動生成 (意味のある名前: `ckpt`, `pos`, `latent`, `image`) — 役割→消費元入力名→出力型の順で推測
 - [x] 到達不能ノードのコメント化 — 末尾に `//` コメント行として残す
 - [x] 往復テスト (decompile → compile → 同値) — prompt / workflow 両経路をテスト済み

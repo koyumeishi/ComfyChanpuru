@@ -32,7 +32,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 
 | 種別 | 内容 |
 |---|---|
-| `cfl` (CLI) | `check` / `compile` / `fmt` / `nodes sync` / `decompile` / `run` |
+| `cfl` (CLI) | `check` / `compile` / `fmt` / `nodes sync` / `run` |
 | `cfl-lsp` | 診断・補完・hover・定義ジャンプ・整形 |
 | `*.prompt.json` | ComfyUI API 形式 (`POST /prompt`) |
 | `*.workflow.json` | GUI で開ける UI 形式 |
@@ -99,8 +99,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
 - [x] M2 完了条件以外すべて — `cfl-graph::lower` (展開/パスID/CSE/剪定) +
       `cfl compile` (prompt.json + UI形式) + `cfl-fmt` + 往復テスト基盤。
       M2完了条件 (実在workflow 20本の移植) は実サーバ突き合わせと合わせて実施
-- [x] M4 ほぼ完了 — `cfl-decompile` (prompt/workflow → .cfl、意味的同値判定) +
-      `cfl decompile` + 変数名推測 + 到達不能コメント化
+- [x] M4 は廃止 — 逆変換 (decompile) は一方向化に伴い撤去。
+      デバッグは `compile --debug-map` の対応表で代替する
 - [x] `cfl nodes sync` — ureq (rustls) で `/object_info` 取得・保存・
       fingerprint 差分表示 (統合テスト2件)
 - [x] M3 ほぼ完了 — `cfl-lsp` サーバ骨格 + 診断公開 (150msデバウンス) +
