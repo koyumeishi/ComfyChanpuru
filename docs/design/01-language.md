@@ -391,16 +391,22 @@ ComfyUI ノード側 (`LoadImage` 等) で行い、テキストはリテラル�
   (`steps = 10000 * 2` は CCP0307 になる)。
 - 範囲式の各辺も定数式でよい。`..` は二項演算子より弱く結合する
   (`0..2 * 2` は `0..(2 * 2)`、`0..n + 1` は `0..(n + 1)`)。
-- **実行時値** (グラフ引数やノード出力) は被演算子にできない (CCP0314)。
-  入力値に依存する計算は基本 math ライブラリ (`comfy.math`) で行う:
+- **実行時値** (グラフ引数やノード出力) も数値四則演算 (`+` `-` `*` `/` `%` と
+  単項 `-`) の被演算子にできる。実行時オペランドを含む演算は
+  `ComfyMathExpression` ノードへ低下される (math ライブラリ関数と同じ経路):
 
 ```chanpuru
 use comfy.std as n
-use comfy.math as math
 
-let wide = math.mul(a = width, b = 2)
+let wide = width * 2 + 768
 let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
 ```
+
+  ただしコンパイル時定数が必須の文脈では実行時演算は使えない (CCP0314):
+  `for` の反復対象・範囲式の辺・`if` 条件・f-string 補間など。
+  比較 (`<` 等)・論理 (`&&` `||` `!`)・文字列結合 (`str + str`) も
+  定数専用のまま (実行時値は CCP0314)。
+  一方、基本 math ライブラリ (`comfy.math`) を明示的に使うこともできる:
 
   提供関数は `add` / `sub` / `mul` / `div` / `mod` (引数は `a` と `b`) と
   単項の `neg` (引数は `a`)。二項演算のため位置引数でも書ける

@@ -110,6 +110,19 @@
   .listItemRow { display: flex; gap: .4rem; align-items: center; }
   .listItemRow input { flex: 1; }
   .listItemRow button { flex: none; margin-top: 0; }
+  /* ---------- bundle 一括り / 履歴折りたたみ / Last output ---------- */
+  .bundledBanner { margin-top: 0; margin-bottom: .7rem; }
+  .histBar { display: flex; justify-content: flex-end; margin-top: .6rem; }
+  .histBar button { margin-top: 0; }
+  #genLayout.histCollapsed { grid-template-columns: 1fr; }
+  #genLayout.histCollapsed .colSide { display: none; }
+  .lastThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; margin-top: .5rem; }
+  .lastThumbs img { width: 100%; border-radius: 8px; cursor: zoom-in; display: block; background: #14161b; }
+  .lastThumbs img.broken { opacity: .35; cursor: default; }
+  .lastMeta { color: #8a93a5; font-size: .78rem; margin-top: .4rem; word-break: break-all; }
+  .lastPromptText { margin-top: .45rem; font-size: .85rem; color: #cdd3dd; word-break: break-word; }
+  .listFileSelect { flex: 1; min-width: 110px; }
+  .listFileThumb { width: 64px; height: 48px; flex: none; object-fit: cover; border-radius: 6px; display: block; background: #14161b; }
   .batchBody { padding-top: .4rem; }
   .batchRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; margin-top: .4rem; }
   .batchRow > div { flex: 1; min-width: 170px; }
@@ -134,26 +147,29 @@
   </div>
 </header>
 
-<div id="bundleBanner" class="banner">
-  <div class="bannerMain">
-    <div id="bannerName">No bundle loaded</div>
-    <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
-    <div id="meta"></div>
-    <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
-  </div>
-  <div class="bannerSave">
-    <div>
-      <label for="saveName">Save as</label>
-      <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
-    </div>
-    <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
-  </div>
+<div class="histBar">
+  <button id="historyToggle" class="secondary small" type="button">Hide history pane</button>
 </div>
 
-<main class="layout">
+<main class="layout" id="genLayout">
   <div class="colMain">
     <section class="card">
       <h2>Bundle</h2>
+      <div id="bundleBanner" class="banner bundledBanner">
+        <div class="bannerMain">
+          <div id="bannerName">No bundle loaded</div>
+          <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
+          <div id="meta"></div>
+          <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
+        </div>
+        <div class="bannerSave">
+          <div>
+            <label for="saveName">Save as</label>
+            <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
+          </div>
+          <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
+        </div>
+      </div>
       <div class="row">
         <div>
           <label for="bundleSelect">Saved bundles (library)</label>
@@ -173,6 +189,11 @@
         <textarea id="bundlePaste" rows="5" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
         <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
       </details>
+    </section>
+
+    <section class="card" id="lastOutputCard">
+      <h2>Last output</h2>
+      <div id="lastOutput" class="muted">No output yet — generated images will appear here (they also land in History).</div>
     </section>
 
     <section class="card">
@@ -759,6 +780,89 @@ function isFileParam(p) {
 function optionsLookLikeFiles(opts) {
   return !!opts && opts.length > 0 && opts.every(o => /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(o)));
 }
+// list<str> の画像ファイル一覧パラメータか (複数入力画像用)。
+// 要素ごとのファイル選択 / アップロード / サムネイルを付ける。
+function isFileListParam(p) {
+  const t = paramTypeOf(p);
+  if (t.kind !== 'list') return false;
+  if (listElementKind(p) !== 'str') return false;
+  const n = (p.name || '').toLowerCase();
+  if (/(image|img|photo|picture|file)/.test(n)) return true;
+  if (Array.isArray(p.default)
+      && p.default.some(v => typeof v === 'string' && /\.(png|jpe?g|webp|gif|bmp)$/i.test(v))) return true;
+  for (const path of paramPathsList(p)) {
+    if (Array.isArray(path) && path.length >= 3) {
+      const node = bundle && bundle.graph && bundle.graph[path[0]];
+      const cls = (node && node.class_type) || '';
+      if (/LoadImage/.test(cls) && /image/i.test(String(path[2]))) return true;
+    }
+  }
+  return false;
+}
+// サーバの入力ファイル一覧 (要素ごと select 用にキャッシュする)。
+let inputFilesCache = { server: null, promise: null };
+function fetchInputFiles() {
+  const server = $('server').value.replace(/\/+$/, '');
+  if (inputFilesCache.server === server && inputFilesCache.promise) return inputFilesCache.promise;
+  inputFilesCache = {
+    server,
+    promise: (async () => {
+      try {
+        const resp = await fetch('/api/generate/input-files?server=' + encodeURIComponent(server));
+        if (!resp.ok) return [];
+        const data = await resp.json();
+        return data.files || [];
+      } catch (e) { return []; }
+    })(),
+  };
+  return inputFilesCache.promise;
+}
+function fillListFileSelect(sel, files) {
+  const current = sel.value;
+  sel.innerHTML = '';
+  const empty = document.createElement('option');
+  empty.value = ''; empty.textContent = '(no file)';
+  sel.appendChild(empty);
+  if (current && !files.includes(current)) {
+    const o = document.createElement('option');
+    o.value = current; o.textContent = current;
+    sel.appendChild(o);
+  }
+  for (const f of files) {
+    const o = document.createElement('option');
+    o.value = f; o.textContent = f;
+    sel.appendChild(o);
+  }
+  sel.value = current;
+}
+function syncListFileRow(name, idx) {
+  const els = listItemEls(name);
+  const inp = els[idx];
+  if (!inp) return;
+  const v = inp.value || '';
+  const sel = document.querySelector(
+    '.listFileSelect[data-list-for-file="' + name + '"][data-list-index="' + idx + '"]');
+  if (sel && sel.value !== v) {
+    if (v && ![...sel.options].some(o => o.value === v)) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      sel.appendChild(o);
+    }
+    sel.value = v;
+  }
+  const thumb = document.querySelector(
+    '.listFileThumb[data-thumb-for="' + name + '"][data-thumb-index="' + idx + '"]');
+  if (thumb) {
+    if (v && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(v)) {
+      const server = $('server').value.replace(/\/+$/, '');
+      thumb.src = '/api/view?server=' + encodeURIComponent(server)
+        + '&filename=' + encodeURIComponent(v) + '&subfolder=&type=input';
+      thumb.hidden = false;
+    } else {
+      thumb.hidden = true;
+    }
+  }
+}
 
 // 画像パラメータ (enum / str) の選択肢を ComfyUI サーバから取得し直して最新化する。
 // bundle に埋め込まれた選択肢はコンパイル時点のものなので、サーバの入力ファイル一覧で置き換える。
@@ -816,7 +920,8 @@ function buildForm(restoreValues) {
     const wrap = document.createElement('div');
     if (!hasPaths(p)) wrap.className = 'unused';
     const t = paramTypeOf(p);
-    const isFile = isFileParam(p) || !!t.upload;
+    const isFileList = isFileListParam(p);
+    const isFile = isFileParam(p) || !!t.upload || isFileList;
     if (isFile) wrap.classList.add('fileDropZone');
     const label = document.createElement('label');
     label.textContent = p.name;
@@ -927,7 +1032,8 @@ function buildForm(restoreValues) {
       wrap.appendChild(row);
     }
     if (isFile) {
-      wrap.appendChild(buildFileTools(p));
+      // list 画像パラメータは要素ごとにツールを持つため単体用ツールは付けない。
+      if (!isFileList) wrap.appendChild(buildFileTools(p));
       wrap.addEventListener('dragover', (e) => {
         if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
           e.preventDefault();
@@ -941,7 +1047,8 @@ function buildForm(restoreValues) {
         if (file && file.type.startsWith('image/')) {
           e.preventDefault();
           e.stopPropagation();
-          uploadImageFileToParam(p.name, file, 'drop');
+          if (isFileList) uploadImageFileToList(p.name, file, 'drop', null);
+          else uploadImageFileToParam(p.name, file, 'drop');
         }
       });
     }
@@ -1015,8 +1122,40 @@ function renderListItems(p, arr) {
     rm.type = 'button'; rm.className = 'miniBtn'; rm.textContent = '×';
     rm.dataset.listRemove = p.name; rm.dataset.listIndex = String(i);
     rm.title = 'Remove element';
-    row.appendChild(inp); row.appendChild(rm);
+    row.appendChild(inp);
+    if (isFileListParam(p)) {
+      const sel = document.createElement('select');
+      sel.className = 'listFileSelect';
+      sel.dataset.listForFile = p.name;
+      sel.dataset.listIndex = String(i);
+      sel.title = 'Choose an input image file from the server';
+      row.appendChild(sel);
+      fetchInputFiles().then(files => {
+        if (sel.isConnected) { fillListFileSelect(sel, files); sel.value = inp.value; }
+      });
+      const lab = document.createElement('label');
+      lab.className = 'fileUpBtn';
+      lab.textContent = '⬆';
+      lab.title = 'Upload an image for this element';
+      const fin = document.createElement('input');
+      fin.type = 'file'; fin.accept = 'image/*'; fin.hidden = true;
+      fin.dataset.uploadListFor = p.name;
+      fin.dataset.uploadListIndex = String(i);
+      lab.appendChild(fin);
+      row.appendChild(lab);
+      const thumb = document.createElement('img');
+      thumb.className = 'listFileThumb';
+      thumb.alt = 'input image ' + (i + 1);
+      thumb.loading = 'lazy';
+      thumb.hidden = true;
+      thumb.dataset.thumbFor = p.name;
+      thumb.dataset.thumbIndex = String(i);
+      thumb.addEventListener('error', () => { thumb.hidden = true; });
+      row.appendChild(thumb);
+    }
+    row.appendChild(rm);
     holder.appendChild(row);
+    if (isFileListParam(p)) syncListFileRow(p.name, i);
   });
 }
 function setListItemsValues(name, arr) {
@@ -1028,6 +1167,8 @@ function setListItemsValues(name, arr) {
           && coerceListValue(el.value, el.dataset.elemKind) === arr[i]) return;
       el.value = String(arr[i]);
     });
+    const p0 = paramByName(name);
+    if (p0 && isFileListParam(p0)) els.forEach((_, i) => syncListFileRow(name, i));
   } else {
     const p = paramByName(name);
     if (p) renderListItems(p, arr);
@@ -1197,10 +1338,20 @@ function updateFileThumb(name) {
   }
 }
 function firstFileParamName() {
-  const p = ((bundle && bundle.params) || []).find(x => isFileParam(x) || paramTypeOf(x).upload);
+  const p = ((bundle && bundle.params) || []).find(x => isFileParam(x) || paramTypeOf(x).upload || isFileListParam(x));
   return p ? p.name : null;
 }
 function setFileParamValue(name, value) {
+  const p = paramByName(name);
+  // 画像リストパラメータへは要素として追加する。
+  if (p && isFileListParam(p)) {
+    const items = listItemsOf(name).filter(v => v !== '');
+    items.push(value);
+    renderListItems(p, items);
+    syncListHidden(name);
+    scheduleStoreValues();
+    return;
+  }
   const el = $('param-' + name);
   if (!el) return;
   if (el.tagName === 'SELECT') {
@@ -1222,22 +1373,49 @@ function defaultUploadName(file) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   return 'upload-' + stamp + '.' + (ext === 'jpeg' ? 'jpg' : ext);
 }
-async function uploadImageFileToParam(name, file, sourceLabel) {
+async function uploadImageRaw(file) {
   const server = $('server').value.replace(/\/+$/, '');
+  const resp = await fetch('/api/generate/upload-image?server=' + encodeURIComponent(server)
+    + '&filename=' + encodeURIComponent(file.name || defaultUploadName(file)), {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data || !data.value) {
+    throw new Error((data && data.error) || ('HTTP ' + resp.status));
+  }
+  return data.value;
+}
+async function uploadImageFileToParam(name, file, sourceLabel) {
   status('uploading ' + (file.name || 'image') + ' to the ComfyUI input folder…');
   try {
-    const resp = await fetch('/api/generate/upload-image?server=' + encodeURIComponent(server)
-      + '&filename=' + encodeURIComponent(file.name || defaultUploadName(file)), {
-      method: 'POST',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: file,
-    });
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data || !data.value) {
-      throw new Error((data && data.error) || ('HTTP ' + resp.status));
+    const value = await uploadImageRaw(file);
+    setFileParamValue(name, value);
+    status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
+  } catch (e) {
+    status('error: upload failed: ' + e.message);
+  }
+}
+// 画像リストの要素 (index 指定) または末尾へアップロード結果を入れる。
+async function uploadImageFileToList(name, file, sourceLabel, index) {
+  status('uploading ' + (file.name || 'image') + ' to the ComfyUI input folder…');
+  try {
+    const value = await uploadImageRaw(file);
+    const p = paramByName(name);
+    if (!p) return;
+    const items = listItemsOf(name);
+    if (index !== null && index !== undefined && index >= 0 && index < items.length) {
+      items[index] = value;
+    } else if (!(items.length === 1 && items[0] === '')) {
+      items.push(value);
+    } else {
+      items[0] = value;
     }
-    setFileParamValue(name, data.value);
-    status('uploaded → input/' + data.value + ' (' + (sourceLabel || file.name) + ')');
+    renderListItems(p, items);
+    syncListHidden(name);
+    scheduleStoreValues();
+    status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
   } catch (e) {
     status('error: upload failed: ' + e.message);
   }
@@ -1439,6 +1617,8 @@ $('params').addEventListener('input', (e) => {
   }
   if (t.classList && t.classList.contains('listElem') && ds.listFor) {
     syncListHidden(ds.listFor);
+    const idx = listItemEls(ds.listFor).indexOf(t);
+    if (idx >= 0) syncListFileRow(ds.listFor, idx);
     if (colorControls[ds.listFor]) colorControls[ds.listFor].refresh();
   }
   if (ds.kind === 'str' && colorControls[(t.id || '').slice('param-'.length)]) {
@@ -1454,6 +1634,24 @@ $('params').addEventListener('change', (e) => {
     const file = t.files && t.files[0];
     if (file) uploadImageFileToParam(t.dataset.uploadFor, file, 'file dialog');
     t.value = '';
+  }
+  if (t.dataset && t.dataset.uploadListFor) {
+    const file = t.files && t.files[0];
+    if (file) {
+      uploadImageFileToList(t.dataset.uploadListFor, file, 'file dialog',
+        parseInt(t.dataset.uploadListIndex || '0', 10));
+    }
+    t.value = '';
+  }
+  if (t.classList && t.classList.contains('listFileSelect')) {
+    const name = t.dataset.listForFile;
+    const idx = parseInt(t.dataset.listIndex || '0', 10);
+    const els = listItemEls(name);
+    if (els[idx]) {
+      els[idx].value = t.value;
+      syncListHidden(name);
+      syncListFileRow(name, idx);
+    }
   }
   scheduleStoreValues();
 });
@@ -2128,6 +2326,14 @@ function renderHistory() {
       }
     }));
 
+    const promptText = promptTextOf(entry);
+    actions.appendChild(mkBtn('Copy prompt', () => {
+      if (promptText) copyTextToClipboard(promptText, 'prompt copied to clipboard');
+    }, {
+      disabled: !promptText,
+      title: promptText ? 'Copy the prompt text value of this entry' : 'no prompt-like text value in this entry',
+    }));
+
     actions.appendChild(mkBtn('Copy values', async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify(entry.values || {}, null, 2));
@@ -2183,6 +2389,84 @@ function renderHistory() {
     card.appendChild(panel);
     gallery.appendChild(card);
   }
+  renderLastOutput();
+}
+
+// ---------- Last output (履歴とは別枠で最新結果を表示する) ----------
+function promptTextOf(entry) {
+  const values = (entry && entry.values) || {};
+  if (typeof values.prompt === 'string' && values.prompt) return values.prompt;
+  for (const key of Object.keys(values)) {
+    if (/prompt|text/i.test(key) && typeof values[key] === 'string' && values[key]) {
+      return values[key];
+    }
+  }
+  return null;
+}
+async function copyTextToClipboard(text, doneMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    status(doneMsg);
+  } catch (e) {
+    status('error: clipboard write failed: ' + e.message);
+  }
+}
+function renderLastOutput() {
+  const host = $('lastOutput');
+  if (!host) return;
+  const entry = (historyEntries || []).find(e => (e.images || []).length) || null;
+  if (!entry) {
+    host.className = 'muted';
+    host.textContent = 'No output yet — generated images will appear here (they also land in History).';
+    return;
+  }
+  host.className = '';
+  host.innerHTML = '';
+  const thumbs = document.createElement('div');
+  thumbs.className = 'lastThumbs';
+  (entry.images || []).forEach((img, imgIdx) => {
+    const el = document.createElement('img');
+    el.src = img.url;
+    el.alt = img.filename;
+    el.title = img.filename + ' — click to enlarge';
+    el.loading = 'lazy';
+    el.addEventListener('error', () => {
+      el.classList.add('broken');
+      el.title = img.filename + ' (could not load from the ComfyUI server)';
+    });
+    el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
+    thumbs.appendChild(el);
+  });
+  host.appendChild(thumbs);
+
+  const meta = document.createElement('div');
+  meta.className = 'lastMeta';
+  meta.textContent = [entry.bundleName || entry.label || '(generation)', fmtDate(entry.createdAt),
+    entry.promptId ? 'prompt ' + entry.promptId : '']
+    .filter(Boolean).join(' · ');
+  host.appendChild(meta);
+
+  const promptText = promptTextOf(entry);
+  if (promptText) {
+    const pdiv = document.createElement('div');
+    pdiv.className = 'lastPromptText';
+    pdiv.textContent = trunc(promptText, 300);
+    pdiv.title = promptText;
+    host.appendChild(pdiv);
+  }
+  const row = document.createElement('div');
+  row.className = 'histActions';
+  const expand = document.createElement('button');
+  expand.type = 'button'; expand.className = 'secondary small'; expand.textContent = 'Expand';
+  expand.addEventListener('click', () => openLightbox(entry.id, 0));
+  row.appendChild(expand);
+  if (promptText) {
+    const cp = document.createElement('button');
+    cp.type = 'button'; cp.className = 'secondary small'; cp.textContent = 'Copy prompt';
+    cp.addEventListener('click', () => copyTextToClipboard(promptText, 'prompt copied to clipboard'));
+    row.appendChild(cp);
+  }
+  host.appendChild(row);
 }
 
 async function refreshHistory() {
@@ -2199,6 +2483,22 @@ async function refreshHistory() {
     return false;
   }
 }
+
+// ---------- 履歴ペインの折りたたみ (状態は localStorage に保持) ----------
+function setHistoryPaneOpen(open) {
+  const layout = $('genLayout');
+  if (layout) layout.classList.toggle('histCollapsed', !open);
+  const btn = $('historyToggle');
+  if (btn) btn.textContent = open ? 'Hide history pane' : 'Show history pane';
+  try { localStorage.setItem('comfyc-generate-history-open', open ? '1' : '0'); } catch (e) {}
+}
+function historyPaneOpen() {
+  try { return localStorage.getItem('comfyc-generate-history-open') !== '0'; } catch (e) { return true; }
+}
+$('historyToggle').addEventListener('click', () => {
+  const layout = $('genLayout');
+  setHistoryPaneOpen(!!(layout && layout.classList.contains('histCollapsed')));
+});
 
 $('historySearch').addEventListener('input', renderHistory);
 $('refreshHistoryBtn').addEventListener('click', refreshHistory);
@@ -2290,6 +2590,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- init: handoff (?handoff=) / direct (?bundle=) / last library bundle ----------
 (async function init() {
+  setHistoryPaneOpen(historyPaneOpen());
   await loadLibrary();
   const params = new URLSearchParams(location.search);
   const handoffId = params.get('handoff');

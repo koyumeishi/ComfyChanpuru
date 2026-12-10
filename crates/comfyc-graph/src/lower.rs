@@ -581,14 +581,16 @@ impl<'a> Builder<'a> {
                             Value::Unit
                         }
                     },
+                    // 単項 `-` は数値の実行時オペランド可 (math ノード化)。
+                    v if *op == UnOp::Neg => {
+                        self.emit_math_expr("-a", &[v], expr.span, "unary `-` operator", attrs)
+                    }
                     _ => {
                         self.diag(
                             "CCP0314",
                             expr.span,
-                            "unary operand must be a compile-time constant; runtime values \
-                             (params and node outputs) cannot be used in compile-time \
-                             expressions — use a ComfyUI math node (e.g. \
-                             `n.ComfyMathExpression`) for runtime computation"
+                            "operand of '!' must be a compile-time constant; runtime \
+                             boolean operators are not supported"
                                 .to_owned(),
                         );
                         Value::Unit
@@ -608,15 +610,32 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
+                    // 数値四則演算は実行時オペランド可 (math ノード化)。
+                    // ただしコンパイル時文脈 (for / if / 範囲 / 補間) の評価は
+                    // 従来通り定数必須で、ここには来ない (呼び出し側で CCP0314)。
+                    (l, r)
+                        if matches!(
+                            op,
+                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+                        ) =>
+                    {
+                        self.emit_math_expr(
+                            arith_expression(*op),
+                            &[l, r],
+                            expr.span,
+                            &format!("`{}` operator", binop_str_of(*op)),
+                            attrs,
+                        )
+                    }
                     _ => {
                         self.diag(
                             "CCP0314",
                             expr.span,
-                            "operands must be compile-time constants; runtime values \
-                             (params and node outputs) cannot be used in compile-time \
-                             expressions — use a ComfyUI math node (e.g. \
-                             `n.ComfyMathExpression`) for runtime arithmetic"
-                                .to_owned(),
+                            format!(
+                                "operands of '{}' must be compile-time constants; this \
+                                 operator does not accept runtime values",
+                                binop_str_of(*op)
+                            ),
                         );
                         Value::Unit
                     }
@@ -868,39 +887,63 @@ impl<'a> Builder<'a> {
                 }
             };
         }
+        let what = format!("math library function `math.{name}`");
+        self.emit_math_expr(builtin.expression, &operands, span, &what, attrs)
+    }
+
+    /// 実行時数値演算を ComfyMathExpression ノードとして生成する
+    /// (math ライブラリ関数と演算子の共通経路)。
+    /// オペランドは位置順に `values.a` / `values.b` へ入る。
+    fn emit_math_expr(
+        &mut self,
+        expression: &str,
+        operands: &[Value],
+        span: Span,
+        what: &str,
+        attrs: Option<&[Attr]>,
+    ) -> Value {
         // 実行時計算には ComfyMathExpression が必要 (スキーマに無い場合は診断)。
         if self.schema.get(crate::MATH_EXPRESSION_NODE).is_none() {
             self.diag(
                 "CCP0503",
                 span,
                 format!(
-                    "math library function `math.{name}` requires the `{}` node, but it is \
-                     not in the schema (re-run `comfyc nodes sync`)",
+                    "{what} requires the `{}` node, but it is not in the schema \
+                     (re-run `comfyc nodes sync`)",
                     crate::MATH_EXPRESSION_NODE
                 ),
             );
             return Value::Unit;
         }
-        // 結果の int/float を決めて対応する出力スロットを選ぶ (FLOAT=0, INT=1)。
+        // オペランドのプリミティブ種別と結果の int/float を決める。
         let mut any_float = false;
-        let mut all_known = true;
-        for v in &operands {
-            match self.operand_is_float(v) {
-                Some(true) => any_float = true,
-                Some(false) => {}
-                None => all_known = false,
+        for v in operands {
+            match self.operand_prim_kind(v) {
+                Some("float") => any_float = true,
+                Some("int") => {}
+                Some(other) => {
+                    self.diag(
+                        "CCP0314",
+                        span,
+                        format!(
+                            "operands of {what} must be numeric (int/float) values, \
+                             found a `{other}` value"
+                        ),
+                    );
+                    return Value::Unit;
+                }
+                None => {
+                    self.diag(
+                        "CCP0314",
+                        span,
+                        format!(
+                            "cannot determine the operand type of {what} \
+                             (only numeric int/float values are supported)"
+                        ),
+                    );
+                    return Value::Unit;
+                }
             }
-        }
-        if !all_known {
-            self.diag(
-                "CCP0314",
-                span,
-                format!(
-                    "cannot determine the int/float result type of `math.{name}` \
-                     from its operands"
-                ),
-            );
-            return Value::Unit;
         }
         let id = self.next_id(crate::MATH_EXPRESSION_NODE);
         self.origins.insert(id.clone(), span);
@@ -910,10 +953,11 @@ impl<'a> Builder<'a> {
         let mut inputs: BTreeMap<String, InputValue> = BTreeMap::new();
         inputs.insert(
             "expression".to_owned(),
-            InputValue::Const(ConstValue::Str(builtin.expression.to_owned())),
+            InputValue::Const(ConstValue::Str(expression.to_owned())),
         );
-        for (p, v) in params.iter().zip(operands.iter()) {
-            inputs.insert(format!("values.{p}"), input_value_for(v, None));
+        for (i, v) in operands.iter().enumerate() {
+            let key = format!("values.{}", if i == 0 { "a" } else { "b" });
+            inputs.insert(key, input_value_for(v, None));
         }
         self.nodes.push(Node {
             id: id.clone(),
@@ -926,22 +970,31 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// 値が int 型か float 型かを推定する (math 結果スロット決定用)。
-    /// 判定できない場合は None。
-    fn operand_is_float(&self, v: &Value) -> Option<bool> {
+    /// 値のプリミティブ種別 ("int" / "float" / "str" / "bool" / "seed") を推定する。
+    /// 定数・param・ノード出力から判定し、判定できない場合は None。
+    fn operand_prim_kind(&self, v: &Value) -> Option<&'static str> {
         match v {
-            Value::Const(ConstValue::Float(_)) => Some(true),
-            Value::Const(ConstValue::Int(_)) => Some(false),
-            Value::Param(i) | Value::SeedParam(i) => {
+            Value::Const(ConstValue::Float(_)) => Some("float"),
+            Value::Const(ConstValue::Int(_)) => Some("int"),
+            Value::Const(ConstValue::Str(_)) => Some("str"),
+            Value::Const(ConstValue::Bool(_)) => Some("bool"),
+            Value::Const(ConstValue::List(_)) => Some("list"),
+            Value::Param(i) => {
                 let ty = self.params.get(*i as usize)?.ty.as_str();
                 if ty.eq_ignore_ascii_case("float") {
-                    Some(true)
+                    Some("float")
                 } else if ty.eq_ignore_ascii_case("int") {
-                    Some(false)
+                    Some("int")
+                } else if ty.eq_ignore_ascii_case("str") {
+                    Some("str")
+                } else if ty.eq_ignore_ascii_case("bool") {
+                    Some("bool")
                 } else {
                     None
                 }
             }
+            Value::SeedParam(_) => Some("seed"),
+            Value::Seed(_) => Some("int"),
             Value::Handle { node, slot } => {
                 let class = self
                     .nodes
@@ -950,14 +1003,17 @@ impl<'a> Builder<'a> {
                     .map(|n| n.class.clone())?;
                 let ns = self.schema.get(&class)?;
                 match ns.outputs.get(*slot as usize).map(String::as_str) {
-                    Some("FLOAT") => Some(true),
-                    Some("INT") => Some(false),
+                    Some("FLOAT") => Some("float"),
+                    Some("INT") => Some("int"),
+                    Some("STRING") => Some("str"),
+                    Some("BOOLEAN") => Some("bool"),
                     _ => None,
                 }
             }
             _ => None,
         }
     }
+
 
     fn eval_user_call(&mut self, decl: &Decl, args: &[Arg], span: Span, env: &mut Env) -> Value {
         if self.depth >= MAX_CALL_DEPTH {
@@ -1225,6 +1281,36 @@ fn unroll_limit(attrs: &[Attr]) -> usize {
         }
     }
     DEFAULT_UNROLL_LIMIT
+}
+
+/// 演算子の ComfyMathExpression 式文字列 (`a`/`b` は values)。
+fn arith_expression(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "a + b",
+        BinOp::Sub => "a - b",
+        BinOp::Mul => "a * b",
+        BinOp::Div => "a / b",
+        BinOp::Mod => "a % b",
+        _ => "a + b",
+    }
+}
+
+fn binop_str_of(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Or => "||",
+        BinOp::And => "&&",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+    }
 }
 
 fn param_is_seed(ty: &TypeExpr) -> bool {
@@ -1719,6 +1805,51 @@ pub graph g(width: int = 512) -> Image {
         assert_eq!(
             math_node.inputs["values.b"],
             InputValue::Const(ConstValue::Int(768))
+        );
+    }
+
+    #[test]
+    fn runtime_operator_emits_math_node() {
+        // 演算子でも実行時オペランドは ComfyMathExpression へ低下する。
+        let src = MATH_RUNTIME_SRC.replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = width * 2 + 768",
+        );
+        let (graph, diags) = lower(&src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let math_nodes = nodes_of(&graph, "ComfyMathExpression");
+        assert_eq!(math_nodes.len(), 2, "chained ops must create two nodes: {math_nodes:?}");
+        let first = math_nodes
+            .iter()
+            .find(|n| n.inputs["expression"] == InputValue::Const(ConstValue::Str("a * b".into())))
+            .expect("mul node");
+        assert_eq!(first.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(first.inputs["values.b"], InputValue::Const(ConstValue::Int(2)));
+        // 単項 `-` の実行時演算もノード化される。
+        let src_neg = MATH_RUNTIME_SRC.replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = -width",
+        );
+        let (graph2, diags2) = lower(&src_neg);
+        assert!(diags2.is_empty(), "{diags2:?}");
+        let neg_node = node(&graph2, "ComfyMathExpression");
+        assert_eq!(
+            neg_node.inputs["expression"],
+            InputValue::Const(ConstValue::Str("-a".into()))
+        );
+    }
+
+    #[test]
+    fn runtime_compare_in_lowering_is_ccp0314() {
+        // 比較演算子は定数専用のまま (const 文脈でなくても CCP0314)。
+        let src = MATH_RUNTIME_SRC.replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = width\n    let flag = width > 0",
+        );
+        let (_graph, diags) = lower(&src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0314"),
+            "runtime compare must be CCP0314, got {diags:?}"
         );
     }
 

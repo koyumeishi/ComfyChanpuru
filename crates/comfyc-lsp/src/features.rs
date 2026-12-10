@@ -87,6 +87,12 @@ fn node_range(node: &SyntaxNode) -> (usize, usize) {
 }
 
 /// offset を含む最小トークンとそのノード祖先 (ルート→親順) を返す。
+///
+/// トークン境界 (前のトークンの終了位置＝次のトークンの開始位置) では
+/// 右側のトークンを優先する。エディタは単語頭のオフセットで hover / 補完を
+/// 呼ぶため、`n.CLIPTextEncode` のクラス名頭で `.` を掴んでしまうと
+/// クラス情報が返らない (境界を含む範囲で左から拾うと前のトークンが勝つ)。
+/// 末尾位置だけは従来通り含めて拾う (フォールバック)。
 fn token_at(
     root: &SyntaxNode,
     offset: usize,
@@ -94,6 +100,7 @@ fn token_at(
     fn find(
         node: &SyntaxNode,
         offset: usize,
+        inclusive_end: bool,
         path: &mut Vec<SyntaxNode>,
     ) -> Option<SyntaxToken> {
         for el in node.children_with_tokens() {
@@ -103,7 +110,7 @@ fn token_at(
                         continue;
                     }
                     let (s, e) = token_range(&t);
-                    if s <= offset && offset <= e {
+                    if s <= offset && (offset < e || (inclusive_end && offset == e)) {
                         return Some(t);
                     }
                 }
@@ -111,7 +118,7 @@ fn token_at(
                     let (s, e) = node_range(&n);
                     if s <= offset && offset <= e {
                         path.push(n.clone());
-                        if let Some(t) = find(&n, offset, path) {
+                        if let Some(t) = find(&n, offset, inclusive_end, path) {
                             return Some(t);
                         }
                         path.pop();
@@ -122,7 +129,13 @@ fn token_at(
         None
     }
     let mut path = vec![root.clone()];
-    find(root, offset, &mut path).map(|t| (t, path))
+    match find(root, offset, false, &mut path) {
+        Some(t) => Some((t, path)),
+        None => {
+            let mut path = vec![root.clone()];
+            find(root, offset, true, &mut path).map(|t| (t, path))
+        }
+    }
 }
 
 fn sig_children(node: &SyntaxNode) -> Vec<El> {
@@ -2040,6 +2053,24 @@ mod tests {
         assert!(m.value.contains("KSampler"), "{}", m.value);
         assert!(m.value.contains("Samples latent noise"), "{}", m.value);
         assert!(m.value.contains("seed"), "{}", m.value);
+    }
+
+    #[test]
+    fn hover_at_token_start_boundary_shows_class_and_arg() {
+        // エディタは単語頭オフセットで hover を呼ぶ。`n.CLIPTextEncode` の
+        // クラス名頭は `.` の終了位置と一致するため、境界で前のトークンを
+        // 掴むと情報が返らなくなる (実機報告の再現)。
+        let schema = test_schema();
+        let src = "use comfy.std as n\npub graph g() { let x = n.CLIPTextEncode(text = \"x\", clip = ckpt.clip) }";
+        let off_class = src.find("CLIPTextEncode").unwrap();
+        let text = hover_text(src, off_class, Some(&schema));
+        assert!(text.contains("CLIPTextEncode"), "{text}");
+        assert!(text.contains("**Inputs**"), "{text}");
+        assert!(text.contains("`text`"), "{text}");
+
+        let off_arg = src.find("text =").unwrap();
+        let text_arg = hover_text(src, off_arg, Some(&schema));
+        assert!(text_arg.contains("CLIPTextEncode.text"), "{text_arg}");
     }
 
     #[test]

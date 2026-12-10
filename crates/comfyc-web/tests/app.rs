@@ -212,6 +212,19 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "presetSelect",
         "Use as input",
         "Re-run",
+        // bundle 一括り / 折りたたみ履歴ペイン / Last output / 複数画像入力 / prompt コピー
+        "id=\"bundleBanner\"",
+        "id=\"genLayout\"",
+        "id=\"historyToggle\"",
+        "histCollapsed",
+        "id=\"lastOutput\"",
+        "renderLastOutput",
+        "promptTextOf",
+        "Copy prompt",
+        "isFileListParam",
+        "listFileSelect",
+        "uploadImageFileToList",
+        "syncListFileRow",
     ] {
         assert!(
             generate.contains(needle),
@@ -774,6 +787,16 @@ fn app_hover_definition_upload_chain_and_combo_endpoints() {
     let b = json_body(&resp);
     assert!(b.contains("\"found\":true"), "hover found: {b}");
     assert!(b.contains("KSampler"), "hover markdown: {b}");
+
+    // hover: クラス名のちょうど頭 (`.` の終了位置と一致する境界) でも返る。
+    // エディタは単語頭オフセットで hover を呼ぶため、境界で前のトークンを
+    // 掴むと情報が返らない回帰の確認。
+    let offset_head = src.find("KSampler").unwrap();
+    let body = serde_json::json!({"source": src, "offset": offset_head}).to_string();
+    let resp = app.post_json("/api/hover", &body);
+    let b = json_body(&resp);
+    assert!(b.contains("\"found\":true"), "hover at token head must be found: {b}");
+    assert!(b.contains("KSampler"), "hover markdown at token head: {b}");
 
     // definition: パラメータ使用箇所から宣言へジャンプできる
     let src2 = "use comfy.std as n\npub graph g(prompt: str) { let t = n.CLIPTextEncode(text = prompt, clip = ckpt) }";

@@ -569,13 +569,18 @@ impl<'a> Checker<'a> {
     }
 
     fn check_unary(&mut self, op: UnOp, t: Typed, span: Span) -> Typed {
-        if t.konst.is_none() && !t.ty.is_unknown() && self.in_graph() {
+        // 単項 `-` は数値の実行時オペランド可 (math ノードへ低下)。
+        // `!` はコンパイル時定数のみ。
+        if op == UnOp::Not
+            && t.konst.is_none()
+            && !t.ty.is_unknown()
+            && self.in_graph()
+        {
             self.diag(
                 "CCP0314",
                 span,
-                "unary operand must be a compile-time constant; runtime values (params \
-                 and node outputs) cannot be used in compile-time expressions — use a \
-                 ComfyUI math node (e.g. `n.ComfyMathExpression`) for runtime computation"
+                "operand of '!' must be a compile-time constant; runtime boolean \
+                 operators are not supported"
                     .to_owned(),
             );
         }
@@ -630,21 +635,26 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_binary(&mut self, op: BinOp, l: Typed, r: Typed, span: Span) -> Typed {
-        // 二項演算はコンパイル時定数のみ (lower 側 CCP0314 と合わせる)。
-        // `fn` 本体内では呼び出し側まで判定を遅らせる (`in_graph` 参照)。
-        if (l.konst.is_none() || r.konst.is_none()) && self.in_graph() {
+    /// 定数専用演算子 (比較・論理・文字列結合) の実行時オペランド診断 (CCP0314)。
+    /// 数値四則演算 (`+ - * / %`) は実行時オペランド可のため呼ばない。
+    /// `fn` 本体内では呼び出し側まで判定を遅らせる (`in_graph` 参照)。
+    fn diag_const_only_op(&mut self, op: BinOp, span: Span) {
+        if self.in_graph() {
             self.diag(
                 "CCP0314",
                 span,
                 format!(
-                    "operands of '{}' must be compile-time constants; runtime values \
-                     (params and node outputs) cannot be used here — use a ComfyUI \
-                     math node (e.g. `n.ComfyMathExpression`) for runtime arithmetic",
+                    "operands of '{}' must be compile-time constants; this operator \
+                     does not accept runtime values (params and node outputs) — only \
+                     numeric arithmetic (+ - * / %) lowers to a math node for \
+                     runtime values",
                     binop_str(op)
                 ),
             );
         }
+    }
+
+    fn check_binary(&mut self, op: BinOp, l: Typed, r: Typed, span: Span) -> Typed {
         let lt = l.ty.unraw().clone();
         let rt = r.ty.unraw().clone();
         match op {
@@ -656,6 +666,8 @@ impl<'a> Checker<'a> {
                         span,
                         format!("operands of '{}' must be bool, found `{}` and `{}`", binop_str(op), l.ty, r.ty),
                     );
+                } else if l.konst.is_none() || r.konst.is_none() {
+                    self.diag_const_only_op(op, span);
                 }
                 let konst = match (&l.konst, &r.konst) {
                     (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
@@ -664,6 +676,9 @@ impl<'a> Checker<'a> {
                 Typed { ty: Ty::Bool, konst }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if l.konst.is_none() || r.konst.is_none() {
+                    self.diag_const_only_op(op, span);
+                }
                 let konst = match (&l.konst, &r.konst) {
                     (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                     _ => None,
@@ -678,6 +693,10 @@ impl<'a> Checker<'a> {
                     && is_str_ty(&lt)
                     && is_str_ty(&rt)
                 {
+                    // 文字列結合はコンパイル時定数同士のみ (実行時文字列演算は無い)。
+                    if l.konst.is_none() || r.konst.is_none() {
+                        self.diag_const_only_op(op, span);
+                    }
                     let konst = match (&l.konst, &r.konst) {
                         (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                         _ => None,
@@ -685,6 +704,18 @@ impl<'a> Checker<'a> {
                     return Typed { ty: Ty::Str, konst };
                 }
                 if is_num_ty(&lt) && is_num_ty(&rt) {
+                    // 数値四則演算は実行時オペランド可 (低下時に math ノード化)。
+                    // ただし定数 0 での除算・剰余は実行時でも常に失敗するので診断する。
+                    if matches!(op, BinOp::Div | BinOp::Mod)
+                        && matches!(r.konst, Some(ConstValue::Int(0)) | Some(ConstValue::Float(0.0)))
+                    {
+                        self.diag(
+                            "CCP0316",
+                            span,
+                            "constant arithmetic failed: division by zero in constant arithmetic"
+                                .to_owned(),
+                        );
+                    }
                     let result_ty = if is_float_ty(&lt) || is_float_ty(&rt) {
                         Ty::Float
                     } else {
@@ -1266,7 +1297,11 @@ impl<'a> Checker<'a> {
                         Err(ConstEvalError::UnsupportedOperands) => PureEval::Runtime,
                         Err(e) => PureEval::Failed(e),
                     },
-                    PureEval::Runtime => PureEval::Blocked,
+                    // `-` は実行時可、 `!` は定数専用。
+                    PureEval::Runtime => match op {
+                        UnOp::Neg => PureEval::Runtime,
+                        UnOp::Not => PureEval::Blocked,
+                    },
                     other => other,
                 }
             }
@@ -1284,7 +1319,13 @@ impl<'a> Checker<'a> {
                     (PureEval::Failed(e), _) => PureEval::Failed(e),
                     (_, PureEval::Failed(e)) => PureEval::Failed(e),
                     (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
-                    _ => PureEval::Blocked,
+                    // 数値四則演算は実行時オペランド可。比較・論理は定数専用。
+                    _ => match op {
+                        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                            PureEval::Runtime
+                        }
+                        _ => PureEval::Blocked,
+                    },
                 }
             }
             ExprKind::FString(raw) => self.eval_fstring_pure(raw, env, depth),
@@ -2425,7 +2466,8 @@ pub graph g() -> Image {
     }
 
     #[test]
-    fn nonconst_unary_operand_is_ccp0314_at_check() {
+    fn runtime_neg_is_allowed_but_not_is_ccp0314() {
+        // 単項 `-` は数値の実行時オペランド可 (math ノードへ低下)。
         let src = r##"
 use comfy.std as n
 pub graph g(width: int = 512) -> Image {
@@ -2436,7 +2478,21 @@ pub graph g(width: int = 512) -> Image {
     image
 }
 "##;
-        assert_has(src, "CCP0314");
+        assert_clean(src);
+        // `!` はコンパイル時定数のみ。
+        let src_not = r##"
+use comfy.std as n
+pub graph g(flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    if !flag {
+        let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(src_not, "CCP0314");
     }
 
     #[test]
@@ -2456,13 +2512,66 @@ pub graph g(width: int = 512) -> Image {
     }
 
     #[test]
-    fn const_arithmetic_param_operand_is_ccp0314() {
-        // graph 引数 (実行時に差し替わる値) は定数として扱えない。
+    fn runtime_param_operand_arithmetic_is_allowed() {
+        // graph 引数は実行時値として四則演算できる (math ノードへ低下)。
         let src = VALID.replace("for scale in [1.5, 2.0]", "for scale in [1.5, 2.0]")
             .replace("width = 512, height = 512", "width = 512 * w, height = 512")
             .replace("pub graph txt2img(prompt: str, seed: seed = random)",
                      "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)");
-        assert_has(&src, "CCP0314");
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn runtime_arithmetic_in_const_contexts_is_ccp0314() {
+        // コンパイル時文脈 (for 反復回数・範囲・if 条件・f-string 補間) では
+        // 実行時演算の結果は使えない。
+        let for_src = r##"
+use comfy.std as n
+pub graph g(width: int = 512) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = width * 2, height = 512, batch_size = 1)
+    for i in 0..width * 2 {
+        n.SaveImage(images = n.VAEDecode(samples = latent, vae = ckpt.vae), filename_prefix = "x")
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(for_src, "CCP0314");
+        let if_src = r##"
+use comfy.std as n
+pub graph g(width: int = 512) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    if width * 2 > 0 {
+        let extra = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(if_src, "CCP0314");
+        // f-string 補間も定数必須。
+        assert_has(
+            &VALID.replace("text = prompt", "text = f\"w{width * 2}\"")
+                .replace("pub graph txt2img(prompt: str, seed: seed = random)",
+                         "pub graph txt2img(prompt: str, width: int = 512, seed: seed = random)"),
+            "CCP0314",
+        );
+        // 実行時比較も定数専用 (if 条件に限らず比較式自体が CCP0314)。
+        assert_has(
+            &if_src.replace("if width * 2 > 0", "if width > 0"),
+            "CCP0314",
+        );
+        // 定数 0 での実行時除算は CCP0316 (常に失敗する)。
+        assert_has(
+            &VALID.replace("width = 512, height = 512", "width = w / 0, height = 512")
+                .replace("pub graph txt2img(prompt: str, seed: seed = random)",
+                         "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)"),
+            "CCP0316",
+        );
     }
 
     #[test]
@@ -2518,7 +2627,7 @@ pub graph g() -> Image {
     }
 
     #[test]
-    fn fn_const_arithmetic_with_runtime_arg_is_ccp0314_at_call() {
+    fn fn_arithmetic_with_runtime_arg_is_allowed() {
         let src = r##"
 use comfy.std as n
 
@@ -2534,11 +2643,12 @@ pub graph g(width: int = 512) -> Image {
     image
 }
 "##;
-        assert_has(src, "CCP0314");
+        // 実行時引数でも `x * 2` は math ノード化されるためエラーにならない。
+        assert_clean(src);
     }
 
     #[test]
-    fn prim_socket_outputs_link_to_widgets_but_not_const_arith() {
+    fn prim_socket_outputs_link_to_widgets_and_runtime_arith() {
         // ComfyMathExpression の INT 出力は int ウィジェットへ繋げられる (実行時値)。
         let src = r##"
 use comfy.std as n
@@ -2552,11 +2662,8 @@ pub graph g(width: int = 512) -> Image {
 }
 "##;
         assert_clean(src);
-        // ただし実行時値同士の四則演算は言語ではできず CCP0314 になる。
-        assert_has(
-            &src.replace("width = wide.int", "width = wide.int * 2"),
-            "CCP0314",
-        );
+        // 実行時値同士の四則演算もできる (math ノード化される)。
+        assert_clean(&src.replace("width = wide.int", "width = wide.int * 2"));
     }
 
     #[test]
