@@ -445,7 +445,15 @@ fn set_at_path(root: &mut Value, segments: &[Value], value: Value) -> Result<(),
             *slot = value;
             Ok(())
         }
-        None => Err(format!("json_path target not found: `{last}`")),
+        // 既定値の無い宣言パラメータは emit 時に graph から省略されるため、
+        // 親オブジェクトが在ればキーを挿入する (例: CLIPTextEncode.text)。
+        None => match cur.as_object_mut() {
+            Some(map) => {
+                map.insert(last.to_owned(), value);
+                Ok(())
+            }
+            None => Err(format!("json_path target not found: `{last}`")),
+        },
     }
 }
 
@@ -750,6 +758,29 @@ mod tests {
         assert_eq!(prompt["n2"]["inputs"]["seed"], 42);
         // 値が無い param は既定値のまま
         assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
+    }
+
+    #[test]
+    fn apply_params_inserts_missing_input_key() {
+        // 既定値なしの宣言パラメータ (prompt: str) は emit 時に inputs から
+        // 省略される。patch は欠落キーを挿入できなければならない。
+        let bundle = json!({
+            "graph": {
+                "n1": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["n0", 1]}},
+                "n2": {"class_type": "KSampler", "inputs": {"steps": 20}}
+            },
+            "params": [
+                {"name": "prompt", "json_path": ["n1", "inputs", "text"],
+                 "json_paths": [["n1", "inputs", "text"]]},
+                {"name": "seed", "json_path": ["n2", "inputs", "seed"],
+                 "json_paths": [["n2", "inputs", "seed"]]}
+            ]
+        });
+        let values: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"prompt": "a cute cat", "seed": 42})).unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
+        assert_eq!(prompt["n1"]["inputs"]["text"], "a cute cat");
+        assert_eq!(prompt["n2"]["inputs"]["seed"], 42);
     }
 
     #[test]
