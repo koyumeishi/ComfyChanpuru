@@ -49,7 +49,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、157 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、158 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 
@@ -236,6 +236,27 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
     生成画像を入力に使う操作もリストへ追記できる。
   - 履歴カードから **Copy prompt** (prompt 系の入力値をそのままコピー) ができる
     ようにした (Copy values / Reuse inputs は従来通り)。
+
+## generate レイアウト再構成・editor 改善（2026-12-10 追加）
+
+- **generate レイアウト**: bundle 関連（現在バナー＋ライブラリ選択＋ファイル/貼付）を
+  画面上段フル幅のコンパクトな1行に統合。出力（Last output）は右側カラムに置き、
+  履歴はその上に重なるオーバーレイ（History ボタンで開閉、状態を保存）になった。
+  パラメータは個別カードとして表示する。
+- **複数 Raw\<str\> 画像の候補・プレビュー修正**: `populateFileSelects` を
+  要素再利用（select は入れ替えず選択肢だけ更新）＋パラメータごとの即時
+  サムネイル更新に書き換え、アップロード／Use as input の後に全画像候補を
+  リフレッシュするようにした（従来は2つ目以降の候補が古いままだった）。
+- **editor カーソルずれ対策**: ハイライト層の同期を scroll から transform に変更し、
+  スクロールバー幅の違いによるクランプ差を排除。font/margin/ligature を
+  textarea と厳密に一致させた。ライブラリ（CodeMirror 等）への置換は行わない
+  （単一ファイル・ビルド不要の構成を維持）。
+- **vim モード（部分集合）**: トグル付きで提供。Esc/i・hjkl・w/b/e・0/$/^・
+  gg/G・x/dd/yy/p/u に対応し、補完ポップアップ表示中と Ctrl/Meta 組み合わせは
+  従来ショートカットに委ねる。状態は localStorage に保存。
+- **サンプル追加**: `examples/bundle_params.chanpuru`（param 型カタログ）と
+  `examples/bundle_images.chanpuru`（Raw\<str\> 複数画像入力）を追加し、
+  Samples メニューに登録した。
 
 ## 次の作業順序（提案）
 

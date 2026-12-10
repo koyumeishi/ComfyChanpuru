@@ -62,13 +62,14 @@
   #gutter .err { color: #ff7b72; font-weight: bold; }
   #gutter .warn { color: #e3b341; }
   /* ---------- syntax highlight overlay (transparent textarea over <pre>) ---------- */
-  .codefont { padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; letter-spacing: 0; }
+  .codefont { padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; overflow-wrap: normal; letter-spacing: 0; font-variant-ligatures: none; }
   #editorWrap { position: relative; flex: 1; min-width: 0; background: #1b1e24; }
   #hl { position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none; z-index: 0; }
   /* <code> の UA スタイル (generic monospace) が継承より優先され、textarea とフォントが
-     食い違うとハイライト層がキャレットからずれる。必ず textarea と同じ書体にする。 */
-  #hl code { font-family: inherit; }
-  #source { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; background: transparent; color: transparent; caret-color: #e8eaed; z-index: 1; overflow-x: auto; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; }
+     食い違うとハイライト層がキャレットからずれる。必ず textarea と同じ書体にする。
+     同期は scroll ではなく transform で行う (scrollbar 幅の違いによるクランプ差をなくす)。 */
+  #hl code { display: block; font: inherit; letter-spacing: inherit; transform-origin: 0 0; will-change: transform; }
+  #source { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; margin: 0; outline: none; resize: none; background: transparent; color: transparent; caret-color: #e8eaed; z-index: 1; overflow-x: auto; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 19px; tab-size: 4; white-space: pre; letter-spacing: 0; font-variant-ligatures: none; }
   #source::selection { background: rgba(79,124,255,.35); }
   #editorWrap.hl-off #source { color: #e8eaed; }
   #editorWrap.hl-off #hl { display: none; }
@@ -151,6 +152,7 @@
     <button id="formatBtn">Format</button>
     <button id="checkBtn">Check</button>
     <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
+    <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>
     <div class="sep"></div>
     <label for="server">ComfyUI:</label>
     <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
@@ -226,7 +228,7 @@
 <footer>
   <span id="schemaInfo">schema: loading…</span>
   <span id="diagSummary"></span>
-  <span class="right" id="cursorPos">Ln 1, Col 1</span>
+  <span class="right"><span id="vimMode"></span> <span id="cursorPos">Ln 1, Col 1</span></span>
 </footer>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -290,11 +292,17 @@ function updateGutter() {
   gutterEl.innerHTML = html;
   gutterEl.scrollTop = sourceEl.scrollTop;
 }
+function syncHlTransform() {
+  const code = $('hlCode');
+  if (code) {
+    code.style.transform = 'translate(' + (-sourceEl.scrollLeft) + 'px,' + (-sourceEl.scrollTop) + 'px)';
+  }
+}
 function syncScroll() {
   gutterEl.scrollTop = sourceEl.scrollTop; gutterEl.scrollLeft = 0;
-  const hl = $('hl');
-  hl.scrollTop = sourceEl.scrollTop; hl.scrollLeft = sourceEl.scrollLeft;
+  syncHlTransform();
 }
+window.addEventListener('resize', syncScroll);
 function updateCursor() {
   const pos = sourceEl.selectionStart;
   const upto = sourceEl.value.slice(0, pos);
@@ -587,8 +595,7 @@ function renderHighlightNow() {
     html += classes.length ? '<span class="' + classes.join(' ') + '">' + text + '</span>' : text;
   }
   code.innerHTML = html + ' ';
-  hl.scrollTop = sourceEl.scrollTop;
-  hl.scrollLeft = sourceEl.scrollLeft;
+  syncHlTransform();
 }
 
 function scheduleHighlight() {
@@ -1456,6 +1463,228 @@ sourceEl.addEventListener('scroll', () => { syncScroll(); hideHover(); if (!comp
 sourceEl.addEventListener('click', updateCursor);
 sourceEl.addEventListener('keyup', updateCursor);
 sourceEl.addEventListener('blur', () => setTimeout(closeComp, 150));
+// ---------- vim mode (subset) ----------
+// Esc/i でモード切替、hjkl・w/b/e・0/$/^・gg/G 移動、x/dd/yy/p/u。
+// 補完ポップアップ表示中と Ctrl/Meta の組み合わせは通常ハンドラに委ねる。
+let vimEnabled = false;
+let vimMode = 'normal';
+let vimPending = '';
+let vimPendingTimer = null;
+let vimRegister = '';
+let vimRegisterLinewise = false;
+function vimBadge() {
+  const el = $('vimMode');
+  if (el) el.textContent = vimEnabled ? (vimMode === 'normal' ? 'NORMAL' : 'INSERT') : '';
+}
+function setVimEnabled(on) {
+  vimEnabled = on;
+  vimMode = 'normal';
+  vimPending = '';
+  $('vimToggle').checked = on;
+  vimBadge();
+}
+try { vimEnabled = localStorage.getItem('comfyc-editor-vim') === '1'; } catch (e) {}
+$('vimToggle').addEventListener('change', (e) => {
+  setVimEnabled(e.target.checked);
+  try { localStorage.setItem('comfyc-editor-vim', e.target.checked ? '1' : '0'); } catch (err) {}
+  if (vimEnabled) sourceEl.focus();
+});
+function vimInfo() {
+  const v = sourceEl.value;
+  const pos = sourceEl.selectionStart || 0;
+  const upto = v.slice(0, pos);
+  const line = upto.split('\n').length - 1;
+  const col = pos - (upto.lastIndexOf('\n') + 1);
+  return { v, pos, line, col };
+}
+function vimSetCursor(pos) {
+  pos = Math.max(0, Math.min(pos, sourceEl.value.length));
+  sourceEl.setSelectionRange(pos, pos);
+  updateCursor();
+}
+function vimLineStart(line) {
+  const lines = sourceEl.value.split('\n');
+  let off = 0;
+  for (let i = 0; i < line && i < lines.length; i++) off += lines[i].length + 1;
+  return off;
+}
+function vimFirstNonBlank(line) {
+  const text = sourceEl.value.split('\n')[line] || '';
+  const m = text.match(/\S/);
+  return vimLineStart(line) + (m ? m.index : 0);
+}
+function vimWordClass(ch) {
+  if (ch === undefined || ch === '' || /\s/.test(ch)) return 'space';
+  return /[A-Za-z0-9_]/.test(ch) ? 'word' : 'punct';
+}
+function vimMotionWord(forward) {
+  const { v, pos } = vimInfo();
+  let i = pos;
+  if (forward) {
+    const cls = vimWordClass(v[i]);
+    while (i < v.length && vimWordClass(v[i]) === cls) i++;
+    while (i < v.length && /\s/.test(v[i])) i++;
+  } else {
+    i = pos - 1;
+    while (i > 0 && /\s/.test(v[i])) i--;
+    const cls = vimWordClass(v[i]);
+    while (i > 0 && vimWordClass(v[i - 1]) === cls) i--;
+  }
+  return i;
+}
+function vimMotionEnd() {
+  const { v, pos } = vimInfo();
+  let i = pos + 1;
+  while (i < v.length && /\s/.test(v[i])) i++;
+  if (i >= v.length) return v.length;
+  const cls = vimWordClass(v[i]);
+  while (i + 1 < v.length && vimWordClass(v[i + 1]) === cls) i++;
+  return i;
+}
+function vimReplaceRange(start, end, text) {
+  sourceEl.setRangeText(text, start, end, 'end');
+  sourceEl.dispatchEvent(new Event('input'));
+}
+$('editorWrap').addEventListener('keydown', (e) => {
+  if (!vimEnabled || e.isComposing) return;
+  const compOpen = !$('completionPopup').classList.contains('hidden');
+  if (e.ctrlKey && e.key === '[' && vimMode === 'insert' && !compOpen) {
+    e.preventDefault(); e.stopPropagation();
+    vimMode = 'normal'; vimPending = ''; vimBadge();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (vimMode === 'insert') {
+    if (e.key === 'Escape' && !compOpen && $('hoverPopup').classList.contains('hidden')) {
+      e.preventDefault(); e.stopPropagation();
+      vimMode = 'normal'; vimPending = ''; vimBadge();
+    }
+    return;
+  }
+  if (compOpen) return;
+  const { v, pos, line, col } = vimInfo();
+  const lines = v.split('\n');
+  const lineText = lines[line] || '';
+  const lineStart = vimLineStart(line);
+  const lineEnd = lineStart + lineText.length;
+  const handled = () => { e.preventDefault(); e.stopPropagation(); };
+  const setPending = (p) => {
+    vimPending = p;
+    clearTimeout(vimPendingTimer);
+    vimPendingTimer = setTimeout(() => { vimPending = ''; }, 800);
+  };
+  if (vimPending === 'g') {
+    vimPending = '';
+    if (e.key === 'g') { handled(); vimSetCursor(vimFirstNonBlank(0)); }
+    return;
+  }
+  if (vimPending === 'd' || vimPending === 'y') {
+    const op = vimPending;
+    vimPending = '';
+    if (e.key === op) {
+      handled();
+      vimRegister = lineText;
+      vimRegisterLinewise = true;
+      if (op === 'd' && lines.length > 1) {
+        let start, end;
+        if (line < lines.length - 1) { start = lineStart; end = lineEnd + 1; }
+        else { start = lineStart - 1; end = lineEnd; }
+        vimReplaceRange(start, end, '');
+        vimSetCursor(Math.min(start, sourceEl.value.length));
+      }
+    }
+    return;
+  }
+  switch (e.key) {
+    case 'Escape': handled(); return;
+    case 'i': handled(); vimMode = 'insert'; vimBadge(); return;
+    case 'a': handled(); vimSetCursor(Math.min(pos + 1, lineEnd)); vimMode = 'insert'; vimBadge(); return;
+    case 'A': handled(); vimSetCursor(lineEnd); vimMode = 'insert'; vimBadge(); return;
+    case 'I': handled(); vimSetCursor(vimFirstNonBlank(line)); vimMode = 'insert'; vimBadge(); return;
+    case 'o': {
+      handled();
+      const indent = (lineText.match(/^\s*/) || [''])[0];
+      vimReplaceRange(lineEnd, lineEnd, '\n' + indent);
+      vimSetCursor(lineEnd + 1 + indent.length);
+      vimMode = 'insert'; vimBadge();
+      return;
+    }
+    case 'O': {
+      handled();
+      const indent = (lineText.match(/^\s*/) || [''])[0];
+      vimReplaceRange(lineStart, lineStart, indent + '\n');
+      vimSetCursor(lineStart + indent.length);
+      vimMode = 'insert'; vimBadge();
+      return;
+    }
+    case 'h': case 'ArrowLeft': case 'Backspace':
+      handled(); vimSetCursor(Math.max(pos - 1, lineStart)); return;
+    case 'l': case 'ArrowRight': case ' ':
+      handled(); vimSetCursor(Math.min(pos + 1, lineEnd)); return;
+    case 'j': case 'ArrowDown': {
+      handled();
+      const nl = Math.min(line + 1, lines.length - 1);
+      vimSetCursor(vimLineStart(nl) + Math.min(col, (lines[nl] || '').length));
+      return;
+    }
+    case 'k': case 'ArrowUp': {
+      handled();
+      const pl = Math.max(line - 1, 0);
+      vimSetCursor(vimLineStart(pl) + Math.min(col, (lines[pl] || '').length));
+      return;
+    }
+    case 'w': handled(); vimSetCursor(vimMotionWord(true)); return;
+    case 'b': handled(); vimSetCursor(vimMotionWord(false)); return;
+    case 'e': handled(); vimSetCursor(vimMotionEnd()); return;
+    case '0': handled(); vimSetCursor(lineStart); return;
+    case '^': handled(); vimSetCursor(vimFirstNonBlank(line)); return;
+    case '$': handled(); vimSetCursor(lineEnd); return;
+    case 'Enter': {
+      handled();
+      const nl = Math.min(line + 1, lines.length - 1);
+      vimSetCursor(vimFirstNonBlank(nl));
+      return;
+    }
+    case 'g': handled(); setPending('g'); return;
+    case 'G': handled(); vimSetCursor(vimFirstNonBlank(lines.length - 1)); return;
+    case 'd': handled(); setPending('d'); return;
+    case 'y': handled(); setPending('y'); return;
+    case 'x': {
+      handled();
+      if (pos < lineEnd) {
+        vimRegister = v.slice(pos, pos + 1);
+        vimRegisterLinewise = false;
+        vimReplaceRange(pos, pos + 1, '');
+        vimSetCursor(pos);
+      }
+      return;
+    }
+    case 'p': {
+      handled();
+      if (vimRegister) {
+        if (vimRegisterLinewise) {
+          const at = lineEnd < v.length ? lineEnd + 1 : lineEnd;
+          const text = (lineEnd < v.length ? '' : '\n') + vimRegister;
+          vimReplaceRange(at, at, text);
+          vimSetCursor(lineEnd < v.length ? at : at + 1);
+        } else {
+          vimReplaceRange(pos, pos, vimRegister);
+          vimSetCursor(pos + vimRegister.length - 1);
+        }
+      }
+      return;
+    }
+    case 'u':
+      handled();
+      try { document.execCommand('undo'); } catch (err) {}
+      updateCursor();
+      return;
+    default:
+      if (e.key.length === 1) handled();
+  }
+}, true);
+if (vimEnabled) { $('vimToggle').checked = true; vimBadge(); }
+
 sourceEl.addEventListener('keydown', (e) => {
   if (e.key === 'F12') {
     e.preventDefault();

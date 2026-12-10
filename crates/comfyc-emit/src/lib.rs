@@ -187,7 +187,10 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
                 unreachable!("link_names only contains links")
             };
             let link_id = links.len() as i64 + 1;
-            let ty = link_type(schema, graph, specs[name.as_str()], src, *src_slot);
+            let ty = match spec_for_expanded(&specs, name) {
+                Some(spec) => link_type(schema, graph, spec, src, *src_slot),
+                None => "*".to_owned(),
+            };
             out_links
                 .entry((src.clone(), *src_slot))
                 .or_default()
@@ -337,6 +340,24 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
         "extra": {},
         "version": 0.4,
     }))
+}
+
+/// 入力名から spec を引く。autogrow 展開名 (`images.image0` 等) は親 spec を返す。
+fn spec_for_expanded<'a>(
+    specs: &std::collections::HashMap<&str, &'a comfyc_schema::InputSpec>,
+    name: &str,
+) -> Option<&'a comfyc_schema::InputSpec> {
+    if let Some(s) = specs.get(name) {
+        return Some(s);
+    }
+    specs.values().find(|spec| {
+        spec.autogrow_template().is_some_and(|tpl| {
+            name.strip_prefix(&format!("{}.", spec.name)).is_some_and(|suffix| {
+                tpl.names.iter().any(|n| n == suffix)
+                    || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
+            })
+        })
+    }).copied()
 }
 
 fn link_type(
@@ -825,6 +846,17 @@ mod tests {
                 "output": [],
                 "output_name": [],
                 "output_node": true
+            },
+            "GLSLShader": {
+                "input": { "required": {
+                    "fragment_shader": ["STRING", {"default": ""}],
+                    "images": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {"image": ["IMAGE", {}]}},
+                        "prefix": "image", "min": 0, "max": 5
+                    }}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE0"]
             }
         }))
     }
@@ -920,6 +952,41 @@ mod tests {
             .collect();
         ids.sort();
         assert_eq!(ids, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn workflow_autogrow_expanded_link_does_not_panic() {
+        // autogrow 展開名 (`images.image0`) へのリンクで panic せず emit できること。
+        let schema = workflow_fixture_schema();
+        let link = |node: &str, slot: u32| InputValue::Link { node: node.into(), slot };
+        let graph = Graph {
+            nodes: vec![
+                Node::new("g/img#0", "GLSLShader")
+                    .with_input(
+                        "fragment_shader",
+                        InputValue::Const(C::Str("void main() {}".into())),
+                    )
+                    .with_input("images.image0", link("g/ckpt#0", 0)),
+                Node::new("g/ckpt#0", "CheckpointLoaderSimple").with_input(
+                    "ckpt_name",
+                    InputValue::Const(C::Str("v1-5-pruned-emaonly.safetensors".into())),
+                ),
+                Node::new("g/save#0", "SaveImage")
+                    .with_input("images", link("g/img#0", 0))
+                    .with_input("filename_prefix", InputValue::Const(C::Str("x".into()))),
+            ],
+            params: Vec::new(),
+            outputs: vec!["g/save#0".into()],
+        };
+        let workflow = to_workflow_json(&graph, &schema).expect("emit autogrow workflow");
+        let glsl = find_node(&workflow, "GLSLShader");
+        let input = glsl["inputs"]
+            .as_array()
+            .expect("inputs")
+            .iter()
+            .find(|i| i["name"] == "images.image0")
+            .expect("expanded autogrow input in workflow");
+        assert!(input["link"].as_i64().is_some(), "link id present: {input}");
     }
 
     #[test]

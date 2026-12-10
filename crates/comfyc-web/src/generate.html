@@ -112,10 +112,25 @@
   .listItemRow button { flex: none; margin-top: 0; }
   /* ---------- bundle 一括り / 履歴折りたたみ / Last output ---------- */
   .bundledBanner { margin-top: 0; margin-bottom: .7rem; }
-  .histBar { display: flex; justify-content: flex-end; margin-top: .6rem; }
-  .histBar button { margin-top: 0; }
-  #genLayout.histCollapsed { grid-template-columns: 1fr; }
-  #genLayout.histCollapsed .colSide { display: none; }
+  /* ---------- 上段 bundle / 右 output + 履歴オーバーレイ ---------- */
+  .bundleTopCard { margin-top: .8rem; }
+  .bundleTopRow { display: flex; gap: .9rem; align-items: end; flex-wrap: wrap; }
+  .bundleTopRow #bundleBanner { flex: 1 1 400px; margin: 0; }
+  .bundleTopControls { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
+  .bundleTopField { flex: 1; min-width: 170px; }
+  .bundleTopField label { margin-top: 0; }
+  .bundleTopControls button { margin-top: 0; }
+  .bundlePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
+  .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) minmax(330px, 470px); gap: 1rem; align-items: start; margin-top: .8rem; }
+  @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } }
+  .colOutput { position: relative; }
+  #lastOutputCard { margin-top: 0; }
+  .cardHeadRow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+  .cardHeadRow h2 { margin: 0; }
+  .cardHeadRow button { margin-top: 0; }
+  .histOverlay { position: absolute; inset: 0; overflow: auto; background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .7rem .8rem; z-index: 6; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
+  .histOverlay.hidden { display: none; }
+  .paramCard { border: 1px solid #2b303c; border-radius: 8px; padding: .45rem .65rem; background: #191d25; }
   .lastThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; margin-top: .5rem; }
   .lastThumbs img { width: 100%; border-radius: 8px; cursor: zoom-in; display: block; background: #14161b; }
   .lastThumbs img.broken { opacity: .35; cursor: default; }
@@ -147,54 +162,45 @@
   </div>
 </header>
 
-<div class="histBar">
-  <button id="historyToggle" class="secondary small" type="button">Hide history pane</button>
-</div>
-
-<main class="layout" id="genLayout">
-  <div class="colMain">
-    <section class="card">
-      <h2>Bundle</h2>
-      <div id="bundleBanner" class="banner bundledBanner">
-        <div class="bannerMain">
-          <div id="bannerName">No bundle loaded</div>
-          <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
-          <div id="meta"></div>
-          <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
-        </div>
-        <div class="bannerSave">
-          <div>
-            <label for="saveName">Save as</label>
-            <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
-          </div>
-          <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
-        </div>
+<section class="card bundleTopCard">
+  <div class="bundleTopRow">
+    <div id="bundleBanner" class="banner bundledBanner">
+      <div class="bannerMain">
+        <div id="bannerName">No bundle loaded</div>
+        <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
+        <div id="meta"></div>
+        <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
       </div>
-      <div class="row">
+      <div class="bannerSave">
         <div>
-          <label for="bundleSelect">Saved bundles (library)</label>
-          <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
+          <label for="saveName">Save as</label>
+          <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
         </div>
-        <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
+        <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
       </div>
-      <div class="row">
-        <div>
-          <label for="bundleFile">Open a bundle file (.bundle.json)</label>
-          <input type="file" id="bundleFile" accept=".json,application/json">
-        </div>
+    </div>
+    <div class="bundleTopControls">
+      <div class="bundleTopField">
+        <label for="bundleSelect">Saved bundles (library)</label>
+        <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
       </div>
-      <details>
+      <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
+      <div class="bundleTopField">
+        <label for="bundleFile">Open a bundle file (.bundle.json)</label>
+        <input type="file" id="bundleFile" accept=".json,application/json">
+      </div>
+      <details class="bundlePasteDetails">
         <summary>Paste bundle JSON (or a prompt JSON)</summary>
         <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
         <textarea id="bundlePaste" rows="5" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
         <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
       </details>
-    </section>
+    </div>
+  </div>
+</section>
 
-    <section class="card" id="lastOutputCard">
-      <h2>Last output</h2>
-      <div id="lastOutput" class="muted">No output yet — generated images will appear here (they also land in History).</div>
-    </section>
+<main class="genMain">
+  <div class="colMain">
 
     <section class="card">
       <h2>Parameters</h2>
@@ -313,10 +319,20 @@
     </section>
   </div>
 
-  <div class="colSide">
-    <section class="card">
-      <h2>History</h2>
-      <div class="histTools">
+  <div class="colOutput">
+    <section class="card" id="lastOutputCard">
+      <div class="cardHeadRow">
+        <h2>Last output</h2>
+        <button id="historyToggle" class="secondary small" type="button">History</button>
+      </div>
+      <div id="lastOutput" class="muted">No output yet — generated images will appear here (they also land in History).</div>
+    </section>
+    <div id="historyPane" class="histOverlay hidden" aria-label="history">
+      <div class="cardHeadRow">
+        <h2>History</h2>
+        <button id="historyClose" class="secondary small" type="button">Close</button>
+      </div>
+      <div class="histTools" style="margin-top:.6rem">
         <div>
           <label for="historySearch" style="margin-top:0">Filter history</label>
           <input type="text" id="historySearch" placeholder="bundle name / values / filename…" spellcheck="false">
@@ -326,7 +342,7 @@
       </div>
       <div id="historyEmpty" class="muted" style="margin-top:.6rem"></div>
       <div id="gallery"></div>
-    </section>
+    </div>
   </div>
 </main>
 
@@ -817,8 +833,8 @@ function fetchInputFiles() {
   };
   return inputFilesCache.promise;
 }
-function fillListFileSelect(sel, files) {
-  const current = sel.value;
+function fillListFileSelect(sel, files, currentValue) {
+  const current = currentValue !== undefined ? currentValue : sel.value;
   sel.innerHTML = '';
   const empty = document.createElement('option');
   empty.value = ''; empty.textContent = '(no file)';
@@ -868,48 +884,46 @@ function syncListFileRow(name, idx) {
 // bundle に埋め込まれた選択肢はコンパイル時点のものなので、サーバの入力ファイル一覧で置き換える。
 async function populateFileSelects() {
   if (!bundle) return;
-  const targets = [];
+  const names = [];
   for (const p of bundle.params || []) {
     const el = $('param-' + p.name);
-    if (el && el.dataset.fileParam) targets.push(el);
+    if (el && el.dataset.fileParam) names.push(p.name);
   }
-  if (!targets.length) return;
-  const server = $('server').value.replace(/\/+$/, '');
-  let files;
-  try {
-    const resp = await fetch('/api/generate/input-files?server=' + encodeURIComponent(server));
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    files = (await resp.json()).files || [];
-  } catch (e) {
-    return; // 取れなければ元の入力 (テキスト / コンパイル時の選択肢) のまま
-  }
-  if (!files.length) return;
-  for (const el of targets) {
+  if (!names.length) return;
+  const files = await fetchInputFiles();
+  if (!files.length) return; // 取れなければ元の入力 (テキスト / コンパイル時の選択肢) のまま
+  for (const name of names) {
+    const el = $('param-' + name);
+    if (!el) continue;
     const current = el.value;
-    const sel = document.createElement('select');
-    sel.id = el.id;
-    sel.dataset.kind = el.dataset.kind || '';
-    sel.dataset.fileParam = '1';
-    if (current && !files.includes(current)) {
-      const o = document.createElement('option');
-      o.value = current; o.textContent = current;
-      sel.appendChild(o);
+    let sel = el;
+    if (el.tagName !== 'SELECT') {
+      // テキスト入力の場合は select へ置き換える (以降は同じ要素を使い回す)。
+      sel = document.createElement('select');
+      sel.id = el.id;
+      sel.dataset.kind = el.dataset.kind || '';
+      sel.dataset.fileParam = '1';
+      if (el.parentNode) el.parentNode.replaceChild(sel, el);
     }
-    for (const f of files) {
-      const o = document.createElement('option');
-      o.value = f; o.textContent = f;
-      sel.appendChild(o);
-    }
-    if (current) sel.value = current;
-    if (el.parentNode && el.parentNode.replaceChild) {
-      el.parentNode.replaceChild(sel, el);
-    } else if (el.parentNode) {
-      el.parentNode.removeChild(el);
-      el.parentNode.appendChild(sel);
-    }
+    fillListFileSelect(sel, files, current);
+    updateFileThumb(name);
   }
-  for (const el of targets) updateFileThumb(el.id.slice('param-'.length));
   status('image file list loaded from the server (' + files.length + ' files)');
+}
+
+// アップロード等でファイル一覧が変わった後に全候補をリフレッシュする。
+function refreshAllFileCandidates() {
+  inputFilesCache = { server: null, promise: null };
+  populateFileSelects();
+  fetchInputFiles().then(files => {
+    document.querySelectorAll('.listFileSelect').forEach(sel => {
+      if (!sel.isConnected) return;
+      const idx = parseInt(sel.dataset.listIndex || '0', 10);
+      const els = listItemEls(sel.dataset.listForFile);
+      const cur = els[idx] ? els[idx].value : sel.value;
+      fillListFileSelect(sel, files, cur);
+    });
+  });
 }
 
 function buildForm(restoreValues) {
@@ -918,7 +932,8 @@ function buildForm(restoreValues) {
   colorControls = {};
   for (const p of bundle.params || []) {
     const wrap = document.createElement('div');
-    if (!hasPaths(p)) wrap.className = 'unused';
+    wrap.className = 'paramCard';
+    if (!hasPaths(p)) wrap.classList.add('unused');
     const t = paramTypeOf(p);
     const isFileList = isFileListParam(p);
     const isFile = isFileParam(p) || !!t.upload || isFileList;
@@ -1392,6 +1407,7 @@ async function uploadImageFileToParam(name, file, sourceLabel) {
   try {
     const value = await uploadImageRaw(file);
     setFileParamValue(name, value);
+    refreshAllFileCandidates();
     status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
   } catch (e) {
     status('error: upload failed: ' + e.message);
@@ -1415,6 +1431,7 @@ async function uploadImageFileToList(name, file, sourceLabel, index) {
     renderListItems(p, items);
     syncListHidden(name);
     scheduleStoreValues();
+    refreshAllFileCandidates();
     status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
   } catch (e) {
     status('error: upload failed: ' + e.message);
@@ -1434,6 +1451,7 @@ async function useAsInputForParam(name, refBody) {
       throw new Error((data && data.error) || ('HTTP ' + resp.status));
     }
     setFileParamValue(name, data.value);
+    refreshAllFileCandidates();
     status('using previous output as input: ' + data.value + ' (param "' + name + '")');
   } catch (e) {
     status('error: failed to use output as input: ' + e.message);
@@ -2484,21 +2502,23 @@ async function refreshHistory() {
   }
 }
 
-// ---------- 履歴ペインの折りたたみ (状態は localStorage に保持) ----------
+// ---------- 履歴オーバーレイ (output の上に一時表示する。状態は保存) ----------
 function setHistoryPaneOpen(open) {
-  const layout = $('genLayout');
-  if (layout) layout.classList.toggle('histCollapsed', !open);
+  const pane = $('historyPane');
+  if (pane) pane.classList.toggle('hidden', !open);
   const btn = $('historyToggle');
-  if (btn) btn.textContent = open ? 'Hide history pane' : 'Show history pane';
+  if (btn) btn.textContent = open ? 'Hide history' : 'History';
   try { localStorage.setItem('comfyc-generate-history-open', open ? '1' : '0'); } catch (e) {}
 }
 function historyPaneOpen() {
-  try { return localStorage.getItem('comfyc-generate-history-open') !== '0'; } catch (e) { return true; }
+  // 一時的なオーバーレイなので既定は閉じる (保存されていればそれに従う)。
+  try { return localStorage.getItem('comfyc-generate-history-open') === '1'; } catch (e) { return false; }
 }
 $('historyToggle').addEventListener('click', () => {
-  const layout = $('genLayout');
-  setHistoryPaneOpen(!!(layout && layout.classList.contains('histCollapsed')));
+  const pane = $('historyPane');
+  setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
 });
+$('historyClose').addEventListener('click', () => setHistoryPaneOpen(false));
 
 $('historySearch').addEventListener('input', renderHistory);
 $('refreshHistoryBtn').addEventListener('click', refreshHistory);

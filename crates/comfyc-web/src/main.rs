@@ -1400,6 +1400,16 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         "helpers.chanpuru",
         include_str!("../../../examples/helpers.chanpuru"),
     ),
+    (
+        "bundle 入力カタログ (param 型・範囲・seed)",
+        "bundle_params.chanpuru",
+        include_str!("../../../examples/bundle_params.chanpuru"),
+    ),
+    (
+        "複数の画像入力 (Raw<str>)",
+        "bundle_images.chanpuru",
+        include_str!("../../../examples/bundle_images.chanpuru"),
+    ),
 ];
 
 fn handle_samples(request: Request) {

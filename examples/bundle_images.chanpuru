@@ -1,0 +1,16 @@
+use comfy.std as n
+
+// 複数の画像入力 (Raw<str>) の例です。
+// generate ではパラメータごとに画像ファイルの候補選択とプレビューが付きます。
+// 画像ファイルは ComfyUI の input フォルダにあるファイル名を指定します。
+
+pub graph bundle_images(
+    image_a: Raw<str> = "cfl_test.png",
+    image_b: Raw<str> = "cfl_test.png",
+) -> Image {
+    let a = n.LoadImage(image = image_a)
+    let b = n.LoadImage(image = image_b)
+    n.SaveImage(images = a.image, filename_prefix = "bundle_a")
+    n.SaveImage(images = b.image, filename_prefix = "bundle_b")
+    a.image
+}

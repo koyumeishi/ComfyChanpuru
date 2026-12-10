@@ -1,0 +1,42 @@
+use comfy.std as n
+
+// bundle パラメータの型カタログ例です。
+// pub graph の引数はそのまま generate の入力フォームになります:
+//   str (multiline) / 絞り込み型 int・float / Raw<str> (列挙 widget 用) / seed
+//
+// コンパイルすると bundle.json が生成され、generate ページで
+// スライダー・数値欄・プルダウンとして表示されます。
+// なお list<T> 型のパラメータも宣言できます (要素ごとの入力欄になります) が、
+// AUTOGROW 入力 (GLSLShader の floats 等) へ渡す場合はリテラルリストが必要です。
+
+pub graph bundle_params(
+    prompt: str = "a cat sitting on a roof",
+    negative: str = "blurry, low quality",
+    width: int<64..=2048> = 1024,
+    height: int<64..=2048> = 768,
+    steps: int<1..=50> = 28,
+    cfg: float<0.0..=20.0> = 7.0,
+    denoise: float<0.0..=1.0> = 0.85,
+    sampler: Raw<str> = "euler",
+    seed: seed = random,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1)
+    let sampled = n.KSampler(
+        model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+        seed = seed, steps = steps, cfg = cfg,
+        sampler_name = sampler, scheduler = "normal", denoise = denoise,
+    )
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae)
+    // AUTOGROW 入力 (floats) へリテラルリストを渡す例。
+    let tinted = n.GLSLShader(
+        fragment_shader = r#"void main() { gl_FragColor = vec4(1.0); }"#,
+        size_mode = "from_input",
+        images = [image],
+        floats = [1.0, 0.9, 0.8],
+    )
+    n.SaveImage(images = tinted.image0, filename_prefix = "bundle_params")
+    tinted.image0
+}

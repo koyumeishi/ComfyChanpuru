@@ -162,6 +162,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "jumpToDefinitionAtUtf16",
         "/api/hover",
         "/api/definition",
+        // vim モード (部分集合) と transform によるハイライト同期
+        "id=\"vimToggle\"",
+        "id=\"vimMode\"",
+        "setVimEnabled",
+        "syncHlTransform",
     ] {
         assert!(
             editor.contains(needle),
@@ -212,11 +217,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "presetSelect",
         "Use as input",
         "Re-run",
-        // bundle 一括り / 折りたたみ履歴ペイン / Last output / 複数画像入力 / prompt コピー
+        // bundle 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 / prompt コピー
         "id=\"bundleBanner\"",
-        "id=\"genLayout\"",
+        "bundleTopCard",
+        "genMain",
         "id=\"historyToggle\"",
-        "histCollapsed",
+        "id=\"historyPane\"",
+        "histOverlay",
+        "id=\"historyClose\"",
         "id=\"lastOutput\"",
         "renderLastOutput",
         "promptTextOf",
@@ -225,6 +233,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "listFileSelect",
         "uploadImageFileToList",
         "syncListFileRow",
+        "refreshAllFileCandidates",
     ] {
         assert!(
             generate.contains(needle),
@@ -458,7 +467,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         .iter()
         .map(|s| s["file"].as_str().unwrap_or(""))
         .collect();
-    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru"] {
+    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru"] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
     for s in samples {
