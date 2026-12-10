@@ -1,12 +1,12 @@
 use comfy.std as n
 
-// 複数の画像入力 (Raw<str>) の例です。
+// 複数の画像入力 (DynamicEnum) の例です。
 // generate ではパラメータごとに画像ファイルの候補選択とプレビューが付きます。
 // 画像ファイルは ComfyUI の input フォルダにあるファイル名を指定します。
 
 pub graph bundle_images(
-    image_a: Raw<str> = "cfl_test.png",
-    image_b: Raw<str> = "cfl_test.png",
+    image_a: DynamicEnum = "cfl_test.png",
+    image_b: DynamicEnum = "cfl_test.png",
 ) -> Image {
     let a = n.LoadImage(image = image_a)
     let b = n.LoadImage(image = image_b)

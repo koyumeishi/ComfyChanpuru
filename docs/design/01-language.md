@@ -133,13 +133,15 @@ vocab CkptName      { ... }   // 動的 (ファイル一覧) — @dynamic
 - スキーマ同期時に「値集合が既知語彙と一致する combo 入力」を自動で束ねる。
 - 一致しない combo は **匿名列挙型** として per-input に生成する
   (`KSampler.sampler_name` 用の `enum#KSampler.sampler_name`)。
-- **`| str` のような暗黙の緩和はしない。** 生の文字列を通したい場合は
-  `Raw[T]` を明示的に使う:
+- **`| str` のような暗黙の緩和はしない。** 列挙 widget へ接続するグラフ引数には
+  `DynamicEnum` 型を使い、汎用の値検査バイパスには `Unchecked[T]` を明示的に使う:
   ```rust
-  n.KSampler(sampler_name = Raw<SamplerName>("my_custom_sampler"))
+  pub graph g(image: DynamicEnum = "photo.png", sampler: DynamicEnum = "euler") -> Image { ... }
+  let steps: Unchecked<int> = 0   // スキーマ範囲外の数値を意図的に渡す
   ```
-  これは CCP0306 を抑制するのではなく、**型として別物** にして
-  「検査を放棄した」ことをコード上に残す。
+  これは CCP0306 等を抑制するのではなく、**型として別物** にして
+  「検査を放棄した／候補は実行時に解決する」ことをコード上に残す。
+  旧名 `Raw[T]` も当面の間は別名として受理する。
 
 ### 3.2.2 bool-enum の吸収
 

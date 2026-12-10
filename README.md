@@ -305,7 +305,7 @@ bundle.json からパラメータフォームで生成するページは
    | 宣言した型（`pub graph` 引数） | bundle の種別 | `/generate` のフォーム |
    |---|---|---|
    | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。画像ファイル名らしきもの（名前・既定値・使用先が `LoadImage.image` 等）は、サーバの入力フォルダから選ぶプルダウンに切り替わります |
-   | `Raw<str>`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](examples/img2img.chanpuru)） |
+   | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](examples/img2img.chanpuru)） |
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が bundle にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス |
    | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
@@ -321,7 +321,7 @@ bundle.json からパラメータフォームで生成するページは
    - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
      選択肢はその widget の定義から来ます。通常の `str` 型パラメータを
      列挙 widget へ渡すと CCP0302 になるため、列挙へ渡すパラメータは
-     **`Raw<str>` 型で宣言**します（値検査のバイパス。bundle では enum になります）。
+     **`DynamicEnum` 型で宣言**します（候補は実行時に解決され、bundle では enum になります）。
    - それ以外は宣言型で決まります: `str` → テキスト、`int` / `float` → 数値入力、
      `bool` → チェックボックス、`seed` → 数値入力。
      `seed` は既定値が無い場合（`seed = random` を含む）にフォームへ

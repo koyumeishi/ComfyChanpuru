@@ -47,15 +47,21 @@ pub enum Ty {
     List(Box<Ty>),
     Tuple(Vec<Ty>),
     Record(Vec<(String, Ty)>),
-    /// `Raw[T]` エスケープハッチ (列挙値などの値検査を放棄する)。
+    /// `Unchecked[T]` エスケープハッチ (列挙値・範囲などの値検査を放棄する)。
+    /// 旧名 `Raw[T]` も別名として受理する。
     Raw(Box<Ty>),
+    /// `DynamicEnum` 型 (graph 引数として enum widget へ接続するための型)。
+    /// 候補集合はコンパイル時に閉じず、値検査をしない点は `Unchecked<str>` と同じだが、
+    /// 用途は「サーバ依存の候補 (ファイル・モデル・sampler 等) を持つ列挙接続」に限る。
+    DynamicEnum,
 }
 
 impl Ty {
-    /// `Raw` を外した内側 (なければ自分自身)。
+    /// `Unchecked` (旧名 `Raw`) を外した内側。`DynamicEnum` は `str` として扱う。
     pub fn unraw(&self) -> &Ty {
         match self {
             Ty::Raw(inner) => inner,
+            Ty::DynamicEnum => &Ty::Str,
             other => other,
         }
     }
@@ -112,7 +118,8 @@ impl fmt::Display for Ty {
                     fields.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                 write!(f, "{{{}}}", parts.join(", "))
             }
-            Ty::Raw(inner) => write!(f, "Raw<{inner}>"),
+            Ty::Raw(inner) => write!(f, "Unchecked<{inner}>"),
+            Ty::DynamicEnum => write!(f, "DynamicEnum"),
         }
     }
 }
@@ -140,7 +147,10 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
             let inner = ty_from_type_expr(arg);
             match base.as_str() {
                 "list" => Ty::List(Box::new(inner)),
-                "Raw" => Ty::Raw(Box::new(inner)),
+                // Unchecked<T> が正規名。Raw<T> は旧名の別名として受理する。
+                "Unchecked" | "Raw" => Ty::Raw(Box::new(inner)),
+                // DynamicEnum<str> のような綴りも受理する (引数は無視する)。
+                "DynamicEnum" => Ty::DynamicEnum,
                 _ => Ty::Unknown,
             }
         }
@@ -164,6 +174,7 @@ fn name_ty(name: &str) -> Ty {
         "str" => Ty::Str,
         "bool" => Ty::Bool,
         "seed" => Ty::Seed,
+        "dynamicenum" => Ty::DynamicEnum,
         "any" => Ty::Any,
         _ => Ty::Socket(name.to_uppercase()),
     }

@@ -265,11 +265,11 @@ pub graph txt2img(
 
 `IMAGE` 型のまま引数にすることはできません（CCP0315）。代わりにファイル名を
 文字列で受けて `LoadImage` で読む形になります。`LoadImage.image` は COMBO 型のため、
-通常の `str` 引数を渡すと CCP0302 になります。**`Raw<str>` で宣言**してください
+通常の `str` 引数を渡すと CCP0302 になります。**`DynamicEnum` で宣言**してください
 （[examples/img2img.chanpuru](examples/img2img.chanpuru) が具体例です）:
 
 ```chanpuru
-pub graph img2img(image: Raw<str> = "example.png", ...) -> Image {
+pub graph img2img(image: DynamicEnum = "example.png", ...) -> Image {
     let img = n.LoadImage(image = image)
     ...
 }

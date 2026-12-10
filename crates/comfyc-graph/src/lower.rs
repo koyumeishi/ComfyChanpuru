@@ -1320,6 +1320,12 @@ fn param_is_seed(ty: &TypeExpr) -> bool {
 fn param_ty_string(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeKind::Name(n) => n.clone(),
+        // Unchecked<T> / Raw<T> (旧名) は内側の型名で代表する。
+        TypeKind::Generic { base, arg }
+            if base.eq_ignore_ascii_case("Unchecked") || base.eq_ignore_ascii_case("Raw") =>
+        {
+            param_ty_string(arg)
+        }
         TypeKind::Generic { base, .. } => base.clone(),
         TypeKind::Refined { base, .. } => base.clone(),
         TypeKind::Tuple(_) => "tuple".to_owned(),
@@ -1360,7 +1366,7 @@ fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue
     (to_const(min), max, max_exclusive)
 }
 
-/// `list<T>` の要素型の基本名。list 以外の Generic (`Raw<str>`) は None。
+/// `list<T>` の要素型の基本名。list 以外の Generic (`Unchecked<str>` 等) は None。
 fn param_element_ty(ty: &TypeExpr) -> Option<String> {
     let TypeKind::Generic { base, arg } = &ty.kind else {
         return None;
@@ -1591,6 +1597,25 @@ pub graph g(width: int<64..2048> = 512, denoise: float<0.0..1.0> = 0.6, scales: 
         assert!(denoise.max_exclusive, "float の排他上限は排他のまま残す");
         assert_eq!(by_name("scales").element_ty.as_deref(), Some("float"));
         assert_eq!(by_name("scales").min, None);
+    }
+
+    #[test]
+    fn unchecked_param_ty_string_unwraps_inner_type() {
+        // Unchecked<T> / Raw<T> (旧名) は内側の型名で bundle へ記録される。
+        let src = r##"
+use comfy.std as n
+pub graph g(steps: Unchecked<int> = 0, scale: Raw<float> = 1.5) -> Image {
+    let latent = n.EmptyLatentImage(width = steps, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (graph, _diags) = lower(src);
+        let by_name = |name: &str| graph.params.iter().find(|p| p.name == name).expect(name);
+        assert_eq!(by_name("steps").ty, "int");
+        assert_eq!(by_name("scale").ty, "float");
     }
 
     #[test]

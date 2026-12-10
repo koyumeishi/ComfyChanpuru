@@ -1689,7 +1689,7 @@ impl<'a> Checker<'a> {
         typed: &Typed,
         span: Span,
     ) {
-        let raw = matches!(typed.ty, Ty::Raw(_));
+        let raw = matches!(typed.ty, Ty::Raw(_) | Ty::DynamicEnum);
         let actual = typed.ty.unraw().clone();
         if actual.is_unknown() {
             return;
@@ -1917,7 +1917,7 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0302",
                                 span,
-                                format!("{ctx} expects an enum value, found a plain string (use Raw<...> to bypass)"),
+                                format!("{ctx} expects an enum value, found a plain string (use DynamicEnum for a graph argument, or Unchecked<str> to bypass)"),
                             );
                         }
                     }
@@ -1943,7 +1943,7 @@ impl<'a> Checker<'a> {
     ) {
         let exp = expected.unraw().clone();
         let act = typed.ty.unraw().clone();
-        let raw = matches!(typed.ty, Ty::Raw(_));
+        let raw = matches!(typed.ty, Ty::Raw(_) | Ty::DynamicEnum);
         if exp.is_unknown() || act.is_unknown() {
             return;
         }
@@ -2801,6 +2801,63 @@ pub graph g() -> Image {
         // 伝播した定数で widget レンジ検査が効く。
         assert_has(
             &src.replace("steps = math.div(a = 40, b = 2)", "steps = doubled(x = 20000)"),
+            "CCP0307",
+        );
+    }
+
+    const DYNAMIC_ENUM_GRAPH: &str = r##"
+use comfy.std as n
+pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum = "bogus_sampler", prompt: str = "cat", seed: seed = random) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = ckpt)
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = seed, steps = 20, cfg = 8.0,
+                        sampler_name = sampler, scheduler = "normal", denoise = 1.0)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+
+    #[test]
+    fn dynamic_enum_param_bypasses_candidate_checks() {
+        // 候補に無い値でも DynamicEnum なら enum widget へ接続できる。
+        assert_clean(DYNAMIC_ENUM_GRAPH);
+        // 通常の str パラメータでは CCP0302 になる (対照)。
+        assert_has(
+            &DYNAMIC_ENUM_GRAPH.replace("ckpt: DynamicEnum", "ckpt: str"),
+            "CCP0302",
+        );
+        // DynamicEnum を数値 widget へ渡すと依然として型不一致。
+        assert_has(
+            &DYNAMIC_ENUM_GRAPH.replace("width = 512, height = 512", "width = sampler, height = 512"),
+            "CCP0302",
+        );
+        // DynamicEnum は STRING widget へも普通の文字列として渡せる。
+        assert_clean(
+            &DYNAMIC_ENUM_GRAPH.replace("text = prompt", "text = sampler"),
+        );
+    }
+
+    #[test]
+    fn unchecked_and_raw_alias_bypass_widget_range() {
+        let mk = |ty: &str| {
+            VALID.replace(
+                "let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)",
+                &format!(
+                    "let steps: {ty} = 0\n    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)"
+                ),
+            )
+            .replace("steps = 20", "steps = steps")
+        };
+        // Unchecked<int> と旧名 Raw<int> の両方で範囲外リテラルが通る。
+        assert_clean(&mk("Unchecked<int>"));
+        assert_clean(&mk("Raw<int>"));
+        // 注釈なしでは CCP0307 (widget min=1)。
+        assert_has(
+            &VALID.replace("steps = 20", "steps = 0"),
             "CCP0307",
         );
     }

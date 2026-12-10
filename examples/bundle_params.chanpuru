@@ -2,7 +2,7 @@ use comfy.std as n
 
 // bundle パラメータの型カタログ例です。
 // pub graph の引数はそのまま generate の入力フォームになります:
-//   str (multiline) / 絞り込み型 int・float / Raw<str> (列挙 widget 用) / seed
+//   str (multiline) / 絞り込み型 int・float / DynamicEnum (列挙 widget 用) / seed
 //
 // コンパイルすると bundle.json が生成され、generate ページで
 // スライダー・数値欄・プルダウンとして表示されます。
@@ -17,7 +17,7 @@ pub graph bundle_params(
     steps: int<1..=50> = 28,
     cfg: float<0.0..=20.0> = 7.0,
     denoise: float<0.0..=1.0> = 0.85,
-    sampler: Raw<str> = "euler",
+    sampler: DynamicEnum = "euler",
     seed: seed = random,
 ) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")

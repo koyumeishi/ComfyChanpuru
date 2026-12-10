@@ -494,7 +494,7 @@ fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
             "seed" => json!({ "kind": "seed" }),
             "int" => json!({ "kind": "int" }),
             "float" => json!({ "kind": "float" }),
-            "str" | "string" => json!({
+            "str" | "string" | "dynamicenum" => json!({
                 "kind": "str",
                 "multiline": widgets.iter().any(|w| w.multiline),
             }),
@@ -1100,6 +1100,49 @@ mod tests {
             bundle["graph"]["txt2img/ksampler#0"]["class_type"],
             "KSampler"
         );
+    }
+
+    #[test]
+    fn bundle_dynamic_enum_param_kind_follows_usage() {
+        // DynamicEnum param: enum widget 使用先では enum、STRING widget では str。
+        let schema = workflow_fixture_schema();
+        let mut graph = txt2img_graph();
+        graph.params[0].ty = "DynamicEnum".into();
+        let pos = graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.class == "CLIPTextEncode")
+            .expect("pos node");
+        pos.inputs.insert("text".into(), InputValue::Param { index: 0 });
+        graph.params.push(Param {
+            index: 1,
+            name: "sampler".into(),
+            ty: "DynamicEnum".into(),
+            default: Some(C::Str("euler".into())),
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
+        });
+        let ksampler = graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.class == "KSampler")
+            .expect("KSampler node");
+        ksampler
+            .inputs
+            .insert("sampler_name".into(), InputValue::Param { index: 1 });
+
+        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
+        let params = bundle["params"].as_array().expect("params");
+        let by_name = |name: &str| {
+            params
+                .iter()
+                .find(|p| p["name"] == name)
+                .unwrap_or_else(|| panic!("param {name} must exist: {params:?}"))
+        };
+        assert_eq!(by_name("prompt")["type"]["kind"], "str");
+        assert_eq!(by_name("sampler")["type"]["kind"], "enum");
     }
 
     #[test]

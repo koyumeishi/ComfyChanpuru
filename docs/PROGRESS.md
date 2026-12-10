@@ -49,7 +49,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、158 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、162 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 
@@ -257,6 +257,16 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
 - **サンプル追加**: `examples/bundle_params.chanpuru`（param 型カタログ）と
   `examples/bundle_images.chanpuru`（Raw\<str\> 複数画像入力）を追加し、
   Samples メニューに登録した。
+
+## DynamicEnum / Unchecked\<T\> の導入（2026-12-10 追加）
+
+値検査を放棄するエスケープハッチ `Raw<T>` の命名を見直した。
+
+- **`DynamicEnum`**（新設）: graph 引数として enum widget（ファイルパス系 COMBO や
+  sampler 等の列挙）へ接続するための型。候補集合はコンパイル時に閉じず、
+  bundle では enum プルダウンになる。従来の `Raw<str>` 引数の主用途を置き換える。
+- **`Unchecked<T>`**: 汎用の値検査バイパス（数値範囲の逸脱など）の正規名。
+  旧名 `Raw<T>` は別名として引き続き受理する（表示名は Unchecked に統一）。
 
 ## 次の作業順序（提案）
 

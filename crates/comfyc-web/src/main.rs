@@ -1406,7 +1406,7 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/bundle_params.chanpuru"),
     ),
     (
-        "複数の画像入力 (Raw<str>)",
+        "複数の画像入力 (DynamicEnum)",
         "bundle_images.chanpuru",
         include_str!("../../../examples/bundle_images.chanpuru"),
     ),

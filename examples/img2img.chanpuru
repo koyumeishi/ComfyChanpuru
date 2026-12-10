@@ -4,7 +4,7 @@ use comfy.std as n
 // denoise (0.0〜1.0) で「元画像からの変化量」を調整する。
 pub graph img2img(
     prompt: str,
-    image: Raw<str> = "example.png",
+    image: DynamicEnum = "example.png",
     denoise: float = 0.6,
     seed: seed = random,
 ) -> Image {

@@ -131,7 +131,7 @@ pub enum TypeKind {
     /// プリミティブ (`int`/`float`/`str`/`bool`/`seed`) およびソケット型名
     /// (`MODEL`/`IMAGE` …) の両方を含む名前。
     Name(String),
-    /// `list<IMAGE>`、`Raw<SamplerName>` のような単一型引数。
+    /// `list<IMAGE>`、`Unchecked<int>` のような単一型引数。
     Generic { base: String, arg: Box<TypeExpr> },
     /// `int<64..=2048>`、`str<len>=1>`。
     Refined { base: String, refinement: Refinement },
