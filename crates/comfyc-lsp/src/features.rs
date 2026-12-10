@@ -3,7 +3,7 @@
 //! テキストとスキーマだけから結果を計算する (I/O なし) ため単体テスト可能。
 //! 文脈判定は CST の祖先関係で行い、カーソル直前の単語も併用する。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use comfyc_schema::{ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef};
 use comfyc_syntax::ast::*;
@@ -236,6 +236,12 @@ pub fn completion_items(
             .unwrap_or("");
         let aliases = file_aliases(source);
         if aliases.contains(base) {
+            // `comfy.math` 名前空間なら組み込み math 関数を候補にする。
+            if alias_paths(source).get(base).map(String::as_str)
+                == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
+            {
+                return math_builtin_items(&prefix);
+            }
             if let Some(schema) = schema {
                 return class_items(schema, &prefix);
             }
@@ -264,6 +270,42 @@ pub fn completion_items(
             let on_name_token = arg_node.is_some_and(|a| {
                 arg_name(a).is_some_and(|(_, (s, e))| s <= offset && offset <= e)
             });
+            // math ライブラリ呼び出し内: 引数名は a/b、値位置では変数候補。
+            if let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) {
+                if let Some((alias, fname)) = callee_field_parts(call) {
+                    if alias_paths(source).get(&alias).map(String::as_str)
+                        == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
+                    {
+                        if let Some(b) = comfyc_graph::math_builtin(&fname) {
+                            if after_open_or_comma || on_name_token {
+                                let params: &[&str] =
+                                    if b.unary { &["a"] } else { &["a", "b"] };
+                                let mut used: HashSet<String> = HashSet::new();
+                                for elem in sig_children(arg_list) {
+                                    if let NodeOrToken::Node(n) = &elem {
+                                        if n.kind() == SyntaxKind::Arg {
+                                            if let Some((n2, _)) = arg_name(n) {
+                                                used.insert(n2);
+                                            }
+                                        }
+                                    }
+                                }
+                                return params
+                                    .iter()
+                                    .filter(|p| !used.contains(**p))
+                                    .map(|p| CompletionItem {
+                                        label: (*p).to_owned(),
+                                        kind: Some(CompletionItemKind::PROPERTY),
+                                        detail: Some("int | float".to_owned()),
+                                        ..Default::default()
+                                    })
+                                    .collect();
+                            }
+                            return variable_items(source, offset, &prefix);
+                        }
+                    }
+                }
+            }
             if let (Some(class), Some(schema)) = (&class, schema) {
                 if !after_open_or_comma && !on_name_token {
                     if let Some(an) = &current_name {
@@ -354,6 +396,78 @@ fn file_aliases(source: &str) -> HashSet<String> {
         }
     }
     aliases
+}
+
+/// `use` エイリアス → パス (`comfy.math` 判定用)。
+fn alias_paths(source: &str) -> HashMap<String, String> {
+    let (file, _diags) = comfyc_syntax::parse_source(source);
+    let mut paths = HashMap::new();
+    for item in &file.items {
+        if let Item::Use(u) = item {
+            let alias = u
+                .alias
+                .clone()
+                .or_else(|| u.path.last().cloned())
+                .unwrap_or_default();
+            if !alias.is_empty() {
+                paths.insert(alias, u.path.join("."));
+            }
+        }
+    }
+    paths
+}
+
+/// math ライブラリ組み込み関数の補完候補。
+fn math_builtin_items(prefix: &str) -> Vec<CompletionItem> {
+    comfyc_graph::MATH_BUILTINS
+        .iter()
+        .filter(|b| b.name.starts_with(prefix))
+        .map(|b| {
+            let params = if b.unary { "a" } else { "a, b" };
+            CompletionItem {
+                label: b.name.to_owned(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some(format!(
+                    "math.{}({params}) -> int | float",
+                    b.name
+                )),
+                documentation: markdown_doc(&format!(
+                    "ComfyChanpuru math library (`{}`). Constant operands fold at \
+                     compile time; runtime operands lower to a \
+                     `ComfyMathExpression` node.",
+                    b.expression
+                )),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// CALL_EXPR の callee が `alias.Field` 形なら (alias, field) を返す。
+fn callee_field_parts(call: &SyntaxNode) -> Option<(String, String)> {
+    let elems = sig_children(call);
+    let callee = elems.first()?;
+    let NodeOrToken::Node(n) = callee else {
+        return None;
+    };
+    if n.kind() != SyntaxKind::FieldExpr {
+        return None;
+    }
+    let idents: Vec<String> = sig_children(n)
+        .iter()
+        .filter_map(|e| match e {
+            NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
+                Some(t.text().to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    if idents.len() >= 2 {
+        let field = idents.last()?.clone();
+        Some((idents[0].clone(), field))
+    } else {
+        None
+    }
 }
 
 fn class_items(schema: &SchemaSet, prefix: &str) -> Vec<CompletionItem> {
@@ -1400,7 +1514,7 @@ fn infer_ty(
             UnOp::Not => Some("bool".to_owned()),
             UnOp::Neg => infer_ty(expr, bindings, file, schema, aliases, depth + 1, seen),
         },
-        ExprKind::Binary { op, lhs, .. } => match op {
+        ExprKind::Binary { op, lhs, rhs } => match op {
             BinOp::Eq
             | BinOp::Ne
             | BinOp::Lt
@@ -1409,7 +1523,14 @@ fn infer_ty(
             | BinOp::Ge
             | BinOp::And
             | BinOp::Or => Some("bool".to_owned()),
-            _ => infer_ty(lhs, bindings, file, schema, aliases, depth + 1, seen),
+            _ => {
+                // 四則演算: 片側でも float なら float (型検査層の昇格規則に合わせる)。
+                let rt = infer_ty(rhs, bindings, file, schema, aliases, depth + 1, seen);
+                if rt.as_deref() == Some("float") {
+                    return Some("float".to_owned());
+                }
+                infer_ty(lhs, bindings, file, schema, aliases, depth + 1, seen)
+            }
         },
     }
 }
@@ -1853,6 +1974,31 @@ mod tests {
         let offset = src.find("n.KS").unwrap() + 4;
         let items = completion_items(src, offset, Some(&test_schema()));
         assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
+    }
+
+    #[test]
+    fn completes_math_library_functions_and_args() {
+        let schema = test_schema();
+        let src = "use comfy.math as math\npub graph g(width: int = 512) { let x = math. }";
+        let offset = src.rfind("math.").unwrap() + 5;
+        let items = completion_items(src, offset, Some(&schema));
+        let got = labels(&items);
+        assert!(got.contains(&"add"), "{got:?}");
+        assert!(got.contains(&"mul"), "{got:?}");
+        assert!(got.contains(&"neg"), "{got:?}");
+        assert!(!got.contains(&"KSampler"), "{got:?}");
+
+        // 引数名位置では a/b が候補に出る。
+        let src2 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(";
+        let items2 = completion_items(src2, src2.len(), Some(&schema));
+        let got2 = labels(&items2);
+        assert!(got2.contains(&"a"), "{got2:?}");
+        assert!(got2.contains(&"b"), "{got2:?}");
+
+        // neg は a だけ提案される (a 使用済みの次引数位置では候補無し)。
+        let src3 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
+        let items3 = completion_items(src3, src3.len(), Some(&schema));
+        assert!(labels(&items3).is_empty(), "{:?}", labels(&items3));
     }
 
     #[test]

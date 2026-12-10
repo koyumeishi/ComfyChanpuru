@@ -7,6 +7,7 @@ pub mod lower;
 
 use std::collections::{BTreeMap, HashMap};
 
+use comfyc_syntax::ast::{BinOp, UnOp};
 use serde::{Deserialize, Serialize};
 
 /// グラフ内で一意な決定的 id (パスベース、01 §5.7)。API JSON では文字列キー。
@@ -24,6 +25,246 @@ pub enum ConstValue {
     Str(String),
     Bool(bool),
     List(Vec<ConstValue>),
+}
+
+/// コンパイル時定数の評価に失敗した理由 (診断 CCP0316 の根拠)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstEvalError {
+    /// 0 での除算 / 剰余。
+    DivisionByZero,
+    /// 整数演算のオーバーフロー (checked_* が None)。
+    Overflow,
+    /// 浮動小数点の結果が非有限 (inf / NaN)。
+    NonFiniteResult,
+    /// 演算子と被演算子の型の組み合わせが未対応。
+    UnsupportedOperands,
+}
+
+impl ConstEvalError {
+    /// 診断文面用の理由文字列。
+    pub fn reason(&self) -> &'static str {
+        match self {
+            ConstEvalError::DivisionByZero => "division by zero in constant arithmetic",
+            ConstEvalError::Overflow => "integer overflow in constant arithmetic",
+            ConstEvalError::NonFiniteResult => {
+                "non-finite float result in constant arithmetic"
+            }
+            ConstEvalError::UnsupportedOperands => {
+                "unsupported operand types in constant arithmetic"
+            }
+        }
+    }
+}
+
+/// コンパイル時定数同士の二項演算 (型検査層と低下層で共有する単一の意味論)。
+///
+/// - `int op int` は整数演算 (`/` は 0 方向 trunc、`%` は除数の符号に合わせた
+///   剰余 (Python の `%` と同じ floor-mod)。`%` を Python 意味論に寄せるのは、
+///   実行時 lowering 先である ComfyMathExpression と定数折り込みで
+///   意味を一致させるため (Rust の `rem_euclid` は常に非負で異なる)。
+/// - 片側でも `float` があれば `float` に昇格して計算する。
+/// - `str + str` は連結。それ以外の文字列演算は未対応。
+/// - 比較・論理演算子も定数同士なら `Bool` に折り込む。
+pub fn eval_binary_const(
+    op: BinOp,
+    l: &ConstValue,
+    r: &ConstValue,
+) -> Result<ConstValue, ConstEvalError> {
+    match op {
+        BinOp::And => match (l, r) {
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => {
+                Ok(ConstValue::Bool(*a && *b))
+            }
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        },
+        BinOp::Or => match (l, r) {
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => {
+                Ok(ConstValue::Bool(*a || *b))
+            }
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        },
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let ord = compare_consts(l, r).ok_or(ConstEvalError::UnsupportedOperands)?;
+            let v = match op {
+                BinOp::Eq => ord == std::cmp::Ordering::Equal,
+                BinOp::Ne => ord != std::cmp::Ordering::Equal,
+                BinOp::Lt => ord == std::cmp::Ordering::Less,
+                BinOp::Le => ord != std::cmp::Ordering::Greater,
+                BinOp::Gt => ord == std::cmp::Ordering::Greater,
+                _ => ord != std::cmp::Ordering::Less,
+            };
+            Ok(ConstValue::Bool(v))
+        }
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+            match (l, r) {
+                (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
+                    Ok(ConstValue::Str(format!("{a}{b}")))
+                }
+                (ConstValue::Int(a), ConstValue::Int(b)) => {
+                    let v = match op {
+                        BinOp::Add => a.checked_add(*b),
+                        BinOp::Sub => a.checked_sub(*b),
+                        BinOp::Mul => a.checked_mul(*b),
+                        BinOp::Div => {
+                            if *b == 0 {
+                                return Err(ConstEvalError::DivisionByZero);
+                            }
+                            a.checked_div(*b)
+                        }
+                        _ => {
+                            if *b == 0 {
+                                return Err(ConstEvalError::DivisionByZero);
+                            }
+                            int_py_rem(*a, *b)
+                        }
+                    };
+                    v.map(ConstValue::Int).ok_or(ConstEvalError::Overflow)
+                }
+                _ => {
+                    let a = const_f64(l).ok_or(ConstEvalError::UnsupportedOperands)?;
+                    let b = const_f64(r).ok_or(ConstEvalError::UnsupportedOperands)?;
+                    let v = match op {
+                        BinOp::Add => a + b,
+                        BinOp::Sub => a - b,
+                        BinOp::Mul => a * b,
+                        BinOp::Div => {
+                            if b == 0.0 {
+                                return Err(ConstEvalError::DivisionByZero);
+                            }
+                            a / b
+                        }
+                        _ => {
+                            if b == 0.0 {
+                                return Err(ConstEvalError::DivisionByZero);
+                            }
+                            float_py_rem(a, b)
+                        }
+                    };
+                    if v.is_finite() {
+                        Ok(ConstValue::Float(v))
+                    } else {
+                        Err(ConstEvalError::NonFiniteResult)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// コンパイル時定数への単項演算 (`-x` / `!x`)。`-i64::MIN` はオーバーフロー。
+pub fn eval_unary_const(op: UnOp, v: &ConstValue) -> Result<ConstValue, ConstEvalError> {
+    match op {
+        UnOp::Neg => match v {
+            ConstValue::Int(n) => n
+                .checked_neg()
+                .map(ConstValue::Int)
+                .ok_or(ConstEvalError::Overflow),
+            ConstValue::Float(f) if f.is_finite() => Ok(ConstValue::Float(-f)),
+            ConstValue::Float(_) => Err(ConstEvalError::NonFiniteResult),
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        },
+        UnOp::Not => match v {
+            ConstValue::Bool(b) => Ok(ConstValue::Bool(!b)),
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        },
+    }
+}
+
+/// 基本 math ライブラリ (`use comfy.math as math` の名前空間) が解決される
+/// 正準パス。エイリアス名ではなく宣言パスで判定する。
+pub const MATH_LIBRARY_NAMESPACE: &str = "comfy.math";
+
+/// 実行時 lowering 先の ComfyUI ノード (コア `comfy_extras.nodes_math`)。
+pub const MATH_EXPRESSION_NODE: &str = "ComfyMathExpression";
+
+/// math ライブラリの組み込み関数1件の定義。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MathBuiltin {
+    /// 関数名 (`add` 等)。
+    pub name: &'static str,
+    /// ComfyMathExpression の `expression` 入力に渡す式 (`a`/`b` は values)。
+    pub expression: &'static str,
+    /// 定数折り込みに使う演算子。単項のときは None。
+    pub op: Option<BinOp>,
+    /// 単項関数 (`neg`) かどうか。
+    pub unary: bool,
+}
+
+/// math ライブラリの組み込み関数一覧。
+pub const MATH_BUILTINS: &[MathBuiltin] = &[
+    MathBuiltin { name: "add", expression: "a + b", op: Some(BinOp::Add), unary: false },
+    MathBuiltin { name: "sub", expression: "a - b", op: Some(BinOp::Sub), unary: false },
+    MathBuiltin { name: "mul", expression: "a * b", op: Some(BinOp::Mul), unary: false },
+    MathBuiltin { name: "div", expression: "a / b", op: Some(BinOp::Div), unary: false },
+    MathBuiltin { name: "mod", expression: "a % b", op: Some(BinOp::Mod), unary: false },
+    MathBuiltin { name: "neg", expression: "-a", op: None, unary: true },
+];
+
+/// 名前から math 組み込み関数の定義を引く。
+pub fn math_builtin(name: &str) -> Option<MathBuiltin> {
+    MATH_BUILTINS.iter().copied().find(|b| b.name == name)
+}
+
+/// math 組み込み関数の定数折り込み評価。
+/// オペランド数は定義に一致すること (不一致は UnsupportedOperands)。
+pub fn eval_math_const(
+    builtin: &MathBuiltin,
+    operands: &[ConstValue],
+) -> Result<ConstValue, ConstEvalError> {
+    if builtin.unary {
+        match operands {
+            [a] => eval_unary_const(UnOp::Neg, a),
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        }
+    } else {
+        match (builtin.op, operands) {
+            (Some(op), [a, b]) => eval_binary_const(op, a, b),
+            _ => Err(ConstEvalError::UnsupportedOperands),
+        }
+    }
+}
+
+/// 定数同士の順序比較に使う大小関係 (`int` と `float` は混合可)。
+pub fn compare_consts(l: &ConstValue, r: &ConstValue) -> Option<std::cmp::Ordering> {
+    match (l, r) {
+        (ConstValue::Int(a), ConstValue::Int(b)) => Some(a.cmp(b)),
+        (ConstValue::Str(a), ConstValue::Str(b)) => Some(a.cmp(b)),
+        (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(a.cmp(b)),
+        (ConstValue::Float(a), ConstValue::Float(b)) => a.partial_cmp(b),
+        _ => {
+            let a = const_f64(l)?;
+            let b = const_f64(r)?;
+            a.partial_cmp(&b)
+        }
+    }
+}
+
+/// Python の `%` と同じ剰余 (結果の符号は除数): Rust の `%` (符号は被除数) を補正する。
+fn int_py_rem(a: i64, b: i64) -> Option<i64> {
+    let r = a.checked_rem(b)?;
+    if r != 0 && ((r < 0) != (b < 0)) {
+        r.checked_add(b)
+    } else {
+        Some(r)
+    }
+}
+
+/// `f64` 版の Python `%` (上記参照)。
+fn float_py_rem(a: f64, b: f64) -> f64 {
+    let r = a % b;
+    if r != 0.0 && ((r < 0.0) != (b < 0.0)) {
+        r + b
+    } else {
+        r
+    }
+}
+
+fn const_f64(v: &ConstValue) -> Option<f64> {
+    match v {
+        ConstValue::Int(n) => Some(*n as f64),
+        ConstValue::Float(f) => Some(*f),
+        _ => None,
+    }
 }
 
 /// 入力値の種類。
@@ -188,6 +429,126 @@ mod tests {
         };
         let order = topological_order(&graph).expect("acyclic");
         assert_eq!(order, vec![1, 0]);
+    }
+
+    #[test]
+    fn const_arith_int_semantics() {
+        use comfyc_syntax::ast::BinOp;
+        let i = ConstValue::Int;
+        // 除算は 0 方向 trunc、剰余は Python と同じ floor-mod (除数の符号)。
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &i(7), &i(2)),
+            Ok(ConstValue::Int(3))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &i(-7), &i(2)),
+            Ok(ConstValue::Int(-3))
+        );
+        // `%` は Python と同じ floor-mod (除数の符号): -7 % 2 == 1、7 % -2 == -1。
+        assert_eq!(
+            eval_binary_const(BinOp::Mod, &i(-7), &i(2)),
+            Ok(ConstValue::Int(1))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Mod, &i(7), &i(-2)),
+            Ok(ConstValue::Int(-1))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Mul, &i(512), &i(2)),
+            Ok(ConstValue::Int(1024))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &i(1), &i(0)),
+            Err(ConstEvalError::DivisionByZero)
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Mod, &i(1), &i(0)),
+            Err(ConstEvalError::DivisionByZero)
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Mul, &i(i64::MAX), &i(2)),
+            Err(ConstEvalError::Overflow)
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &i(i64::MIN), &i(-1)),
+            Err(ConstEvalError::Overflow)
+        );
+    }
+
+    #[test]
+    fn const_arith_float_and_mixed() {
+        use comfyc_syntax::ast::BinOp;
+        let i = ConstValue::Int;
+        let f = ConstValue::Float;
+        // 片側 float なら float に昇格。
+        assert_eq!(
+            eval_binary_const(BinOp::Add, &i(1), &f(0.5)),
+            Ok(ConstValue::Float(1.5))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &f(7.0), &i(2)),
+            Ok(ConstValue::Float(3.5))
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Div, &i(1), &f(0.0)),
+            Err(ConstEvalError::DivisionByZero)
+        );
+        assert_eq!(
+            eval_binary_const(BinOp::Mul, &f(1e308), &f(10.0)),
+            Err(ConstEvalError::NonFiniteResult)
+        );
+        // float の `%` も Python と同じ floor-mod (除数の符号)。
+        assert_eq!(
+            eval_binary_const(BinOp::Mod, &f(-7.0), &f(2.0)),
+            Ok(ConstValue::Float(1.0))
+        );
+        // 文字列連結は Add のみ。
+        assert_eq!(
+            eval_binary_const(
+                BinOp::Add,
+                &ConstValue::Str("a".into()),
+                &ConstValue::Str("b".into())
+            ),
+            Ok(ConstValue::Str("ab".into()))
+        );
+        assert_eq!(
+            eval_binary_const(
+                BinOp::Sub,
+                &ConstValue::Str("a".into()),
+                &ConstValue::Str("b".into())
+            ),
+            Err(ConstEvalError::UnsupportedOperands)
+        );
+    }
+
+    #[test]
+    fn math_builtin_const_eval() {
+        let i = ConstValue::Int;
+        let f = ConstValue::Float;
+        let add = math_builtin("add").expect("add");
+        assert_eq!(add.expression, "a + b");
+        assert_eq!(
+            eval_math_const(&add, &[i(512), i(2)]),
+            Ok(ConstValue::Int(514))
+        );
+        let div = math_builtin("div").expect("div");
+        assert_eq!(
+            eval_math_const(&div, &[i(7), i(2)]),
+            Ok(ConstValue::Int(3))
+        );
+        assert_eq!(
+            eval_math_const(&div, &[f(7.0), i(2)]),
+            Ok(ConstValue::Float(3.5))
+        );
+        let neg = math_builtin("neg").expect("neg");
+        assert!(neg.unary);
+        assert_eq!(eval_math_const(&neg, &[i(5)]), Ok(ConstValue::Int(-5)));
+        assert_eq!(
+            eval_math_const(&div, &[i(1), i(0)]),
+            Err(ConstEvalError::DivisionByZero)
+        );
+        assert!(math_builtin("pow").is_none());
+        assert_eq!(MATH_LIBRARY_NAMESPACE, "comfy.math");
     }
 
     #[test]

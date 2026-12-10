@@ -148,7 +148,11 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
             }
             let autogrow_ok = specs.values().any(|spec| {
                 spec.autogrow_template().is_some_and(|tpl| {
-                    name.starts_with(&format!("{}.{}", spec.name, tpl.prefix))
+                    let Some(suffix) = name.strip_prefix(&format!("{}.", spec.name)) else {
+                        return false;
+                    };
+                    tpl.names.iter().any(|n| n == suffix)
+                        || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
                 })
             });
             if !autogrow_ok {

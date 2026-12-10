@@ -232,6 +232,25 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+        // 指数部: `1e3` / `1.5e-3`。`e` の後に数字 (または符号+数字) が続くときだけ。
+        if matches!(self.peek_at(0), Some(b'e') | Some(b'E')) {
+            let mut p = 1;
+            if matches!(self.peek_at(p), Some(b'+') | Some(b'-')) {
+                p += 1;
+            }
+            if self.peek_at(p).is_some_and(|c| c.is_ascii_digit()) {
+                is_float = true;
+                self.pos += p;
+                while self.pos < self.bytes.len() {
+                    let b = self.bytes[self.pos];
+                    if b.is_ascii_digit() || b == b'_' {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
         let text: String = self.src[start..self.pos].chars().filter(|c| *c != '_').collect();
         let kind = if is_float { TokenKind::Float } else { TokenKind::Int };
         self.push(kind, start, text);

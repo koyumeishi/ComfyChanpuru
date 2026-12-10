@@ -234,6 +234,7 @@ name = "comfyc-lsp"
 version = "0.0.1"
 dependencies = [
  "comfyc-fmt",
+ "comfyc-graph",
  "comfyc-schema",
  "comfyc-syntax",
  "comfyc-typeck",

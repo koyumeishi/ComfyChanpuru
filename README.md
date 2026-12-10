@@ -338,6 +338,9 @@ bundle.json からパラメータフォームで生成するページは
   （`int` / `float` / `str` / `bool` / `seed`）、絞り込み型
   （`int<64..=2048>`）、列挙型、`list<T>`、タプル、レコード
 - `for` / `if` はすべてコンパイル時展開される（上限 256 件、範囲式 `0..3` も使用可）
+- 四則演算はコンパイル時定数同士で折り込まれる（`512 * 2` 等）。
+  入力値依存の計算は基本 math ライブラリ（`use comfy.math as math` の
+  `math.add(width, 768)` 等。実態は `ComfyMathExpression` ノード）で行う
 - 出力表現は暗黙ルート（出力ノード呼び出しの収集）＋末尾式 return の併用
 
 詳細は [docs/design/01-language.md](docs/design/01-language.md) を参照してください。

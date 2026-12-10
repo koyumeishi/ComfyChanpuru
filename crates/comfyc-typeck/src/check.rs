@@ -10,7 +10,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use comfyc_graph::ConstValue;
+use comfyc_graph::{
+    eval_binary_const, eval_math_const, eval_unary_const, math_builtin, ConstEvalError,
+    ConstValue, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+};
 use comfyc_schema::{
     ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef,
     WidgetSpec,
@@ -25,8 +28,10 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         schema,
         aliases: HashMap::new(),
         sigs: HashMap::new(),
+        decls: HashMap::new(),
         diags: Vec::new(),
         current_decl: String::new(),
+        current_kind: DeclKind::Graph,
         output_count: 0,
     };
 
@@ -63,6 +68,8 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
                 );
             } else {
                 checker.sigs.insert(d.name.clone(), sig);
+                // 定数伝播 (fn 呼び出し越しの定数評価) のために本体を保持する。
+                checker.decls.insert(d.name.clone(), d.clone());
             }
         }
     }
@@ -101,6 +108,19 @@ impl Typed {
     fn unknown() -> Self {
         Typed { ty: Ty::Unknown, konst: None }
     }
+}
+
+/// 純粋式の抽象評価結果 (`fn` 呼び出しの定数伝播用)。
+#[derive(Debug, Clone)]
+enum PureEval {
+    /// コンパイル時に確定する値まで評価できた。
+    Value(ConstValue),
+    /// 定数でも失敗でもない (ノード出力など実行時の値)。
+    Runtime,
+    /// 定数を要求する位置に実行時の値が当たった。
+    Blocked,
+    /// 定数評価そのものが失敗した (0 除算・オーバーフロー等)。
+    Failed(ConstEvalError),
 }
 
 /// スコープ付き環境。代入は既存の束縛があればそちらを更新し、
@@ -163,8 +183,11 @@ struct Checker<'a> {
     schema: &'a SchemaSet,
     aliases: HashMap<String, String>,
     sigs: HashMap<String, Sig>,
+    /// 宣言名 → 宣言本体 (`fn` 呼び出しの定数伝播に使う)。
+    decls: HashMap<String, Decl>,
     diags: Vec<Diagnostic>,
     current_decl: String,
+    current_kind: DeclKind,
     output_count: usize,
 }
 
@@ -173,6 +196,16 @@ const UNROLL_LIMIT: usize = 256;
 impl<'a> Checker<'a> {
     fn diag(&mut self, code: &str, span: Span, message: String) {
         self.diags.push(Diagnostic::error(code, span, message));
+    }
+
+    /// 位置引数の禁止 (CCP0106)。math ライブラリ関数と `fixed`/`increment` を除く
+    /// すべての呼び出しで使う (呼び出し先が分かる型検査層で判定する)。
+    fn diag_positional(&mut self, span: Span) {
+        self.diag(
+            "CCP0106",
+            span,
+            "positional arguments are not allowed; use name = value".to_owned(),
+        );
     }
 
     fn warn(&mut self, code: &str, span: Span, message: String) {
@@ -186,8 +219,18 @@ impl<'a> Checker<'a> {
 
     // ---- 宣言 ----
 
+    /// 現在検査中の宣言が `graph` なら true。
+    ///
+    /// `fn` 本体はテンプレートとして検査するため、パラメータへの定数要件
+    /// (CCP0314) は宣言時点では出さない。具体的な定数性は呼び出し側で
+    /// インライン展開時に決まる (呼び出し側の伝播は `check_user_call` 参照)。
+    fn in_graph(&self) -> bool {
+        self.current_kind == DeclKind::Graph
+    }
+
     fn check_decl(&mut self, d: &Decl) {
         self.current_decl = d.name.clone();
+        self.current_kind = d.kind;
         self.output_count = 0;
         let mut env = Env::new();
 
@@ -307,11 +350,13 @@ impl<'a> Checker<'a> {
                         env.pop_scope();
                     }
                     _ => {
-                        self.diag(
-                            "CCP0314",
-                            iter.span,
-                            "for iterator must be a compile-time constant list".to_owned(),
-                        );
+                        if self.in_graph() {
+                            self.diag(
+                                "CCP0314",
+                                iter.span,
+                                "for iterator must be a compile-time constant list".to_owned(),
+                            );
+                        }
                         env.push_scope();
                         env.bind_current(var, Typed::unknown());
                         self.check_block(body, env);
@@ -325,7 +370,7 @@ impl<'a> Checker<'a> {
                     Some(ConstValue::Bool(true)) => (true, false),
                     Some(ConstValue::Bool(false)) => (false, true),
                     _ => {
-                        if ct.konst.is_none() {
+                        if ct.konst.is_none() && self.in_graph() {
                             self.diag(
                                 "CCP0314",
                                 cond.span,
@@ -360,7 +405,16 @@ impl<'a> Checker<'a> {
     fn check_expr(&mut self, expr: &Expr, env: &mut Env) -> Typed {
         match &expr.kind {
             ExprKind::Int(v) => Typed::constant(Ty::Int, ConstValue::Int(*v)),
-            ExprKind::Float(v) => Typed::constant(Ty::Float, ConstValue::Float(*v)),
+            ExprKind::Float(v) => {
+                if !v.is_finite() {
+                    self.diag(
+                        "CCP0316",
+                        expr.span,
+                        "floating-point literal is not finite".to_owned(),
+                    );
+                }
+                Typed::constant(Ty::Float, ConstValue::Float(*v))
+            }
             ExprKind::Str(s) => Typed::constant(Ty::Str, ConstValue::Str(s.clone())),
             ExprKind::Bool(b) => Typed::constant(Ty::Bool, ConstValue::Bool(*b)),
             ExprKind::FString(raw) => self.check_fstring(raw, expr.span, env),
@@ -489,11 +543,13 @@ impl<'a> Checker<'a> {
                     }
                     _ => {
                         if s.konst.is_none() || e.konst.is_none() {
-                            self.diag(
-                                "CCP0314",
-                                expr.span,
-                                "range bounds must be compile-time constants".to_string(),
-                            );
+                            if self.in_graph() {
+                                self.diag(
+                                    "CCP0314",
+                                    expr.span,
+                                    "range bounds must be compile-time constants".to_string(),
+                                );
+                            }
                         } else {
                             self.diag(
                                 "CCP0301",
@@ -513,11 +569,14 @@ impl<'a> Checker<'a> {
     }
 
     fn check_unary(&mut self, op: UnOp, t: Typed, span: Span) -> Typed {
-        if t.konst.is_none() && !t.ty.is_unknown() {
+        if t.konst.is_none() && !t.ty.is_unknown() && self.in_graph() {
             self.diag(
                 "CCP0314",
                 span,
-                "unary operand must be a compile-time constant".to_owned(),
+                "unary operand must be a compile-time constant; runtime values (params \
+                 and node outputs) cannot be used in compile-time expressions — use a \
+                 ComfyUI math node (e.g. `n.ComfyMathExpression`) for runtime computation"
+                    .to_owned(),
             );
         }
         let ty = t.ty.unraw().clone();
@@ -537,9 +596,20 @@ impl<'a> Checker<'a> {
                     }
                 };
                 let konst = match &t.konst {
-                    Some(ConstValue::Int(v)) => Some(ConstValue::Int(v.wrapping_neg())),
-                    Some(ConstValue::Float(v)) => Some(ConstValue::Float(-v)),
-                    _ => None,
+                    Some(c) => match eval_unary_const(op, c) {
+                        Ok(v) => Some(v),
+                        Err(e @ (ConstEvalError::Overflow | ConstEvalError::NonFiniteResult)) => {
+                            self.diag(
+                                "CCP0316",
+                                span,
+                                format!("constant arithmetic failed: {}", e.reason()),
+                            );
+                            None
+                        }
+                        Err(ConstEvalError::UnsupportedOperands)
+                        | Err(ConstEvalError::DivisionByZero) => None,
+                    },
+                    None => None,
                 };
                 Typed { ty: result_ty, konst }
             }
@@ -547,8 +617,8 @@ impl<'a> Checker<'a> {
                 Ty::Bool => Typed {
                     ty: Ty::Bool,
                     konst: match &t.konst {
-                        Some(ConstValue::Bool(b)) => Some(ConstValue::Bool(!b)),
-                        _ => None,
+                        Some(c) => eval_unary_const(op, c).ok(),
+                        None => None,
                     },
                 },
                 Ty::Unknown => Typed::unknown(),
@@ -561,12 +631,18 @@ impl<'a> Checker<'a> {
     }
 
     fn check_binary(&mut self, op: BinOp, l: Typed, r: Typed, span: Span) -> Typed {
-        // 二項演算はコンパイル時定数のみ (lower 側 CCP0314 と合わせる)
-        if l.konst.is_none() || r.konst.is_none() {
+        // 二項演算はコンパイル時定数のみ (lower 側 CCP0314 と合わせる)。
+        // `fn` 本体内では呼び出し側まで判定を遅らせる (`in_graph` 参照)。
+        if (l.konst.is_none() || r.konst.is_none()) && self.in_graph() {
             self.diag(
                 "CCP0314",
                 span,
-                "operands must be compile-time constants".to_owned(),
+                format!(
+                    "operands of '{}' must be compile-time constants; runtime values \
+                     (params and node outputs) cannot be used here — use a ComfyUI \
+                     math node (e.g. `n.ComfyMathExpression`) for runtime arithmetic",
+                    binop_str(op)
+                ),
             );
         }
         let lt = l.ty.unraw().clone();
@@ -581,26 +657,18 @@ impl<'a> Checker<'a> {
                         format!("operands of '{}' must be bool, found `{}` and `{}`", binop_str(op), l.ty, r.ty),
                     );
                 }
-                let konst = match (&l.konst, &r.konst, op) {
-                    (Some(ConstValue::Bool(a)), Some(ConstValue::Bool(b)), BinOp::And) => {
-                        Some(ConstValue::Bool(*a && *b))
-                    }
-                    (Some(ConstValue::Bool(a)), Some(ConstValue::Bool(b)), BinOp::Or) => {
-                        Some(ConstValue::Bool(*a || *b))
-                    }
+                let konst = match (&l.konst, &r.konst) {
+                    (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                     _ => None,
                 };
                 Typed { ty: Ty::Bool, konst }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let konst = match (&l.konst, &r.konst) {
-                    (Some(a), Some(b)) => eval_compare(op, a, b),
+                    (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                     _ => None,
                 };
-                Typed {
-                    ty: Ty::Bool,
-                    konst: konst.map(ConstValue::Bool),
-                }
+                Typed { ty: Ty::Bool, konst }
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 if lt.is_unknown() || rt.is_unknown() {
@@ -611,9 +679,7 @@ impl<'a> Checker<'a> {
                     && is_str_ty(&rt)
                 {
                     let konst = match (&l.konst, &r.konst) {
-                        (Some(ConstValue::Str(a)), Some(ConstValue::Str(b))) => {
-                            Some(ConstValue::Str(format!("{a}{b}")))
-                        }
+                        (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                         _ => None,
                     };
                     return Typed { ty: Ty::Str, konst };
@@ -625,7 +691,23 @@ impl<'a> Checker<'a> {
                         Ty::Int
                     };
                     let konst = match (&l.konst, &r.konst) {
-                        (Some(a), Some(b)) => eval_arith(op, a, b),
+                        (Some(a), Some(b)) => match eval_binary_const(op, a, b) {
+                            Ok(v) => Some(v),
+                            Err(e @ (ConstEvalError::DivisionByZero
+                            | ConstEvalError::Overflow
+                            | ConstEvalError::NonFiniteResult)) => {
+                                self.diag(
+                                    "CCP0316",
+                                    span,
+                                    format!(
+                                        "constant arithmetic failed: {}",
+                                        e.reason()
+                                    ),
+                                );
+                                None
+                            }
+                            Err(ConstEvalError::UnsupportedOperands) => None,
+                        },
                         _ => None,
                     };
                     return Typed { ty: result_ty, konst };
@@ -670,7 +752,7 @@ impl<'a> Checker<'a> {
                                     }
                                     _ => {
                                         all_const = false;
-                                        if !nonconst_diag_done {
+                                        if !nonconst_diag_done && self.in_graph() {
                                             nonconst_diag_done = true;
                                             self.diag(
                                                 "CCP0314",
@@ -770,6 +852,11 @@ impl<'a> Checker<'a> {
                             format!("undefined namespace `{alias}` (add a `use` declaration)"),
                         );
                     }
+                    if self.aliases.get(alias).map(String::as_str)
+                        == Some(MATH_LIBRARY_NAMESPACE)
+                    {
+                        return self.check_math_call(class, args, whole.span, env);
+                    }
                     return self.check_node_call(class, args, whole.span, env);
                 }
                 self.check_expr(callee, env);
@@ -798,9 +885,14 @@ impl<'a> Checker<'a> {
             .map(|(n, t, d)| (n.as_str(), (t, *d)))
             .collect();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut arg_typed: HashMap<String, Typed> = HashMap::new();
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
-            let Some(an) = &arg.name else { continue };
+            let Some(an) = &arg.name else {
+                self.diag_positional(arg.value.span);
+                continue;
+            };
+            arg_typed.entry(an.clone()).or_insert_with(|| typed.clone());
             let name_span = arg.name_span.unwrap_or(arg.value.span);
             if !seen.insert(an.clone()) {
                 self.diag("CCP0305", name_span, format!("duplicate argument `{an}`"));
@@ -830,7 +922,534 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // 定数伝播: 本体が純粋な定数式なら、引数の定数性から結果の定数を求める。
+        // 定数を要求する位置で実行時にしか決まらない値に当たったら CCP0314、
+        // 定数評価そのものが失敗したら CCP0316 を呼び出し側に出す。
+        // (ノード呼び出しを含む本体は Runtime となり、従来通り型のみ返す。)
+        match self.eval_user_call_const(name, &arg_typed, 0) {
+            PureEval::Value(v) => {
+                let ty = if sig.ret.is_unknown() {
+                    const_ty(&v)
+                } else {
+                    sig.ret.clone()
+                };
+                return Typed::constant(ty, v);
+            }
+            PureEval::Blocked => {
+                self.diag(
+                    "CCP0314",
+                    call_span,
+                    format!(
+                        "call to `{name}` requires compile-time constant arguments: a \
+                         parameter is used in a compile-time-only expression (arithmetic, \
+                         range, f-string, or branch) in `{name}`; pass a literal or \
+                         let-bound constant, or use a ComfyUI math node (e.g. \
+                         `n.ComfyMathExpression`) for runtime values"
+                    ),
+                );
+            }
+            PureEval::Failed(e) => {
+                self.diag(
+                    "CCP0316",
+                    call_span,
+                    format!(
+                        "constant evaluation in call to `{name}` failed: {}",
+                        e.reason()
+                    ),
+                );
+            }
+            PureEval::Runtime => {}
+        }
         Typed::new(sig.ret)
+    }
+
+    /// `comfy.math` 名前空間の組み込み関数 (`math.add` 等) の型検査。
+    ///
+    /// 引数は数値プリミティブのみ。全引数が定数なら共有評価器で折り込み、
+    /// 実行時値を含む場合は結果型だけを決める (実ノード生成は低下層)。
+    fn check_math_call(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        call_span: Span,
+        env: &mut Env,
+    ) -> Typed {
+        let Some(builtin) = math_builtin(name) else {
+            for a in args {
+                self.check_expr(&a.value, env);
+            }
+            let available: Vec<&str> = MATH_BUILTINS.iter().map(|b| b.name).collect();
+            self.diag(
+                "CCP0202",
+                call_span,
+                format!(
+                    "`{MATH_LIBRARY_NAMESPACE}` has no function `{name}` (available: {})",
+                    available.join(", ")
+                ),
+            );
+            return Typed::unknown();
+        };
+        let expected_params: &[&str] = if builtin.unary { &["a"] } else { &["a", "b"] };
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut operands: HashMap<String, (Typed, Span)> = HashMap::new();
+        for arg in args {
+            let typed = self.check_expr(&arg.value, env);
+            // math 関数は位置引数を許す: 未指定のパラメータへ順に割り当てる。
+            let an_owned: String = match &arg.name {
+                Some(n) => n.clone(),
+                None => match expected_params.iter().find(|p| !seen.contains(**p)) {
+                    Some(p) => (*p).to_owned(),
+                    None => {
+                        self.diag(
+                            "CCP0106",
+                            arg.value.span,
+                            format!("too many positional arguments for `math.{name}`"),
+                        );
+                        continue;
+                    }
+                },
+            };
+            let an: &String = &an_owned;
+            let name_span = arg.name_span.unwrap_or(arg.value.span);
+            if !seen.insert(an.clone()) {
+                self.diag("CCP0305", name_span, format!("duplicate argument `{an}`"));
+                continue;
+            }
+            if expected_params.contains(&an.as_str()) {
+                operands.insert(an.clone(), (typed, arg.value.span));
+            } else {
+                self.diag(
+                    "CCP0304",
+                    name_span,
+                    format!("`math.{name}` has no parameter `{an}`"),
+                );
+            }
+        }
+        for p in expected_params {
+            if !seen.contains(*p) {
+                self.diag(
+                    "CCP0303",
+                    call_span,
+                    format!("missing required argument `{p}` for `math.{name}`"),
+                );
+            }
+        }
+        // オペランド型の検査と戻り値型の決定。
+        let mut all_numeric = true;
+        let mut any_float = false;
+        let mut any_unknown = false;
+        for p in expected_params {
+            let Some((typed, span)) = operands.get(*p) else {
+                all_numeric = false;
+                continue;
+            };
+            let ut = typed.ty.unraw().clone();
+            if ut.is_unknown() {
+                any_unknown = true;
+                continue;
+            }
+            if !is_num_ty(&ut) {
+                self.diag(
+                    "CCP0301",
+                    *span,
+                    format!(
+                        "operands of `math.{name}` must be numeric, found `{}`",
+                        typed.ty
+                    ),
+                );
+                all_numeric = false;
+                continue;
+            }
+            if is_float_ty(&ut) {
+                any_float = true;
+            }
+        }
+        if any_unknown || !all_numeric {
+            return Typed::unknown();
+        }
+        let result_ty = if any_float { Ty::Float } else { Ty::Int };
+        // 定数同士なら折り込む (失敗は CCP0316)。
+        let konst_values: Option<Vec<ConstValue>> = expected_params.iter().map(|p| {
+            operands.get(*p).and_then(|(t, _)| t.konst.clone())
+        }).collect();
+        if let Some(values) = konst_values {
+            return match eval_math_const(&builtin, &values) {
+                Ok(v) => Typed::constant(result_ty, v),
+                Err(e @ (ConstEvalError::DivisionByZero
+                | ConstEvalError::Overflow
+                | ConstEvalError::NonFiniteResult)) => {
+                    self.diag(
+                        "CCP0316",
+                        call_span,
+                        format!("constant arithmetic failed: {}", e.reason()),
+                    );
+                    Typed::new(result_ty)
+                }
+                Err(ConstEvalError::UnsupportedOperands) => Typed::new(result_ty),
+            };
+        }
+        Typed::new(result_ty)
+    }
+
+    /// `fn` 呼び出しの定数評価: 引数の定数性を本体に代入して純粋式として評価する。
+    fn eval_user_call_const(
+        &self,
+        name: &str,
+        arg_typed: &HashMap<String, Typed>,
+        depth: usize,
+    ) -> PureEval {
+        let Some(decl) = self.decls.get(name) else {
+            return PureEval::Runtime;
+        };
+        let mut env: HashMap<String, PureEval> = HashMap::new();
+        for p in &decl.params {
+            let outcome = match arg_typed.get(&p.name) {
+                Some(t) => match &t.konst {
+                    Some(v) => PureEval::Value(v.clone()),
+                    None => PureEval::Runtime,
+                },
+                None => match &p.default {
+                    Some(def) => self.eval_pure(def, &env, depth),
+                    None => PureEval::Runtime,
+                },
+            };
+            env.insert(p.name.clone(), outcome);
+        }
+        self.eval_block_pure(&decl.body, &mut env, depth)
+    }
+
+    fn eval_block_pure(
+        &self,
+        block: &Block,
+        env: &mut HashMap<String, PureEval>,
+        depth: usize,
+    ) -> PureEval {
+        for stmt in &block.stmts {
+            match &stmt.kind {
+                StmtKind::Let { name, value, .. } => {
+                    let outcome = self.eval_pure(value, env, depth);
+                    match outcome {
+                        PureEval::Failed(_) | PureEval::Blocked => return outcome,
+                        other => {
+                            env.insert(name.clone(), other);
+                        }
+                    }
+                }
+                StmtKind::Expr(e) => {
+                    let outcome = self.eval_pure(e, env, depth);
+                    if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
+                        return outcome;
+                    }
+                }
+                StmtKind::For { var, iter, body, .. } => {
+                    let iter_outcome = self.eval_pure(iter, env, depth);
+                    match iter_outcome {
+                        PureEval::Failed(_) | PureEval::Blocked => return iter_outcome,
+                        PureEval::Runtime => return PureEval::Blocked,
+                        PureEval::Value(ConstValue::List(items)) => {
+                            if items.len() > UNROLL_LIMIT {
+                                return PureEval::Runtime;
+                            }
+                            for item in items {
+                                env.insert(var.clone(), PureEval::Value(item));
+                                let outcome = self.eval_block_pure(body, env, depth);
+                                if matches!(
+                                    outcome,
+                                    PureEval::Failed(_) | PureEval::Blocked
+                                ) {
+                                    return outcome;
+                                }
+                            }
+                        }
+                        PureEval::Value(_) => return PureEval::Runtime,
+                    }
+                }
+                StmtKind::If { cond, then_block, else_block } => {
+                    match self.eval_pure(cond, env, depth) {
+                        PureEval::Failed(e) => return PureEval::Failed(e),
+                        PureEval::Blocked => return PureEval::Blocked,
+                        PureEval::Runtime => return PureEval::Blocked,
+                        PureEval::Value(ConstValue::Bool(true)) => {
+                            return self.eval_block_pure(then_block, env, depth)
+                        }
+                        PureEval::Value(ConstValue::Bool(false)) => {
+                            return match else_block {
+                                Some(b) => self.eval_block_pure(b, env, depth),
+                                None => PureEval::Runtime,
+                            }
+                        }
+                        PureEval::Value(_) => return PureEval::Runtime,
+                    }
+                }
+            }
+        }
+        match &block.trailing {
+            Some(e) => self.eval_pure(e, env, depth),
+            None => PureEval::Runtime,
+        }
+    }
+
+    /// 純粋式 (副作用のない式) を抽象評価する。
+    ///
+    /// - `Value`: コンパイル時に確定する値まで評価できた
+    /// - `Blocked`: 定数を要求する演算子に実行時の値が当たった
+    /// - `Failed`: 定数評価そのものが失敗した (0 除算・オーバーフロー等)
+    /// - `Runtime`: 定数でも失敗でもない (ノード出力など実行時の値)
+    fn eval_pure(
+        &self,
+        expr: &Expr,
+        env: &HashMap<String, PureEval>,
+        depth: usize,
+    ) -> PureEval {
+        match &expr.kind {
+            ExprKind::Int(v) => PureEval::Value(ConstValue::Int(*v)),
+            ExprKind::Float(v) => {
+                if v.is_finite() {
+                    PureEval::Value(ConstValue::Float(*v))
+                } else {
+                    PureEval::Failed(ConstEvalError::NonFiniteResult)
+                }
+            }
+            ExprKind::Str(s) => PureEval::Value(ConstValue::Str(s.clone())),
+            ExprKind::Bool(b) => PureEval::Value(ConstValue::Bool(*b)),
+            ExprKind::Ident(name) => env.get(name).cloned().unwrap_or(PureEval::Runtime),
+            ExprKind::List(elems) => {
+                let mut items = Vec::new();
+                let mut runtime = false;
+                for e in elems {
+                    match self.eval_pure(e, env, depth) {
+                        PureEval::Value(v) => items.push(v),
+                        PureEval::Runtime => runtime = true,
+                        other => return other,
+                    }
+                }
+                if runtime {
+                    PureEval::Runtime
+                } else {
+                    PureEval::Value(ConstValue::List(items))
+                }
+            }
+            ExprKind::Range { start, end, inclusive } => {
+                let lo = self.eval_pure(start, env, depth);
+                let hi = self.eval_pure(end, env, depth);
+                match (lo, hi) {
+                    (PureEval::Failed(e), _) => PureEval::Failed(e),
+                    (_, PureEval::Failed(e)) => PureEval::Failed(e),
+                    (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
+                    (PureEval::Runtime, _) | (_, PureEval::Runtime) => PureEval::Blocked,
+                    (PureEval::Value(ConstValue::Int(lo)), PureEval::Value(ConstValue::Int(hi))) => {
+                        let hi_eff = if *inclusive {
+                            hi.checked_add(1)
+                        } else {
+                            Some(hi)
+                        };
+                        match hi_eff {
+                            Some(hi_eff)
+                                if hi_eff
+                                    .checked_sub(lo)
+                                    .is_some_and(|n| (0..=UNROLL_LIMIT as i64).contains(&n)) =>
+                            {
+                                PureEval::Value(ConstValue::List(
+                                    (lo..hi_eff).map(ConstValue::Int).collect(),
+                                ))
+                            }
+                            _ => PureEval::Runtime,
+                        }
+                    }
+                    _ => PureEval::Runtime,
+                }
+            }
+            ExprKind::Unary { op, expr: inner } => {
+                match self.eval_pure(inner, env, depth) {
+                    PureEval::Value(v) => match eval_unary_const(*op, &v) {
+                        Ok(cv) => PureEval::Value(cv),
+                        Err(ConstEvalError::UnsupportedOperands) => PureEval::Runtime,
+                        Err(e) => PureEval::Failed(e),
+                    },
+                    PureEval::Runtime => PureEval::Blocked,
+                    other => other,
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                let l = self.eval_pure(lhs, env, depth);
+                let r = self.eval_pure(rhs, env, depth);
+                match (l, r) {
+                    (PureEval::Value(a), PureEval::Value(b)) => {
+                        match eval_binary_const(*op, &a, &b) {
+                            Ok(v) => PureEval::Value(v),
+                            Err(ConstEvalError::UnsupportedOperands) => PureEval::Runtime,
+                            Err(e) => PureEval::Failed(e),
+                        }
+                    }
+                    (PureEval::Failed(e), _) => PureEval::Failed(e),
+                    (_, PureEval::Failed(e)) => PureEval::Failed(e),
+                    (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
+                    _ => PureEval::Blocked,
+                }
+            }
+            ExprKind::FString(raw) => self.eval_fstring_pure(raw, env, depth),
+            ExprKind::Field { base, .. } => {
+                match self.eval_pure(base, env, depth) {
+                    PureEval::Failed(e) => PureEval::Failed(e),
+                    PureEval::Blocked => PureEval::Blocked,
+                    _ => PureEval::Runtime,
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                // ユーザー定義 fn なら本体を評価する。それ以外 (ノード呼び出し等) は
+                // 実行時の値だが、引数側の Blocked/Failed は伝播させる。
+                if let ExprKind::Ident(fname) = &callee.kind {
+                    if self.decls.contains_key(fname) && depth < 32 {
+                        return self.eval_pure_user_call(fname, args, env, depth);
+                    }
+                }
+                // math ライブラリ関数: 定数オペランドなら折り込み、実行時値なら Runtime。
+                if let ExprKind::Field { base, name: fname, .. } = &callee.kind {
+                    if let ExprKind::Ident(alias) = &base.kind {
+                        if self.aliases.get(alias).map(String::as_str)
+                            == Some(MATH_LIBRARY_NAMESPACE)
+                        {
+                            if let Some(builtin) = math_builtin(fname) {
+                                let params: &[&str] =
+                                    if builtin.unary { &["a"] } else { &["a", "b"] };
+                                // 位置引数は未指定パラメータへ順に割り当てる (型検査と同規則)。
+                                let mut assigned: HashMap<&str, PureEval> = HashMap::new();
+                                for a in args {
+                                    let target = match &a.name {
+                                        Some(n) => {
+                                            params.iter().find(|p| **p == n.as_str()).copied()
+                                        }
+                                        None => params
+                                            .iter()
+                                            .find(|p| !assigned.contains_key(**p))
+                                            .copied(),
+                                    };
+                                    let Some(p) = target else { continue };
+                                    if assigned.contains_key(p) {
+                                        continue;
+                                    }
+                                    let outcome = self.eval_pure(&a.value, env, depth);
+                                    match outcome {
+                                        PureEval::Failed(_) | PureEval::Blocked => {
+                                            return outcome
+                                        }
+                                        other => {
+                                            assigned.insert(p, other);
+                                        }
+                                    }
+                                }
+                                let mut values = Vec::new();
+                                let mut runtime = false;
+                                for p in params {
+                                    match assigned.get(p) {
+                                        Some(PureEval::Value(v)) => values.push(v.clone()),
+                                        _ => runtime = true,
+                                    }
+                                }
+                                if runtime {
+                                    return PureEval::Runtime;
+                                }
+                                return match eval_math_const(&builtin, &values) {
+                                    Ok(v) => PureEval::Value(v),
+                                    Err(ConstEvalError::UnsupportedOperands) => {
+                                        PureEval::Runtime
+                                    }
+                                    Err(e) => PureEval::Failed(e),
+                                };
+                            }
+                        }
+                    }
+                }
+                let mut blocked = false;
+                for a in args {
+                    match self.eval_pure(&a.value, env, depth) {
+                        PureEval::Failed(e) => return PureEval::Failed(e),
+                        PureEval::Blocked => blocked = true,
+                        _ => {}
+                    }
+                }
+                if blocked {
+                    PureEval::Blocked
+                } else {
+                    PureEval::Runtime
+                }
+            }
+        }
+    }
+
+    fn eval_pure_user_call(
+        &self,
+        name: &str,
+        args: &[Arg],
+        env: &HashMap<String, PureEval>,
+        depth: usize,
+    ) -> PureEval {
+        let Some(decl) = self.decls.get(name) else {
+            return PureEval::Runtime;
+        };
+        let mut callee_env: HashMap<String, PureEval> = HashMap::new();
+        for p in &decl.params {
+            let found = args.iter().find(|a| a.name.as_deref() == Some(p.name.as_str()));
+            let outcome = match found {
+                Some(a) => self.eval_pure(&a.value, env, depth),
+                None => match &p.default {
+                    Some(def) => self.eval_pure(def, &callee_env, depth),
+                    None => PureEval::Runtime,
+                },
+            };
+            match outcome {
+                PureEval::Failed(_) | PureEval::Blocked => return outcome,
+                other => {
+                    callee_env.insert(p.name.clone(), other);
+                }
+            }
+        }
+        self.eval_block_pure(&decl.body, &mut callee_env, depth + 1)
+    }
+
+    fn eval_fstring_pure(
+        &self,
+        raw: &str,
+        env: &HashMap<String, PureEval>,
+        depth: usize,
+    ) -> PureEval {
+        let mut out = String::new();
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        while i < raw.len() {
+            if bytes[i] == b'{' {
+                match raw[i + 1..].find('}') {
+                    Some(rel) => {
+                        let inner = raw[i + 1..i + 1 + rel].trim();
+                        match parse_inner_expr(inner) {
+                            Some(e) => match self.eval_pure(&e, env, depth) {
+                                PureEval::Value(ConstValue::Str(s)) => out.push_str(&s),
+                                PureEval::Value(ConstValue::Int(n)) => {
+                                    out.push_str(&n.to_string())
+                                }
+                                PureEval::Value(ConstValue::Float(f)) => {
+                                    out.push_str(&fmt_const_float(f))
+                                }
+                                PureEval::Value(ConstValue::Bool(b)) => {
+                                    out.push_str(if b { "true" } else { "false" })
+                                }
+                                PureEval::Value(_) => return PureEval::Runtime,
+                                PureEval::Runtime => return PureEval::Blocked,
+                                other => return other,
+                            },
+                            None => return PureEval::Runtime,
+                        }
+                        i = i + 1 + rel + 1;
+                    }
+                    None => return PureEval::Runtime,
+                }
+            } else {
+                let next = raw[i..].find('{').map(|p| i + p).unwrap_or(raw.len());
+                out.push_str(&raw[i..next]);
+                i = next;
+            }
+        }
+        PureEval::Value(ConstValue::Str(out))
     }
 
     fn check_node_call(&mut self, class: &str, args: &[Arg], call_span: Span, env: &mut Env) -> Typed {
@@ -862,7 +1481,10 @@ impl<'a> Checker<'a> {
         let mut seen: HashSet<String> = HashSet::new();
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
-            let Some(an) = &arg.name else { continue };
+            let Some(an) = &arg.name else {
+                self.diag_positional(arg.value.span);
+                continue;
+            };
             let name_span = arg.name_span.unwrap_or(arg.value.span);
             if !seen.insert(an.clone()) {
                 self.diag("CCP0305", name_span, format!("duplicate argument `{an}`"));
@@ -940,6 +1562,39 @@ impl<'a> Checker<'a> {
             );
             return;
         }
+        // forceInput のプリミティブソケット (INT/FLOAT/STRING/BOOLEAN):
+        // 実行時のプリミティブ値なら受け付ける。リテラル定数は従来通り警告。
+        if matches!(expected, Ty::Int | Ty::Float | Ty::Str | Ty::Bool) {
+            let ok = match (&expected, &actual) {
+                (Ty::Int, Ty::Int | Ty::RefinedInt { .. } | Ty::Seed) => true,
+                (Ty::Float, Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }) => true,
+                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr) => true,
+                (Ty::Bool, Ty::Bool) => true,
+                _ => false,
+            };
+            if ok && typed.konst.is_none() {
+                return;
+            }
+            if ok {
+                self.warn(
+                    "CCP0606",
+                    span,
+                    format!(
+                        "cannot pass a literal to socket-only input `{input_name}` of `{class}` (api format cannot express this)"
+                    ),
+                );
+                return;
+            }
+            self.diag(
+                "CCP0302",
+                span,
+                format!(
+                    "type mismatch for `{class}.{input_name}`: expected `{expected}`, found `{}`",
+                    typed.ty
+                ),
+            );
+            return;
+        }
         let exp_name = match &expected {
             Ty::Socket(s) => Some(s.clone()),
             _ => None,
@@ -1011,17 +1666,32 @@ impl<'a> Checker<'a> {
                     return true;
                 }
                 // FLOAT の autogrow は int 定数も許容する (0.5 は float、0 は int)
-                if expected_elem == Ty::Socket("FLOAT".to_owned()) {
+                if expected_elem == Ty::Float {
                     return matches!(e, Ty::Float | Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. });
                 }
-                if expected_elem == Ty::Socket("INT".to_owned()) {
+                if expected_elem == Ty::Int {
                     return matches!(e, Ty::Int | Ty::RefinedInt { .. });
                 }
-                if expected_elem == Ty::Socket("BOOLEAN".to_owned()) {
+                if expected_elem == Ty::Bool {
                     return matches!(e, Ty::Bool);
                 }
-                if expected_elem == Ty::Socket("STRING".to_owned()) {
+                if expected_elem == Ty::Str {
                     return matches!(e, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. });
+                }
+                // マルチ型要素 (`"FLOAT,INT,BOOLEAN"` 等) は各プリミティブ型で受ける。
+                if let Ty::Socket(s) = &expected_elem {
+                    if s.contains(',') {
+                        return s.split(',').any(|p| {
+                            let pt = socket_ty(p.trim());
+                            match (&pt, e) {
+                                (Ty::Float, Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }) => true,
+                                (Ty::Int, Ty::Int | Ty::RefinedInt { .. }) => true,
+                                (Ty::Bool, Ty::Bool) => true,
+                                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. }) => true,
+                                _ => pt == *e,
+                            }
+                        });
+                    }
                 }
                 self.assignable_quiet(&expected_elem, e)
             };
@@ -1385,10 +2055,16 @@ fn negated_refined_int(ty: &Ty) -> Ty {
 }
 
 fn socket_ty(name: &str) -> Ty {
-    if name == "*" {
-        Ty::Any
-    } else {
-        Ty::Socket(name.to_uppercase())
+    // プリミティブ名の出力 (`INT`/`FLOAT`/`STRING`/`BOOLEAN`、例: PrimitiveInt や
+    // ComfyMathExpression の出力) は言語のプリミティブ型として扱う。
+    // これらはウィジェットへそのまま繋げられ、runtime 値として定数式には入らない。
+    match name {
+        "*" => Ty::Any,
+        "INT" => Ty::Int,
+        "FLOAT" => Ty::Float,
+        "STRING" => Ty::Str,
+        "BOOLEAN" => Ty::Bool,
+        other => Ty::Socket(other.to_uppercase()),
     }
 }
 
@@ -1499,92 +2175,6 @@ fn binop_str(op: BinOp) -> &'static str {
     }
 }
 
-fn eval_arith(op: BinOp, l: &ConstValue, r: &ConstValue) -> Option<ConstValue> {
-    match (l, r) {
-        (ConstValue::Int(a), ConstValue::Int(b)) => {
-            let v = match op {
-                BinOp::Add => a.checked_add(*b),
-                BinOp::Sub => a.checked_sub(*b),
-                BinOp::Mul => a.checked_mul(*b),
-                BinOp::Div => {
-                    if *b == 0 {
-                        None
-                    } else {
-                        a.checked_div(*b)
-                    }
-                }
-                BinOp::Mod => {
-                    if *b == 0 {
-                        None
-                    } else {
-                        a.checked_rem(*b)
-                    }
-                }
-                _ => None,
-            };
-            v.map(ConstValue::Int)
-        }
-        _ => {
-            let a = const_f64(l)?;
-            let b = const_f64(r)?;
-            let v = match op {
-                BinOp::Add => a + b,
-                BinOp::Sub => a - b,
-                BinOp::Mul => a * b,
-                BinOp::Div => {
-                    if b == 0.0 {
-                        return None;
-                    }
-                    a / b
-                }
-                BinOp::Mod => {
-                    if b == 0.0 {
-                        return None;
-                    }
-                    a % b
-                }
-                _ => return None,
-            };
-            Some(ConstValue::Float(v))
-        }
-    }
-}
-
-fn eval_compare(op: BinOp, l: &ConstValue, r: &ConstValue) -> Option<bool> {
-    let ord = compare_consts(l, r)?;
-    Some(match op {
-        BinOp::Eq => ord == std::cmp::Ordering::Equal,
-        BinOp::Ne => ord != std::cmp::Ordering::Equal,
-        BinOp::Lt => ord == std::cmp::Ordering::Less,
-        BinOp::Le => ord != std::cmp::Ordering::Greater,
-        BinOp::Gt => ord == std::cmp::Ordering::Greater,
-        BinOp::Ge => ord != std::cmp::Ordering::Less,
-        _ => return None,
-    })
-}
-
-fn compare_consts(l: &ConstValue, r: &ConstValue) -> Option<std::cmp::Ordering> {
-    match (l, r) {
-        (ConstValue::Int(a), ConstValue::Int(b)) => Some(a.cmp(b)),
-        (ConstValue::Str(a), ConstValue::Str(b)) => Some(a.cmp(b)),
-        (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(a.cmp(b)),
-        (ConstValue::Float(a), ConstValue::Float(b)) => a.partial_cmp(b),
-        _ => {
-            let a = const_f64(l)?;
-            let b = const_f64(r)?;
-            a.partial_cmp(&b)
-        }
-    }
-}
-
-fn const_f64(v: &ConstValue) -> Option<f64> {
-    match v {
-        ConstValue::Int(n) => Some(*n as f64),
-        ConstValue::Float(f) => Some(*f),
-        _ => None,
-    }
-}
-
 fn parse_inner_expr(inner: &str) -> Option<Expr> {
     let src = format!("fn __comfyc_fstring() {{ {inner} }}");
     let (file, _) = comfyc_syntax::parse_source(&src);
@@ -1670,6 +2260,17 @@ mod tests {
                 "output": [],
                 "output_name": [],
                 "output_node": true
+            },
+            "ComfyMathExpression": {
+                "input": { "required": {
+                    "expression": ["STRING", {"default": "a + b"}],
+                    "values": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {}, "optional": {"value": ["FLOAT,INT,BOOLEAN", {}]}},
+                        "names": ["a", "b"], "min": 1
+                    }}]
+                }},
+                "output": ["FLOAT", "INT", "BOOLEAN"],
+                "output_name": ["FLOAT", "INT", "BOOL"]
             }
         }))
     }
@@ -1836,5 +2437,264 @@ pub graph g(width: int = 512) -> Image {
 }
 "##;
         assert_has(src, "CCP0314");
+    }
+
+    #[test]
+    fn const_arithmetic_folds_and_range_is_checked_on_result() {
+        // 折り込み後の値で widget レンジ検査をする (20000 > steps.max=10000)。
+        let src = VALID.replace("steps = 20", "steps = 10000 * 2");
+        assert_has(&src, "CCP0307");
+        // 範囲内の定数式は素通りする。
+        let src = VALID.replace("steps = 20", "steps = 10 * 2");
+        assert_clean(&src);
+        // let 束縛した定数も被演算子にできる。
+        let src = VALID.replace(
+            "let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)",
+            "let base = 256\n    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = (512 + 256) * 2 - 512, batch_size = 1)",
+        );
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn const_arithmetic_param_operand_is_ccp0314() {
+        // graph 引数 (実行時に差し替わる値) は定数として扱えない。
+        let src = VALID.replace("for scale in [1.5, 2.0]", "for scale in [1.5, 2.0]")
+            .replace("width = 512, height = 512", "width = 512 * w, height = 512")
+            .replace("pub graph txt2img(prompt: str, seed: seed = random)",
+                     "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)");
+        assert_has(&src, "CCP0314");
+    }
+
+    #[test]
+    fn const_arithmetic_div_zero_overflow_nonfinite_are_ccp0316() {
+        assert_has(&VALID.replace("width = 512", "width = 512 / 0"), "CCP0316");
+        assert_has(&VALID.replace("width = 512", "width = 512 % 0"), "CCP0316");
+        assert_has(&VALID.replace("cfg = 8.0", "cfg = 1.0 / 0.0"), "CCP0316");
+        assert_has(
+            &VALID.replace("width = 512", "width = 9999999999 * 9999999999"),
+            "CCP0316",
+        );
+        assert_has(&VALID.replace("cfg = 8.0", "cfg = 1e308 * 10.0"), "CCP0316");
+        // 単項の -i64::MIN もオーバーフロー。
+        assert_has(
+            &VALID.replace("width = 512", "width = -(-9223372036854775807 - 1)"),
+            "CCP0316",
+        );
+    }
+
+    #[test]
+    fn fn_const_arithmetic_propagates_to_callers() {
+        let src = r##"
+use comfy.std as n
+
+fn doubled(x: int) -> int {
+    x * 2
+}
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = doubled(x = 512), height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = 43, steps = 20, cfg = 8.0,
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_clean(src);
+        // 伝播した定数で widget レンジ検査も効く (40000 > steps.max=10000)。
+        assert_has(
+            &src.replace("steps = 20", "steps = doubled(x = 20000)"),
+            "CCP0307",
+        );
+        // 本体内で定数に当たった式をさらに定数文脈 (f-string) で使う例。
+        assert_clean(&src.replace(
+            "filename_prefix = \"x\"",
+            "filename_prefix = f\"w{doubled(x = 256)}\"",
+        ));
+    }
+
+    #[test]
+    fn fn_const_arithmetic_with_runtime_arg_is_ccp0314_at_call() {
+        let src = r##"
+use comfy.std as n
+
+fn doubled(x: int) -> int {
+    x * 2
+}
+
+pub graph g(width: int = 512) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = doubled(x = width), height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(src, "CCP0314");
+    }
+
+    #[test]
+    fn prim_socket_outputs_link_to_widgets_but_not_const_arith() {
+        // ComfyMathExpression の INT 出力は int ウィジェットへ繋げられる (実行時値)。
+        let src = r##"
+use comfy.std as n
+pub graph g(width: int = 512) -> Image {
+    let wide = n.ComfyMathExpression(expression = "a * 2", values = [width])
+    let latent = n.EmptyLatentImage(width = wide.int, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_clean(src);
+        // ただし実行時値同士の四則演算は言語ではできず CCP0314 になる。
+        assert_has(
+            &src.replace("width = wide.int", "width = wide.int * 2"),
+            "CCP0314",
+        );
+    }
+
+    #[test]
+    fn range_bound_arithmetic_without_parens_is_clean() {
+        // `1..2 * 2` は `1..(2 * 2)` と解釈される (範囲が最弱に結合)。
+        // (下限 1: `scale_by` のレンジ 0.01..=8.0 に収めるため)
+        let src = VALID.replace("for scale in [1.5, 2.0]", "for scale in 1..2 * 2");
+        assert_clean(&src);
+    }
+
+    const MATH_GRAPH: &str = r##"
+use comfy.std as n
+use comfy.math as math
+pub graph g(width: int = 512, seed: seed = random) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = math.add(a = width, b = 768), height = 512, batch_size = 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = seed, steps = math.div(a = 40, b = 2), cfg = math.add(a = 7.5, b = 0.5),
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+
+    #[test]
+    fn math_library_runtime_and_const_operands_are_clean() {
+        // 実行時引数 (width) と定数 (40/2, 7.5+0.5) の混在で診断なし。
+        assert_clean(MATH_GRAPH);
+        // 定数折り込み後の値でレンジ検査が効く (20000 * 2 > steps.max=10000)。
+        assert_has(
+            &MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.mul(a = 20000, b = 2)"),
+            "CCP0307",
+        );
+    }
+
+    #[test]
+    fn math_library_errors() {
+        // 未知の関数
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.pow(a = width, b = 768)"),
+            "CCP0202",
+        );
+        // 引数不足
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = width)"),
+            "CCP0303",
+        );
+        // 未知の引数名
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = width, c = 768)"),
+            "CCP0304",
+        );
+        // 非数値オペランド
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = \"w\", b = 768)"),
+            "CCP0301",
+        );
+        // seed は数値オペランドにできない
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = seed, b = 768)"),
+            "CCP0301",
+        );
+        // 定数 0 除算は CCP0316
+        assert_has(
+            &MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.div(a = 40, b = 0)"),
+            "CCP0316",
+        );
+    }
+
+    #[test]
+    fn math_positional_arguments_are_allowed() {
+        // math 関数は位置引数可 (キーワードとの混在も可)。
+        assert_clean(&MATH_GRAPH.replace(
+            "math.add(a = width, b = 768)",
+            "math.add(width, 768)",
+        ));
+        assert_clean(&MATH_GRAPH.replace(
+            "math.add(a = width, b = 768)",
+            "math.mul(256, b = 4)",
+        ));
+        // 余分な位置引数は CCP0106。
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, 768, 1)"),
+            "CCP0106",
+        );
+        // 位置引数と同名キーワードの重複は CCP0305。
+        assert_has(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, a = 768)"),
+            "CCP0305",
+        );
+        // neg の位置引数も可 (単項演算子 `-width` ではなくライブラリ関数を使う)。
+        assert_clean(
+            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.neg(width)"),
+        );
+    }
+
+    #[test]
+    fn node_and_user_positional_arguments_are_ccp0106() {
+        // ノード呼び出しの位置引数は従来通り禁止。
+        assert_has(
+            &VALID.replace("steps = 20", "20"),
+            "CCP0106",
+        );
+        // ユーザー fn 呼び出しも禁止。
+        let src = r##"
+use comfy.std as n
+fn doubled(x: int) -> int { x * 2 }
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = doubled(512), height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        assert_has(src, "CCP0106");
+        // fixed(n) の位置引数は従来の組み込みとして許される。
+        assert_clean(&VALID.replace("seed: seed = random", "seed: seed = fixed(42)"));
+    }
+
+    #[test]
+    fn math_inside_fn_propagates_const_to_callers() {
+        let src = MATH_GRAPH.replace(
+            "let latent = n.EmptyLatentImage(width = math.add(a = width, b = 768), height = 512, batch_size = 1)",
+            "let latent = n.EmptyLatentImage(width = doubled(x = 256), height = 512, batch_size = 1)",
+        );
+        let src = format!(
+            "use comfy.std as n\nuse comfy.math as math\nfn doubled(x: int) -> int {{\n    math.mul(a = x, b = 2)\n}}\n{}",
+            src.splitn(3, '\n').nth(2).unwrap_or("")
+        );
+        assert_clean(&src);
+        // 伝播した定数で widget レンジ検査が効く。
+        assert_has(
+            &src.replace("steps = math.div(a = 40, b = 2)", "steps = doubled(x = 20000)"),
+            "CCP0307",
+        );
     }
 }

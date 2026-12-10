@@ -977,12 +977,23 @@ pub graph txt2img(
     }
 
     #[test]
-    fn positional_argument_is_ccp0106() {
-        let (_file, diags) = crate::parse_source("pub fn f() { g(1) }");
-        assert!(
-            diags.iter().any(|d| d.code == "CCP0106"),
-            "positional arg must be CCP0106, got {diags:?}"
-        );
+    fn positional_argument_parses_without_name() {
+        // 位置引数の禁止 (CCP0106) は呼び出し先依存のため型検査層で判定する。
+        // 構文層では名前なし引数として保持するだけに留める。
+        let (file, diags) = crate::parse_source("pub fn f() { let y = g(1, x = 2)\n y }");
+        assert!(diags.is_empty(), "positional arg must parse cleanly: {diags:?}");
+        let decl = the_decl(&file);
+        let stmt = &decl.body.stmts[0];
+        let args = match &stmt.kind {
+            StmtKind::Let { value, .. } => match &value.kind {
+                ExprKind::Call { args, .. } => args,
+                other => panic!("expected Call, got {other:?}"),
+            },
+            other => panic!("expected Let stmt, got {other:?}"),
+        };
+        assert_eq!(args.len(), 2);
+        assert!(args[0].name.is_none(), "first arg must be positional");
+        assert_eq!(args[1].name.as_deref(), Some("x"));
     }
 
     #[test]
@@ -1012,6 +1023,60 @@ pub graph txt2img(
         assert!(cdiags.is_empty(), "{cdiags:?}");
         let root = crate::cst::SyntaxNode::new_root(green);
         assert_eq!(root.text().to_string(), src, "CST must stay lossless with BOM");
+    }
+
+    #[test]
+    fn range_binds_looser_than_arithmetic() {
+        // `0..2 * 2` は `0..(2 * 2)`、`0..n + 1` は `0..(n + 1)` (範囲が最弱)。
+        let (file, diags) = crate::parse_source(
+            "pub graph g() { for i in 0..2 * 2 { let x = i } for j in 0..k + 1 { let y = j } }",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let decl = the_decl(&file);
+        let first = &decl.body.stmts[0];
+        let iter = match &first.kind {
+            StmtKind::For { iter, .. } => iter,
+            other => panic!("stmt 0 must be For, got {other:?}"),
+        };
+        match &iter.kind {
+            ExprKind::Range { start, end, inclusive } => {
+                assert!(!inclusive);
+                assert!(matches!(&start.kind, ExprKind::Int(0)));
+                assert!(
+                    matches!(&end.kind, ExprKind::Binary { op: BinOp::Mul, .. }),
+                    "range end must be `2 * 2`, got {:?}",
+                    end.kind
+                );
+            }
+            other => panic!("iter must be Range, got {other:?}"),
+        }
+        let second = &decl.body.stmts[1];
+        let iter = match &second.kind {
+            StmtKind::For { iter, .. } => iter,
+            other => panic!("stmt 1 must be For, got {other:?}"),
+        };
+        assert!(
+            matches!(&iter.kind, ExprKind::Range { end, .. } if matches!(&end.kind, ExprKind::Binary { op: BinOp::Add, .. })),
+            "range end must be `k + 1`, got {iter:?}"
+        );
+    }
+
+    #[test]
+    fn exponent_float_literals_parse_as_float() {
+        let (file, diags) =
+            crate::parse_source("pub graph g() { let a = 1.5e-3\n let b = 1e3\n let c = 2E+2\n a }");
+        assert!(diags.is_empty(), "{diags:?}");
+        let decl = the_decl(&file);
+        let float_of = |i: usize| match &decl.body.stmts[i].kind {
+            StmtKind::Let { value, .. } => match value.kind {
+                ExprKind::Float(v) => v,
+                ref other => panic!("stmt {i} must be Float, got {other:?}"),
+            },
+            other => panic!("stmt {i} must be Let, got {other:?}"),
+        };
+        assert_eq!(float_of(0), 0.0015);
+        assert_eq!(float_of(1), 1000.0);
+        assert_eq!(float_of(2), 200.0);
     }
 
     #[test]

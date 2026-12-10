@@ -264,6 +264,8 @@ impl Env {
 struct Builder<'a> {
     schema: &'a SchemaSet,
     decls: HashMap<String, &'a Decl>,
+    /// `use` エイリアス → パス (`comfy.math` 判定用)。
+    aliases: HashMap<String, String>,
     nodes: Vec<Node>,
     params: Vec<Param>,
     outputs: Vec<String>,
@@ -279,14 +281,28 @@ struct Builder<'a> {
 impl<'a> Builder<'a> {
     fn new(file: &'a File, schema: &'a SchemaSet) -> Self {
         let mut decls = HashMap::new();
+        let mut aliases = HashMap::new();
         for item in &file.items {
-            if let Item::Decl(d) = item {
-                decls.entry(d.name.clone()).or_insert(d);
+            match item {
+                Item::Decl(d) => {
+                    decls.entry(d.name.clone()).or_insert(d);
+                }
+                Item::Use(u) => {
+                    let alias = u
+                        .alias
+                        .clone()
+                        .or_else(|| u.path.last().cloned())
+                        .unwrap_or_default();
+                    if !alias.is_empty() {
+                        aliases.insert(alias, u.path.join("."));
+                    }
+                }
             }
         }
         Builder {
             schema,
             decls,
+            aliases,
             nodes: Vec::new(),
             params: Vec::new(),
             outputs: Vec::new(),
@@ -302,6 +318,24 @@ impl<'a> Builder<'a> {
 
     fn diag(&mut self, code: &str, span: Span, message: String) {
         self.diags.push(Diagnostic::error(code, span, message));
+    }
+
+    /// 定数評価の失敗 (0 除算・オーバーフロー・非有限) は CCP0316、
+    /// 型の組み合わせ不一致は CCP0314 として報告する。
+    fn diag_const_eval(&mut self, span: Span, e: crate::ConstEvalError) {
+        use crate::ConstEvalError;
+        match e {
+            ConstEvalError::UnsupportedOperands => self.diag(
+                "CCP0314",
+                span,
+                "operands must be compile-time constants of compatible types".to_owned(),
+            ),
+            other => self.diag(
+                "CCP0316",
+                span,
+                format!("constant arithmetic failed: {}", other.reason()),
+            ),
+        }
     }
 
     fn warn(&mut self, code: &str, span: Span, message: String) {
@@ -539,21 +573,23 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Unary { op, expr: inner } => {
                 let v = self.eval_expr(inner, env, None);
-                match (op, v) {
-                    (UnOp::Neg, Value::Const(ConstValue::Int(n))) => {
-                        Value::Const(ConstValue::Int(n.wrapping_neg()))
-                    }
-                    (UnOp::Neg, Value::Const(ConstValue::Float(f))) => {
-                        Value::Const(ConstValue::Float(-f))
-                    }
-                    (UnOp::Not, Value::Const(ConstValue::Bool(b))) => {
-                        Value::Const(ConstValue::Bool(!b))
-                    }
+                match v {
+                    Value::Const(c) => match crate::eval_unary_const(*op, &c) {
+                        Ok(cv) => Value::Const(cv),
+                        Err(e) => {
+                            self.diag_const_eval(expr.span, e);
+                            Value::Unit
+                        }
+                    },
                     _ => {
                         self.diag(
                             "CCP0314",
                             expr.span,
-                            "unary operand must be a compile-time constant".to_owned(),
+                            "unary operand must be a compile-time constant; runtime values \
+                             (params and node outputs) cannot be used in compile-time \
+                             expressions — use a ComfyUI math node (e.g. \
+                             `n.ComfyMathExpression`) for runtime computation"
+                                .to_owned(),
                         );
                         Value::Unit
                     }
@@ -564,14 +600,10 @@ impl<'a> Builder<'a> {
                 let r = self.eval_expr(rhs, env, None);
                 match (l, r) {
                     (Value::Const(a), Value::Const(b)) => {
-                        match eval_binary_const(*op, &a, &b) {
-                            Some(c) => Value::Const(c),
-                            None => {
-                                self.diag(
-                                    "CCP0314",
-                                    expr.span,
-                                    "operands must be compile-time constants".to_owned(),
-                                );
+                        match crate::eval_binary_const(*op, &a, &b) {
+                            Ok(c) => Value::Const(c),
+                            Err(e) => {
+                                self.diag_const_eval(expr.span, e);
                                 Value::Unit
                             }
                         }
@@ -580,7 +612,11 @@ impl<'a> Builder<'a> {
                         self.diag(
                             "CCP0314",
                             expr.span,
-                            "operands must be compile-time constants".to_owned(),
+                            "operands must be compile-time constants; runtime values \
+                             (params and node outputs) cannot be used in compile-time \
+                             expressions — use a ComfyUI math node (e.g. \
+                             `n.ComfyMathExpression`) for runtime arithmetic"
+                                .to_owned(),
                         );
                         Value::Unit
                     }
@@ -729,6 +765,12 @@ impl<'a> Builder<'a> {
             ExprKind::Field { base, name: class, .. } => {
                 if let ExprKind::Ident(alias) = &base.kind {
                     if env.lookup(alias).is_none() {
+                        if self.aliases.get(alias).map(String::as_str)
+                            == Some(crate::MATH_LIBRARY_NAMESPACE)
+                            && crate::math_builtin(class).is_some()
+                        {
+                            return self.eval_math_call(class, args, whole.span, env, attrs);
+                        }
                         return self.emit_node_call(class, args, whole.span, env, attrs);
                     }
                 }
@@ -748,6 +790,175 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// `comfy.math` 組み込み関数 (`math.add` 等) の評価。
+    /// 定数オペランドだけなら折り込み、実行時値を含む場合は
+    /// ComfyMathExpression ノードを生成して出力ハンドルを返す。
+    fn eval_math_call(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        span: Span,
+        env: &mut Env,
+        attrs: Option<&[Attr]>,
+    ) -> Value {
+        let builtin = crate::math_builtin(name).expect("math builtin exists");
+        let params: &[&str] = if builtin.unary { &["a"] } else { &["a", "b"] };
+        // 位置引数は未指定パラメータへ順に割り当てる (型検査と同規則)。
+        let mut assigned: HashMap<&str, Value> = HashMap::new();
+        for a in args {
+            let v = self.eval_expr(&a.value, env, None);
+            let target = match &a.name {
+                Some(n) => params.iter().find(|p| **p == n.as_str()).copied(),
+                None => params
+                    .iter()
+                    .find(|p| !assigned.contains_key(**p))
+                    .copied(),
+            };
+            match target {
+                Some(p) => {
+                    assigned.entry(p).or_insert(v);
+                }
+                None => match &a.name {
+                    Some(n) => self.diag(
+                        "CCP0304",
+                        a.value.span,
+                        format!("`math.{name}` has no parameter `{n}`"),
+                    ),
+                    None => self.diag(
+                        "CCP0106",
+                        a.value.span,
+                        format!("too many positional arguments for `math.{name}`"),
+                    ),
+                },
+            }
+        }
+        let mut operands: Vec<Value> = Vec::new();
+        for p in params {
+            match assigned.remove(p) {
+                Some(v) => operands.push(v),
+                None => {
+                    self.diag(
+                        "CCP0303",
+                        span,
+                        format!("missing required argument `{p}` for `math.{name}`"),
+                    );
+                    operands.push(Value::Unit);
+                }
+            }
+        }
+        if let Some(attr) = find_attr(attrs, "mute") {
+            if self.eval_attr_cond(attr, env) {
+                return Value::Unit;
+            }
+        }
+        // 定数同士ならノードを作らず折り込む。
+        if operands.iter().all(|v| matches!(v, Value::Const(_))) {
+            let values: Vec<ConstValue> = operands
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Const(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .collect();
+            return match crate::eval_math_const(&builtin, &values) {
+                Ok(v) => Value::Const(v),
+                Err(e) => {
+                    self.diag_const_eval(span, e);
+                    Value::Unit
+                }
+            };
+        }
+        // 実行時計算には ComfyMathExpression が必要 (スキーマに無い場合は診断)。
+        if self.schema.get(crate::MATH_EXPRESSION_NODE).is_none() {
+            self.diag(
+                "CCP0503",
+                span,
+                format!(
+                    "math library function `math.{name}` requires the `{}` node, but it is \
+                     not in the schema (re-run `comfyc nodes sync`)",
+                    crate::MATH_EXPRESSION_NODE
+                ),
+            );
+            return Value::Unit;
+        }
+        // 結果の int/float を決めて対応する出力スロットを選ぶ (FLOAT=0, INT=1)。
+        let mut any_float = false;
+        let mut all_known = true;
+        for v in &operands {
+            match self.operand_is_float(v) {
+                Some(true) => any_float = true,
+                Some(false) => {}
+                None => all_known = false,
+            }
+        }
+        if !all_known {
+            self.diag(
+                "CCP0314",
+                span,
+                format!(
+                    "cannot determine the int/float result type of `math.{name}` \
+                     from its operands"
+                ),
+            );
+            return Value::Unit;
+        }
+        let id = self.next_id(crate::MATH_EXPRESSION_NODE);
+        self.origins.insert(id.clone(), span);
+        if attrs.map(|a| a.iter().any(|x| x.name == "no_cse")).unwrap_or(false) {
+            self.no_cse.insert(id.clone());
+        }
+        let mut inputs: BTreeMap<String, InputValue> = BTreeMap::new();
+        inputs.insert(
+            "expression".to_owned(),
+            InputValue::Const(ConstValue::Str(builtin.expression.to_owned())),
+        );
+        for (p, v) in params.iter().zip(operands.iter()) {
+            inputs.insert(format!("values.{p}"), input_value_for(v, None));
+        }
+        self.nodes.push(Node {
+            id: id.clone(),
+            class: crate::MATH_EXPRESSION_NODE.to_owned(),
+            inputs,
+        });
+        Value::Handle {
+            node: id,
+            slot: if any_float { 0 } else { 1 },
+        }
+    }
+
+    /// 値が int 型か float 型かを推定する (math 結果スロット決定用)。
+    /// 判定できない場合は None。
+    fn operand_is_float(&self, v: &Value) -> Option<bool> {
+        match v {
+            Value::Const(ConstValue::Float(_)) => Some(true),
+            Value::Const(ConstValue::Int(_)) => Some(false),
+            Value::Param(i) | Value::SeedParam(i) => {
+                let ty = self.params.get(*i as usize)?.ty.as_str();
+                if ty.eq_ignore_ascii_case("float") {
+                    Some(true)
+                } else if ty.eq_ignore_ascii_case("int") {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Value::Handle { node, slot } => {
+                let class = self
+                    .nodes
+                    .iter()
+                    .find(|n| &n.id == node)
+                    .map(|n| n.class.clone())?;
+                let ns = self.schema.get(&class)?;
+                match ns.outputs.get(*slot as usize).map(String::as_str) {
+                    Some("FLOAT") => Some(true),
+                    Some("INT") => Some(false),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn eval_user_call(&mut self, decl: &Decl, args: &[Arg], span: Span, env: &mut Env) -> Value {
         if self.depth >= MAX_CALL_DEPTH {
             self.diag("CCP0314", span, "call depth limit exceeded (recursive graph?)".to_owned());
@@ -756,6 +967,13 @@ impl<'a> Builder<'a> {
         // 引数を呼び出し側環境で評価する
         let mut bound: HashMap<String, Value> = HashMap::new();
         for (i, a) in args.iter().enumerate() {
+            if a.name.is_none() {
+                self.diag(
+                    "CCP0106",
+                    a.value.span,
+                    "positional arguments are not allowed; use name = value".to_owned(),
+                );
+            }
             let v = self.eval_expr(&a.value, env, None);
             let pname = a
                 .name
@@ -796,6 +1014,15 @@ impl<'a> Builder<'a> {
         env: &mut Env,
         attrs: Option<&[Attr]>,
     ) -> Value {
+        for a in args {
+            if a.name.is_none() {
+                self.diag(
+                    "CCP0106",
+                    a.value.span,
+                    "positional arguments are not allowed; use name = value".to_owned(),
+                );
+            }
+        }
         let Some(node_schema) = self.schema.get(class) else {
             self.diag("CCP0202", span, format!("undefined node class `{class}`"));
             for a in args {
@@ -855,7 +1082,7 @@ impl<'a> Builder<'a> {
                     match value {
                         Value::Handles(items) => {
                             for (i, item) in items.iter().enumerate() {
-                                let key = format!("{}.{}{}", name, tpl.prefix, i);
+                                let key = format!("{}.{}", name, tpl.expanded_name(i));
                                 let elem_kind = autogrow_element_kind(tpl);
                                 inputs.insert(key, input_value_for(item, elem_kind.as_ref()));
                             }
@@ -863,7 +1090,7 @@ impl<'a> Builder<'a> {
                         }
                         Value::Const(ConstValue::List(items)) => {
                             for (i, item) in items.iter().enumerate() {
-                                let key = format!("{}.{}{}", name, tpl.prefix, i);
+                                let key = format!("{}.{}", name, tpl.expanded_name(i));
                                 let elem_kind = autogrow_element_kind(tpl);
                                 inputs.insert(
                                     key,
@@ -1085,104 +1312,6 @@ fn parse_inner_expr(inner: &str) -> Option<Expr> {
     None
 }
 
-fn eval_binary_const(op: BinOp, l: &ConstValue, r: &ConstValue) -> Option<ConstValue> {
-    match op {
-        BinOp::And => match (l, r) {
-            (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(ConstValue::Bool(*a && *b)),
-            _ => None,
-        },
-        BinOp::Or => match (l, r) {
-            (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(ConstValue::Bool(*a || *b)),
-            _ => None,
-        },
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-            let ord = compare_consts(l, r)?;
-            let v = match op {
-                BinOp::Eq => ord == std::cmp::Ordering::Equal,
-                BinOp::Ne => ord != std::cmp::Ordering::Equal,
-                BinOp::Lt => ord == std::cmp::Ordering::Less,
-                BinOp::Le => ord != std::cmp::Ordering::Greater,
-                BinOp::Gt => ord == std::cmp::Ordering::Greater,
-                _ => ord != std::cmp::Ordering::Less,
-            };
-            Some(ConstValue::Bool(v))
-        }
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-            match (l, r) {
-                (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
-                    Some(ConstValue::Str(format!("{a}{b}")))
-                }
-                (ConstValue::Int(a), ConstValue::Int(b)) => {
-                    let v = match op {
-                        BinOp::Add => a.checked_add(*b),
-                        BinOp::Sub => a.checked_sub(*b),
-                        BinOp::Mul => a.checked_mul(*b),
-                        BinOp::Div => {
-                            if *b == 0 {
-                                None
-                            } else {
-                                a.checked_div(*b)
-                            }
-                        }
-                        _ => {
-                            if *b == 0 {
-                                None
-                            } else {
-                                a.checked_rem(*b)
-                            }
-                        }
-                    };
-                    v.map(ConstValue::Int)
-                }
-                _ => {
-                    let a = const_f64(l)?;
-                    let b = const_f64(r)?;
-                    let v = match op {
-                        BinOp::Add => a + b,
-                        BinOp::Sub => a - b,
-                        BinOp::Mul => a * b,
-                        BinOp::Div => {
-                            if b == 0.0 {
-                                return None;
-                            }
-                            a / b
-                        }
-                        _ => {
-                            if b == 0.0 {
-                                return None;
-                            }
-                            a % b
-                        }
-                    };
-                    Some(ConstValue::Float(v))
-                }
-            }
-        }
-    }
-}
-
-fn compare_consts(l: &ConstValue, r: &ConstValue) -> Option<std::cmp::Ordering> {
-    match (l, r) {
-        (ConstValue::Int(a), ConstValue::Int(b)) => Some(a.cmp(b)),
-        (ConstValue::Str(a), ConstValue::Str(b)) => Some(a.cmp(b)),
-        (ConstValue::Bool(a), ConstValue::Bool(b)) => Some(a.cmp(b)),
-        (ConstValue::Float(a), ConstValue::Float(b)) => a.partial_cmp(b),
-        _ => {
-            let a = const_f64(l)?;
-            let b = const_f64(r)?;
-            a.partial_cmp(&b)
-        }
-    }
-}
-
-fn const_f64(v: &ConstValue) -> Option<f64> {
-    match v {
-        ConstValue::Int(n) => Some(*n as f64),
-        ConstValue::Float(f) => Some(*f),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1255,6 +1384,17 @@ mod tests {
                 "output": [],
                 "output_name": [],
                 "output_node": true
+            },
+            "ComfyMathExpression": {
+                "input": { "required": {
+                    "expression": ["STRING", {"default": "a + b"}],
+                    "values": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {}, "optional": {"value": ["FLOAT,INT,BOOLEAN", {}]}},
+                        "names": ["a", "b"], "min": 1
+                    }}]
+                }},
+                "output": ["FLOAT", "INT", "BOOLEAN"],
+                "output_name": ["FLOAT", "INT", "BOOL"]
             }
         }))
     }
@@ -1460,5 +1600,188 @@ pub graph g() -> Image {
             }
             other => panic!("images must be a link, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn const_arithmetic_folds_in_lowering() {
+        let src = r##"
+use comfy.std as n
+
+fn doubled(x: int) -> int {
+    x * 2
+}
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
+    let base = 256
+    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = doubled(x = 512), batch_size = 1 + 1)
+    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+                        seed = 42 + 1, steps = 10 * 2, cfg = 7.5 + 0.5,
+                        sampler_name = "euler", scheduler = "normal", denoise = 0.5 + 0.25)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = f"w{base * 2}")
+    image
+}
+"##;
+        let (graph, diags) = lower(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let latent = node(&graph, "EmptyLatentImage");
+        assert_eq!(latent.inputs["width"], InputValue::Const(ConstValue::Int(768)));
+        assert_eq!(latent.inputs["height"], InputValue::Const(ConstValue::Int(1024)));
+        assert_eq!(latent.inputs["batch_size"], InputValue::Const(ConstValue::Int(2)));
+        let sampler = node(&graph, "KSampler");
+        assert_eq!(sampler.inputs["seed"], InputValue::Const(ConstValue::Int(43)));
+        assert_eq!(sampler.inputs["steps"], InputValue::Const(ConstValue::Int(20)));
+        assert_eq!(
+            sampler.inputs["cfg"],
+            InputValue::Const(ConstValue::Float(8.0))
+        );
+        assert_eq!(
+            sampler.inputs["denoise"],
+            InputValue::Const(ConstValue::Float(0.75))
+        );
+        let save = node(&graph, "SaveImage");
+        assert_eq!(
+            save.inputs["filename_prefix"],
+            InputValue::Const(ConstValue::Str("w512".into()))
+        );
+    }
+
+    #[test]
+    fn const_arithmetic_failure_is_ccp0316_in_lowering() {
+        let src = r##"
+use comfy.std as n
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let latent = n.EmptyLatentImage(width = 512 / 0, height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+        let (_graph, diags) = lower(src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0316"),
+            "division by zero must be CCP0316, got {diags:?}"
+        );
+    }
+
+    const MATH_RUNTIME_SRC: &str = r##"
+use comfy.std as n
+use comfy.math as math
+pub graph g(width: int = 512) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let wide = math.add(a = width, b = 768)
+    let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    n.SaveImage(images = image, filename_prefix = "x")
+    image
+}
+"##;
+
+    #[test]
+    fn math_runtime_operands_emit_expression_node() {
+        let (graph, diags) = lower(MATH_RUNTIME_SRC);
+        assert!(diags.is_empty(), "{diags:?}");
+        let math_node = node(&graph, "ComfyMathExpression");
+        assert_eq!(
+            math_node.inputs["expression"],
+            InputValue::Const(ConstValue::Str("a + b".into()))
+        );
+        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(
+            math_node.inputs["values.b"],
+            InputValue::Const(ConstValue::Int(768))
+        );
+        // 結果は INT 出力スロット (1) へリンクされる。
+        let latent = node(&graph, "EmptyLatentImage");
+        match &latent.inputs["width"] {
+            InputValue::Link { node, slot } => {
+                assert!(node.contains("ComfyMathExpression"), "{node}");
+                assert_eq!(*slot, 1);
+            }
+            other => panic!("width must link to math node INT output, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn math_positional_arguments_emit_same_node() {
+        let src = MATH_RUNTIME_SRC.replace(
+            "math.add(a = width, b = 768)",
+            "math.add(width, 768)",
+        );
+        let (graph, diags) = lower(&src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let math_node = node(&graph, "ComfyMathExpression");
+        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(
+            math_node.inputs["values.b"],
+            InputValue::Const(ConstValue::Int(768))
+        );
+    }
+
+    #[test]
+    fn math_const_operands_fold_without_node() {
+        let src = MATH_RUNTIME_SRC.replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = math.mul(a = 256, b = 2)",
+        );
+        let (graph, diags) = lower(&src);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(nodes_of(&graph, "ComfyMathExpression").len(), 0);
+        let latent = node(&graph, "EmptyLatentImage");
+        assert_eq!(
+            latent.inputs["width"],
+            InputValue::Const(ConstValue::Int(512))
+        );
+    }
+
+    #[test]
+    fn math_without_expression_node_in_schema_is_ccp0503() {
+        // ComfyMathExpression を含まないスキーマでは実行時 math は CCP0503。
+        let schema = comfyc_schema::normalize_object_info(&json!({
+            "CheckpointLoaderSimple": {
+                "input": { "required": {
+                    "ckpt_name": ["COMBO", {"options": ["v1-5-pruned-emaonly.safetensors"]}]
+                }},
+                "output": ["MODEL", "CLIP", "VAE"],
+                "output_name": ["MODEL", "CLIP", "VAE"]
+            },
+            "EmptyLatentImage": {
+                "input": { "required": {
+                    "width": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                    "height": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                    "batch_size": ["INT", {"default": 1, "min": 1, "max": 4096}]
+                }},
+                "output": ["LATENT"],
+                "output_name": ["LATENT"]
+            },
+            "VAEDecode": {
+                "input": { "required": {
+                    "samples": ["LATENT", {}],
+                    "vae": ["VAE", {}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "SaveImage": {
+                "input": {
+                    "required": { "images": ["IMAGE", {}] },
+                    "optional": { "filename_prefix": ["STRING", {"default": "ComfyUI"}] }
+                },
+                "output": [],
+                "output_name": [],
+                "output_node": true
+            }
+        }));
+        let (file, parse_diags) = comfyc_syntax::parse_source(MATH_RUNTIME_SRC);
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let (_graph, diags) = lower_file(&file, &schema, None);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0503"),
+            "missing ComfyMathExpression must be CCP0503, got {diags:?}"
+        );
     }
 }

@@ -56,10 +56,24 @@ pub struct BoolMap {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutogrowTemplate {
     pub prefix: String,
+    /// `names` 形式の展開名一覧 (例: ComfyMathExpression の `values.a`/`values.b`)。
+    /// `prefix` 形式の場合は空で、展開名は `prefix + インデックス` になる。
+    #[serde(default)]
+    pub names: Vec<String>,
     pub min: u32,
     pub max: u32,
     pub element_ty: String,
     pub element_opts: Option<Value>,
+}
+
+impl AutogrowTemplate {
+    /// i 番目の展開サフィックス (`image0` / `a` 等)。
+    pub fn expanded_name(&self, i: usize) -> String {
+        match self.names.get(i) {
+            Some(n) => n.clone(),
+            None => format!("{}{i}", self.prefix),
+        }
+    }
 }
 
 /// `COMFY_DYNAMICCOMBO_V3` の選択肢 (GLSLShader の `size_mode` 等)。
@@ -501,38 +515,55 @@ fn spec_with(opts: Option<&Value>) -> WidgetSpec {
 /// `COMFY_AUTOGROW_V3` の `template` オブジェクトを解析する。
 fn parse_autogrow_template(opts: &Value) -> Option<AutogrowTemplate> {
     let tpl = opts.get("template")?;
-    let prefix = tpl.get("prefix")?.as_str()?.to_owned();
+    // 展開名の形式は2種: `prefix` (image0, image1...) と `names` 明示列挙 (a, b, c...)。
+    let prefix = tpl.get("prefix").and_then(Value::as_str).unwrap_or("").to_owned();
+    let names: Vec<String> = tpl
+        .get("names")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if prefix.is_empty() && names.is_empty() {
+        return None;
+    }
     let min = tpl
         .get("min")
         .and_then(Value::as_u64)
         .unwrap_or(0) as u32;
-    let max = tpl
-        .get("max")
-        .and_then(Value::as_u64)
-        .unwrap_or(u64::MAX) as u32;
+    let max = tpl.get("max").and_then(Value::as_u64).map(|v| v as u32).unwrap_or_else(|| {
+        if names.is_empty() {
+            u32::MAX
+        } else {
+            names.len() as u32
+        }
+    });
+    // 要素型は required / optional のどちらかにある (例: ComfyMathExpression は optional)。
     let (element_ty, element_opts) = {
-        let req = tpl
-            .get("input")
-            .and_then(|i| i.get("required"))
-            .and_then(Value::as_object);
+        let section = |key: &str| {
+            tpl.get("input")
+                .and_then(|i| i.get(key))
+                .and_then(Value::as_object)
+                .and_then(|m| m.values().next().cloned())
+        };
         let mut found = (String::new(), None);
-        if let Some(req) = req {
-            if let Some((_, spec)) = req.iter().next() {
-                if let Some(arr) = spec.as_array() {
-                    found.0 = arr
-                        .first()
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    found.1 = arr.get(1).cloned();
-                } else if let Some(s) = spec.as_str() {
-                    found.0 = s.to_owned();
-                }
+        if let Some(spec) = section("required").or_else(|| section("optional")) {
+            if let Some(arr) = spec.as_array() {
+                found.0 = arr
+                    .first()
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                found.1 = arr.get(1).cloned();
+            } else if let Some(s) = spec.as_str() {
+                found.0 = s.to_owned();
             }
         }
         found
     };
-    Some(AutogrowTemplate { prefix, min, max, element_ty, element_opts })
+    Some(AutogrowTemplate { prefix, names, min, max, element_ty, element_opts })
 }
 
 /// combo 選択肢を列挙型として widget 化する。bool-enum は `bool` へ吸収する (01 §3.2.2)。
@@ -768,6 +799,29 @@ mod tests {
         let ftpl = floats.autogrow_template().expect("floats autogrow");
         assert_eq!(ftpl.element_ty, "FLOAT");
         assert_eq!(ftpl.min, 0);
+        assert_eq!(ftpl.expanded_name(2), "u_float2");
+
+        // `names` 形式 (ComfyMathExpression): prefix は無く展開名は列挙から取る。
+        let set2 = normalize_object_info(&json!({
+            "ComfyMathExpression": {
+                "input": { "required": {
+                    "expression": ["STRING", {"default": "a + b"}],
+                    "values": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {}, "optional": {"value": ["FLOAT,INT,BOOLEAN", {}]}},
+                        "names": ["a", "b", "c"], "min": 1
+                    }}]
+                }},
+                "output": ["FLOAT", "INT", "BOOLEAN"],
+                "output_name": ["FLOAT", "INT", "BOOL"]
+            }
+        }));
+        let values = input(&set2, "ComfyMathExpression", "values");
+        let vtpl = values.autogrow_template().expect("values autogrow");
+        assert_eq!(vtpl.names, vec!["a", "b", "c"]);
+        assert_eq!(vtpl.expanded_name(0), "a");
+        assert_eq!(vtpl.expanded_name(2), "c");
+        assert_eq!(vtpl.max, 3);
+        assert_eq!(vtpl.element_ty, "FLOAT,INT,BOOLEAN");
 
         match &input(&set, "GLSLShader", "size_mode").kind {
             InputKind::Widget { ty: TypeRef::Enum { options }, spec } => {

@@ -548,7 +548,9 @@ fn needs_paren(kind: &ExprKind, parent_prec: u8, side: Side) -> bool {
             let p = binop_prec(*op);
             p < parent_prec || (p == parent_prec && side == Side::Right)
         }
-        ExprKind::Range { .. } => parent_prec > 8 || (parent_prec == 8 && side == Side::Right),
+        // 範囲式は二項演算より弱く結合するため、被演算子位置では常に括弧が要る
+        // (例: `(0..3) * 2`。括弧なしでは `0..3 * 2` = `0..(3 * 2)` と再解釈される)。
+        ExprKind::Range { .. } => parent_prec >= 1,
         _ => false,
     }
 }
@@ -840,6 +842,28 @@ pub graph txt2img(
         let out2 = fmt(src2);
         assert!(out2.contains("a + b * c"), "no parens needed: {out2}");
         assert!(!out2.contains("(b * c)"), "redundant parens must be dropped: {out2}");
+    }
+
+    #[test]
+    fn range_arithmetic_roundtrips() {
+        // 範囲は最弱に結合する: `0..2 * 2` は `0..(2 * 2)` のまま保たれる
+        let src = "pub graph g() -> int {\n    for i in 0..2 * 2 {\n        let x = i\n    }\n    1\n}\n";
+        let out = fmt(src);
+        assert!(out.contains("for i in 0 .. (2 * 2) {"), "range end arithmetic: {out}");
+        assert_eq!(fmt(&out), out, "formatted output must be idempotent");
+        // 範囲自体が被演算子の場合は括弧が残る (`(0..3) * 2` は再解釈されない)
+        let src2 = "pub fn f() { let x = (0..3) * 2 }";
+        let out2 = fmt(src2);
+        assert!(out2.contains("(0 .. 3) * 2"), "range operand parens: {out2}");
+        assert_eq!(fmt(&out2), out2, "formatted output must be idempotent");
+    }
+
+    #[test]
+    fn math_positional_arguments_roundtrip() {
+        let src = "pub graph g(width: int) -> int {\n    math.add(width, 768)\n}\n";
+        let out = fmt(src);
+        assert!(out.contains("math.add(width, 768)"), "positional math args: {out}");
+        assert_eq!(fmt(&out), out, "formatted output must be idempotent");
     }
 
     #[test]

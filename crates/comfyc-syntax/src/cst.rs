@@ -4,7 +4,7 @@
 //! 挿入し、構文木全体で原文を再現可能にする (`text == source`)。
 //! 現在の AST パーサ (`parser` モジュール) とは別に構築しており、
 //! AST への低下 (lowering) は次ステップで切り替える。
-//! 診断コードは AST パーサと揃えてある (CCP0101/CCP0102/CCP0106)。
+//! 診断コードは AST パーサと揃えてある (CCP0101/CCP0102)。
 
 use crate::ast::{Diagnostic, Span};
 use crate::lexer::{lex, Token, TokenKind};
@@ -874,9 +874,15 @@ impl Builder {
             if self.at(SyntaxKind::DotDot) || self.at(SyntaxKind::DotDotEq) {
                 // 範囲式 `a..b` / `a..=b`: コンパイル時のリスト展開専用。
                 // 型の絞り込み `int<64..=2048>` は type_node 側で処理される。
+                // 優先順位は二項演算子より低く (Rust と同じく最弱):
+                // `0..2 * 2` は `0..(2 * 2)`、`0..n + 1` は `0..(n + 1)`。
+                // 右辺は min_bp=1 で読み、通常の二項演算をすべて取り込む。
+                if 0 < min_bp {
+                    break;
+                }
                 let inclusive = self.at(SyntaxKind::DotDotEq);
                 self.bump();
-                self.expr(8);
+                self.expr(1);
                 self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::RangeExpr));
                 let _ = inclusive;
                 self.green.finish_node();
@@ -1020,14 +1026,9 @@ impl Builder {
         {
             self.bump(); // name
             self.bump(); // =
-        } else {
-            let span = self.cur_span();
-            self.err(
-                "CCP0106",
-                span,
-                "positional arguments are not allowed; use name = value",
-            );
         }
+        // 位置引数 (名前なし) は構文としては受理し、禁止判定は呼び出し先が
+        // 分かる型検査層で行う (CCP0106)。math ライブラリ関数のみ位置引数可。
         self.expr(0);
         self.finish();
     }
