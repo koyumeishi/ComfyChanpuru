@@ -49,7 +49,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、162 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、163 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 
@@ -267,6 +267,24 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
   bundle では enum プルダウンになる。従来の `Raw<str>` 引数の主用途を置き換える。
 - **`Unchecked<T>`**: 汎用の値検査バイパス（数値範囲の逸脱など）の正規名。
   旧名 `Raw<T>` は別名として引き続き受理する（表示名は Unchecked に統一）。
+
+## ファイル入力の一般化（メディア種別対応）（2026-12-10 追加）
+
+generate のファイルパラメータ判定・候補取得・アップロード・プレビューを
+画像専用からメディア種別対応（image / audio / video）に一般化した。
+
+- 検出は使用先クラス・入力名（LoadImage / LoadAudio / LoadVideo 系や
+  `audio` / `video` 等の入力名）、パラメータ名、既定値・選択肢の拡張子から
+  種別を推定する。カスタムノードのファイル入力も対象になる
+  （checkpoint 等の非メディア候補は従来通りプレーンな enum のまま）。
+- サーバの `/api/generate/input-files` は `kind` クエリで種別を指定でき、
+  全クラスの COMBO 選択肢から拡張子で集める（LoadImage 系は従来通り全件）。
+- アップロードは種別ごとの `accept`・ドロップ/貼り付け判定・サーバ側の
+  拡張子許可（画像＋音声＋動画）に対応。プレビューは種別ごとに
+  `<img>` / `<video>` / `<audio>` 要素を使う。
+- あわせて、tiny_http が 32KB 超の応答を chunked 転送に切り替えチャンク境界が
+  多バイト UTF-8 文字を分断する問題を修正した（`with_chunked_threshold(usize::MAX)`
+  で Content-Length 固定にする）。ページ肥大化に伴い顕在化した不具合。
 
 ## 次の作業順序（提案）
 

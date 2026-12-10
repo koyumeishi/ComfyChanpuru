@@ -670,10 +670,13 @@ fn respond_text(request: Request, status: u16, content_type: &str, body: &str) {
     // tiny_http は接続を順に処理するため keep-alive を切る。
     // (本文を読まないクライアントが残した接続でサーバ全体が詰まるのを防ぐ)
     let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
-    let resp = Response::from_string(body.to_owned())
+    // tiny_http は既定で 32KB 超を chunked 転送に切り替えるため、チャンク境界が
+    // 多バイト UTF-8 文字を分断してしまう。閾値を上げて Content-Length 固定にする。
+    let resp = Response::from_data(body.as_bytes().to_vec())
         .with_status_code(status)
         .with_header(header)
-        .with_header(close);
+        .with_header(close)
+        .with_chunked_threshold(usize::MAX);
     let _ = request.respond(resp);
 }
 
@@ -911,38 +914,92 @@ fn handle_handoff_get(request: Request, state: &State, id: &str) {
 // API: ComfyUI サーバの入力画像ファイル一覧 (generate の画像選択リスト用)
 // ---------------------------------------------------------------------------
 
-/// `/object_info` から LoadImage 系の `image` 入力のファイル選択肢を集める。
-/// 形式は2通りある: `[["a.png", ...], {...}]` (ファイル一覧そのもの) と
-/// `["COMBO", {"options": [...]}]`。重複を除いてソートする。
-fn input_files_from_object_info(v: &Value) -> Vec<String> {
+/// ファイル名の拡張子からメディア種別を判定する ("image" / "audio" / "video")。
+fn media_kind_of_filename(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next()?;
+    match ext {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" => Some("image"),
+        "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" => Some("audio"),
+        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" => Some("video"),
+        _ => None,
+    }
+}
+
+/// COMBO widget 仕様から選択肢 (文字列) を取り出す。形式は2通りある:
+/// `[["a.png", ...], {...}]` (ファイル一覧そのもの) と `["COMBO", {"options": [...]}]`。
+fn combo_options_of(spec: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(arr) = spec.as_array() else {
+        return out;
+    };
+    if let Some(Value::Array(opts)) = arr.first() {
+        for item in opts {
+            if let Some(s) = item.as_str() {
+                out.push(s.to_owned());
+            }
+        }
+    }
+    if let Some(opts) = arr
+        .get(1)
+        .and_then(|o| o.pointer("/options"))
+        .and_then(Value::as_array)
+    {
+        for item in opts {
+            if let Some(s) = item.as_str() {
+                out.push(s.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// `/object_info` からファイル選択肢を集める。
+///
+/// `kind` は "image" / "audio" / "video" / "all"。全クラスの COMBO 入力を走査し、
+/// メディア拡張子を持つ選択肢を種別で集める — LoadImage 系だけでなく
+/// カスタムノードのファイル入力も対象になる。後方互換のため LoadImage 系の
+/// `image` 選択肢は拡張子で弾かずに全件含める (kind が image/all のとき)。
+/// 重複を除いてソートする。
+fn input_files_from_object_info(v: &Value, kind: &str) -> Vec<String> {
     let mut files: Vec<String> = Vec::new();
-    for class in ["LoadImage", "LoadImageMask"] {
-        for section in ["required", "optional"] {
-            let Some(spec) = v
-                .get(class)
-                .and_then(|c| c.pointer(&format!("/input/{section}/image")))
-            else {
-                continue;
-            };
-            let mut from_array = |arr: &Vec<Value>| {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        if !s.is_empty() && !files.iter().any(|f| f == s) {
-                            files.push(s.to_owned());
+    let push = |files: &mut Vec<String>, s: &str| {
+        if !s.is_empty() && !files.iter().any(|f| f == s) {
+            files.push(s.to_owned());
+        }
+    };
+    if let Some(classes) = v.as_object() {
+        for node in classes.values() {
+            for section in ["required", "optional"] {
+                let Some(inputs) = node
+                    .pointer(&format!("/input/{section}"))
+                    .and_then(Value::as_object)
+                else {
+                    continue;
+                };
+                for spec in inputs.values() {
+                    for opt in combo_options_of(spec) {
+                        if let Some(k) = media_kind_of_filename(&opt) {
+                            if kind == "all" || kind == k {
+                                push(&mut files, &opt);
+                            }
                         }
                     }
                 }
-            };
-            if let Some(arr) = spec.as_array() {
-                if let Some(Value::Array(opts)) = arr.first() {
-                    from_array(opts);
-                }
-                if let Some(opts) = arr
-                    .get(1)
-                    .and_then(|o| o.pointer("/options"))
-                    .and_then(Value::as_array)
-                {
-                    from_array(opts);
+            }
+        }
+    }
+    if matches!(kind, "image" | "all") {
+        for class in ["LoadImage", "LoadImageMask"] {
+            for section in ["required", "optional"] {
+                let Some(spec) = v
+                    .get(class)
+                    .and_then(|c| c.pointer(&format!("/input/{section}/image")))
+                else {
+                    continue;
+                };
+                for opt in combo_options_of(spec) {
+                    push(&mut files, &opt);
                 }
             }
         }
@@ -951,9 +1008,9 @@ fn input_files_from_object_info(v: &Value) -> Vec<String> {
     files
 }
 
-/// `GET /api/generate/input-files?server=<url>`
-/// 指定サーバの `/object_info` を叩き、LoadImage 系が選べる入力ファイル一覧を返す。
-/// generate フォームの画像パラメータ (enum / str) の選択肢を最新化するために使う。
+/// `GET /api/generate/input-files?server=<url>&kind=<image|audio|video|all>`
+/// 指定サーバの `/object_info` を叩き、ファイル入力が選べるメディアファイル一覧を返す。
+/// generate フォームのファイル系パラメータ (enum / str) の選択肢を最新化するために使う。
 fn handle_input_files(request: Request, query: &str) {
     let params = query_params(query);
     let server = params
@@ -983,9 +1040,15 @@ fn handle_input_files(request: Request, query: &str) {
             return;
         }
     };
-    let mut files = input_files_from_object_info(&value);
+    let kind_raw = params.get("kind").map(|s| s.as_str()).unwrap_or("image");
+    let kind = if matches!(kind_raw, "image" | "audio" | "video" | "all") {
+        kind_raw
+    } else {
+        "image"
+    };
+    let mut files = input_files_from_object_info(&value, kind);
     files.truncate(1000);
-    respond_json(request, 200, json!({"server": server, "files": files}));
+    respond_json(request, 200, json!({"server": server, "kind": kind, "files": files}));
 }
 
 // ---------------------------------------------------------------------------
@@ -1609,10 +1672,7 @@ fn upload_response(uploaded: &Value, size: usize) -> Value {
 }
 
 fn upload_extension_ok(filename: &str) -> bool {
-    let lower = filename.to_ascii_lowercase();
-    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
+    media_kind_of_filename(filename).is_some()
 }
 
 /// `POST /api/generate/upload-image?server=<url>&filename=<name>`
@@ -1629,7 +1689,7 @@ fn handle_upload_image(mut request: Request, query: &str) {
         respond_json(
             request,
             400,
-            json!({"error": format!("unsupported image file name: {filename} (png/jpg/webp/gif/bmp/avif only)")}),
+            json!({"error": format!("unsupported media file name: {filename} (image/audio/video extensions only)")}),
         );
         return;
     }
@@ -2328,7 +2388,10 @@ fn handle_view(request: Request, state: &State, query: &str) {
             )
             .unwrap();
             let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
-            let resp = Response::from_data(bytes).with_header(header).with_header(close);
+            let resp = Response::from_data(bytes)
+                .with_header(header)
+                .with_header(close)
+                .with_chunked_threshold(usize::MAX);
             let _ = request.respond(resp);
         }
         Err(e) => {
@@ -2417,10 +2480,45 @@ mod tests {
             }
         });
         assert_eq!(
-            input_files_from_object_info(&v),
+            input_files_from_object_info(&v, "image"),
             vec!["a.png", "b.jpg", "c.webp", "d.png"]
         );
-        assert!(input_files_from_object_info(&json!({})).is_empty());
+        assert!(input_files_from_object_info(&json!({}), "image").is_empty());
+    }
+
+    #[test]
+    fn input_files_by_media_kind_including_custom_nodes() {
+        let v = json!({
+            "LoadAudio": {
+                "input": {"required": {"audio": [["song.wav", "voice.mp3"]]}},
+            },
+            "LoadVideo": {
+                "input": {"required": {"file": ["COMBO", {"options": ["clip.mp4", "old.mov"]}]}},
+            },
+            "MyCustomLoader": {
+                "input": {"required": {
+                    "sound": [["custom.flac"]],
+                    "pic": [["custom.png"]],
+                    "model": [["model.safetensors"]],
+                }},
+            },
+            "CheckpointLoaderSimple": {
+                "input": {"required": {"ckpt_name": [["model.safetensors"]]}},
+            }
+        });
+        assert_eq!(
+            input_files_from_object_info(&v, "audio"),
+            vec!["custom.flac", "song.wav", "voice.mp3"]
+        );
+        assert_eq!(
+            input_files_from_object_info(&v, "video"),
+            vec!["clip.mp4", "old.mov"]
+        );
+        assert_eq!(
+            input_files_from_object_info(&v, "all"),
+            vec!["clip.mp4", "custom.flac", "custom.png", "old.mov", "song.wav", "voice.mp3"]
+        );
+        assert!(input_files_from_object_info(&v, "image") == vec!["custom.png"]);
     }
 
     #[test]

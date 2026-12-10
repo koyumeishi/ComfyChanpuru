@@ -234,6 +234,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "uploadImageFileToList",
         "syncListFileRow",
         "refreshAllFileCandidates",
+        "mediaKindOfParam",
+        "mediaKindOfFilename",
+        "mediaKindOfUsage",
     ] {
         assert!(
             generate.contains(needle),
@@ -773,6 +776,13 @@ fn app_input_files_endpoint_lists_server_images() {
         serde_json::json!(["a.png", "b.jpg", "c.webp"]),
         "files: {resp}"
     );
+
+    // kind=audio: モックには LoadAudio が無いので空一覧 + kind が返る
+    let resp = app.get(&format!("/api/generate/input-files?server={enc}&kind=audio"));
+    assert!(resp.contains("200"), "audio input files response: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("audio files json");
+    assert_eq!(body["kind"], "audio");
+    assert_eq!(body["files"], serde_json::json!([]));
 
     // server 無しは 400
     let resp = app.get("/api/generate/input-files");
