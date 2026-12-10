@@ -72,10 +72,20 @@
   .chips { margin-top: .45rem; display: flex; flex-wrap: wrap; gap: .3rem; }
   .chip { font-family: ui-monospace, Consolas, monospace; font-size: .72rem; background: #22262f; border: 1px solid #3a4050; border-radius: 10px; padding: .1rem .5rem; color: #cdd3dd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .histActions { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .6rem; }
-  .inputsPanel { margin-top: .6rem; border-top: 1px solid #2b303c; padding-top: .55rem; font-size: .82rem; }
-  .inputsPanel table { width: 100%; border-collapse: collapse; }
-  .inputsPanel td, .inputsPanel th { padding: .14rem .3rem; text-align: left; vertical-align: top; border-bottom: 1px solid #22262f; word-break: break-all; }
-  .inputsPanel td:first-child { font-family: ui-monospace, Consolas, monospace; color: #9fb4ff; width: 34%; }
+  /* ---------- history detail view: history -> detail -> 各 input の一覧 + 個別 copy ---------- */
+  .histDetailOverlay { position: fixed; inset: 0; background: rgba(8,9,12,.85); z-index: 90; display: flex; align-items: flex-start; justify-content: center; padding: 1rem; overflow: auto; }
+  .histDetailOverlay.hidden { display: none; }
+  .histDetailBox { width: min(880px, 100%); margin: 2rem 0; }
+  .histDetailBox h3 { margin: .9rem 0 .3rem; font-size: .95rem; }
+  .histDetailImages { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; margin-top: .5rem; }
+  .histDetailImages img { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: #14161b; }
+  .histDetailImages img.broken { opacity: .35; cursor: default; }
+  .histInputTable { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  .histInputTable th, .histInputTable td { padding: .3rem .4rem; text-align: left; vertical-align: top; border-bottom: 1px solid #22262f; word-break: break-all; }
+  .histInputTable td.histInputName { font-family: ui-monospace, Consolas, monospace; color: #9fb4ff; width: 28%; }
+  .histInputTable td.histInputCopy { width: 1%; white-space: nowrap; }
+  .histInputValueDiv { white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; }
+  #histDetailStatus { min-height: 1.2em; margin-top: .4rem; color: #9fb4ff; font-size: .85rem; }
   /* ---------- lightbox ---------- */
   #lightbox { position: fixed; inset: 0; background: rgba(8,9,12,.92); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
   #lightbox.hidden { display: none; }
@@ -139,7 +149,6 @@
   .lastThumbs img { width: 100%; border-radius: 8px; cursor: zoom-in; display: block; background: #14161b; }
   .lastThumbs img.broken { opacity: .35; cursor: default; }
   .lastMeta { color: #8a93a5; font-size: .78rem; margin-top: .4rem; word-break: break-all; }
-  .lastPromptText { margin-top: .45rem; font-size: .85rem; color: #cdd3dd; word-break: break-word; }
   .listFileSelect { flex: 1; min-width: 110px; }
   .listFileThumb { width: 64px; height: 48px; flex: none; object-fit: cover; border-radius: 6px; display: block; background: #14161b; }
   .batchBody { padding-top: .4rem; }
@@ -349,6 +358,23 @@
     </div>
   </div>
 </main>
+
+<!-- history -> detail view: 各 input の一覧表示とコピーはここに集約する -->
+<div id="historyDetail" class="histDetailOverlay hidden" role="dialog" aria-modal="true" aria-label="history entry detail">
+  <div class="histDetailBox card">
+    <div class="cardHeadRow">
+      <h2 id="histDetailTitle">Generation detail</h2>
+      <button id="histDetailClose" class="secondary small" type="button">Close (Esc)</button>
+    </div>
+    <div id="histDetailMeta" class="muted" style="margin-top:.3rem"></div>
+    <div id="histDetailImages" class="histDetailImages"></div>
+    <div id="histDetailStatus" aria-live="polite"></div>
+    <h3>Inputs</h3>
+    <div id="histDetailInputs" class="muted">…</div>
+    <div id="histDetailActions" class="histActions"></div>
+    <div id="histDetailPrompt"></div>
+  </div>
+</div>
 
 <div id="lightbox" class="hidden" role="dialog" aria-label="image viewer">
   <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
@@ -2307,35 +2333,210 @@ async function fetchHistoryDetail(entry) {
   return detail;
 }
 
-function renderInputsPanel(panel, detail) {
-  panel.innerHTML = '';
-  const table = document.createElement('table');
-  const rows = [['server', detail.server || ''], ['prompt_id', detail.promptId || ''], ['date', fmtDate(detail.createdAt)]];
-  for (const [k, v] of Object.entries(detail.values || {})) {
-    rows.push([k, typeof v === 'string' ? v : JSON.stringify(v)]);
+// ---------- history detail view ----------
+// history カードからはコピー系ボタンを無くし、詳細を開いて各 input を1行ずつ確認・コピーする。
+// (prompt のような入力が1箇所とは限らないため、単一の「prompt」値を決め打ちしない。)
+function formatInputValue(v) {
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}
+function detailStatus(msg) {
+  const el = $('histDetailStatus');
+  if (el) el.textContent = msg;
+}
+async function copyInputValue(text, label, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const msg = 'copied "' + label + '" to clipboard';
+    status(msg);
+    detailStatus(msg);
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = 'Copied ✓';
+      btn.disabled = true;
+      setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1200);
+    }
+  } catch (e) {
+    const msg = 'error: clipboard write failed: ' + e.message;
+    status(msg);
+    detailStatus(msg);
   }
-  for (const [k, v] of rows) {
-    const tr = document.createElement('tr');
-    const tdK = document.createElement('td'); tdK.textContent = k;
-    const tdV = document.createElement('td'); tdV.textContent = String(v);
-    tr.appendChild(tdK); tr.appendChild(tdV);
-    table.appendChild(tr);
+}
+function closeHistoryDetail() {
+  $('historyDetail').classList.add('hidden');
+}
+async function openHistoryDetail(entry) {
+  $('historyDetail').classList.remove('hidden');
+  $('histDetailTitle').textContent = entry.bundleName || entry.label || '(generation)';
+  $('histDetailMeta').textContent = 'loading…';
+  $('histDetailImages').innerHTML = '';
+  $('histDetailInputs').textContent = 'loading…';
+  $('histDetailActions').innerHTML = '';
+  $('histDetailPrompt').innerHTML = '';
+  detailStatus('');
+  try {
+    renderHistoryDetail(await fetchHistoryDetail(entry), entry);
+  } catch (e) {
+    $('histDetailMeta').textContent = '';
+    $('histDetailInputs').textContent = 'failed to load detail: ' + e.message;
   }
-  panel.appendChild(table);
+}
+function renderHistoryDetail(detail, fallbackEntry) {
+  const entry = fallbackEntry || detail;
+  const values = detail.values || entry.values || {};
+  const images = detail.images || entry.images || [];
+  const bundleId = detail.bundleId || entry.bundleId || null;
+  const bundleName = detail.bundleName || entry.bundleName || '';
+  $('histDetailTitle').textContent = bundleName || detail.label || entry.label || '(generation)';
+  $('histDetailMeta').textContent = [
+    fmtDate(detail.createdAt || entry.createdAt),
+    detail.promptId ? 'prompt ' + detail.promptId : (entry.promptId ? 'prompt ' + entry.promptId : ''),
+    detail.server || entry.server || '',
+    (detail.batch || entry.batch) ? 'batch ' + ((detail.batch || entry.batch).index || '?') + '/' + ((detail.batch || entry.batch).total || '?') + ((detail.batch || entry.batch).label ? ' · ' + (detail.batch || entry.batch).label : '') : '',
+  ].filter(Boolean).join(' · ');
+
+  const imagesHost = $('histDetailImages');
+  imagesHost.innerHTML = '';
+  images.forEach((img, imgIdx) => {
+    const el = document.createElement('img');
+    el.src = img.url;
+    el.alt = img.filename;
+    el.title = img.filename + ' — click to enlarge';
+    el.loading = 'lazy';
+    el.addEventListener('error', () => el.classList.add('broken'));
+    el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
+    imagesHost.appendChild(el);
+  });
+
+  // 各 input を1行ずつ表示し、それぞれに Copy ボタンを付ける。
+  const host = $('histDetailInputs');
+  host.innerHTML = '';
+  const inputEntries = Object.entries(values);
+  if (!inputEntries.length) {
+    host.textContent = '(no inputs recorded for this entry)';
+    host.className = 'muted';
+  } else {
+    host.className = '';
+    const table = document.createElement('table');
+    table.className = 'histInputTable';
+    for (const [k, v] of inputEntries) {
+      const text = formatInputValue(v);
+      const tr = document.createElement('tr');
+      const tdK = document.createElement('td');
+      tdK.className = 'histInputName';
+      tdK.textContent = k;
+      const tdV = document.createElement('td');
+      const valDiv = document.createElement('div');
+      valDiv.className = 'histInputValueDiv';
+      valDiv.textContent = text === '' ? '(empty)' : text;
+      valDiv.title = text;
+      tdV.appendChild(valDiv);
+      const tdCopy = document.createElement('td');
+      tdCopy.className = 'histInputCopy';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'secondary small';
+      copyBtn.textContent = 'Copy';
+      copyBtn.title = 'Copy the value of "' + k + '" to the clipboard';
+      copyBtn.addEventListener('click', () => copyInputValue(text, k, copyBtn));
+      tdCopy.appendChild(copyBtn);
+      tr.appendChild(tdK); tr.appendChild(tdV); tr.appendChild(tdCopy);
+      table.appendChild(tr);
+    }
+    host.appendChild(table);
+  }
+
+  const actions = $('histDetailActions');
+  actions.innerHTML = '';
+  const mkDetailBtn = (text, fn, opts) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.className = 'secondary small' + (opts && opts.danger ? ' danger' : '');
+    if (opts && opts.disabled) { b.disabled = true; b.title = opts.title || ''; }
+    b.addEventListener('click', fn);
+    return b;
+  };
+  actions.appendChild(mkDetailBtn('Copy all values (JSON)', (e) => copyInputValue(JSON.stringify(values, null, 2), 'all values', e.currentTarget)));
+  actions.appendChild(mkDetailBtn('Re-run', () => rerunEntry(entry)));
+  const inLibrary = bundleId && libraryCache.some(b => b.id === bundleId);
+  actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(entry), {
+    disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs',
+  }));
+  actions.appendChild(mkDetailBtn('Delete', () => deleteEntry(entry), {danger: true}));
+
+  const promptHost = $('histDetailPrompt');
+  promptHost.innerHTML = '';
   if (detail.prompt) {
+    const promptText = JSON.stringify(detail.prompt, null, 2);
+    const row = document.createElement('div');
+    row.className = 'histActions';
+    row.appendChild(mkDetailBtn('Copy submitted prompt JSON', (e) => copyInputValue(promptText, 'submitted prompt JSON', e.currentTarget)));
+    promptHost.appendChild(row);
     const det = document.createElement('details');
     const sum = document.createElement('summary');
     sum.textContent = 'submitted prompt JSON';
     const pre = document.createElement('pre');
     pre.className = 'prompt';
-    pre.textContent = JSON.stringify(detail.prompt, null, 2);
+    pre.textContent = promptText;
     det.appendChild(sum); det.appendChild(pre);
-    panel.appendChild(det);
+    promptHost.appendChild(det);
   } else {
     const note = document.createElement('div');
     note.className = 'muted';
+    note.style.marginTop = '.5rem';
     note.textContent = '(prompt not stored for this entry)';
-    panel.appendChild(note);
+    promptHost.appendChild(note);
+  }
+}
+
+// history エントリ共通の操作 (カードと詳細ビューから使う)
+async function rerunEntry(entry) {
+  if (generating || batchRunning) { status('error: another generation is running'); return; }
+  closeHistoryDetail();
+  generating = true;
+  $('generate').disabled = true;
+  setProgress(2, true);
+  try {
+    const detail = await fetchHistoryDetail(entry);
+    if (!detail.prompt) throw new Error('the submitted prompt is not stored for this entry');
+    await submitAndWait(detail.prompt, {
+      bundleName: entry.bundleName || currentBundleLabel,
+      bundleId: entry.bundleId || currentLibraryId,
+      label: entry.label || entry.bundleName || '',
+      values: entry.values || {},
+    }, 're-run');
+    await refreshHistory();
+  } catch (e) {
+    status('error: re-run failed: ' + e.message);
+  } finally {
+    generating = false;
+    $('generate').disabled = batchRunning;
+    setTimeout(() => setProgress(0, false), 1200);
+  }
+}
+async function reuseEntryInputs(entry) {
+  closeHistoryDetail();
+  try {
+    await loadLibraryBundle(entry.bundleId);
+    applyValues(entry.values || {});
+    storeValues(collectRawValues());
+    status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.bundleName || 'generation') + ')');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  } catch (e) {
+    status('error: failed to reuse inputs: ' + e.message);
+  }
+}
+async function deleteEntry(entry) {
+  if (!confirm('Delete this history entry? (the image file on the ComfyUI server is not touched)')) return;
+  try {
+    const resp = await fetch('/api/generate/history/' + encodeURIComponent(entry.id), {method: 'DELETE'});
+    const text = await resp.text();
+    if (!resp.ok) throw new Error(text);
+    delete detailCache[entry.id];
+    closeHistoryDetail();
+    await refreshHistory();
+  } catch (e) {
+    status('error: failed to delete history entry: ' + e.message);
   }
 }
 
@@ -2392,6 +2593,9 @@ function renderHistory() {
     const title = document.createElement('div');
     title.className = 'histTitle';
     title.textContent = entry.bundleName || entry.label || '(generation)';
+    title.title = 'Open detail — inputs and per-input copy buttons';
+    title.style.cursor = 'pointer';
+    title.addEventListener('click', () => openHistoryDetail(entry));
     card.appendChild(title);
 
     const sub = document.createElement('div');
@@ -2430,115 +2634,27 @@ function renderHistory() {
       }));
     }
 
-    actions.appendChild(mkBtn('Re-run', async () => {
-      if (generating || batchRunning) { status('error: another generation is running'); return; }
-      generating = true;
-      $('generate').disabled = true;
-      setProgress(2, true);
-      try {
-        const detail = await fetchHistoryDetail(entry);
-        if (!detail.prompt) throw new Error('the submitted prompt is not stored for this entry');
-        await submitAndWait(detail.prompt, {
-          bundleName: entry.bundleName || currentBundleLabel,
-          bundleId: entry.bundleId || currentLibraryId,
-          label: entry.label || entry.bundleName || '',
-          values: entry.values || {},
-        }, 're-run');
-        await refreshHistory();
-      } catch (e) {
-        status('error: re-run failed: ' + e.message);
-      } finally {
-        generating = false;
-        $('generate').disabled = batchRunning;
-        setTimeout(() => setProgress(0, false), 1200);
-      }
+    // 入力一覧とコピーは詳細ビューに集約する (カードには Details のみ置く)。
+    actions.appendChild(mkBtn('Details', () => openHistoryDetail(entry), {
+      title: 'Open detail — every input listed with its own copy button',
     }));
 
-    const promptText = promptTextOf(entry);
-    actions.appendChild(mkBtn('Copy prompt', () => {
-      if (promptText) copyTextToClipboard(promptText, 'prompt copied to clipboard');
-    }, {
-      disabled: !promptText,
-      title: promptText ? 'Copy the prompt text value of this entry' : 'no prompt-like text value in this entry',
-    }));
-
-    actions.appendChild(mkBtn('Copy values', async () => {
-      try {
-        await navigator.clipboard.writeText(JSON.stringify(entry.values || {}, null, 2));
-        status('values copied to clipboard');
-      } catch (e) {
-        status('error: clipboard write failed: ' + e.message);
-      }
-    }));
-
-    const panel = document.createElement('div');
-    panel.className = 'inputsPanel';
-    panel.hidden = true;
-    actions.appendChild(mkBtn('Inputs', async () => {
-      if (!panel.hidden) { panel.hidden = true; return; }
-      panel.hidden = false;
-      if (!panel.childNodes.length) {
-        panel.textContent = 'loading…';
-        try {
-          renderInputsPanel(panel, await fetchHistoryDetail(entry));
-        } catch (e) {
-          panel.textContent = 'failed to load inputs: ' + e.message;
-        }
-      }
-    }));
+    actions.appendChild(mkBtn('Re-run', () => rerunEntry(entry)));
 
     const inLibrary = entry.bundleId && libraryCache.some(b => b.id === entry.bundleId);
-    actions.appendChild(mkBtn('Reuse inputs', async () => {
-      try {
-        await loadLibraryBundle(entry.bundleId);
-        applyValues(entry.values || {});
-        storeValues(collectRawValues());
-        status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.bundleName || 'generation') + ')');
-        window.scrollTo({top: 0, behavior: 'smooth'});
-      } catch (e) {
-        status('error: failed to reuse inputs: ' + e.message);
-      }
-    }, {disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs'}));
+    actions.appendChild(mkBtn('Reuse inputs', () => reuseEntryInputs(entry),
+      {disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs'}));
 
-    actions.appendChild(mkBtn('Delete', async () => {
-      if (!confirm('Delete this history entry? (the image file on the ComfyUI server is not touched)')) return;
-      try {
-        const resp = await fetch('/api/generate/history/' + encodeURIComponent(entry.id), {method: 'DELETE'});
-        const text = await resp.text();
-        if (!resp.ok) throw new Error(text);
-        delete detailCache[entry.id];
-        await refreshHistory();
-      } catch (e) {
-        status('error: failed to delete history entry: ' + e.message);
-      }
-    }, {danger: true}));
+    actions.appendChild(mkBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
     card.appendChild(actions);
-    card.appendChild(panel);
     gallery.appendChild(card);
   }
   renderLastOutput();
 }
 
 // ---------- Last output (履歴とは別枠で最新結果を表示する) ----------
-function promptTextOf(entry) {
-  const values = (entry && entry.values) || {};
-  if (typeof values.prompt === 'string' && values.prompt) return values.prompt;
-  for (const key of Object.keys(values)) {
-    if (/prompt|text/i.test(key) && typeof values[key] === 'string' && values[key]) {
-      return values[key];
-    }
-  }
-  return null;
-}
-async function copyTextToClipboard(text, doneMsg) {
-  try {
-    await navigator.clipboard.writeText(text);
-    status(doneMsg);
-  } catch (e) {
-    status('error: clipboard write failed: ' + e.message);
-  }
-}
+// 入力値のコピーはここでは行わない。Details から詳細ビューで各 input ごとにコピーする。
 function renderLastOutput() {
   const host = $('lastOutput');
   if (!host) return;
@@ -2574,26 +2690,17 @@ function renderLastOutput() {
     .filter(Boolean).join(' · ');
   host.appendChild(meta);
 
-  const promptText = promptTextOf(entry);
-  if (promptText) {
-    const pdiv = document.createElement('div');
-    pdiv.className = 'lastPromptText';
-    pdiv.textContent = trunc(promptText, 300);
-    pdiv.title = promptText;
-    host.appendChild(pdiv);
-  }
   const row = document.createElement('div');
   row.className = 'histActions';
   const expand = document.createElement('button');
   expand.type = 'button'; expand.className = 'secondary small'; expand.textContent = 'Expand';
   expand.addEventListener('click', () => openLightbox(entry.id, 0));
   row.appendChild(expand);
-  if (promptText) {
-    const cp = document.createElement('button');
-    cp.type = 'button'; cp.className = 'secondary small'; cp.textContent = 'Copy prompt';
-    cp.addEventListener('click', () => copyTextToClipboard(promptText, 'prompt copied to clipboard'));
-    row.appendChild(cp);
-  }
+  const detailsBtn = document.createElement('button');
+  detailsBtn.type = 'button'; detailsBtn.className = 'secondary small'; detailsBtn.textContent = 'Details';
+  detailsBtn.title = 'Open detail — every input listed with its own copy button';
+  detailsBtn.addEventListener('click', () => openHistoryDetail(entry));
+  row.appendChild(detailsBtn);
   host.appendChild(row);
 }
 
@@ -2629,6 +2736,18 @@ $('historyToggle').addEventListener('click', () => {
   setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
 });
 $('historyClose').addEventListener('click', () => setHistoryPaneOpen(false));
+
+// ---------- history detail view の閉じ操作 ----------
+$('histDetailClose').addEventListener('click', closeHistoryDetail);
+$('historyDetail').addEventListener('click', (e) => {
+  if (e.target === $('historyDetail')) closeHistoryDetail();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  // lightbox が開いていればそちらを先に閉じる (lightbox 側のハンドラ参照)。
+  if (!$('lightbox').classList.contains('hidden')) return;
+  closeHistoryDetail();
+});
 
 $('historySearch').addEventListener('input', renderHistory);
 $('refreshHistoryBtn').addEventListener('click', refreshHistory);

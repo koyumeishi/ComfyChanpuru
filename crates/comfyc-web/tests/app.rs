@@ -217,7 +217,8 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "presetSelect",
         "Use as input",
         "Re-run",
-        // bundle 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 / prompt コピー
+        // bundle 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
+        // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
         "id=\"bundleBanner\"",
         "bundleTopCard",
         "genMain",
@@ -225,10 +226,21 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"historyPane\"",
         "histOverlay",
         "id=\"historyClose\"",
+        "id=\"historyDetail\"",
+        "id=\"histDetailClose\"",
+        "id=\"histDetailInputs\"",
+        "id=\"histDetailActions\"",
+        "id=\"histDetailPrompt\"",
+        "openHistoryDetail",
+        "renderHistoryDetail",
+        "closeHistoryDetail",
+        "copyInputValue",
+        "formatInputValue",
+        "histInputTable",
+        "Copy submitted prompt JSON",
+        "Copy all values (JSON)",
         "id=\"lastOutput\"",
         "renderLastOutput",
-        "promptTextOf",
-        "Copy prompt",
         "isFileListParam",
         "listFileSelect",
         "uploadImageFileToList",
@@ -241,6 +253,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         assert!(
             generate.contains(needle),
             "generate page must contain {needle}: {generate}"
+        );
+    }
+    // prompt は単一の入力とは限らない: 履歴カードの単一 prompt 決め打ちは廃止し、
+    // 詳細ビューで各 input ごとにコピーする形にする。
+    for absent in ["promptTextOf", "renderInputsPanel", "'Copy prompt'", ">Copy prompt<"] {
+        assert!(
+            !generate.contains(absent),
+            "generate page must not contain {absent} (single-prompt copy assumption)"
         );
     }
 
