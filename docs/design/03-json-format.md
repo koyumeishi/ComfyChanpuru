@@ -225,6 +225,12 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   実行時は **JSON をパッチするだけ**でパラメータを反映できる (再コンパイル不要)。
   複数箇所で使う param は `json_paths` に全パスを列挙する。
 - 列挙型 widget に刺さる param の `type` は `{"kind": "enum", "options": [...]}` になる。
+- `type` には generate のコントロール指定 `widget`（`checkbox` / `color` /
+  `file` / `select` / `slider` / `number` / `text` / `seed` / `list`）と、
+  `on`/`off`（bool-enum）、`media`（file）、`element_widget`（list 要素）を
+  additive に載せる。UI はこれを優先し、旧 bundle では名前・拡張子の
+  heuristic にフォールバックする。詳細は
+  [`08-generate-widgets.md`](08-generate-widgets.md)。
 - パラメータがエッジ (リンク) に刺さる場合は `json_path` が
   `["<id>", "inputs", "<name>", 0]` の形になり、PrimitiveNode の値を書き換える。
 - コンパイル前ソース (`comfyc compile --bundle` の既定動作でも同梱) は

@@ -404,8 +404,34 @@ pub fn apply_params(
         let Some(name) = param.get("name").and_then(Value::as_str) else {
             continue;
         };
-        let Some(value) = values.get(name) else {
+        let Some(raw_value) = values.get(name) else {
             continue;
+        };
+        // generate の widget 値 → prompt の値形式への変換
+        // (08-generate-widgets.md §3):
+        // - bool-enum widget の checkbox 値は descriptor の on/off 文字列にする
+        // - list 値は {"__value__": [...]} で包む (素の配列はリンクと解釈される)
+        let ty = param.get("type");
+        let value_holder;
+        let value: &Value = match raw_value {
+            Value::Bool(b)
+                if ty
+                    .and_then(|t| t.get("on"))
+                    .and_then(Value::as_str)
+                    .is_some() =>
+            {
+                let on = ty.expect("checked above")["on"].as_str().expect("on is str");
+                let off = ty.expect("checked above")["off"]
+                    .as_str()
+                    .unwrap_or("");
+                value_holder = if *b { json!(on) } else { json!(off) };
+                &value_holder
+            }
+            Value::Array(_) if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("list") => {
+                value_holder = json!({ "__value__": raw_value.clone() });
+                &value_holder
+            }
+            other => other,
         };
         let paths: Vec<Value> = match param.get("json_paths") {
             Some(Value::Array(a)) => a.clone(),
@@ -788,6 +814,42 @@ mod tests {
         let values = serde_json::Map::new();
         assert!(apply_params(&json!({}), &values).is_err());
         assert!(apply_params(&json!({"graph": {}}), &values).is_err());
+    }
+
+    #[test]
+    fn apply_params_converts_checkbox_and_list_widget_values() {
+        // 08-generate-widgets.md §3: checkbox の bool は bool-enum の on/off
+        // 文字列へ、list の配列は {"__value__": [...]} へ変換して patch する。
+        let bundle = json!({
+            "graph": {
+                "n1": {"class_type": "BoolEnumNode", "inputs": {"enable_preview": "disable"}},
+                "n2": {"class_type": "ListNode", "inputs": {"items": {"__value__": []}}}
+            },
+            "params": [
+                {"name": "preview", "json_path": ["n1", "inputs", "enable_preview"],
+                 "json_paths": [["n1", "inputs", "enable_preview"]],
+                 "type": {"kind": "bool", "widget": "checkbox", "on": "enable", "off": "disable"}},
+                {"name": "palette", "json_path": ["n2", "inputs", "items"],
+                 "json_paths": [["n2", "inputs", "items"]],
+                 "type": {"kind": "list", "widget": "list", "element_widget": "color"}}
+            ]
+        });
+        let values: serde_json::Map<String, Value> = serde_json::from_value(json!({
+            "preview": true,
+            "palette": ["#ff0000", "#00ff00"]
+        }))
+        .unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
+        assert_eq!(prompt["n1"]["inputs"]["enable_preview"], "enable");
+        assert_eq!(
+            prompt["n2"]["inputs"]["items"],
+            json!({ "__value__": ["#ff0000", "#00ff00"] })
+        );
+        // 値が既に {"__value__": ...} 形式でも二重に包まない。
+        let values2: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"palette": {"__value__": [1, 2]}})).unwrap();
+        let prompt2 = apply_params(&bundle, &values2).expect("apply");
+        assert_eq!(prompt2["n2"]["inputs"]["items"], json!({ "__value__": [1, 2] }));
     }
 
     #[test]

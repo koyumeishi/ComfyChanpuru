@@ -307,6 +307,33 @@ generate のファイルパラメータ判定・候補取得・アップロー�
   sha256 不一致時は警告）。GUI 保存で `extra` が落ちた場合は `Note` ウィジェットからも復元できる。
 - Web エディタの compile 応答（workflow/bundle）にも同じ同梱を行う。
 
+## generate 用 input widget の明示化（2026-12-11 追加）
+
+bundle descriptor に `widget`（checkbox / color / file / select / slider /
+number / text / seed / list）と `on`/`off`・`media`・`element_widget` を
+コンパイラ側で明示し、generate が名前・拡張子 heuristic ではなく使用先
+widget の仕様からコントロールを選ぶようにした（設計:
+[`design/08-generate-widgets.md`](design/08-generate-widgets.md)）。
+
+- **checkbox**: `bool` param（BOOLEAN widget / bool-enum 吸収済み widget）は
+  checkbox。bool-enum は on/off 語（enable/disable 等）をラベルに表示し、
+  prompt では文字列へ変換する（従来は param 既定値が真偽値のまま出力され
+  サーバの combo 検証で落ちる問題があった）。
+- **color / color chart**: COLOR widget（socketless）への `str` param は
+  色コントロールに、色文字列リスト（`list<str>` の既定値が全て色）は
+  要素ごとのスウォッチ列（color chart）になる。schema が `WidgetSpec.color`
+  を保持する。
+- **image / file**: メディア判定（使用先クラス・入力名・拡張子・upload）を
+  Rust 側で行い `widget:"file"` + `media` として descriptor に載せる。
+  list 要素のファイル選択も `element_widget:"file"` で明示される。
+- **list**: `list<bool>` は要素ごとに checkbox。実行時の patch は
+  `apply_params` が list 値を `{"__value__": [...]}` で包むようになり、
+  素の配列がリンクとして解釈される問題も修正（旧 bundle にも効く）。
+- workflow.json との互換性: `widgets_values` は位置依存のため、generate の
+  ウィジェットは「1 param = 1 widget 入力」の表示形式に限定し、要素数・順序は
+  変えない。CURVE 等のオブジェクト widget は位置を空けて占める既存方針のまま
+  未対応（08 §4）。
+
 ## 次の作業順序（提案）
 
 1. DYNAMICCOMBO のサブ入力表現を言語に取り込むか判断する。

@@ -538,7 +538,7 @@ fn run_compile(
         })
     };
 
-    let prompt = match comfyc_emit::to_prompt_json(&graph) {
+    let prompt = match comfyc_emit::to_prompt_json_with_schema(&graph, Some(&schema)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: emit failed: {e}");
@@ -715,7 +715,7 @@ fn run_run(
         Ok(v) => v,
         Err(code) => return code,
     };
-    let prompt = match comfyc_emit::to_prompt_json(&graph) {
+    let prompt = match comfyc_emit::to_prompt_json_with_schema(&graph, Some(&schema)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: emit failed: {e}");

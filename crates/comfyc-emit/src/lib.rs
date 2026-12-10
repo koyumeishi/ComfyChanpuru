@@ -175,22 +175,50 @@ pub fn extract_embedded_source(root: &Value) -> Option<Value> {
 /// グラフを API 形式 prompt JSON に変換する。
 /// ノードはトポロジカル順に挿入される (順序に意味はないが差分を見やすくする)。
 pub fn to_prompt_json(graph: &Graph) -> Result<Value, EmitError> {
+    to_prompt_json_with_schema(graph, None)
+}
+
+/// [`to_prompt_json`] + スキーマによる bool-enum 変換。
+///
+/// 定数リテラルは lowering で on/off 文字列へ変換されるが、param の既定値は
+/// `Param` の宣言値 (bool) のままここへ来るため、使用先 widget の
+/// `bool_map` を見て文字列へ変換する (08-generate-widgets.md §3)。
+/// スキーマが無い / クラスが不明な場合は従来通り値をそのまま出す。
+pub fn to_prompt_json_with_schema(
+    graph: &Graph,
+    schema: Option<&SchemaSet>,
+) -> Result<Value, EmitError> {
     let order = topological_order(graph)?;
     let mut root = Map::new();
     for idx in order {
         let node = &graph.nodes[idx];
+        let bool_map = |input: &str| -> Option<comfyc_schema::BoolMap> {
+            let ns = schema?.get(&node.class)?;
+            let spec = ns
+                .inputs_required
+                .iter()
+                .chain(ns.inputs_optional.iter())
+                .find(|s| s.name == input)?;
+            match &spec.kind {
+                InputKind::Widget { spec: ws, .. } => ws.bool_map.clone(),
+                _ => None,
+            }
+        };
         let mut inputs = Map::new();
         for (name, value) in &node.inputs {
             match value {
                 InputValue::Const(v) => {
-                    inputs.insert(name.clone(), const_to_json(v));
+                    inputs.insert(name.clone(), const_for_prompt(v, bool_map(name).as_ref()));
                 }
                 InputValue::Link { node: target, slot } => {
                     inputs.insert(name.clone(), json!([target, slot]));
                 }
                 InputValue::Param { index } => {
                     if let Some(default) = graph.param_default(*index) {
-                        inputs.insert(name.clone(), const_to_json(default));
+                        inputs.insert(
+                            name.clone(),
+                            const_for_prompt(default, bool_map(name).as_ref()),
+                        );
                     }
                 }
                 InputValue::Defaulted => {}
@@ -591,13 +619,14 @@ pub fn to_bundle_json_with_source(
     name: &str,
     source: Option<SourceEmbed<'_>>,
 ) -> Result<Value, EmitError> {
-    let prompt = to_prompt_json(graph)?;
+    let prompt = to_prompt_json_with_schema(graph, Some(schema))?;
 
     // param 使用箇所 (index → [[node_id, "inputs", input_name], ...])
     // json_path は prompt ルートからの完全パスとして記録する (patch が単純になる)。
     // 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
+    // widget 判定 (media 等) のためにクラス名も一緒に保持する。
     let mut usages: HashMap<u32, Vec<Value>> = HashMap::new();
-    let mut param_specs: HashMap<u32, Vec<&InputSpec>> = HashMap::new();
+    let mut param_specs: HashMap<u32, Vec<(&str, &InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
         for (input_name, value) in &node.inputs {
             if let InputValue::Param { index } = value {
@@ -611,7 +640,10 @@ pub fn to_bundle_json_with_source(
                         .chain(ns.inputs_optional.iter())
                         .find(|s| &s.name == input_name)
                 }) {
-                    param_specs.entry(*index).or_default().push(spec);
+                    param_specs
+                        .entry(*index)
+                        .or_default()
+                        .push((node.class.as_str(), spec));
                 }
             }
         }
@@ -683,11 +715,11 @@ pub fn to_bundle_json_with_source(
 /// `min`/`max` (+排他上限フラグ) と `step` を載せ、アプリ側が slider を
 /// 生成できるようにする。`tooltip` / `multiline` / `upload` /
 /// `control_after_generate` はwidget 側の情報をそのまま伝える。
-fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
+fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
     let ty = param.ty.as_str();
     let widgets: Vec<&WidgetSpec> = specs
         .iter()
-        .filter_map(|s| match &s.kind {
+        .filter_map(|(_, s)| match &s.kind {
             InputKind::Widget { spec, .. } => Some(spec),
             _ => None,
         })
@@ -696,7 +728,7 @@ fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
     let mut desc = if let Some(InputKind::Widget {
         ty: TypeRef::Enum { options },
         ..
-    }) = specs.first().map(|s| &s.kind)
+    }) = specs.first().map(|(_, s)| &s.kind)
     {
         json!({
             "kind": "enum",
@@ -776,6 +808,54 @@ fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
         }
     }
 
+    // widget の明示 (08-generate-widgets.md §2): UI は名前 heuristic ではなく
+    // この指定を優先する。kind は後方互換のためそのまま残す。
+    let media = detect_media(param, specs, &widgets);
+    if kind == "bool" {
+        desc["widget"] = json!("checkbox");
+        // on/off は全使用先が同一 bool-enum のときだけ載せる
+        // (BOOLEAN widget と混在すると prompt の値形式が両立しないため)。
+        let mut maps = widgets.iter().filter_map(|w| w.bool_map.as_ref());
+        if let Some(first) = maps.next() {
+            if !widgets.iter().any(|w| w.bool_map.is_none())
+                && maps.all(|m| m == first)
+            {
+                desc["on"] = json!(first.on);
+                desc["off"] = json!(first.off);
+            }
+        }
+    } else if kind == "list" {
+        desc["widget"] = json!("list");
+        if let Some(m) = media {
+            desc["element_widget"] = json!("file");
+            desc["media"] = json!(m);
+        } else if list_default_is_colors(param) {
+            desc["element_widget"] = json!("color");
+        }
+    } else if kind == "str" && widgets.iter().any(|w| w.color) {
+        desc["widget"] = json!("color");
+        desc["format"] = json!("hex");
+    } else if matches!(kind, "str" | "enum") {
+        if let Some(m) = media {
+            desc["widget"] = json!("file");
+            desc["media"] = json!(m);
+        } else if kind == "enum" {
+            desc["widget"] = json!("select");
+        } else {
+            desc["widget"] = json!("text");
+        }
+    } else if matches!(kind, "int" | "float") {
+        desc["widget"] = json!(
+            if desc.get("min").is_some() && desc.get("max").is_some() {
+                "slider"
+            } else {
+                "number"
+            }
+        );
+    } else if kind == "seed" {
+        desc["widget"] = json!("seed");
+    }
+
     if let Some(tooltip) = widgets
         .iter()
         .filter_map(|w| w.tooltip.as_deref())
@@ -790,6 +870,136 @@ fn param_type_descriptor(param: &Param, specs: &[&InputSpec]) -> Value {
         desc["control_after_generate"] = json!(true);
     }
     desc
+}
+
+/// メディア種別の推定 (generate の従来 heuristic をコンパイラ側へ移したもの)。
+/// 使用先クラス・入力名 → 既定値の拡張子 → COMBO 選択肢の拡張子 → upload →
+/// パラメータ名の順で判定し、種別を返せなければ None。
+fn detect_media(
+    param: &Param,
+    specs: &[(&str, &InputSpec)],
+    widgets: &[&WidgetSpec],
+) -> Option<&'static str> {
+    for (class, spec) in specs {
+        if let Some(m) = media_kind_of_usage(class, &spec.name) {
+            return Some(m);
+        }
+    }
+    let default_str = match &param.default {
+        Some(ConstValue::Str(s)) => Some(s.as_str()),
+        Some(ConstValue::List(items)) => items.iter().find_map(|v| match v {
+            ConstValue::Str(s) => Some(s.as_str()),
+            _ => None,
+        }),
+        _ => None,
+    };
+    if let Some(m) = default_str.and_then(media_kind_of_filename) {
+        return Some(m);
+    }
+    for (_, spec) in specs {
+        if let InputKind::Widget {
+            ty: TypeRef::Enum { options },
+            ..
+        } = &spec.kind
+        {
+            if !options.is_empty() {
+                let kinds: Vec<Option<&str>> = options
+                    .iter()
+                    .filter_map(|o| match o {
+                        SchemaConst::Str(s) => Some(media_kind_of_filename(s)),
+                        _ => None,
+                    })
+                    .collect();
+                if kinds.len() == options.len() {
+                    if let Some(Some(m)) = kinds.iter().find(|k| k.is_some()) {
+                        return Some(m);
+                    }
+                }
+            }
+        }
+    }
+    if widgets.iter().any(|w| w.upload) {
+        return Some("file");
+    }
+    let n = param.name.to_ascii_lowercase();
+    if ["audio", "sound", "music", "song", "voice"].iter().any(|t| n.contains(t)) {
+        return Some("audio");
+    }
+    if ["video", "movie"].iter().any(|t| n.contains(t)) {
+        return Some("video");
+    }
+    if ["image", "img", "photo", "picture"].iter().any(|t| n.contains(t)) {
+        return Some("image");
+    }
+    None
+}
+
+/// クラス名・入力名からメディア種別を推定する (JS の `mediaKindOfUsage` と同規則)。
+fn media_kind_of_usage(class: &str, input: &str) -> Option<&'static str> {
+    let c = class.to_ascii_lowercase();
+    let i = input.to_ascii_lowercase();
+    let input_audio = i == "audio" || i.starts_with("audio_") || i.ends_with("_audio");
+    let input_video = i == "video" || i.starts_with("video_") || i.ends_with("_video");
+    let input_image = i == "image" || i.starts_with("image_") || i.ends_with("_image");
+    if c.contains("loadaudio")
+        || c.contains("audioloader")
+        || (c.contains("load") && c.contains("sound"))
+        || input_audio
+    {
+        return Some("audio");
+    }
+    if c.contains("loadvideo")
+        || c.contains("videoloader")
+        || (c.contains("vhs_") && c.contains("video"))
+        || input_video
+    {
+        return Some("video");
+    }
+    if c.contains("loadimage") || input_image {
+        return Some("image");
+    }
+    None
+}
+
+/// ファイル名の拡張子からメディア種別を推定する (JS の `MEDIA_EXTS` と同表)。
+fn media_kind_of_filename(name: &str) -> Option<&'static str> {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    let ext = base.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" => Some("image"),
+        "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" => Some("audio"),
+        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" => Some("video"),
+        _ => None,
+    }
+}
+
+/// list param の既定値が「全て色文字列」か (color chart 判定)。
+/// 空リストは色リストとはみなさない。
+fn list_default_is_colors(param: &Param) -> bool {
+    match &param.default {
+        Some(ConstValue::List(items)) if !items.is_empty() => items.iter().all(|v| {
+            matches!(v, ConstValue::Str(s) if is_color_string(s))
+        }),
+        _ => false,
+    }
+}
+
+/// 色文字列か (`#rgb` / `#rrggbb` / `#rrggbbaa` / `rgb(...)` / CSS 色名)。
+fn is_color_string(s: &str) -> bool {
+    let v = s.trim().to_ascii_lowercase();
+    if let Some(hex) = v.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 6 | 8)
+            && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if v.starts_with("rgb(") || v.starts_with("rgba(") {
+        return true;
+    }
+    const CSS_NAMES: &[&str] = &[
+        "black", "white", "red", "green", "lime", "blue", "yellow", "cyan", "aqua",
+        "magenta", "fuchsia", "orange", "purple", "pink", "gray", "grey", "silver",
+        "brown", "navy", "teal", "maroon", "olive",
+    ];
+    CSS_NAMES.contains(&v.as_str())
 }
 
 /// f64 の範囲値を JSON 数値にする。int 型では整数として出す。
@@ -893,6 +1103,16 @@ fn schema_default_or_zero(ty: &TypeRef, spec: &WidgetSpec) -> Value {
             .unwrap_or(Value::Null),
         TypeRef::Any => Value::Null,
     }
+}
+
+/// prompt 用の定数変換。bool-enum widget (`bool_map`) への bool は
+/// on/off 文字列へ変換する (定数リテラルは lowering でも変換されるが、
+/// param 既定値はこちらで変換しないとサーバの combo 検証で落ちる)。
+fn const_for_prompt(v: &ConstValue, bool_map: Option<&comfyc_schema::BoolMap>) -> Value {
+    if let (ConstValue::Bool(b), Some(map)) = (v, bool_map) {
+        return json!(if *b { &map.on } else { &map.off });
+    }
+    const_to_json(v)
 }
 
 fn const_to_json(v: &ConstValue) -> Value {
@@ -1585,5 +1805,169 @@ mod tests {
         });
         let got = extract_embedded_source(&bare).expect("extract bare Note");
         assert_eq!(got["text"], "pub graph h() {}");
+    }
+
+    fn widget_fixture_schema() -> comfyc_schema::SchemaSet {
+        comfyc_schema::normalize_object_info(&json!({
+            "BoolEnumNode": {
+                "input": { "required": {
+                    "enable_preview": [["enable", "disable"]],
+                    "flag": ["BOOLEAN", {"default": true}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "ColorNode": {
+                "input": { "required": {
+                    "background": ["COLOR", {"default": "#000000", "socketless": true}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "LoadImage": {
+                "input": { "required": {
+                    "image": [["a.png", "b.jpg"], {"image_upload": true}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "ListNode": {
+                "input": { "required": {
+                    "items": ["STRING", {"default": ""}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            }
+        }))
+    }
+
+    fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
+        Param {
+            index,
+            name: name.into(),
+            ty: ty.into(),
+            default,
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
+        }
+    }
+
+    #[test]
+    fn bundle_descriptor_marks_checkbox_color_file_and_color_chart() {
+        let schema = widget_fixture_schema();
+        let graph = Graph {
+            nodes: vec![
+                Node::new("g/enum", "BoolEnumNode")
+                    .with_input("enable_preview", InputValue::Param { index: 0 }),
+                Node::new("g/flag", "BoolEnumNode")
+                    .with_input("flag", InputValue::Param { index: 1 }),
+                Node::new("g/color", "ColorNode")
+                    .with_input("background", InputValue::Param { index: 2 }),
+                Node::new("g/img", "LoadImage")
+                    .with_input("image", InputValue::Param { index: 3 }),
+                Node::new("g/list", "ListNode")
+                    .with_input("items", InputValue::Param { index: 4 }),
+            ],
+            params: vec![
+                widget_param(0, "preview", "bool", Some(C::Bool(false))),
+                widget_param(1, "flag", "bool", Some(C::Bool(true))),
+                widget_param(2, "bg", "str", Some(C::Str("#112233".into()))),
+                widget_param(3, "src", "dynamicenum", Some(C::Str("a.png".into()))),
+                {
+                    let mut p = widget_param(
+                        4,
+                        "palette",
+                        "list",
+                        Some(C::List(vec![
+                            C::Str("#ff0000".into()),
+                            C::Str("#00ff00".into()),
+                        ])),
+                    );
+                    p.element_ty = Some("str".into());
+                    p
+                },
+            ],
+            outputs: vec!["g/enum".into()],
+        };
+        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
+        let by_name = |n: &str| {
+            bundle["params"]
+                .as_array()
+                .expect("params")
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("param {n}"))
+                .clone()
+        };
+        // checkbox + on/off (bool-enum) と、変換済み既定値 (bundle graph)
+        let preview = by_name("preview");
+        assert_eq!(preview["type"]["kind"], "bool");
+        assert_eq!(preview["type"]["widget"], "checkbox");
+        assert_eq!(preview["type"]["on"], "enable");
+        assert_eq!(preview["type"]["off"], "disable");
+        assert_eq!(bundle["graph"]["g/enum"]["inputs"]["enable_preview"], "disable");
+        // BOOLEAN widget は checkbox のみで on/off は載らない
+        let flag = by_name("flag");
+        assert_eq!(flag["type"]["widget"], "checkbox");
+        assert!(flag["type"].get("on").is_none(), "flag type: {flag}");
+        assert_eq!(bundle["graph"]["g/flag"]["inputs"]["flag"], true);
+        // COLOR widget は widget: color
+        let bg = by_name("bg");
+        assert_eq!(bg["type"]["widget"], "color");
+        assert_eq!(bg["type"]["format"], "hex");
+        // 画像 COMBO は widget: file + media: image
+        let src = by_name("src");
+        assert_eq!(src["type"]["widget"], "file");
+        assert_eq!(src["type"]["media"], "image");
+        // list の色既定値は element_widget: color (color chart)
+        let palette = by_name("palette");
+        assert_eq!(palette["type"]["kind"], "list");
+        assert_eq!(palette["type"]["widget"], "list");
+        assert_eq!(palette["type"]["element_widget"], "color");
+        assert_eq!(
+            bundle["graph"]["g/list"]["inputs"]["items"],
+            json!({ "__value__": ["#ff0000", "#00ff00"] })
+        );
+    }
+
+    #[test]
+    fn prompt_with_schema_converts_bool_param_to_on_off_string() {
+        let schema = widget_fixture_schema();
+        let graph = Graph {
+            nodes: vec![Node::new("g/enum", "BoolEnumNode")
+                .with_input("enable_preview", InputValue::Param { index: 0 })],
+            params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
+            outputs: vec!["g/enum".into()],
+        };
+        let with = to_prompt_json_with_schema(&graph, Some(&schema)).expect("prompt");
+        assert_eq!(with["g/enum"]["inputs"]["enable_preview"], "enable");
+        // スキーマ無しでは従来動作 (bool のまま) を保つ。
+        let without = to_prompt_json(&graph).expect("prompt");
+        assert_eq!(without["g/enum"]["inputs"]["enable_preview"], true);
+    }
+
+    #[test]
+    fn workflow_widgets_values_keep_bool_enum_and_color_forms() {
+        let schema = widget_fixture_schema();
+        let graph = Graph {
+            nodes: vec![
+                Node::new("g/enum", "BoolEnumNode")
+                    .with_input("enable_preview", InputValue::Param { index: 0 }),
+                Node::new("g/color", "ColorNode")
+                    .with_input("background", InputValue::Param { index: 1 }),
+            ],
+            params: vec![
+                widget_param(0, "preview", "bool", Some(C::Bool(false))),
+                widget_param(1, "bg", "str", Some(C::Str("#aabbcc".into()))),
+            ],
+            outputs: vec!["g/enum".into()],
+        };
+        let workflow = to_workflow_json(&graph, &schema).expect("workflow");
+        let enum_node = find_node(&workflow, "BoolEnumNode");
+        assert_eq!(enum_node["widgets_values"][0], "disable");
+        let color_node = find_node(&workflow, "ColorNode");
+        assert_eq!(color_node["widgets_values"][0], "#aabbcc");
     }
 }

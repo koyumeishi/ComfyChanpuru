@@ -1162,7 +1162,7 @@ fn compile_source(
         return Err(lower_diags);
     }
 
-    let prompt = comfyc_emit::to_prompt_json(&graph).map_err(|e| {
+    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema)).map_err(|e| {
         vec![comfyc_syntax::Diagnostic::error(
             "CCP0502",
             comfyc_syntax::Span::new(0, 0),
@@ -1481,6 +1481,11 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         "複数の画像入力 (DynamicEnum)",
         "bundle_images.chanpuru",
         include_str!("../../../examples/bundle_images.chanpuru"),
+    ),
+    (
+        "widget (色・checkbox・bool-enum)",
+        "bundle_widgets.chanpuru",
+        include_str!("../../../examples/bundle_widgets.chanpuru"),
     ),
 ];
 

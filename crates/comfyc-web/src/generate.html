@@ -108,6 +108,7 @@
   .paramHint { font-size: .75rem; color: #8a93a5; margin-top: .12rem; }
   .colorRow { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; flex-wrap: wrap; }
   input[type=color].colorInput { width: 54px; height: 34px; padding: 2px; flex: none; cursor: pointer; }
+  input[type=color].listColorSwatch { width: 38px; height: 30px; padding: 2px; flex: none; cursor: pointer; align-self: center; }
   .hsvRow { display: grid; grid-template-columns: 86px 1fr 46px; gap: .3rem .5rem; align-items: center; margin-top: .4rem; font-size: .75rem; color: #b9bec7; }
   .hsvRow input[type=range] { width: 100%; accent-color: #4f7cff; padding: 0; background: transparent; border: 0; }
   .hsvRow .hsvVal { font-family: ui-monospace, Consolas, monospace; text-align: right; color: #cdd3dd; }
@@ -507,6 +508,9 @@ function colorInfoFor(p) {
     return null;
   }
   if (t.kind !== 'str') return null;
+  // descriptor が color widget と明示していれば名前・既定値に依らず色 UI を出す
+  // (08-generate-widgets.md §2)。旧 bundle では従来 heuristic にフォールバック。
+  if (t.widget === 'color') return { format: t.format || 'hex', hasAlpha: false };
   const usage = firstUsage(p);
   const colorish = /color|colour|tint|hex/i.test(p.name || '') || (usage && /color|colour|tint|hex/i.test(usage.input || ''));
   if (typeof p.default === 'string' && parseColorString(p.default)) {
@@ -843,6 +847,9 @@ function usageMediaKind(p) {
   return null;
 }
 function mediaKindOfParam(p) {
+  // descriptor の media 指定を最優先する (08-generate-widgets.md §2)
+  const declared = paramTypeOf(p).media;
+  if (declared) return declared;
   const fromUsage = usageMediaKind(p);
   if (fromUsage) return fromUsage;
   const t = paramTypeOf(p);
@@ -873,6 +880,7 @@ function fileMatchesMediaKind(file, kind) {
 }
 // enum / str パラメータがファイルを受け取るか (名前・既定値・使用先ノードから判定する)。
 function isFileParam(p) {
+  if (paramTypeOf(p).widget === 'file') return true;
   if (usageMediaKind(p)) return true;
   const n = (p.name || '').toLowerCase();
   if (/(^|_)(image|img|input_image|image_path|audio|video|media|filename|file|path|upload|sound|movie)(_|$)/.test(n)) return true;
@@ -889,6 +897,7 @@ function optionsLookLikeMedia(opts) {
 function isFileListParam(p) {
   const t = paramTypeOf(p);
   if (t.kind !== 'list') return false;
+  if (t.element_widget === 'file') return true;
   if (listElementKind(p) !== 'str') return false;
   if (usageMediaKind(p)) return true;
   const n = (p.name || '').toLowerCase();
@@ -1149,6 +1158,12 @@ function buildForm(restoreValues) {
       wrap.appendChild(buildListEditor(p));
       syncListHidden(p.name);
     }
+    if (t.kind === 'bool' && (t.on || t.off)) {
+      const hint = document.createElement('div');
+      hint.className = 'paramHint';
+      hint.textContent = (t.on || 'true') + ' / ' + (t.off || 'false');
+      wrap.appendChild(hint);
+    }
     const cinfo = colorInfoFor(p);
     if (cinfo) wrap.appendChild(buildColorTools(p, cinfo));
     if (t.kind === 'enum' && !isFile) {
@@ -1207,6 +1222,9 @@ function buildForm(restoreValues) {
 }
 
 // ---------- list param editor ----------
+function listElementWidget(p) {
+  return paramTypeOf(p).element_widget || null;
+}
 function listElementKind(p) {
   const t = paramTypeOf(p);
   if (t.element_kind) return t.element_kind;
@@ -1225,7 +1243,8 @@ function listItemEls(name) {
   return [...document.querySelectorAll('.listElem[data-list-for="' + name + '"]')];
 }
 function listItemsOf(name) {
-  return listItemEls(name).map(el => coerceListValue(el.value, el.dataset.elemKind));
+  return listItemEls(name).map(el =>
+    el.type === 'checkbox' ? el.checked : coerceListValue(el.value, el.dataset.elemKind));
 }
 function syncListHidden(name) {
   const main = $('param-' + name);
@@ -1241,9 +1260,13 @@ function renderListItems(p, arr) {
     const row = document.createElement('div');
     row.className = 'listItemRow';
     const inp = document.createElement('input');
-    inp.type = (kind === 'int' || kind === 'float') ? 'number' : 'text';
-    if (kind === 'float') inp.step = 'any';
-    if (kind === 'bool') inp.placeholder = 'true / false';
+    if (kind === 'bool') {
+      inp.type = 'checkbox';
+      inp.checked = (v === true || v === 'true');
+    } else {
+      inp.type = (kind === 'int' || kind === 'float') ? 'number' : 'text';
+      if (kind === 'float') inp.step = 'any';
+    }
     inp.className = 'listElem';
     inp.dataset.listFor = p.name;
     inp.dataset.elemKind = kind;
@@ -1253,6 +1276,17 @@ function renderListItems(p, arr) {
     rm.type = 'button'; rm.className = 'miniBtn'; rm.textContent = '×';
     rm.dataset.listRemove = p.name; rm.dataset.listIndex = String(i);
     rm.title = 'Remove element';
+    if (listElementWidget(p) === 'color') {
+      const sw = document.createElement('input');
+      sw.type = 'color';
+      sw.className = 'listColorSwatch';
+      sw.dataset.colorListFor = p.name;
+      sw.dataset.listIndex = String(i);
+      const parsed = parseColorString(String(v ?? ''));
+      sw.value = parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000';
+      sw.title = 'Pick a color for element ' + (i + 1) + ' (color chart)';
+      row.appendChild(sw);
+    }
     row.appendChild(inp);
     if (isFileListParam(p)) {
       const sel = document.createElement('select');
@@ -1292,9 +1326,12 @@ function setListItemsValues(name, arr) {
   if (els.length === arr.length) {
     els.forEach((el, i) => {
       // 入力中の要素は潰さない ("0." の途中等)。同じ値ならそのままにする。
-      if (el === document.activeElement
-          && coerceListValue(el.value, el.dataset.elemKind) === arr[i]) return;
-      el.value = String(arr[i]);
+      const cur = el.type === 'checkbox'
+        ? el.checked
+        : coerceListValue(el.value, el.dataset.elemKind);
+      if (el === document.activeElement && cur === arr[i]) return;
+      if (el.type === 'checkbox') el.checked = (arr[i] === true || arr[i] === 'true');
+      else el.value = String(arr[i]);
     });
     const p0 = paramByName(name);
     if (p0 && isFileListParam(p0)) els.forEach((_, i) => syncListFileRow(name, i));
@@ -1773,7 +1810,21 @@ $('params').addEventListener('input', (e) => {
     syncListHidden(ds.listFor);
     const idx = listItemEls(ds.listFor).indexOf(t);
     if (idx >= 0) syncListFileRow(ds.listFor, idx);
+    if (idx >= 0) {
+      const sw = document.querySelector(
+        '.listColorSwatch[data-color-list-for="' + ds.listFor + '"][data-list-index="' + idx + '"]');
+      const parsed = parseColorString(t.value);
+      if (sw && parsed) sw.value = hexOf(parsed.r, parsed.g, parsed.b);
+    }
     if (colorControls[ds.listFor]) colorControls[ds.listFor].refresh();
+  }
+  if (ds.colorListFor) {
+    const idx = parseInt(ds.listIndex || '0', 10);
+    const els = listItemEls(ds.colorListFor);
+    if (els[idx]) {
+      els[idx].value = t.value;
+      syncListHidden(ds.colorListFor);
+    }
   }
   if (ds.kind === 'str' && colorControls[(t.id || '').slice('param-'.length)]) {
     colorControls[(t.id || '').slice('param-'.length)].refresh();

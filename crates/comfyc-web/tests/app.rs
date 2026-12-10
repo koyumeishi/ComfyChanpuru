@@ -207,6 +207,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sliderFor",
         "buildColorTools",
         "colorInput",
+        // descriptor の widget 明示 (08-generate-widgets.md): color chart /
+        // list bool checkbox / bool-enum の on/off ラベル
+        "element_widget",
+        "listColorSwatch",
+        "colorListFor",
         "hsvSlider",
         "uploadImageFileToParam",
         "useAsInputForEntry",
@@ -494,7 +499,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         .iter()
         .map(|s| s["file"].as_str().unwrap_or(""))
         .collect();
-    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru"] {
+    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru", "bundle_widgets.chanpuru"] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
     for s in samples {

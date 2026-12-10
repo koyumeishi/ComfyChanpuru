@@ -101,6 +101,12 @@ pub struct WidgetSpec {
     /// `socketless: true` のウィジェット (CURVE/COLOR 等の JS エディタ入力)。
     /// ソケット接続はできず、表現できない既定オブジェクトは省略される。
     pub socketless: bool,
+    /// COLOR 型の socketless ウィジェット (値は `#rrggbb` hex 文字列)。
+    /// generate の色コントロール判定に使う (08-generate-widgets.md §2)。
+    /// 派生情報 (型名と socketless から決まる) のため fingerprint には含めない
+    /// (同一サーバスキーマで fingerprint が変わると既存 bundle が全て不一致になる)。
+    #[serde(default, skip_serializing)]
+    pub color: bool,
     pub tooltip: Option<String>,
     pub bool_map: Option<BoolMap>,
     /// `COMFY_AUTOGROW_V3` テンプレート (あれば)。入力は list として扱う。
@@ -454,6 +460,9 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
     // ソケットではなくウィジェットとして扱う。プリミティブ型は通常通り写像し、
     // それ以外は Any (値は型検査しない。省略時はサーバ既定が使われる)。
     if opts.is_some_and(|o| flag(o, "socketless")) {
+        let mut spec = spec_with(opts);
+        // COLOR は hex 文字列の JS ウィジェットとして保持する (generate の色 UI 用)。
+        spec.color = ty == "COLOR";
         let ty_ref = match ty {
             "INT" => TypeRef::Int,
             "FLOAT" => TypeRef::Float,
@@ -465,11 +474,11 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(const_from_value).collect())
                     .unwrap_or_default();
-                return enum_or_bool_widget(options, Some(spec_with(opts)));
+                return enum_or_bool_widget(options, Some(spec));
             }
             _ => TypeRef::Any,
         };
-        return InputKind::Widget { ty: ty_ref, spec: spec_with(opts) };
+        return InputKind::Widget { ty: ty_ref, spec };
     }
 
     // forceInput: widget だがソケット接続可能。Socket として扱う (02 §4.2)。
@@ -834,8 +843,27 @@ mod tests {
         match &input(&set, "CurveEditor", "curve").kind {
             InputKind::Widget { ty: TypeRef::Any, spec } => {
                 assert!(spec.socketless, "CURVE must be socketless widget");
+                assert!(!spec.color, "CURVE must not be marked as color");
             }
             other => panic!("CurveEditor.curve must be socketless Any widget, got {other:?}"),
+        }
+
+        // COLOR socketless は hex 文字列の色 widget として保持される (08 §2)。
+        let set3 = normalize_object_info(&json!({
+            "TextNode": {
+                "input": { "required": {
+                    "color": ["COLOR", {"default": "#ffffff", "socketless": true}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            }
+        }));
+        match &input(&set3, "TextNode", "color").kind {
+            InputKind::Widget { ty: TypeRef::Str, spec } => {
+                assert!(spec.socketless && spec.color, "COLOR must be a color widget: {spec:?}");
+                assert_eq!(spec.default, Some(ConstValue::Str("#ffffff".into())));
+            }
+            other => panic!("TextNode.color must be a socketless COLOR widget, got {other:?}"),
         }
         let _ = glsl;
     }

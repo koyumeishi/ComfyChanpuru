@@ -1,0 +1,35 @@
+use comfy.std as n
+
+// generate 用 input widget の例です (docs/design/08-generate-widgets.md)。
+// コンパイルすると bundle.json が生成され、/generate で次のように表示されます:
+//   tint: str      → COLOR widget へ渡すため色コントロール (picker + HSV)
+//   outline: bool  → BOOLEAN widget へ渡すため checkbox
+//   add_noise: bool → enable/disable の bool-enum widget へ渡すため checkbox
+//                     (prompt では "enable"/"disable" 文字列に変換される)
+
+pub graph bundle_widgets(
+    prompt: str = "a cat sitting on a roof",
+    caption: str = "ComfyChanpuru",
+    tint: str = "#ffffff",
+    outline: bool = true,
+    add_noise: bool = true,
+    seed: seed = random,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip)
+    let latent = n.EmptyLatentImage(width = 1024, height = 768, batch_size = 1)
+    let sampled = n.KSamplerAdvanced(
+        model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
+        add_noise = add_noise, noise_seed = seed, steps = 28, cfg = 7.0,
+        sampler_name = "euler", scheduler = "normal",
+        start_at_step = 0, end_at_step = 10000, return_with_leftover_noise = false,
+    )
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae)
+    let overlay = n.TextOverlay(
+        images = image, text = caption, font_size = 5.0,
+        color = tint, position = "top", align = "left", outline = outline,
+    )
+    n.SaveImage(images = overlay, filename_prefix = "bundle_widgets")
+    overlay
+}
