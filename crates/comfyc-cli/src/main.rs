@@ -1,4 +1,4 @@
-//! `comfyc` コマンドライン (`check` / `compile`)。
+//! `comfyc` コマンドライン (`check` / `compile` / `extract` / `run` / `fmt` / `nodes sync`)。
 //!
 //! 仕様: `docs/design/02-architecture.md` (CLI) / `04-diagnostics.md`。
 //! 診断描画は codespan-reporting を使う (本プロジェクトの Span は
@@ -61,6 +61,21 @@ enum Command {
         /// コンパイル対象の graph 名 (省略時は最初の graph 宣言)
         #[arg(long = "graph")]
         graph: Option<String>,
+        /// workflow.json / bundle.json への `.chanpuru` ソース同梱を省略する
+        /// (既定: 同梱する。prompt.json には入らない。03 §3.3/§4)
+        #[arg(long = "no-embed-source")]
+        no_embed_source: bool,
+    },
+    /// workflow.json / bundle.json に同梱された `.chanpuru` ソースを取り出す
+    Extract {
+        /// 入力 JSON (workflow.json / bundle.json)
+        file: PathBuf,
+        /// 出力先 `.chanpuru` (省略時は同梱メタの filename、無ければ入力名から導出)
+        #[arg(long = "out")]
+        out: Option<PathBuf>,
+        /// 出力先が存在しても上書きする
+        #[arg(long = "force")]
+        force: bool,
     },
     /// コンパイルしてサーバで実行し、出力画像をダウンロードする
     Run {
@@ -117,16 +132,27 @@ fn main() -> ExitCode {
         Command::Check { file, schema } => {
             ExitCode::from(run_check(&file, schema.as_deref()))
         }
-        Command::Compile { file, schema, out_dir, workflow, bundle, debug_map, graph } => {
-            ExitCode::from(run_compile(
-                &file,
-                schema.as_deref(),
-                out_dir.as_deref(),
-                workflow,
-                bundle,
-                debug_map,
-                graph.as_deref(),
-            ))
+        Command::Compile {
+            file,
+            schema,
+            out_dir,
+            workflow,
+            bundle,
+            debug_map,
+            graph,
+            no_embed_source,
+        } => ExitCode::from(run_compile(
+            &file,
+            schema.as_deref(),
+            out_dir.as_deref(),
+            workflow,
+            bundle,
+            debug_map,
+            graph.as_deref(),
+            no_embed_source,
+        )),
+        Command::Extract { file, out, force } => {
+            ExitCode::from(run_extract(&file, out.as_deref(), force))
         }
         Command::Run { file, server, schema, out_dir, graph, timeout } => {
             ExitCode::from(run_run(
@@ -173,7 +199,8 @@ fn run_check(file: &Path, schema_arg: Option<&Path>) -> u8 {
     }
 }
 
-/// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名を返す。
+/// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名、ソース全文を返す。
+/// ソース全文は workflow/bundle への同梱 (`SourceEmbed`) 用。
 /// 診断は描画済みで、エラー時は終了コードを Err で返す。
 type SourceCall = (String, Option<String>);
 
@@ -181,7 +208,7 @@ fn build_graph(
     file: &Path,
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
-) -> Result<(comfyc_graph::Graph, String, Vec<SourceCall>), u8> {
+) -> Result<(comfyc_graph::Graph, String, Vec<SourceCall>, String), u8> {
     let source = read_source(file)?;
 
     let (ast, parse_diags) = comfyc_syntax::parse_source(&source);
@@ -242,7 +269,7 @@ fn build_graph(
     {
         collect_calls_in_block(&decl.body, &mut bindings);
     }
-    Ok((graph, decl_name, bindings))
+    Ok((graph, decl_name, bindings, source))
 }
 
 fn collect_calls_in_block(block: &comfyc_syntax::ast::Block, out: &mut Vec<SourceCall>) {
@@ -485,14 +512,30 @@ fn run_compile(
     bundle: bool,
     debug_map: bool,
     graph_name: Option<&str>,
+    no_embed_source: bool,
 ) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, decl_name, bindings) = match build_graph(file, &schema, graph_name) {
-        Ok(v) => v,
-        Err(code) => return code,
+    let (graph, decl_name, bindings, source_text) =
+        match build_graph(file, &schema, graph_name) {
+            Ok(v) => v,
+            Err(code) => return code,
+        };
+    // ソース同梱 (既定): workflow/bundle にだけ入れる。prompt.json には入れない。
+    let source_filename = file
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "workflow.chanpuru".to_owned());
+    let embed = if no_embed_source {
+        None
+    } else {
+        Some(comfyc_emit::SourceEmbed {
+            text: &source_text,
+            filename: &source_filename,
+            graph: &decl_name,
+        })
     };
 
     let prompt = match comfyc_emit::to_prompt_json(&graph) {
@@ -527,7 +570,7 @@ fn run_compile(
     println!("{}", prompt_path.display());
 
     if workflow {
-        match comfyc_emit::to_workflow_json(&graph, &schema) {
+        match comfyc_emit::to_workflow_json_with_source(&graph, &schema, embed) {
             Ok(v) => {
                 let workflow_path = out_dir.join(format!("{stem}.workflow.json"));
                 if let Err(code) = write_json(&workflow_path, &v) {
@@ -553,7 +596,7 @@ fn run_compile(
     }
 
     if bundle {
-        match comfyc_emit::to_bundle_json(&graph, &schema, &decl_name) {
+        match comfyc_emit::to_bundle_json_with_source(&graph, &schema, &decl_name, embed) {
             Ok(v) => {
                 let bundle_path = out_dir.join(format!("{stem}.bundle.json"));
                 if let Err(code) = write_json(&bundle_path, &v) {
@@ -570,6 +613,91 @@ fn run_compile(
     0
 }
 
+/// workflow.json / bundle.json から同梱された `.chanpuru` を取り出す。
+///
+/// 優先順位と形式は `comfyc_emit::extract_embedded_source` (03 §3.3/§4)。
+/// 出力先は `--out`、無ければ同梱メタの filename (ベース名のみ)、
+/// それも無ければ入力ファイル名から導出して入力と同じディレクトリに置く。
+/// 既存ファイルは `--force` 無しに上書きしない。終了コードは 2 (入出力の問題)。
+fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {e}", file.display());
+            return 2;
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("error: invalid JSON in {}: {e}", file.display());
+            return 2;
+        }
+    };
+    let Some(embed) = comfyc_emit::extract_embedded_source(&value) else {
+        eprintln!(
+            "error: no embedded ComfyChanpuru source found in {} \
+             (expected comfyc-source/1 in bundle `source`, workflow \
+             `extra.comfyc.source`, or a `Note` node)",
+            file.display()
+        );
+        return 2;
+    };
+    let Some(source_text) = embed["text"].as_str() else {
+        eprintln!("error: embedded source in {} has no text", file.display());
+        return 2;
+    };
+    if let Some(expected) = embed["source_sha256"].as_str() {
+        let actual = comfyc_emit::source_sha256(source_text);
+        if actual != expected {
+            eprintln!(
+                "warning: embedded source sha256 mismatch (meta: {expected}, text: {actual}); \
+                 the Note node may have been edited in the GUI"
+            );
+        }
+    }
+
+    let out_path: PathBuf = match out_arg {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let name = embed["filename"]
+                .as_str()
+                .and_then(|n| {
+                    let base = Path::new(n).file_name()?.to_string_lossy().into_owned();
+                    base.ends_with(".chanpuru").then_some(base)
+                })
+                .unwrap_or_else(|| {
+                    let stem = file
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "workflow".to_owned());
+                    let stem = stem
+                        .strip_suffix(".workflow")
+                        .or_else(|| stem.strip_suffix(".bundle"))
+                        .unwrap_or(&stem);
+                    format!("{stem}.chanpuru")
+                });
+            match file.parent().filter(|p| !p.as_os_str().is_empty()) {
+                Some(dir) => dir.join(name),
+                None => PathBuf::from(name),
+            }
+        }
+    };
+    if out_path.exists() && !force {
+        eprintln!(
+            "error: {} already exists (use --force to overwrite)",
+            out_path.display()
+        );
+        return 2;
+    }
+    if let Err(e) = std::fs::write(&out_path, source_text) {
+        eprintln!("error: cannot write {}: {e}", out_path.display());
+        return 2;
+    }
+    println!("{}", out_path.display());
+    0
+}
+
 fn run_run(
     file: &Path,
     server: &str,
@@ -582,7 +710,8 @@ fn run_run(
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, _decl_name, _bindings) = match build_graph(file, &schema, graph_name) {
+    let (graph, _decl_name, _bindings, _source_text) =
+        match build_graph(file, &schema, graph_name) {
         Ok(v) => v,
         Err(code) => return code,
     };

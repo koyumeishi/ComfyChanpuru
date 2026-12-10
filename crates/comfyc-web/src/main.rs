@@ -1170,8 +1170,17 @@ fn compile_source(
         )]
     })?;
 
+    // エディタのソース全文を workflow/bundle に同梱する (CLI と同じ既定動作)。
+    // ファイル名はエディタに無いため graph 名から導出する。
+    let embed_filename = format!("{decl_name}.chanpuru");
+    let embed = comfyc_emit::SourceEmbed {
+        text: source,
+        filename: &embed_filename,
+        graph: &decl_name,
+    };
+
     let workflow = if want_workflow {
-        Some(comfyc_emit::to_workflow_json(&graph, schema).map_err(|e| {
+        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed)).map_err(|e| {
             vec![comfyc_syntax::Diagnostic::error(
                 "CCP0502",
                 comfyc_syntax::Span::new(0, 0),
@@ -1183,7 +1192,7 @@ fn compile_source(
     };
 
     let bundle = if want_bundle {
-        Some(comfyc_emit::to_bundle_json(&graph, schema, &decl_name).map_err(|e| {
+        Some(comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed)).map_err(|e| {
             vec![comfyc_syntax::Diagnostic::error(
                 "CCP0502",
                 comfyc_syntax::Span::new(0, 0),

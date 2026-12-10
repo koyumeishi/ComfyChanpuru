@@ -65,6 +65,8 @@
    emit 側で自動付与し、ユーザーは素の list を書く。
 8. サーバは `int()/float()/str()/bool()` で値を変換するが、我々は
    静的型検査で先に弾く (float→int の暗黙切り捨て等を LSP で警告)。
+9. **コンパイル前ソースは同梱しない** (§3.3)。API 形式に未知クラス
+   (`Note` 等) を入れるとサーバ検証で落ちるため、同梱は workflow/bundle のみ。
 
 ### 2.3 id 生成
 
@@ -140,6 +142,45 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 - `mode`: 0=常時, 2=mute, 4=bypass。bypass を表現する場合、UI 形式では mode 4 +
   「同型の入力を出力に繋ぐ」必要がある。v0 では bypass を **コンパイル時に解決**して
   ノードを消す方が単純なので、mode 4 は出力しない (将来対応)。
+- **コメント (JSONC) は入れられない**。フロントエンドは素の `JSON.parse`
+  (`parseJsonWithNonFinite`。フォールバックは NaN/Infinity トークン置換のみで
+  コメント除去はしない) で読み込むため、`//` はそのまま構文エラーになる。
+  `.jsonc` 拡張子も JSON ファイルとしてのドロップ判定 (`\.json$`) の外。
+  同梱はコメントではなく §3.3 の構造化フィールドで行う。
+
+### 3.3 コンパイル前ソースの同梱 (`comfyc-source/1`)
+
+`comfyc compile --workflow` は既定で、コンパイル元の `.chanpuru` 全文を
+**実行に影響しない場所へ二重に**同梱する (省略は `--no-embed-source`)。
+
+1. **`Note` ノード** (末尾に追加しグラフの左に配置): フロントエンド専用ノードで
+   `isVirtualNode` のため prompt 変換時に除外される (`/object_info` には無い)。
+   GUI 上でソースを目視・編集できる。`widgets_values[0]` が全文、
+   `properties.comfyc_source` がメタ情報 (全文は含まない)。
+2. **`extra.comfyc.source`**: 機械可読な正本。GUI で `Note` を編集・削除しても残る。
+
+同梱オブジェクトの形式 (bundle の `source` も同形式):
+
+```json
+{
+  "format": "comfyc-source/1",
+  "filename": "txt2img.chanpuru",
+  "graph": "txt2img",
+  "comfyc_version": "0.1.0",
+  "schema_fingerprint": "sha256:…",
+  "source_sha256": "sha256:…",
+  "source_bytes": 1234,
+  "text": "use comfy.std as n\n…"
+}
+```
+
+- `filename` はベース名のみ (絶対パスを共有ファイルへ漏らさない)。
+- `source_sha256` は全文 (`text`) の完全性確認用。GUI 編集で `Note` 側が
+  ずれていれば復元時に警告する (時刻等の非決定的メタは入れない)。
+- 復元は `comfyc extract <workflow.json>`。探索優先順位は
+  bundle `source` → `extra.comfyc.source` → `properties.comfyc_source` 付き
+  `Note` → `pub graph` を含む `Note` が1件だけの場合 (GUI 保存で `extra` が
+  落ちたファイル向け)。
 
 ---
 
@@ -172,7 +213,11 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   "outputs": [
     {"node": "txt2img/SaveImage#0", "kind": "image", "json_id": "9"}
   ],
-  "meta": {"name": "txt2img", "description": "…"}
+  "meta": {"name": "txt2img", "description": "…",
+           "source_format": "comfyc-source/1",
+           "source_filename": "txt2img.chanpuru",
+           "source_sha256": "sha256:…"},
+  "source": {"format": "comfyc-source/1", "…": "§3.3 と同形式 (text = .chanpuru 全文)"}
 }
 ```
 
@@ -182,6 +227,13 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 - 列挙型 widget に刺さる param の `type` は `{"kind": "enum", "options": [...]}` になる。
 - パラメータがエッジ (リンク) に刺さる場合は `json_path` が
   `["<id>", "inputs", "<name>", 0]` の形になり、PrimitiveNode の値を書き換える。
+- コンパイル前ソース (`comfyc compile --bundle` の既定動作でも同梱) は
+  `graph` には入れず、最上位の `source` と `meta.source_*` に入る (§3.3)。
+  実行は `apply_params` が `graph` だけをパッチするため影響しない。
+  `comfyc extract <bundle.json>` で `.chanpuru` に戻せる。
+  省略は `--no-embed-source`。なお bundle も厳格 JSON とする
+  (コメントを入れる JSONC 化は、生成画面の `JSON.parse` や
+  `serde_json` の消費側・汎用 JSON ツールとの互換を壊すため行わない)。
 
 ---
 

@@ -292,6 +292,10 @@ fn app_check_compile_format_endpoints() {
     assert!(b.contains("SaveImage"), "prompt must contain SaveImage: {b}");
     assert!(b.contains("widgets_values"), "workflow must contain widgets_values: {b}");
     assert!(b.contains("\"graphName\":\"classical_upscale\""), "graph name: {b}");
+    // ソース同梱: workflow に Note ノード、bundle に source フィールドが入る。
+    assert!(b.contains("\"type\":\"Note\""), "workflow must embed a source Note: {b}");
+    assert!(b.contains("\"comfyc-source/1\""), "embedded source format: {b}");
+    assert!(b.contains("\"source_sha256\""), "embedded source meta: {b}");
 
     // compile 失敗時は 400 + 診断
     let resp = app.post_json("/api/compile", bad);

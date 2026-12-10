@@ -8,3 +8,5 @@ comfyc-graph = { path = "../comfyc-graph" }
 comfyc-schema = { path = "../comfyc-schema" }
 serde.workspace = true
 serde_json.workspace = true
+# 同梱ソースの完全性確認用 sha256 (source_sha256)。schema fingerprint と同方式。
+sha2.workspace = true

@@ -35,7 +35,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 
 | 種別 | 内容 |
 |---|---|
-| `comfyc` (CLI) | `check` / `compile` / `fmt` / `nodes sync` / `run` |
+| `comfyc` (CLI) | `check` / `compile` / `extract` / `fmt` / `nodes sync` / `run` |
 | `comfyc-lsp` | 診断・補完・hover・定義ジャンプ・整形 |
 | `*.prompt.json` | ComfyUI API 形式 (`POST /prompt`) |
 | `*.workflow.json` | GUI で開ける UI 形式 |

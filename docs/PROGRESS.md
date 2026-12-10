@@ -1,6 +1,6 @@
 # ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-10（ComfyChanpuru へ改名。旧名 ComfyFlow / `.cfl` / `cfl`）
+> 最終更新: 2026-12-11（コンパイル前ソースの同梱・復元を追加。旧称ComfyFlow / `.cfl` / `cfl`）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
@@ -285,6 +285,26 @@ generate のファイルパラメータ判定・候補取得・アップロー�
 - あわせて、tiny_http が 32KB 超の応答を chunked 転送に切り替えチャンク境界が
   多バイト UTF-8 文字を分断する問題を修正した（`with_chunked_threshold(usize::MAX)`
   で Content-Length 固定にする）。ページ肥大化に伴い顕在化した不具合。
+
+## コンパイル前ソースの同梱と復元（2026-12-11 追加）
+
+`comfyc compile --workflow/--bundle` が既定でコンパイル元の `.chanpuru` 全文と
+メタ情報（ベース名・graph 名・スキーマ fingerprint・全文 sha256・バイト数）を
+実行に影響しない場所へ同梱する（形式 `comfyc-source/1`、03 §3.3/§4）。
+
+- workflow: フロントエンド専用 `Note` ノード（`isVirtualNode` のため prompt
+  変換で除外される。GUI で目視可能）＋ `extra.comfyc.source` の正本の二重化。
+  `properties.comfyc_source` にはメタのみを載せる。
+- bundle: `source` フィールド＋ `meta.source_*`。`graph` 自体は prompt と同一に保つ。
+- `prompt.json` には入れない（未知クラスはサーバ検証で落ちる）。
+  JSON へのコメント埋め込み（JSONC 化）も不採用: ComfyUI フロントエンドは
+  素の `JSON.parse` で読み込むためコメントは構文エラーになる
+  （`parseJsonWithNonFinite` のフォールバックもコメント除去はしない）。
+  bundle 側の消費系もすべて厳格 JSON。
+- 省略は `compile --no-embed-source`。復元は `comfyc extract <workflow|bundle.json>`
+  （既定の出力先はメタの filename、既存ファイルは `--force` 無しに上書きしない。
+  sha256 不一致時は警告）。GUI 保存で `extra` が落ちた場合は `Note` ウィジェットからも復元できる。
+- Web エディタの compile 応答（workflow/bundle）にも同じ同梱を行う。
 
 ## 次の作業順序（提案）
 

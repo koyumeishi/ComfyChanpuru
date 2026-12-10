@@ -366,3 +366,170 @@ fn compile_classical_upscale_example_matches_committed_outputs() {
         "workflow.json must match committed examples/classical_upscale.workflow.json"
     );
 }
+
+#[test]
+fn compile_embeds_source_in_workflow_and_bundle_not_prompt() {
+    let dir = test_dir("embed-source");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema,
+        &out_dir,
+        &["--workflow", "--bundle"],
+    ));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    // prompt.json には同梱しない (実行純度)。
+    let prompt_raw = std::fs::read_to_string(out_dir.join("txt2img.prompt.json")).unwrap();
+    assert!(!prompt_raw.contains("pub graph"), "prompt must not embed source");
+    let prompt: serde_json::Value = serde_json::from_str(&prompt_raw).unwrap();
+    assert!(
+        prompt
+            .as_object()
+            .expect("prompt object")
+            .values()
+            .all(|n| n["class_type"] != "Note"),
+        "prompt must not contain Note nodes"
+    );
+
+    // workflow.json: Note ノード (全文) + extra.comfyc.source (メタ付き正本)。
+    let workflow: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("txt2img.workflow.json")).unwrap(),
+    )
+    .unwrap();
+    let nodes = workflow["nodes"].as_array().expect("nodes");
+    let note = nodes
+        .iter()
+        .find(|n| n["type"] == "Note")
+        .expect("workflow must contain a source Note node");
+    assert_eq!(note["widgets_values"][0].as_str(), Some(VALID_SOURCE));
+    let extra_src = &workflow["extra"]["comfyc"]["source"];
+    assert_eq!(extra_src["format"], "comfyc-source/1");
+    assert_eq!(extra_src["text"].as_str(), Some(VALID_SOURCE));
+    assert_eq!(extra_src["filename"], "txt2img.chanpuru");
+    assert_eq!(extra_src["graph"], "txt2img");
+    assert!(
+        extra_src["source_sha256"].as_str().is_some_and(|s| s.starts_with("sha256:")),
+        "meta sha256: {extra_src}"
+    );
+    assert_eq!(
+        workflow["last_node_id"].as_i64(),
+        Some(nodes.len() as i64),
+        "last_node_id must include the Note node"
+    );
+
+    // bundle.json: source フィールド + meta 要約。graph 本体は prompt と同一。
+    let bundle: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("txt2img.bundle.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bundle["source"]["text"].as_str(), Some(VALID_SOURCE));
+    assert_eq!(bundle["meta"]["source_filename"], "txt2img.chanpuru");
+    assert_eq!(bundle["meta"]["source_format"], "comfyc-source/1");
+    assert_eq!(bundle["graph"], prompt, "bundle graph must stay prompt-pure");
+}
+
+#[test]
+fn compile_no_embed_source_omits_everywhere() {
+    let dir = test_dir("no-embed-source");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema,
+        &out_dir,
+        &["--workflow", "--bundle", "--no-embed-source"],
+    ));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let workflow: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("txt2img.workflow.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        workflow["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .all(|n| n["type"] != "Note"),
+        "no Note node without embedding"
+    );
+    assert_eq!(workflow["extra"], serde_json::json!({}));
+    let bundle: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("txt2img.bundle.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(bundle.get("source").is_none(), "bundle must have no source: {bundle}");
+}
+
+#[test]
+fn extract_restores_chanpuru_from_workflow_and_bundle() {
+    let dir = test_dir("extract");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema,
+        &out_dir,
+        &["--workflow", "--bundle"],
+    ));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    // workflow から --out 指定で復元 (byte 単位で元ソースと一致)。
+    let restored = dir.join("restored.chanpuru");
+    let (code, stdout, stderr) = run_comfyc(&[
+        "extract".to_owned(),
+        out_dir.join("txt2img.workflow.json").display().to_string(),
+        "--out".to_owned(),
+        restored.display().to_string(),
+    ]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(std::fs::read_to_string(&restored).unwrap(), VALID_SOURCE);
+
+    // bundle からは既定名 (メタの filename) で出力先ディレクトリに復元される。
+    let (code, _stdout, stderr) = run_comfyc(&[
+        "extract".to_owned(),
+        out_dir.join("txt2img.bundle.json").display().to_string(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        std::fs::read_to_string(out_dir.join("txt2img.chanpuru")).unwrap(),
+        VALID_SOURCE
+    );
+
+    // 既存ファイルは --force 無しでは上書きしない。
+    let (code, _stdout, stderr) = run_comfyc(&[
+        "extract".to_owned(),
+        out_dir.join("txt2img.workflow.json").display().to_string(),
+        "--out".to_owned(),
+        restored.display().to_string(),
+    ]);
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("already exists"), "stderr={stderr}");
+    let (code, _stdout, stderr) = run_comfyc(&[
+        "extract".to_owned(),
+        out_dir.join("txt2img.workflow.json").display().to_string(),
+        "--out".to_owned(),
+        restored.display().to_string(),
+        "--force".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    // ソースを含まない prompt.json からは取り出せない。
+    let (code, _stdout, stderr) = run_comfyc(&[
+        "extract".to_owned(),
+        out_dir.join("txt2img.prompt.json").display().to_string(),
+        "--out".to_owned(),
+        dir.join("from-prompt.chanpuru").display().to_string(),
+    ]);
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("no embedded"), "stderr={stderr}");
+    assert!(!dir.join("from-prompt.chanpuru").exists());
+}

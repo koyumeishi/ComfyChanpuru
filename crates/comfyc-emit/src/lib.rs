@@ -7,6 +7,10 @@
 //! - Param 入力は宣言済み既定値があればそれを、無ければ省略する
 //!   (bundle.json での差し替えは M5。M0 では既定値省略を許容する)
 //! - hidden 入力は IR に存在しない前提 (正規化時に除外済み) ため自動的に出ない
+//! - コンパイル前ソース (`.chanpuru`) の同梱は workflow.json (フロントエンド専用
+//!   `Note` ノード + `extra`) と bundle.json (`source` フィールド) のみ。
+//!   prompt.json には **入れない** (未知クラスはサーバ検証で落ちるため)。
+//!   詳細は `docs/design/03-json-format.md` §3.3/§4。
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,6 +49,127 @@ impl From<CycleError> for EmitError {
     fn from(e: CycleError) -> Self {
         EmitError::Cycle(e)
     }
+}
+
+/// 同梱ソース形式の識別子。workflow の `extra.comfyc.source` / `Note` ノードの
+/// `properties.comfyc_source`、bundle の `source` で共通に使う。
+pub const SOURCE_FORMAT: &str = "comfyc-source/1";
+
+/// bundle の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
+pub const COMFYC_VERSION: &str = "0.1.0";
+
+/// コンパイル前ソース (`.chanpuru` 全文) の同梱情報。
+///
+/// `filename` はベース名だけが埋め込まれる (絶対パスを共有ファイルに漏らさない)。
+/// 空白のみの `text` は同梱しない扱いにする (呼び出し側で `Option` に落とす)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceEmbed<'a> {
+    /// `.chanpuru` の全文。
+    pub text: &'a str,
+    /// 元ファイル名 (パスを含んでもよい。埋め込み時はベース名に落とす)。
+    pub filename: &'a str,
+    /// コンパイル対象の graph 宣言名。
+    pub graph: &'a str,
+}
+
+impl<'a> SourceEmbed<'a> {
+    /// 同梱オブジェクト (`comfyc-source/1`) を組み立てる。
+    pub fn to_json(&self, schema_fingerprint: &str) -> Value {
+        json!({
+            "format": SOURCE_FORMAT,
+            "filename": source_basename(self.filename),
+            "graph": self.graph,
+            "comfyc_version": COMFYC_VERSION,
+            "schema_fingerprint": schema_fingerprint,
+            "source_sha256": source_sha256(self.text),
+            "source_bytes": self.text.len(),
+            "text": self.text,
+        })
+    }
+
+    fn is_active(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+}
+
+/// 同梱用にファイル名をベース名へ落とす (パス区切りは `/` と `\` の両方)。
+/// 空・ベース名なしのときは既定名を返す。
+fn source_basename(filename: &str) -> String {
+    let base = filename
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if base.is_empty() {
+        "workflow.chanpuru".to_owned()
+    } else {
+        base.to_owned()
+    }
+}
+
+/// ソーステキストの sha256 (`sha256:<hex>`)。schema fingerprint と同じ表記。
+pub fn source_sha256(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(7 + digest.len() * 2);
+    out.push_str("sha256:");
+    for b in digest.iter() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// workflow.json / bundle.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
+///
+/// 優先順位: bundle の `source` → workflow の `extra.comfyc.source` →
+/// `properties.comfyc_source` を持つ `Note`/`MarkdownNote` ノードのウィジェット値 →
+/// `pub graph` を含む `Note`/`MarkdownNote` がちょうど1件だけある場合のウィジェット値
+/// (GUI 経由で保存され `extra` が落ちたファイルからの復旧口)。
+/// 戻り値は `text` を必ず含む正規化済みオブジェクト。見つからなければ `None`。
+pub fn extract_embedded_source(root: &Value) -> Option<Value> {
+    let is_embed = |v: &Value| {
+        v.get("format").and_then(Value::as_str) == Some(SOURCE_FORMAT)
+            && v.get("text").and_then(Value::as_str).is_some()
+    };
+    if let Some(src) = root.get("source").filter(|s| is_embed(s)) {
+        return Some(src.clone());
+    }
+    if let Some(src) = root.pointer("/extra/comfyc/source").filter(|s| is_embed(s)) {
+        return Some(src.clone());
+    }
+    let nodes = root.get("nodes")?.as_array()?;
+    let note_text = |node: &Value| -> Option<String> {
+        if !matches!(node.get("type").and_then(Value::as_str), Some("Note" | "MarkdownNote")) {
+            return None;
+        }
+        node.get("widgets_values")?
+            .as_array()?
+            .first()?
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_owned)
+    };
+    for node in nodes {
+        if let Some(text) = note_text(node) {
+            if let Some(meta) = node.pointer("/properties/comfyc_source") {
+                let mut out = meta.clone();
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("text".to_owned(), Value::String(text));
+                }
+                return Some(out);
+            }
+        }
+    }
+    let mut chanpuru_notes: Vec<String> = nodes
+        .iter()
+        .filter_map(note_text)
+        .filter(|t| t.contains("pub graph"))
+        .collect();
+    if chanpuru_notes.len() == 1 {
+        let text = chanpuru_notes.pop().expect("len checked above");
+        return Some(json!({ "format": SOURCE_FORMAT, "text": text }));
+    }
+    None
 }
 
 /// グラフを API 形式 prompt JSON に変換する。
@@ -96,6 +221,19 @@ pub fn to_prompt_json(graph: &Graph) -> Result<Value, EmitError> {
 /// 未検証事項 (実サーバ突き合わせで確認予定 — docs/research/object-info-schema.md §8):
 /// widgets_values の正確な順序と `"randomize"` の扱い、リンク付き widget の表現。
 pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, EmitError> {
+    to_workflow_json_with_source(graph, schema, None)
+}
+
+/// [`to_workflow_json`] + コンパイル前ソースの同梱 (03 §3.3)。
+///
+/// ソースは (1) フロントエンド専用 `Note` ノード (`isVirtualNode` のため prompt 変換で
+/// 除外され実行に影響しない。GUI 上で目視・編集できる) と (2) `extra.comfyc.source`
+/// の2か所に入る。`None` (または空のソース) では従来出力と同一になる。
+pub fn to_workflow_json_with_source(
+    graph: &Graph,
+    schema: &SchemaSet,
+    source: Option<SourceEmbed<'_>>,
+) -> Result<Value, EmitError> {
     let order = topological_order(graph)?;
 
     // 整数 id (トポロジカル順 1..) と深さ (レイアウト x 用)
@@ -330,16 +468,62 @@ pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, Emit
         })
         .collect();
 
+    // ソース同梱: フロントエンド専用 Note ノード + extra.comfyc.source (03 §3.3)。
+    // Note はスキーマに無いため、outputs 補完ループ (schema 引き) の後で追加する。
+    let embed_json = source
+        .filter(|s| s.is_active())
+        .map(|s| s.to_json(&schema.fingerprint()));
+    let mut last_node_id = order.len() as i64;
+    let extra = match &embed_json {
+        Some(embed) => {
+            nodes_json.push(source_note_node(embed, order.len()));
+            last_node_id += 1;
+            json!({ "comfyc": { "source": embed } })
+        }
+        None => json!({}),
+    };
+
     Ok(json!({
-        "last_node_id": order.len(),
+        "last_node_id": last_node_id,
         "last_link_id": links.len(),
         "nodes": nodes_json,
         "links": links_json,
         "groups": [],
         "config": {},
-        "extra": {},
+        "extra": extra,
         "version": 0.4,
     }))
+}
+
+/// 同梱ソースを表示する `Note` ノード (フロントエンド専用・実行には影響しない)。
+///
+/// - `type: "Note"` はフロントエンド登録ノードで `isVirtualNode` のため、
+///   prompt API 変換時に除外される (サーバの object_info には存在しない)。
+/// - ウィジェット値がソース全文。GUI で編集・削除されても `extra.comfyc.source`
+///   が残る二重化にし、`properties.comfyc_source` には全文を含めずメタ情報だけを載せる。
+fn source_note_node(embed: &Value, graph_node_count: usize) -> Value {
+    let text = embed["text"].as_str().unwrap_or("");
+    let lines = text.lines().count() as i64;
+    let height = (lines * 20 + 80).clamp(220, 640);
+    let mut meta = embed.clone();
+    if let Some(obj) = meta.as_object_mut() {
+        obj.remove("text");
+    }
+    let filename = embed["filename"].as_str().unwrap_or("workflow.chanpuru");
+    json!({
+        "id": graph_node_count as i64 + 1,
+        "type": "Note",
+        "title": format!("ComfyChanpuru source: {filename}"),
+        "pos": [-460, 0],
+        "size": [400, height],
+        "flags": {},
+        "order": graph_node_count as i64,
+        "mode": 0,
+        "inputs": [],
+        "outputs": [],
+        "properties": { "comfyc_source": meta },
+        "widgets_values": [text],
+    })
 }
 
 /// 入力名から spec を引く。autogrow 展開名 (`images.image0` 等) は親 spec を返す。
@@ -392,6 +576,20 @@ pub fn to_bundle_json(
     graph: &Graph,
     schema: &SchemaSet,
     name: &str,
+) -> Result<Value, EmitError> {
+    to_bundle_json_with_source(graph, schema, name, None)
+}
+
+/// [`to_bundle_json`] + コンパイル前ソースの同梱 (03 §4)。
+///
+/// ソースは `graph` (API 形式 prompt) には入れず、`source` フィールドと
+/// `meta` の要約 (format / filename / sha256) に入れる。実行経路
+/// (`apply_params` の graph パッチ) は `source` を無視するため影響しない。
+pub fn to_bundle_json_with_source(
+    graph: &Graph,
+    schema: &SchemaSet,
+    name: &str,
+    source: Option<SourceEmbed<'_>>,
 ) -> Result<Value, EmitError> {
     let prompt = to_prompt_json(graph)?;
 
@@ -453,14 +651,29 @@ pub fn to_bundle_json(
         })
         .collect();
 
-    Ok(json!({
-        "comfyc_version": "0.1.0",
-        "schema_fingerprint": schema.fingerprint(),
+    let fingerprint = schema.fingerprint();
+    let embed_json = source
+        .filter(|s| s.is_active())
+        .map(|s| s.to_json(&fingerprint));
+    let mut meta = json!({ "name": name, "description": "" });
+    if let Some(embed) = &embed_json {
+        meta["source_format"] = json!(SOURCE_FORMAT);
+        meta["source_filename"] = embed["filename"].clone();
+        meta["source_sha256"] = embed["source_sha256"].clone();
+    }
+
+    let mut bundle = json!({
+        "comfyc_version": COMFYC_VERSION,
+        "schema_fingerprint": fingerprint,
         "graph": prompt,
         "params": params,
         "outputs": outputs,
-        "meta": { "name": name, "description": "" },
-    }))
+        "meta": meta,
+    });
+    if let Some(embed) = embed_json {
+        bundle["source"] = embed;
+    }
+    Ok(bundle)
 }
 
 /// param の型記述子 (bundle の `type`)。
@@ -1191,5 +1404,186 @@ mod tests {
         assert_eq!(cfg["type"]["max"], json!(20.0));
         assert_eq!(cfg["type"]["max_exclusive"], json!(true));
         assert_eq!(cfg["type"]["step"], json!(0.1));
+    }
+
+    const SAMPLE_SOURCE: &str =
+        "use comfy.std as n\n\npub graph txt2img() {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n}\n";
+
+    fn sample_embed() -> SourceEmbed<'static> {
+        SourceEmbed {
+            text: SAMPLE_SOURCE,
+            filename: "examples/txt2img.chanpuru",
+            graph: "txt2img",
+        }
+    }
+
+    #[test]
+    fn source_sha256_known_vector() {
+        assert_eq!(
+            source_sha256(""),
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            source_sha256("abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn workflow_with_source_embeds_note_and_extra() {
+        let schema = workflow_fixture_schema();
+        let workflow = to_workflow_json_with_source(
+            &workflow_graph(),
+            &schema,
+            Some(sample_embed()),
+        )
+        .expect("emit");
+        let nodes = workflow["nodes"].as_array().expect("nodes");
+        // 実ノード5件 + Note 1件。Note は末尾 (id は last_node_id と一致)。
+        assert_eq!(nodes.len(), 6);
+        assert_eq!(workflow["last_node_id"], 6);
+        let note = nodes.last().expect("note node");
+        assert_eq!(note["type"], "Note");
+        assert_eq!(note["id"], 6);
+        assert_eq!(note["widgets_values"], json!([SAMPLE_SOURCE]));
+        assert_eq!(note["inputs"], json!([]));
+        assert_eq!(note["links"], Value::Null);
+        // properties にはメタだけ (全文はウィジェットと extra の2か所のみ)。
+        let meta = &note["properties"]["comfyc_source"];
+        assert_eq!(meta["format"], SOURCE_FORMAT);
+        assert_eq!(meta["filename"], "txt2img.chanpuru");
+        assert_eq!(meta["graph"], "txt2img");
+        assert_eq!(meta["schema_fingerprint"], schema.fingerprint());
+        assert_eq!(meta["source_sha256"], source_sha256(SAMPLE_SOURCE));
+        assert!(meta.get("text").is_none(), "meta must not duplicate text: {meta}");
+        // extra 側が機械可読な正本。
+        let extra_src = &workflow["extra"]["comfyc"]["source"];
+        assert_eq!(extra_src["text"], SAMPLE_SOURCE);
+        assert_eq!(extra_src["source_bytes"], SAMPLE_SOURCE.len());
+        // 実ノード側は従来どおり (id 連番・リンク整合は既存テストが担保)。
+        assert!(nodes[..5].iter().all(|n| n["type"] != "Note"));
+    }
+
+    #[test]
+    fn workflow_without_source_has_no_note() {
+        let schema = workflow_fixture_schema();
+        let workflow = to_workflow_json(&workflow_graph(), &schema).expect("emit");
+        assert_eq!(workflow["last_node_id"], 5);
+        assert_eq!(workflow["extra"], json!({}));
+        assert!(
+            workflow["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .all(|n| n["type"] != "Note")
+        );
+        // 空ソースも同梱しない。
+        let empty = SourceEmbed { text: "  \n", filename: "x.chanpuru", graph: "g" };
+        let workflow = to_workflow_json_with_source(&workflow_graph(), &schema, Some(empty))
+            .expect("emit");
+        assert_eq!(workflow["extra"], json!({}));
+        assert_eq!(workflow["last_node_id"], 5);
+    }
+
+    #[test]
+    fn bundle_with_source_keeps_graph_prompt_pure() {
+        let schema = workflow_fixture_schema();
+        let bundle = to_bundle_json_with_source(
+            &txt2img_graph(),
+            &schema,
+            "txt2img",
+            Some(sample_embed()),
+        )
+        .expect("bundle");
+        assert_eq!(bundle["source"]["format"], SOURCE_FORMAT);
+        assert_eq!(bundle["source"]["text"], SAMPLE_SOURCE);
+        assert_eq!(bundle["source"]["filename"], "txt2img.chanpuru");
+        assert_eq!(bundle["meta"]["source_format"], SOURCE_FORMAT);
+        assert_eq!(bundle["meta"]["source_filename"], "txt2img.chanpuru");
+        assert_eq!(
+            bundle["meta"]["source_sha256"],
+            source_sha256(SAMPLE_SOURCE)
+        );
+        // graph 本体には Note もソース全文も入らない (実行経路の純度)。
+        let graph_text = bundle["graph"].to_string();
+        assert!(!graph_text.contains("Note"), "graph must not contain Note: {graph_text}");
+        assert!(
+            !graph_text.contains("pub graph"),
+            "graph must not contain source text: {graph_text}"
+        );
+        let prompt = to_prompt_json(&txt2img_graph()).expect("prompt");
+        assert_eq!(bundle["graph"], prompt);
+    }
+
+    #[test]
+    fn bundle_without_source_has_no_source_key() {
+        let schema = workflow_fixture_schema();
+        let bundle = to_bundle_json(&txt2img_graph(), &schema, "txt2img").expect("bundle");
+        assert!(bundle.get("source").is_none(), "bundle: {bundle}");
+        assert!(bundle["meta"].get("source_format").is_none());
+    }
+
+    #[test]
+    fn extract_roundtrips_workflow_and_bundle() {
+        let schema = workflow_fixture_schema();
+        let workflow = to_workflow_json_with_source(
+            &workflow_graph(),
+            &schema,
+            Some(sample_embed()),
+        )
+        .expect("workflow");
+        let got = extract_embedded_source(&workflow).expect("extract workflow");
+        assert_eq!(got["text"], SAMPLE_SOURCE);
+        assert_eq!(got["filename"], "txt2img.chanpuru");
+        assert_eq!(got["source_sha256"], source_sha256(SAMPLE_SOURCE));
+
+        let bundle = to_bundle_json_with_source(
+            &txt2img_graph(),
+            &schema,
+            "txt2img",
+            Some(sample_embed()),
+        )
+        .expect("bundle");
+        let got = extract_embedded_source(&bundle).expect("extract bundle");
+        assert_eq!(got["text"], SAMPLE_SOURCE);
+
+        // prompt.json や通常 workflow には無い。
+        assert!(extract_embedded_source(&to_prompt_json(&txt2img_graph()).unwrap()).is_none());
+        let plain = to_workflow_json(&workflow_graph(), &schema).expect("workflow");
+        assert!(extract_embedded_source(&plain).is_none());
+    }
+
+    #[test]
+    fn extract_falls_back_to_note_widget() {
+        // extra が GUI 保存で落ちたケース: properties メタ + Note ウィジェットから復元。
+        let workflow = json!({
+            "last_node_id": 2,
+            "nodes": [
+                {"id": 1, "type": "KSampler", "pos": [0, 0], "size": [315, 262],
+                 "flags": {}, "order": 0, "mode": 0, "inputs": [], "outputs": [],
+                 "properties": {"Node name for S&R": "KSampler"}, "widgets_values": []},
+                {"id": 2, "type": "Note", "pos": [-460, 0], "size": [400, 300],
+                 "flags": {}, "order": 5, "mode": 0, "inputs": [], "outputs": [],
+                 "properties": {"comfyc_source": {
+                     "format": SOURCE_FORMAT, "filename": "g.chanpuru", "graph": "g",
+                     "source_sha256": source_sha256("pub graph g() {}")
+                 }},
+                 "widgets_values": ["pub graph g() {}"]}
+            ],
+            "links": [], "groups": [], "config": {}, "extra": {}, "version": 0.4
+        });
+        let got = extract_embedded_source(&workflow).expect("extract from Note");
+        assert_eq!(got["text"], "pub graph g() {}");
+        assert_eq!(got["filename"], "g.chanpuru");
+
+        // メタ無しでも `pub graph` を含む Note が1件だけなら拾う。
+        let bare = json!({
+            "nodes": [
+                {"id": 1, "type": "Note", "widgets_values": ["pub graph h() {}"]},
+                {"id": 2, "type": "Note", "widgets_values": ["ただのメモ"]}
+            ]
+        });
+        let got = extract_embedded_source(&bare).expect("extract bare Note");
+        assert_eq!(got["text"], "pub graph h() {}");
     }
 }

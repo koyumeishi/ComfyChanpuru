@@ -139,6 +139,25 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
 [examples/classical_upscale.workflow.json](examples/classical_upscale.workflow.json)
 も出力されます（ノード・リンク・`widgets_values` を含む完全なファイルです）。
 
+### コンパイル前ソースを同梱する / 取り出す
+
+`--workflow` / `--bundle` 時は既定で、コンパイル元の `.chanpuru` 全文と
+メタ情報（ファイル名・graph 名・スキーマ fingerprint・全文の sha256）を
+実行に影響しない場所へ同梱します（`prompt.json` には入れません）。
+workflow ではフロントエンド専用の `Note` ノード（GUI で目視できる）と
+`extra.comfyc.source`、bundle では `source` フィールド＋ `meta.source_*` です。
+JSON へのコメント埋め込みは ComfyUI が素の `JSON.parse` で読み込むため使えません
+（[03-json-format.md §3.2/§3.3](docs/design/03-json-format.md)）。
+同梱を省く場合は `--no-embed-source` を付けます。
+
+```powershell
+# workflow.json / bundle.json から .chanpuru を復元する
+cargo run -p comfyc-cli -- extract examples/classical_upscale.workflow.json
+cargo run -p comfyc-cli -- extract examples/classical_upscale.bundle.json --out restored.chanpuru
+```
+
+出力先は `--out`、無ければ同梱メタのファイル名です（既存ファイルは `--force` 無しでは上書きしません）。
+
 ### サーバで実行する
 
 ```powershell
