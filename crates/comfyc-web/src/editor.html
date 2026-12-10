@@ -127,7 +127,6 @@
   #gallery img { width: 100%; border-radius: 8px; }
   footer { padding: .3rem .8rem; border-top: 1px solid #2b303c; font-size: .8rem; color: #9fb4ff; display: flex; gap: 1.2rem; flex-wrap: wrap; }
   footer .right { margin-left: auto; }
-  #openComfyMsg { color: #3fb68b; }
   #server { max-width: 55vw; }
   /* 小さいウィンドウ: ライブラリを隠し、極小幅では上下分割にする */
   @media (max-width: 1000px) {
@@ -204,7 +203,7 @@
       <span class="tabActions">
         <button id="compileBtn" class="primary" title="Compile source → show Output tab">Compile</button>
         <button id="sendGenBtn" class="gen" title="Compile if needed, hand the bundle to the Generate page and open it there">Send to Generate ↗</button>
-        <button id="openComfyBtn" title="Compile if needed, copy workflow.json to the clipboard and open ComfyUI (press Ctrl+V on its canvas to load the workflow)">Open in ComfyUI ↗</button>
+        <button id="openComfyBtn" title="Open the ComfyUI server (header URL) in a new tab">Open ComfyUI ↗</button>
       </span>
     </div>
     <div class="tabpage" id="tab-diags"><div id="diagList"></div></div>
@@ -1805,58 +1804,20 @@ $('sendGenBtn').addEventListener('click', async () => {
   }
 });
 
-// ---------- open in ComfyUI ----------
-// コンパイル済み workflow.json をクリップボードへコピーし、ComfyUI を別タブで開く。
-// ComfyUI 側はキャンバスへの workflow JSON テキスト貼り付け (Ctrl+V) で
-// グラフをそのまま読み込むため、あとは新しいタブで Ctrl+V するだけよい。
-// クリップボードへコピーできない環境では workflow.json をダウンロードする
-// (ComfyUI へドラッグ&ドロップで読み込める)。
-function copyTextFallback(text) {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch (e) {}
-  ta.remove();
-  return ok;
-}
-
-$('openComfyBtn').addEventListener('click', async () => {
+// ---------- open ComfyUI ----------
+// ComfyUI サーバ (ヘッダの URL) を別タブで開くだけのボタン。
+// コンパイル済み workflow を自動で読み込ませる手段は現行の ComfyUI
+// フロントエンドには無いため、workflow.json は Output からダウンロードして
+// ComfyUI へドラッグ&ドロップしてもらう (クリップボードは書き換えない)。
+$('openComfyBtn').addEventListener('click', () => {
   const msg = $('openComfyMsg');
-  msg.textContent = '';
-  let wf = outputStale ? null : outputs.workflow;
-  if (!wf) {
-    const data = await compile();
-    if (data) wf = data.workflow;
-  }
-  if (!wf) return; // compile() が診断タブを開いて理由を表示済み
   const server = $('server').value.replace(/\/+$/, '');
   if (!/^https?:\/\//.test(server)) {
     msg.textContent = 'ComfyUI server URL が不正です (http:// / https:// から始まる URL を入力してください): ' + (server || '(empty)');
     return;
   }
-  const btn = $('openComfyBtn');
-  btn.disabled = true;
-  try {
-    const text = JSON.stringify(wf, null, 2) + '\n';
-    let copied = false;
-    try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
-    if (!copied) copied = copyTextFallback(text);
-    if (!copied) downloadText('workflow.workflow.json', text);
-    // コピー (フォーカスが必要) を先に済ませてから ComfyUI のタブを開く
-    const win = window.open(server + '/', '_blank');
-    if (copied) {
-      msg.textContent = 'workflow.json をクリップボードへコピーしました — ComfyUI 側でキャンバスをクリックして Ctrl+V を押してください';
-    } else {
-      msg.textContent = 'クリップボードへコピーできませんでした — workflow.json をダウンロードしたので ComfyUI へドラッグ&ドロップしてください';
-    }
-    if (!win) msg.textContent += '（ポップアップブロックで ComfyUI のタブを開けなかったため、サーバ URL を手動で開いてください）';
-  } finally {
-    btn.disabled = false;
-  }
+  msg.textContent = '';
+  window.open(server + '/', '_blank');
 });
 
 $('syncBtn').addEventListener('click', async () => {

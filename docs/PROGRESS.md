@@ -105,8 +105,8 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - `/` — エディタ: 編集 → `/api/check` で debounced 型検査（診断クリックでジャンプ）、
   `/api/compile` で prompt/workflow/bundle プレビュー、`/api/format` で整形、
   **Run** は `/api/run` がサーバ側でコンパイル→`comfyc-client` で投入し、
-  ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。コンパイル済み
-  workflow は **Open in ComfyUI ↗** でクリップボード（ComfyUI 側 Ctrl+V）経由でも開ける。
+  ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。**Open ComfyUI ↗**
+  で ComfyUI サーバを別タブで開ける。
 - `/generate` — bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
   経由のサーバ側ジョブ（結果画像も `/api/view` プロキシ）に統一し、
   ブラウザ直叩きで発生する ComfyUI の Origin/Host チェック 403 を回避する。
