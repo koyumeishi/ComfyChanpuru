@@ -237,6 +237,12 @@ cargo run -p comfyc-web -- --schema docs/research/fixtures/object_info.json
   **Ctrl+クリック**（または F12）で定義箇所へジャンプします
 - **Compile** で prompt.json / workflow.json / bundle.json をプレビュー
   （コピー・ダウンロード可能）
+- **Open in ComfyUI ↗**（タブ列右端）でコンパイル済み workflow.json を
+  クリップボードへコピーし、ComfyUI サーバ（ヘッダの URL）を別タブで開きます。
+  ComfyUI 側でキャンバスをクリックして Ctrl+V すると workflow がそのまま
+  読み込まれます（未コンパイル・コンパイル後に編集した場合は自動で再コンパイル）。
+  クリップボードへコピーできない環境では workflow.json をダウンロードするので、
+  ComfyUI へドラッグ&ドロップしてください
 - **Sync nodes** で ComfyUI サーバの `/object_info` を取得してスキーマを更新。
   代わりに object_info JSON ファイルを直接読み込むこともできます
 - **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
