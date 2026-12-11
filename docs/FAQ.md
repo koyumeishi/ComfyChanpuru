@@ -110,6 +110,34 @@ let wide = width * 2 + 768;
 `for` の反復回数（範囲式の辺）・`if` 条件・f-string 補間などです。
 比較・論理演算・文字列結合も定数専用のままです。
 
+### Q. bool で機能を ON/OFF 切り替えたい（`if` 分岐を generate のトグルにしたい）
+
+既定値つき `bool` param を `if` 条件に書くと、その param は bundle の
+「グラフを切り替えるトグル」になります。コンパイル結果は常に宣言既定値の
+グラフで決定的に1つ生成され、bundle にはもう一方の分岐のグラフも
+バリアントとして同梱されます。生成アプリではトグルスイッチとして表示され、
+ON/OFF で値の差し替えではなくグラフ自体が切り替わります（再コンパイル不要）。
+
+```chanpuru
+pub graph g(hires: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if hires {
+        let latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5);
+    }
+    // ...
+}
+```
+
+- 書ける条件は param・`!`・`&&` / `||` / `==` / `!=` の組み合わせと、
+  param そのものの `let` エイリアスのみです（複合式の束縛や関数呼び出しは不可）。
+- 既定値の無い bool param を条件に書くと CCP0314 です（既定値を付けてください）。
+- トグルは最大4つまで（全組み合わせを bundle に同梱するため）。
+- 枝の中で作った新規変数は枝の外に漏れません（どちらのバリアントにも存在する
+  変数だけを枝の後で使えます。再束縛は外側を更新します）。
+
+詳細は [`spec/language.md`](spec/language.md) §5.2 と
+[`design/03-json-format.md`](design/03-json-format.md) §4 を参照してください。
+
 明示的に切りたい場合は基本 math ライブラリ
 （`use comfy.math as math`）の `add` / `sub` / `mul` / `div` / `mod`
 （引数は `a` と `b`。二項演算なので位置引数でも書けます）と単項の `neg` も

@@ -21,10 +21,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use comfyc_schema::{InputKind, SchemaSet};
 use comfyc_syntax::ast::*;
 
-use crate::{topological_order, ConstValue, Graph, InputValue, Node, Param};
+use crate::{topological_order, ConstValue, Graph, GraphVariant, InputValue, Node, Param};
 
 const DEFAULT_UNROLL_LIMIT: usize = 256;
 const MAX_CALL_DEPTH: usize = 64;
+/// bundle toggle バリアントの上限 (`if` 条件に使える bool param の数)。
+/// 全組み合わせ (2^n) を bundle に同梱するため小さく抑える。
+pub const MAX_TOGGLE_PARAMS: usize = 4;
 
 /// ファイル内の graph 宣言を1つ選び、低下して GraphIR にする。
 /// `graph_name` 省略時は最初の graph 宣言。見つからなければ CCP0401。
@@ -136,6 +139,7 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
         nodes,
         params: graph.params.clone(),
         outputs: outputs_dedup,
+        variants: graph.variants.clone(),
     }
 }
 
@@ -189,7 +193,12 @@ pub fn prune_unreachable(graph: &Graph) -> (Graph, Vec<String>) {
         .cloned()
         .collect();
     (
-        Graph { nodes, params: graph.params.clone(), outputs: graph.outputs.clone() },
+        Graph {
+            nodes,
+            params: graph.params.clone(),
+            outputs: graph.outputs.clone(),
+            variants: graph.variants.clone(),
+        },
         removed,
     )
 }
@@ -263,7 +272,95 @@ impl Env {
     }
 }
 
+/// `if` 条件の bool 論理式 (定数と bool param の識別子のみ)。
+#[derive(Debug, Clone)]
+enum BoolFormula {
+    Const(bool),
+    Param(u32),
+    Not(Box<BoolFormula>),
+    And(Box<BoolFormula>, Box<BoolFormula>),
+    Or(Box<BoolFormula>, Box<BoolFormula>),
+    Eq(Box<BoolFormula>, Box<BoolFormula>),
+    Ne(Box<BoolFormula>, Box<BoolFormula>),
+}
+
+impl BoolFormula {
+    fn collect_params(&self, out: &mut Vec<u32>) {
+        match self {
+            BoolFormula::Const(_) => {}
+            BoolFormula::Param(index) => {
+                if !out.contains(index) {
+                    out.push(*index);
+                }
+            }
+            BoolFormula::Not(inner) => inner.collect_params(out),
+            BoolFormula::And(a, b)
+            | BoolFormula::Or(a, b)
+            | BoolFormula::Eq(a, b)
+            | BoolFormula::Ne(a, b) => {
+                a.collect_params(out);
+                b.collect_params(out);
+            }
+        }
+    }
+
+    /// param 値の解決子で評価する。解決できない param があれば None。
+    fn eval(&self, resolve: &mut dyn FnMut(u32) -> Option<bool>) -> Option<bool> {
+        match self {
+            BoolFormula::Const(b) => Some(*b),
+            BoolFormula::Param(index) => resolve(*index),
+            BoolFormula::Not(inner) => inner.eval(resolve).map(|b| !b),
+            BoolFormula::And(a, b) => match (a.eval(resolve), b.eval(resolve)) {
+                (Some(x), Some(y)) => Some(x && y),
+                _ => None,
+            },
+            BoolFormula::Or(a, b) => match (a.eval(resolve), b.eval(resolve)) {
+                (Some(x), Some(y)) => Some(x || y),
+                _ => None,
+            },
+            BoolFormula::Eq(a, b) => match (a.eval(resolve), b.eval(resolve)) {
+                (Some(x), Some(y)) => Some(x == y),
+                _ => None,
+            },
+            BoolFormula::Ne(a, b) => match (a.eval(resolve), b.eval(resolve)) {
+                (Some(x), Some(y)) => Some(x != y),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// 式を bool 論理式として解釈する (対象外なら None)。
+/// `let` エイリアスは環境の値 (param / 定数) を引くことで解決される。
+fn bool_formula_of(expr: &Expr, env: &Env) -> Option<BoolFormula> {
+    match &expr.kind {
+        ExprKind::Bool(b) => Some(BoolFormula::Const(*b)),
+        ExprKind::Ident(name) => match env.lookup(name) {
+            Some(Value::Const(ConstValue::Bool(b))) => Some(BoolFormula::Const(b)),
+            Some(Value::Param(index)) => Some(BoolFormula::Param(index)),
+            _ => None,
+        },
+        ExprKind::Unary { op: UnOp::Not, expr: inner } => {
+            bool_formula_of(inner, env).map(|f| BoolFormula::Not(Box::new(f)))
+        }
+        ExprKind::Binary { op, lhs, rhs } => {
+            let l = bool_formula_of(lhs, env)?;
+            let r = bool_formula_of(rhs, env)?;
+            let (l, r) = (Box::new(l), Box::new(r));
+            match op {
+                BinOp::And => Some(BoolFormula::And(l, r)),
+                BinOp::Or => Some(BoolFormula::Or(l, r)),
+                BinOp::Eq => Some(BoolFormula::Eq(l, r)),
+                BinOp::Ne => Some(BoolFormula::Ne(l, r)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 struct Builder<'a> {
+    file: &'a File,
     schema: &'a SchemaSet,
     decls: HashMap<String, &'a Decl>,
     /// `use` エイリアス → パス (`comfy.math` 判定用)。
@@ -278,6 +375,13 @@ struct Builder<'a> {
     ctx: Vec<String>,
     counters: HashMap<(String, String), usize>,
     depth: usize,
+    /// バリアント生成時のトグル上書き (param index → bool 値)。
+    /// 上書き中の param は `if` 条件評価にその値で使われる。
+    overrides: HashMap<u32, bool>,
+    /// true のとき `if` 条件の bool param を発見してバリアントを生成する。
+    generate_variants: bool,
+    /// 発見したトグル param index (発見順、重複なし)。
+    toggle_params: Vec<u32>,
 }
 
 impl<'a> Builder<'a> {
@@ -302,6 +406,7 @@ impl<'a> Builder<'a> {
             }
         }
         Builder {
+            file,
             schema,
             decls,
             aliases,
@@ -315,6 +420,9 @@ impl<'a> Builder<'a> {
             ctx: Vec::new(),
             counters: HashMap::new(),
             depth: 0,
+            overrides: HashMap::new(),
+            generate_variants: true,
+            toggle_params: Vec::new(),
         }
     }
 
@@ -349,7 +457,71 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// 既定グラフ (宣言既定値で決定的) を低下し、発見した bool トグルについて
+    /// 全組み合わせのバリアントグラフを追加する。
     fn run(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
+        let (mut graph, mut diags) = self.run_inner(decl);
+        if !self.generate_variants || self.toggle_params.is_empty() {
+            return (graph, diags);
+        }
+        if self.toggle_params.len() > MAX_TOGGLE_PARAMS {
+            diags.push(Diagnostic::error(
+                "CCP0314",
+                decl.name_span,
+                format!(
+                    "too many bool parameters used in `if` conditions for bundle toggle variants \
+                     (found {}, max {MAX_TOGGLE_PARAMS})",
+                    self.toggle_params.len()
+                ),
+            ));
+            return (graph, diags);
+        }
+        // トグル param の既定値 (既定値なしは各 `if` で診断済みなので生成しない)。
+        let mut toggles: Vec<u32> = self.toggle_params.clone();
+        toggles.sort_unstable();
+        let mut defaults: Vec<(u32, bool)> = Vec::new();
+        for &idx in &toggles {
+            match graph
+                .params
+                .iter()
+                .find(|p| p.index == idx)
+                .and_then(|p| p.default.as_ref())
+            {
+                Some(ConstValue::Bool(b)) => defaults.push((idx, *b)),
+                _ => return (graph, diags),
+            }
+        }
+        let mut seen: HashSet<String> =
+            diags.iter().map(|d| format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message)).collect();
+        let n = toggles.len();
+        for mask in 0..(1u32 << n) {
+            let when: Vec<(u32, bool)> = toggles
+                .iter()
+                .enumerate()
+                .map(|(i, &idx)| (idx, ((mask >> i) & 1) == 1))
+                .collect();
+            if when == defaults {
+                continue;
+            }
+            let mut builder = Builder::new(self.file, self.schema);
+            builder.generate_variants = false;
+            builder.overrides = when.iter().copied().collect();
+            let (variant_graph, variant_diags) = builder.run_inner(decl);
+            for d in variant_diags {
+                let key = format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message);
+                if seen.insert(key) {
+                    diags.push(d);
+                }
+            }
+            graph.variants.push(GraphVariant {
+                when,
+                graph: Box::new(variant_graph),
+            });
+        }
+        (graph, diags)
+    }
+
+    fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
         self.graph_name = decl.name.clone();
         let mut env = Env::new();
         for (i, p) in decl.params.iter().enumerate() {
@@ -390,6 +562,10 @@ impl<'a> Builder<'a> {
                     Value::SeedParam(index)
                 } else if is_color {
                     Value::ColorParam { index, format: None }
+                } else if let Some(&override_value) = self.overrides.get(&index) {
+                    // バリアント低下中: トグル param は上書き値の定数として束縛する
+                    // (`if` 条件もこの値で決まる)。
+                    Value::Const(ConstValue::Bool(override_value))
                 } else {
                     Value::Param(index)
                 },
@@ -407,6 +583,7 @@ impl<'a> Builder<'a> {
             nodes: std::mem::take(&mut self.nodes),
             params: std::mem::take(&mut self.params),
             outputs: outputs_dedup,
+            variants: Vec::new(),
         };
         let graph = cse(&graph, &self.no_cse);
         let (graph, removed) = prune_unreachable(&graph);
@@ -443,6 +620,67 @@ impl<'a> Builder<'a> {
             // ただし末尾式が呼び出しなら副作用 (出力ノード登録) のため評価する。
             self.eval_expr(trailing, env, None);
         }
+    }
+
+    /// `if` 条件を bool 論理式として解釈し、採る枝を返す。
+    ///
+    /// 対象は定数 bool と bool グラフ param の論理式 (`!` / `&&` / `||` /
+    /// `==` / `!=`、およびそれらへの `let` エイリアス) のみ。param は
+    /// 宣言既定値で評価する (既定グラフの決定性) ため、既定値の無い bool
+    /// param は診断して `None` を返さず (false, false) を返す。
+    /// 対象外の式 (ノード出力・関数呼び出し等) は `None` で呼び出し側の
+    /// 通常評価に委ねる。
+    fn bool_formula_branch(
+        &mut self,
+        cond: &Expr,
+        env: &Env,
+    ) -> Option<(bool, bool)> {
+        let formula = bool_formula_of(cond, env)?;
+        let mut params: Vec<u32> = Vec::new();
+        formula.collect_params(&mut params);
+        let mut missing: Vec<u32> = Vec::new();
+        let value = formula.eval(&mut |index| {
+            let found = self
+                .params
+                .iter()
+                .find(|p| p.index == index)
+                .and_then(|p| p.default.as_ref())
+                .and_then(|d| match d {
+                    ConstValue::Bool(b) => Some(*b),
+                    _ => None,
+                });
+            if found.is_none() && !missing.contains(&index) {
+                missing.push(index);
+            }
+            found
+        });
+        if !missing.is_empty() {
+            let names: Vec<String> = missing
+                .iter()
+                .filter_map(|idx| self.params.iter().find(|p| p.index == *idx))
+                .map(|p| format!("`{}`", p.name))
+                .collect();
+            self.diag(
+                "CCP0314",
+                cond.span,
+                format!(
+                    "bool parameter {} used in an `if` condition needs a default value: \
+                     compile is deterministic on the declared default, and the generate \
+                     toggle switches bundle variants",
+                    names.join(", ")
+                ),
+            );
+            return Some((false, false));
+        }
+        let value = value?;
+        if self.generate_variants {
+            for idx in params {
+                if !self.toggle_params.contains(&idx) {
+                    self.toggle_params.push(idx);
+                }
+            }
+        }
+        Some((value, !value))
     }
 
     fn lower_stmt(&mut self, stmt: &Stmt, env: &mut Env) {
@@ -485,17 +723,25 @@ impl<'a> Builder<'a> {
                 env.pop_scope();
             }
             StmtKind::If { cond, then_block, else_block } => {
-                let cv = self.eval_expr(cond, env, None);
-                let (take_then, take_else) = match &cv {
-                    Value::Const(ConstValue::Bool(true)) => (true, false),
-                    Value::Const(ConstValue::Bool(false)) => (false, true),
-                    _ => {
-                        self.diag(
-                            "CCP0314",
-                            cond.span,
-                            "if condition must be a compile-time constant".to_owned(),
-                        );
-                        (false, false)
+                // bool param (既定値つき) の論理式は bundle トグルとして扱う:
+                // コンパイル (既定グラフ) の枝は宣言既定値で決定的に決め、
+                // param index を記録してバリアント生成に使う。
+                let (take_then, take_else) = match self.bool_formula_branch(cond, env) {
+                    Some(branch) => branch,
+                    None => {
+                        let cv = self.eval_expr(cond, env, None);
+                        match &cv {
+                            Value::Const(ConstValue::Bool(true)) => (true, false),
+                            Value::Const(ConstValue::Bool(false)) => (false, true),
+                            _ => {
+                                self.diag(
+                                    "CCP0314",
+                                    cond.span,
+                                    "if condition must be a compile-time constant".to_owned(),
+                                );
+                                (false, false)
+                            }
+                        }
                     }
                 };
                 if take_then {
@@ -1720,6 +1966,14 @@ mod tests {
                 "output": ["IMAGE"],
                 "output_name": ["IMAGE"]
             },
+            "ImageSharpen": {
+                "input": { "required": {
+                    "image": ["IMAGE", {}],
+                    "sharpen_radius": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 10.0}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
             "SaveImage": {
                 "input": {
                     "required": { "images": ["IMAGE", {}] },
@@ -2317,5 +2571,85 @@ pub graph g(width: int = 512) -> Image {
             sampler.inputs["steps"],
             InputValue::Const(ConstValue::Int(40))
         );
+    }
+
+    #[test]
+    fn bool_param_if_uses_default_for_compile_and_records_variant() {
+        // `if` 条件の bool param は既定値で決定的に低下し、逆の値のバリアントが残る。
+        let src = TXT2IMG.replace(
+            "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, hires: bool = true) -> Image {",
+        )
+        .replace(
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    if hires {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+        );
+        let (graph, diags) = lower(&src);
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "toggle if must not error: {diags:?}"
+        );
+        // 既定 (true) のグラフには Sharpen がある。
+        assert_eq!(nodes_of(&graph, "ImageSharpen").len(), 1);
+        let hires = graph.params.iter().find(|p| p.name == "hires").expect("hires param");
+        assert_eq!(hires.default, Some(ConstValue::Bool(true)));
+        // バリアントは hires=false の1件で、Sharpen が無い。
+        assert_eq!(graph.variants.len(), 1);
+        let variant = &graph.variants[0];
+        assert_eq!(variant.when, vec![(hires.index, false)]);
+        assert!(nodes_of(&variant.graph, "ImageSharpen").is_empty());
+        // バリアントでも param 一覧は同じ (index が安定している)。
+        assert_eq!(variant.graph.params.len(), graph.params.len());
+    }
+
+    #[test]
+    fn bool_param_if_without_default_is_ccp0314() {
+        let src = TXT2IMG.replace(
+            "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, hires: bool) -> Image {",
+        )
+        .replace(
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    if hires {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+        );
+        let (_graph, diags) = lower(&src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
+            "missing-default toggle must be CCP0314 with guidance: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn bool_param_if_compound_condition_and_alias() {
+        // `!param` と `&&`、let エイリアスでもトグルとして決まる。
+        let src = TXT2IMG.replace(
+            "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, hires: bool = false, extra: bool = true) -> Image {",
+        )
+        .replace(
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
+            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    let on = hires;\n    if on && !extra {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+        );
+        let (graph, diags) = lower(&src);
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "compound toggle must not error: {diags:?}"
+        );
+        // 既定: false && !true = false → Sharpen なし。
+        assert!(nodes_of(&graph, "ImageSharpen").is_empty());
+        // トグル2つの全組み合わせから既定を除いた3バリアント。
+        assert_eq!(graph.variants.len(), 3);
+        // hires=true かつ extra=false の組み合わせでのみ Sharpen がある。
+        let on_variant = graph
+            .variants
+            .iter()
+            .find(|v| {
+                v.when.iter().all(|(idx, val)| {
+                    let name = graph.params[*idx as usize].name.as_str();
+                    (name == "hires" && *val) || (name == "extra" && !*val)
+                })
+            })
+            .expect("hires=true, extra=false variant");
+        assert_eq!(nodes_of(&on_variant.graph, "ImageSharpen").len(), 1);
     }
 }

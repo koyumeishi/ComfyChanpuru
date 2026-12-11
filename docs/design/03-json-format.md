@@ -233,6 +233,15 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   [`08-generate-widgets.md`](08-generate-widgets.md)。
 - パラメータがエッジ (リンク) に刺さる場合は `json_path` が
   `["<id>", "inputs", "<name>", 0]` の形になり、PrimitiveNode の値を書き換える。
+- bool トグル (`if` 条件に使われた既定値つき bool param) がある場合に限り、
+  最上位へ `variants` を additive に載せる。各要素は
+  `{when: {param名: bool, ...}, graph, params, outputs}` で、`when` はその
+  バリアントが選ばれるトグル値の全組み合わせ、`graph` / `params` / `outputs` は
+  そのバリアント用の prompt / param 一覧 / 出力一覧。
+  トップレベルの `graph` / `params` / `outputs` は宣言既定値の組み合わせに対応し
+  (コンパイルは決定的)、トグル param 自体には `"toggle": true` が付く。
+  `apply_params` は現在のトグル値 (値が無ければ param 既定値) に一致する
+  バリアントを選んでパッチする。バリアントが無ければこのキーは出ない。
 - コンパイル前ソース (`comfyc compile --bundle` の既定動作でも同梱) は
   `graph` には入れず、最上位の `source` と `meta.source_*` に入る (§3.3)。
   実行は `apply_params` が `graph` だけをパッチするため影響しない。

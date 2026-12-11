@@ -149,6 +149,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("id=\"sendGenBtn\""),
         "editor must have a Send-to-Generate button: {editor}"
     );
+    // Send to Generate / Run は常に最新ソースを自動コンパイルしてから送る/実行する
+    // (編集済みの古い bundle を送らない。Run は compile(false) でタブを奪わない)。
+    for needle in ["await compile(false)", "const data = await compile();"] {
+        assert!(
+            editor.contains(needle),
+            "editor must auto-compile before run/send ({needle}): {editor}"
+        );
+    }
     assert!(
         editor.contains("/api/generate/handoff"),
         "editor must hand bundles off to /generate: {editor}"
@@ -252,6 +260,33 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "refreshAllFileCandidates",
         "mediaKindOfParam",
         "mediaKindOfFilename",
+        // 独立スクロール pane (左 input / 右 output) + sticky な Generate ヘッダ
+        "paramHead",
+        "colMain",
+        // batch 処理の説明 (モード別ヘルプ + 固定の解説文)
+        "id=\"batchModeHelp\"",
+        "updateBatchModeHelp",
+        "BATCH_MODE_HELP",
+        // bool トグルの sweep と、graph toggle (variants) の表示
+        "sweepParamBool",
+        "batchSweepBoolRow",
+        "sweepBool",
+        "isToggleParam",
+        "hasAnyPaths",
+        "graph toggle",
+        "bundle.variants",
+        // bundle パネルの折りたたみ (読み込み後は畳んで widget 領域を空ける)
+        "id=\"bundlePanel\"",
+        "id=\"bundleSummaryName\"",
+        "setBundlePanelOpen",
+        "initBundlePanel",
+        // 入力/出力ペインの境界ドラッグ (localStorage に幅を保存)
+        "id=\"splitHandle\"",
+        "initSplitHandle",
+        "comfyc-generate-split",
+        "applySplit",
+        // dice は seed 専用 (数値 param には付けない)
+        "dice (random) は seed 専用",
     ] {
         assert!(
             generate.contains(needle),
@@ -497,7 +532,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         .iter()
         .map(|s| s["file"].as_str().unwrap_or(""))
         .collect();
-    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru", "bundle_widgets.chanpuru"] {
+    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru", "bundle_widgets.chanpuru", "bundle_toggle.chanpuru"] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
     for s in samples {

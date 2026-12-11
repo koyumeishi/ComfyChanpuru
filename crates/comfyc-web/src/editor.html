@@ -160,7 +160,7 @@
     <label class="filelab" for="schemaFile">Schema file</label>
     <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">
     <div class="sep"></div>
-    <button id="runBtn" class="primary" title="Ctrl+Enter">▶ Run</button>
+    <button id="runBtn" class="primary" title="Compile the current source, then run (Ctrl+Enter)">▶ Run</button>
   </div>
 </header>
 <main>
@@ -202,7 +202,7 @@
       <span class="spacer"></span>
       <span class="tabActions">
         <button id="compileBtn" class="primary" title="Compile source → show Output tab">Compile</button>
-        <button id="sendGenBtn" class="gen" title="Compile if needed, hand the bundle to the Generate page and open it there">Send to Generate ↗</button>
+        <button id="sendGenBtn" class="gen" title="Compile the current source, hand the fresh bundle to the Generate page and open it there">Send to Generate ↗</button>
         <button id="openComfyBtn" title="Open the ComfyUI server (header URL) in a new tab">Open ComfyUI ↗</button>
       </span>
     </div>
@@ -238,13 +238,13 @@ const sourceEl = $('source');
 const gutterEl = $('gutter');
 
 const SAMPLE = [
-  'use comfy.std as n',
+  'use comfy.std as n;',
   '',
   '// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)',
   'pub graph classical_upscale() -> Image {',
-  '    let img = n.LoadImage(image = "cfl_test.png")',
-  '    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)',
-  '    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")',
+  '    let img = n.LoadImage(image = "cfl_test.png");',
+  '    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);',
+  '    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled");',
   '    up',
   '}',
   '',
@@ -719,7 +719,10 @@ document.querySelectorAll('.outtab').forEach(b => {
   b.addEventListener('click', () => { currentOut = b.dataset.out; renderOutput(); });
 });
 
-async function compile() {
+// コンパイルは安いので、Run / Send to Generate の前にも必ず最新ソースで行う
+// (古い outputs.bundle を送ってしまう事故を防ぐ)。
+// 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
+async function compile(showOutput) {
   const { ok, data } = await postJson('/api/compile', {
     source: sourceEl.value, workflow: true, bundle: true,
   });
@@ -733,7 +736,7 @@ async function compile() {
   $('compileBtn').classList.remove('stale');
   $('compileBtn').textContent = 'Compile';
   renderOutput();
-  showTab('output');
+  if (showOutput !== false) showTab('output');
   return data;
 }
 
@@ -763,6 +766,10 @@ async function run() {
   $('gallery').innerHTML = '';
   setProgress(2, 'compiling…');
   try {
+    // Run 前にも必ずコンパイルして Output / 診断を最新化する (失敗時は実行しない)。
+    const compiled = await compile(false);
+    if (!compiled) throw new Error('compile failed — see Diagnostics tab');
+    showTab('result');
     const { ok, data } = await postJson('/api/run', {
       source: sourceEl.value, server, timeoutSecs: 600,
     });
@@ -1778,18 +1785,16 @@ $('downloadOutBtn').addEventListener('click', () => {
   if (v) downloadText('workflow.' + currentOut + '.json', JSON.stringify(v, null, 2) + '\n');
 });
 
-// editor → generate へのリダイレクト: コンパイル済み bundle が無ければコンパイルし、
-// サーバ側の handoff に預けて Generate ページ (別タブ) で受け取る。
+// editor → generate へのリダイレクト: 常に最新ソースをコンパイルしてから
+// サーバ側の handoff に預け、Generate ページ (別タブ) で受け取る。
+// (編集後にコンパイルし直していない古い bundle を送らないため「変わってない」を防ぐ。)
 $('sendGenBtn').addEventListener('click', async () => {
-  let b = outputs.bundle;
-  if (!b) {
-    const data = await compile();
-    if (data) b = data.bundle;
-  }
-  if (!b) return; // compile() が診断タブを開いて理由を表示済み
   const server = $('server').value.replace(/\/+$/, '');
   const btn = $('sendGenBtn');
   btn.disabled = true;
+  const data = await compile();
+  if (!data || !data.bundle) { btn.disabled = false; return; } // compile() が診断タブを開いて理由を表示済み
+  const b = data.bundle;
   try {
     const { ok, data } = await postJson('/api/generate/handoff', { bundle: b, server });
     if (!ok || !data || !data.url) {

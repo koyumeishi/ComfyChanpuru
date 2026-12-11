@@ -1,6 +1,6 @@
 # ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-11（コンパイル前ソースの同梱・復元を追加。旧称ComfyFlow / `.cfl` / `cfl`）
+> 最終更新: 2026-12-11（generate 画面の改善と bool トグル分岐を追加。旧称ComfyFlow / `.cfl` / `cfl`）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
@@ -427,6 +427,30 @@ widget の仕様からコントロールを選ぶようにした（設計:
   (`.prompt.json` / `.workflow.json` / `.bundle.json`) を同梱し、Web エディタの
   Samples 一覧にも登録した。ブラウザで /generate に読み込み、ピッカーの
   表示・HSL/Oklab 切替・hex 反映を実機確認済み。
+
+## generate 画面の改善と bool トグル分岐（2026-12-11 追加）
+
+- **generate レイアウト**: bundle 領域を折りたたみ可能なパネルにした
+  （読み込み後は1行サマリに畳まれ、widget 領域が最大になる。開閉状態は保存）。
+  左の入力欄を独立にスクロールする pane にし、右の Last output / History とは
+  独立にスクロールする（デスクトップ幅のみ。モバイルは従来の縦積み）。
+  Parameters の見出し＋Generate ボタンは左 pane 上部に sticky 固定した。
+  入力/出力の境界はドラッグ（キーボード ←/→、ダブルクリックでリセット）で
+  調整でき、幅は保存される。dice ボタンは seed 専用にした。
+- **editor の自動コンパイル**: Send to Generate は常に最新ソースを
+  コンパイルしてから送り（編集済みの古い bundle を送らない）、Run も
+  先にコンパイルして Output / 診断を最新化する（失敗時は実行しない）。
+- **batch の説明**: モードごとに何をするかの動的ヘルプ（`#batchModeHelp`）と、
+  実行モデル（逐次実行・History 消費・Stop の意味・各モードの詳細）を
+  batch パネル下部の固定文にした。あわせて bool の ON/OFF を比較する
+  「Sweep bool」モードを追加した。
+- **bool トグル分岐（`if` 条件の bool param）**: 既定値つき bool param の
+  `if` 条件を bundle トグルとして許可した。コンパイルは宣言既定値で
+  決定的に1グラフを生成し、bundle に `variants`（トグル値ごとの
+  graph/params/outputs）を同梱する。`apply_params` がトグル値に一致する
+  バリアントを選んでパッチし、generate ではトグル param がスイッチ表示になる。
+  既定値なしは CCP0314（案内付き）、トグルは最大4つ。サンプル
+  `examples/bundle_toggle.chanpuru` を追加。
 
 ## 次の作業順序（提案）
 

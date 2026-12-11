@@ -383,23 +383,78 @@ pub fn sanitize_upload_filename(name: &str) -> String {
     }
 }
 
-/// bundle にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
+/// bundle のトグルバリアント選択。
 ///
-/// 各 param の `json_paths` (無ければ `json_path`) の各パスへ値をセットする。
-/// パスは prompt ルートからのキー列 (例: `["<node>", "inputs", "<name>"]`)。
-/// 値が渡されない param はグラフ既定値のまま残る。
-pub fn apply_params(
+/// `variants` (bool param の `if` 条件に対する代替グラフ) がある場合、
+/// `when` の全エントリが現在の値 (渡された値、無ければ param 既定値) と
+/// 一致するバリアントを選ぶ。一致しなければトップレベルの既定グラフを使う。
+/// 戻り値は (選ばれたグラフ, そのグラフ用の params)。
+fn select_bundle_variant(
     bundle: &Value,
     values: &serde_json::Map<String, Value>,
-) -> Result<Value, String> {
-    let mut prompt = bundle
+) -> Result<(Value, Vec<Value>), String> {
+    let graph = bundle
         .get("graph")
         .cloned()
         .ok_or_else(|| "bundle has no `graph`".to_owned())?;
     let params = bundle
         .get("params")
         .and_then(Value::as_array)
-        .ok_or_else(|| "bundle has no `params`".to_owned())?;
+        .ok_or_else(|| "bundle has no `params`".to_owned())?
+        .clone();
+
+    let Some(variants) = bundle.get("variants").and_then(Value::as_array) else {
+        return Ok((graph, params));
+    };
+    if variants.is_empty() {
+        return Ok((graph, params));
+    }
+    let resolve_bool = |name: &str| -> Option<bool> {
+        match values.get(name) {
+            Some(Value::Bool(b)) => Some(*b),
+            Some(Value::String(s)) => Some(s == "true" || s == "on"),
+            _ => params
+                .iter()
+                .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
+                .and_then(|p| p.get("default"))
+                .and_then(Value::as_bool),
+        }
+    };
+    for variant in variants {
+        let Some(when) = variant.get("when").and_then(Value::as_object) else {
+            continue;
+        };
+        let matches = when.iter().all(|(name, want)| {
+            want.as_bool()
+                .is_some_and(|want| resolve_bool(name) == Some(want))
+        });
+        if matches {
+            if let Some(variant_graph) = variant.get("graph").cloned() {
+                let variant_params = variant
+                    .get("params")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| params.clone());
+                return Ok((variant_graph, variant_params));
+            }
+        }
+    }
+    Ok((graph, params))
+}
+
+/// bundle にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
+///
+/// 各 param の `json_paths` (無ければ `json_path`) の各パスへ値をセットする。
+/// パスは prompt ルートからのキー列 (例: `["<node>", "inputs", "<name>"]`)。
+/// 値が渡されない param はグラフ既定値のまま残る。
+/// bundle に `variants` がある場合、bool トグル値に一致する
+/// バリアントグラフへパッチする ([`select_bundle_variant`])。
+pub fn apply_params(
+    bundle: &Value,
+    values: &serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    let (mut prompt, selected_params) = select_bundle_variant(bundle, values)?;
+    let params: &[Value] = &selected_params;
     for param in params {
         let Some(name) = param.get("name").and_then(Value::as_str) else {
             continue;
@@ -818,6 +873,60 @@ mod tests {
         assert_eq!(prompt["n1"]["inputs"]["seed"], 42);
         assert_eq!(prompt["n2"]["inputs"]["seed"], 42);
         // 値が無い param は既定値のまま
+        assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
+    }
+
+    #[test]
+    fn apply_params_selects_toggle_variant_graph() {
+        // bool トグル: 値でバリアントグラフを選び、その params でパッチする。
+        // 既定 (true) はトップレベルグラフ、false は variants[0]。
+        let bundle = json!({
+            "graph": {
+                "n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}
+            },
+            "params": [
+                {"name": "seed", "json_path": ["n1", "inputs", "seed"],
+                 "json_paths": [["n1", "inputs", "seed"]], "type": {"kind": "seed"}},
+                {"name": "hires", "json_path": [], "json_paths": [],
+                 "type": {"kind": "bool"}, "default": true, "toggle": true}
+            ],
+            "variants": [
+                {
+                    "when": {"hires": false},
+                    "graph": {
+                        "n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 33, "extra_param": "x"}}
+                    },
+                    "params": [
+                        {"name": "seed", "json_path": ["n1", "inputs", "seed"],
+                         "json_paths": [["n1", "inputs", "seed"]], "type": {"kind": "seed"}},
+                        {"name": "only_off", "json_path": ["n1", "inputs", "extra_param"],
+                         "json_paths": [["n1", "inputs", "extra_param"]],
+                         "type": {"kind": "str"}, "default": "x"},
+                        {"name": "hires", "json_path": [], "json_paths": [],
+                         "type": {"kind": "bool"}, "default": true, "toggle": true}
+                    ]
+                }
+            ]
+        });
+
+        // トグルOFF: バリアント形状 + バリアント限定 param のパッチが効く。
+        let values: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"hires": false, "seed": 7, "only_off": "y"})).unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
+        assert_eq!(prompt["n1"]["inputs"]["steps"], 33);
+        assert_eq!(prompt["n1"]["inputs"]["seed"], 7);
+        assert_eq!(prompt["n1"]["inputs"]["extra_param"], "y");
+
+        // トグルON (明示): 既定グラフ。
+        let values: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"hires": true, "seed": 7})).unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
+        assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
+
+        // トグル値なし: param 既定値 (true) で既定グラフ。
+        let values: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"seed": 7})).unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
     }
 

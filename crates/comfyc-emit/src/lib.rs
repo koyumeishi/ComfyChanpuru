@@ -655,10 +655,77 @@ pub fn to_bundle_json_with_source(
 ) -> Result<Value, EmitError> {
     let prompt = to_prompt_json_with_schema(graph, Some(schema))?;
 
-    // param 使用箇所 (index → [[node_id, "inputs", input_name], ...])
-    // json_path は prompt ルートからの完全パスとして記録する (patch が単純になる)。
-    // 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
-    // widget 判定 (media 等) のためにクラス名も一緒に保持する。
+    // bool トグル param (バリアントの `when` に現れるもの) は params へ印を付ける。
+    let toggle_indices: std::collections::HashSet<u32> = graph
+        .variants
+        .iter()
+        .flat_map(|v| v.when.iter().map(|(index, _)| *index))
+        .collect();
+    let params = bundle_params(graph, schema, &toggle_indices);
+    let outputs = bundle_outputs(graph, schema);
+
+    let fingerprint = schema.fingerprint();
+    let embed_json = source
+        .filter(|s| s.is_active())
+        .map(|s| s.to_json(&fingerprint));
+    let mut meta = json!({ "name": name, "description": "" });
+    if let Some(embed) = &embed_json {
+        meta["source_format"] = json!(SOURCE_FORMAT);
+        meta["source_filename"] = embed["filename"].clone();
+        meta["source_sha256"] = embed["source_sha256"].clone();
+    }
+
+    let mut bundle = json!({
+        "comfyc_version": COMFYC_VERSION,
+        "schema_fingerprint": fingerprint,
+        "graph": prompt,
+        "params": params,
+        "outputs": outputs,
+        "meta": meta,
+    });
+    // bool トグル (`if` 条件) のバリアント。同梱があるときだけ `variants` を出す:
+    // 各要素は {when: {param名: bool, ...}, graph, params, outputs} で、
+    // `when` はそのバリアントが選ばれるトグル値の全組み合わせ。
+    // 既定グラフ (トップレベル) は宣言既定値の組み合わせに対応する。
+    if !graph.variants.is_empty() {
+        let mut variant_values: Vec<Value> = Vec::new();
+        for variant in &graph.variants {
+            let variant_prompt =
+                to_prompt_json_with_schema(&variant.graph, Some(schema))?;
+            let mut when = serde_json::Map::new();
+            for (index, value) in &variant.when {
+                if let Some(param) = graph.params.iter().find(|p| p.index == *index) {
+                    when.insert(param.name.clone(), json!(value));
+                }
+            }
+            variant_values.push(json!({
+                "when": when,
+                "graph": variant_prompt,
+                "params": bundle_params(&variant.graph, schema, &toggle_indices),
+                "outputs": bundle_outputs(&variant.graph, schema),
+            }));
+        }
+        bundle["variants"] = json!(variant_values);
+    }
+    if let Some(embed) = embed_json {
+        bundle["source"] = embed;
+    }
+    Ok(bundle)
+}
+
+/// bundle の `params` 配列を1グラフ分作る。
+///
+/// param 使用箇所 (index → [[node_id, "inputs", input_name], ...]) を集め、
+/// `json_path` は prompt ルートからの完全パスとして記録する (patch が単純になる)。
+/// 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
+/// widget 判定 (media 等) のためにクラス名も一緒に保持する。
+/// `toggle_indices` に含まれる param には `"toggle": true` を付ける
+/// (`if` 条件の bool param = 生成アプリでグラフ自体を切り替えるトグル)。
+fn bundle_params(
+    graph: &Graph,
+    schema: &SchemaSet,
+    toggle_indices: &std::collections::HashSet<u32>,
+) -> Vec<Value> {
     let mut usages: HashMap<u32, Vec<Value>> = HashMap::new();
     let mut param_specs: HashMap<u32, Vec<(&str, &InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
@@ -683,7 +750,7 @@ pub fn to_bundle_json_with_source(
         }
     }
 
-    let params: Vec<Value> = graph
+    graph
         .params
         .iter()
         .map(|p| {
@@ -700,11 +767,17 @@ pub fn to_bundle_json_with_source(
             if p.ty.eq_ignore_ascii_case("seed") && p.default.is_none() {
                 entry["control"] = json!("randomize");
             }
+            if toggle_indices.contains(&p.index) {
+                entry["toggle"] = json!(true);
+            }
             entry
         })
-        .collect();
+        .collect()
+}
 
-    let outputs: Vec<Value> = graph
+/// bundle の `outputs` 配列を1グラフ分作る。
+fn bundle_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
+    graph
         .outputs
         .iter()
         .map(|id| {
@@ -715,31 +788,7 @@ pub fn to_bundle_json_with_source(
                 .unwrap_or_else(|| "value".to_owned());
             json!({ "node": id, "kind": kind, "json_id": id })
         })
-        .collect();
-
-    let fingerprint = schema.fingerprint();
-    let embed_json = source
-        .filter(|s| s.is_active())
-        .map(|s| s.to_json(&fingerprint));
-    let mut meta = json!({ "name": name, "description": "" });
-    if let Some(embed) = &embed_json {
-        meta["source_format"] = json!(SOURCE_FORMAT);
-        meta["source_filename"] = embed["filename"].clone();
-        meta["source_sha256"] = embed["source_sha256"].clone();
-    }
-
-    let mut bundle = json!({
-        "comfyc_version": COMFYC_VERSION,
-        "schema_fingerprint": fingerprint,
-        "graph": prompt,
-        "params": params,
-        "outputs": outputs,
-        "meta": meta,
-    });
-    if let Some(embed) = embed_json {
-        bundle["source"] = embed;
-    }
-    Ok(bundle)
+        .collect()
 }
 
 /// param の型記述子 (bundle の `type`)。
@@ -1092,7 +1141,7 @@ fn const_to_json(v: &ConstValue) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use comfyc_graph::{ConstValue as C, Node, Param};
+    use comfyc_graph::{ConstValue as C, GraphVariant, Node, Param};
 
     fn txt2img_graph() -> Graph {
         Graph {
@@ -1133,6 +1182,7 @@ mod tests {
                 format: None,
             }],
             outputs: vec!["txt2img/ksampler#0".into()],
+            variants: vec![],
         }
     }
 
@@ -1166,6 +1216,7 @@ mod tests {
             )],
             params: Vec::new(),
             outputs: vec!["n".into()],
+            variants: vec![],
         };
         let prompt = to_prompt_json(&graph).expect("emit");
         assert_eq!(
@@ -1192,6 +1243,7 @@ mod tests {
                 format: None,
             }],
             outputs: vec!["n".into()],
+            variants: vec![],
         };
         let prompt = to_prompt_json(&graph).expect("emit");
         assert_eq!(prompt["n"]["inputs"]["text"], "hello");
@@ -1290,6 +1342,7 @@ mod tests {
             ],
             params: Vec::new(),
             outputs: vec!["txt2img/save#0".into()],
+            variants: vec![],
         }
     }
 
@@ -1373,6 +1426,7 @@ mod tests {
             ],
             params: Vec::new(),
             outputs: vec!["g/save#0".into()],
+            variants: vec![],
         };
         let workflow = to_workflow_json(&graph, &schema).expect("emit autogrow workflow");
         let glsl = find_node(&workflow, "GLSLShader");
@@ -1392,6 +1446,7 @@ mod tests {
             nodes: vec![Node::new("n", "NoSuchNode")],
             params: Vec::new(),
             outputs: vec!["n".into()],
+            variants: vec![],
         };
         assert!(matches!(
             to_workflow_json(&bad_class, &schema),
@@ -1405,6 +1460,7 @@ mod tests {
             )],
             params: Vec::new(),
             outputs: vec!["n".into()],
+            variants: vec![],
         };
         assert!(matches!(
             to_workflow_json(&bad_input, &schema),
@@ -1500,6 +1556,69 @@ mod tests {
             bundle["graph"]["txt2img/ksampler#0"]["class_type"],
             "KSampler"
         );
+    }
+
+    #[test]
+    fn bundle_emits_toggle_variants_and_marks_param() {
+        // bool トグルのバリアントは `variants` に同梱され、param には "toggle" が付く。
+        let schema = workflow_fixture_schema();
+        let mut graph = txt2img_graph();
+        graph.params.push(Param {
+            index: 1,
+            name: "hires".into(),
+            ty: "bool".into(),
+            default: Some(C::Bool(true)),
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
+            widget: None,
+            format: None,
+        });
+        let mut variant_graph = graph.clone();
+        {
+            let ksampler = variant_graph
+                .nodes
+                .iter_mut()
+                .find(|n| n.class == "KSampler")
+                .expect("KSampler node");
+            ksampler
+                .inputs
+                .insert("steps".into(), InputValue::Const(C::Int(33)));
+        }
+        graph.variants.push(GraphVariant {
+            when: vec![(1, false)],
+            graph: Box::new(variant_graph),
+        });
+
+        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
+        let variants = bundle["variants"].as_array().expect("variants");
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0]["when"]["hires"], json!(false));
+        assert_eq!(
+            variants[0]["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
+            json!(33),
+            "variant graph must carry the toggled-off shape: {variants:?}"
+        );
+        assert_eq!(
+            bundle["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
+            json!(20),
+            "default graph stays deterministic on the declared default"
+        );
+        let hires = &bundle["params"].as_array().expect("params")[1];
+        assert_eq!(hires["name"], "hires");
+        assert_eq!(hires["toggle"], json!(true));
+        assert_eq!(hires["type"]["kind"], "bool");
+        let prompt_param = &bundle["params"].as_array().expect("params")[0];
+        assert!(prompt_param.get("toggle").is_none());
+        let variant_hires = &variants[0]["params"].as_array().expect("variant params")[1];
+        assert_eq!(variant_hires["toggle"], json!(true));
+
+        // バリアントが無いグラフでは `variants` キー自体を出さない (旧形式のまま)。
+        let mut plain = txt2img_graph();
+        plain.variants.clear();
+        let plain_bundle = to_bundle_json(&plain, &schema, "txt2img").expect("bundle");
+        assert!(plain_bundle.get("variants").is_none());
     }
 
     #[test]
@@ -1889,6 +2008,7 @@ pub graph txt2img() {
                 widget_param(5, "plain", "dynamicenum", Some(C::Str("a.png".into()))),
             ],
             outputs: vec!["g/enum".into()],
+            variants: vec![],
         };
         let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
         let by_name = |n: &str| {
@@ -1943,6 +2063,7 @@ pub graph txt2img() {
                 .with_input("enable_preview", InputValue::Param { index: 0, format: None })],
             params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
             outputs: vec!["g/enum".into()],
+            variants: vec![],
         };
         let with = to_prompt_json_with_schema(&graph, Some(&schema)).expect("prompt");
         assert_eq!(with["g/enum"]["inputs"]["enable_preview"], "enable");
@@ -1966,6 +2087,7 @@ pub graph txt2img() {
                 widget_param(1, "bg", "str", Some(C::Str("#aabbcc".into()))),
             ],
             outputs: vec!["g/enum".into()],
+            variants: vec![],
         };
         let workflow = to_workflow_json(&graph, &schema).expect("workflow");
         let enum_node = find_node(&workflow, "BoolEnumNode");
@@ -1999,6 +2121,7 @@ pub graph txt2img() {
             ],
             params: vec![bg, count, pal],
             outputs: vec!["g/list".into()],
+            variants: vec![],
         };
         let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
         let by_name = |n: &str| {

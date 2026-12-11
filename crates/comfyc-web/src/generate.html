@@ -14,15 +14,15 @@
   .serverBox input { width: 250px; max-width: 60vw; }
   .layout { display: grid; grid-template-columns: minmax(370px, 520px) 1fr; gap: 1rem; align-items: start; margin-top: .8rem; }
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
-  .card { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .7rem .8rem; margin-top: .8rem; }
+  .card { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .55rem .7rem; margin-top: .7rem; }
   .card:first-child { margin-top: 0; }
   /* ---------- 現在の bundle バナー (何が入っているか一目で分かる) ---------- */
-  .banner { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; background: #1e222b; border: 1px solid #2b303c; border-left: 6px solid #3a4050; border-radius: 10px; padding: .65rem .9rem; margin-top: .7rem; }
+  .banner { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; background: #1e222b; border: 1px solid #2b303c; border-left: 6px solid #3a4050; border-radius: 8px; padding: .4rem .65rem; margin-top: 0; }
   .banner.loaded { border-left-color: #4f7cff; background: #1d2434; }
   .banner.fresh { border-left-color: #2ea043; animation: bannerPulse 1.2s ease-in-out 2; }
   @keyframes bannerPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(46,160,67,0); } 50% { box-shadow: 0 0 0 4px rgba(46,160,67,.45); } }
   .bannerMain { flex: 1; min-width: 240px; }
-  #bannerName { font-size: 1.15rem; font-weight: 700; word-break: break-all; }
+  #bannerName { font-size: 1rem; font-weight: 700; word-break: break-all; }
   .banner:not(.loaded) #bannerName { color: #8a93a5; font-weight: 600; }
   .bannerSub { margin-top: .3rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
   .srcChip { font-size: .72rem; font-weight: 700; border-radius: 9px; padding: .08rem .55rem; background: #3a4050; color: #cdd3dd; }
@@ -31,7 +31,7 @@
   #bannerNote { margin-top: .25rem; }
   .bannerSave { display: flex; gap: .5rem; align-items: end; flex: none; flex-wrap: wrap; }
   .bannerSave label { margin: 0 0 .15rem; }
-  .bannerSave input { width: 210px; max-width: 55vw; }
+  .bannerSave input { width: 150px; max-width: 55vw; }
   .bannerSave button { margin-top: 0; }
   label { display: block; margin: .45rem 0 .15rem; font-size: .85rem; color: #b9bec7; }
   input[type=text], textarea, select, input[type=number], input[type=file] { width: 100%; box-sizing: border-box; padding: .38rem .45rem; background: #22262f; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; font-size: .9rem; }
@@ -45,7 +45,8 @@
   button.secondary:hover { background: #363d4d; }
   button.small { font-size: .78rem; padding: .25rem .6rem; margin-top: 0; }
   button.danger { color: #ffb4ac; }
-  #status { margin-top: .8rem; color: #9fb4ff; min-height: 1.2em; white-space: pre-wrap; }
+  #status { margin-top: .4rem; color: #9fb4ff; white-space: pre-wrap; }
+  #status:empty { display: none; }
   .muted { color: #8a93a5; font-size: .85rem; }
   .row { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 180px; }
@@ -151,16 +152,28 @@
   /* ---------- bundle 一括り / 履歴折りたたみ / Last output ---------- */
   .bundledBanner { margin-top: 0; margin-bottom: .7rem; }
   /* ---------- 上段 bundle / 右 output + 履歴オーバーレイ ---------- */
-  .bundleTopCard { margin-top: .8rem; }
-  .bundleTopRow { display: flex; gap: .9rem; align-items: end; flex-wrap: wrap; }
+  .bundleTopCard { margin-top: .6rem; padding: .45rem .7rem; }
+  .bundleTopRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
   .bundleTopRow #bundleBanner { flex: 1 1 400px; margin: 0; }
-  .bundleTopControls { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
+  .bundleTopControls { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
   .bundleTopField { flex: 1; min-width: 170px; }
-  .bundleTopField label { margin-top: 0; }
+  .bundleTopField label { margin-top: 0; font-size: .78rem; }
+  .bundleTopCard #meta { font-size: .78rem; }
+  .bundleTopCard #bannerNote { font-size: .78rem; }
   .bundleTopControls button { margin-top: 0; }
   .bundlePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
-  .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) minmax(330px, 470px); gap: 1rem; align-items: start; margin-top: .8rem; }
-  @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } }
+  .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 470px); gap: .45rem; align-items: start; margin-top: .8rem; }
+  @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } .splitHandle { display: none; } }
+  .splitHandle { cursor: col-resize; touch-action: none; position: relative; min-height: 40px; }
+  .splitHandle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: #2b303c; border-radius: 1px; }
+  .splitHandle:hover::after, .splitHandle.dragging::after { background: #4f7cff; }
+  .splitHandle:focus-visible { outline: 2px solid #4f7cff; outline-offset: -2px; }
+  .bundleSummary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; list-style: none; font-weight: 600; font-size: .92rem; padding: .1rem 0; }
+  .bundleSummary::-webkit-details-marker { display: none; }
+  .bundleSummary::before { content: '▾'; color: #9fb4ff; font-size: .8rem; }
+  details.bundleTopCard:not([open]) .bundleSummary::before { content: '▸'; }
+  details.bundleTopCard:not([open]) { padding-top: .4rem; padding-bottom: .4rem; }
+  .bundleTopRow { margin-top: .5rem; }
   .colOutput { position: relative; }
   #lastOutputCard { margin-top: 0; }
   .cardHeadRow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
@@ -185,6 +198,29 @@
   .presetRow > div { flex: 1; min-width: 160px; }
   .presetRow button { margin-top: 0; }
   #batchPanel { margin-top: .9rem; border-top: 1px solid #2b303c; padding-top: .55rem; }
+  /* ---------- 独立スクロール pane (左 input / 右 output) ---------- */
+  .paramHead { position: sticky; top: 0; z-index: 5; background: #1e222b; display: flex; justify-content: space-between; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; margin: -.55rem -.7rem .3rem; padding: .5rem .7rem .4rem; border-bottom: 1px solid #2b303c; border-radius: 10px 10px 0 0; }
+  .paramHead h2 { margin: 0; }
+  .paramHead .genBar { margin-top: 0; }
+  .paramHead #progressWrap { flex-basis: 100%; margin-top: .2rem; }
+  .paramHead #status { flex-basis: 100%; margin-top: .15rem; }
+  .batchHelp { font-size: .82rem; color: #cdd3dd; background: #191d25; border: 1px solid #2b303c; border-radius: 8px; padding: .45rem .6rem; margin: .45rem 0 .2rem; line-height: 1.5; }
+  .batchHelpList { font-size: .8rem; line-height: 1.55; margin-top: .45rem; }
+  .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
+  .batchHelpList p { margin: .3rem 0; }
+  .toggleHint { font-size: .72rem; color: #9fb4ff; margin-top: .12rem; }
+  @media (min-width: 981px) {
+    html, body { height: 100%; }
+    body { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; margin: 0 auto; padding: .6rem .8rem .7rem; }
+    header.topbar { flex: none; }
+    .bundleTopCard { flex: none; }
+    .genMain { flex: 1; min-height: 0; align-items: stretch; margin-top: .6rem; }
+    .colMain { overflow-y: auto; min-height: 0; padding-right: .2rem; }
+    .colMain .card { margin-top: 0; }
+    .colOutput { min-height: 0; display: flex; flex-direction: column; }
+    #lastOutputCard { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
+    #lastOutput { overflow-y: auto; min-height: 0; }
+  }
 </style>
 </head>
 <body>
@@ -199,7 +235,8 @@
   </div>
 </header>
 
-<section class="card bundleTopCard">
+<details class="card bundleTopCard" id="bundlePanel" open>
+  <summary class="bundleSummary" title="Bundle の選択・保存・読み込み (クリックで開閉)"><span id="bundleSummaryName">No bundle loaded</span><span id="bundleSummaryMeta" class="muted"></span></summary>
   <div class="bundleTopRow">
     <div id="bundleBanner" class="banner bundledBanner">
       <div class="bannerMain">
@@ -229,23 +266,27 @@
       <details class="bundlePasteDetails">
         <summary>Paste bundle JSON (or a prompt JSON)</summary>
         <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
-        <textarea id="bundlePaste" rows="5" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
+        <textarea id="bundlePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
         <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
       </details>
     </div>
   </div>
-</section>
+</details>
 
-<main class="genMain">
+<main class="genMain" id="genMain">
   <div class="colMain">
 
     <section class="card">
-      <h2>Parameters</h2>
-      <form id="params"><div class="muted">No bundle loaded yet — the parameter form will appear here.</div></form>
-      <div class="genBar">
-        <button id="generate" disabled>▶ Generate</button>
-        <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
+      <div class="paramHead">
+        <h2>Parameters</h2>
+        <div class="genBar">
+          <button id="generate" disabled>▶ Generate</button>
+          <button id="resetParamsBtn" class="secondary" disabled>Reset to defaults</button>
+        </div>
+        <div id="progressWrap"><div id="progressBar"></div></div>
+        <div id="status"></div>
       </div>
+      <form id="params"><div class="muted">No bundle loaded yet — the parameter form will appear here.</div></form>
       <details id="batchPanel">
         <summary>Batch / sweep / auto-generate</summary>
         <div class="batchBody">
@@ -255,8 +296,10 @@
             <option value="sweepNumeric">Sweep one numeric parameter</option>
             <option value="sweepEnum">Sweep enum options</option>
             <option value="sweepList">Sweep string/file values (one per line)</option>
+            <option value="sweepBool">Sweep bool on/off (incl. graph toggles)</option>
             <option value="auto">Auto-generate (until Stop)</option>
           </select>
+          <p id="batchModeHelp" class="batchHelp"></p>
           <div id="batchRepeatRow" class="batchRow">
             <div>
               <label for="batchCount">Count</label>
@@ -313,6 +356,13 @@
               <textarea id="sweepLines" rows="3" spellcheck="false" placeholder="a.png&#10;b.png"></textarea>
             </div>
           </div>
+          <div id="batchSweepBoolRow" class="batchRow" hidden>
+            <div>
+              <label for="sweepParamBool">Parameter</label>
+              <select id="sweepParamBool"></select>
+            </div>
+            <div class="muted" style="align-self:center">Runs ON, then OFF. For a graph toggle this also switches the graph variant.</div>
+          </div>
           <div id="batchAutoRow" class="batchRow" hidden>
             <div>
               <label for="batchInterval">Interval (seconds, 0 = back-to-back)</label>
@@ -329,7 +379,18 @@
             <button id="batchStop" class="secondary danger" disabled>■ Stop after current</button>
           </div>
           <div id="batchProgress" class="muted" style="margin-top:.4rem"></div>
-          <div class="muted" style="margin-top:.3rem">Runs execute one at a time through the normal pipeline; each lands in History individually and is tagged with its batch. N runs occupy N history slots (cap 200).</div>
+          <div class="batchHelpList muted">
+            <p>Batch は通常の生成 (▶ Generate と同じ経路) を1回ずつ順番に繰り返すものです。並列実行はせず、1回が終わってから次が始まります。各回は History に1件ずつ入り、batch タグ (例: <code>batch #3 2/4</code>) が付きます。「■ Stop after current」を押すと、実行中の1回が終わった時点で止まります。</p>
+            <ul>
+              <li><b>Repeat</b> — 同じ入力のまま Count 回繰り返します。「Vary seed each run」が ON なら毎回新しい seed になり (seed param がある場合)、OFF なら seed も含め同じ入力のままです。</li>
+              <li><b>Sweep numeric</b> — 選んだ数値 param だけを差し替えて1値ずつ実行します。値の列挙 (カンマ区切り) か、From→To を Steps 等分した範囲から選べます。</li>
+              <li><b>Sweep enum</b> — 選んだ enum param の選択肢を1つずつ実行します (checkpoint の比較などに)。</li>
+              <li><b>Sweep string/file</b> — 選んだ文字列・ファイル系 param を、1行1値ずつ差し替えて実行します (画像ファイル名の列挙など)。</li>
+              <li><b>Sweep bool</b> — 選んだ bool param を ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、ON/OFF でグラフ自体が切り替わります。</li>
+              <li><b>Auto-generate</b> — 「Stop after current」を押すまで現在の入力で繰り返し生成します。Interval は1回の完了から次まで空ける秒数 (0 = 連続)、Max runs は暴走防止の上限です。「Stop on error」が ON ならエラー時に自動で止まります。</li>
+            </ul>
+            <p>他の param (画像・文字列・seed・bool トグルなど) はバッチ中も現在のフォームの値を全回共通で使います (bool トグルも Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大200件で古いものから間引かれるため、N回のバッチは N枠を使います。</p>
+          </div>
         </div>
       </details>
       <div class="presetRow">
@@ -346,8 +407,6 @@
         <button id="copyValuesBtn" class="secondary" type="button">Copy values</button>
         <button id="pasteValuesBtn" class="secondary" type="button">Paste values</button>
       </div>
-      <div id="progressWrap"><div id="progressBar"></div></div>
-      <div id="status"></div>
       <details>
         <summary>Preview the patched prompt</summary>
         <button id="previewBtn" class="secondary" disabled>Show / refresh preview</button>
@@ -355,6 +414,8 @@
       </details>
     </section>
   </div>
+
+  <div id="splitHandle" class="splitHandle" role="separator" aria-orientation="vertical" aria-label="Resize input/output panes" tabindex="0" title="Drag to resize panes (double-click to reset)"></div>
 
   <div class="colOutput">
     <section class="card" id="lastOutputCard">
@@ -1062,19 +1123,121 @@ function loadBundleObject(obj, sourceLabel, libraryId) {
   $('saveBundleBtn').disabled = false;
   if (!currentBundleLabel) currentBundleLabel = sourceLabel;
   $('saveName').value = currentBundleLabel;
-  const nUnused = (bundle.params || []).filter(p => !hasPaths(p)).length;
+  const nUnused = (bundle.params || []).filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
+  const nVariants = Array.isArray(bundle.variants) ? bundle.variants.length : 0;
   $('meta').textContent =
     'bundle: ' + (bundle.meta?.name || '(unnamed)') +
     ' / params: ' + (bundle.params || []).length +
     (nUnused ? ' (' + nUnused + ' unused — no effect)' : '') +
+    (nVariants ? ' / graph toggles: ' + nVariants + ' variant' + (nVariants === 1 ? '' : 's') : '') +
     ' / source: ' + sourceLabel;
   if (libraryId) {
     try { localStorage.setItem('comfyc-generate-last-bundle-id', libraryId); } catch (e) {}
   }
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
+  // 読み込み直後は bundle パネルを畳んで、widget 領域を広く使う。
+  setBundlePanelOpen(false);
   status('bundle loaded (' + sourceLabel + ')');
   populateFileSelects();
+}
+
+// bundle パネルの折りたたみ (上部領域を widget のために空ける)。
+// 折りたたみ時はサマリ行だけが見え、bundle 名と meta がそこに表示される。
+const BUNDLE_PANEL_KEY = 'comfyc-generate-bundle-panel';
+function setBundlePanelOpen(open) {
+  const panel = $('bundlePanel');
+  if (!panel) return;
+  panel.open = !!open;
+  try { localStorage.setItem(BUNDLE_PANEL_KEY, open ? 'open' : 'closed'); } catch (e) {}
+}
+function initBundlePanel() {
+  const panel = $('bundlePanel');
+  if (!panel) return;
+  panel.addEventListener('toggle', () => {
+    try { localStorage.setItem(BUNDLE_PANEL_KEY, panel.open ? 'open' : 'closed'); } catch (e) {}
+  });
+  let pref = null;
+  try { pref = localStorage.getItem(BUNDLE_PANEL_KEY); } catch (e) {}
+  if (pref === 'closed') panel.open = false;
+}
+
+// ---------- 入力 / 出力ペインの境界ドラッグで幅調整 ----------
+const SPLIT_KEY = 'comfyc-generate-split';
+let storedSplit = null;
+function clampSplit(px) {
+  const main = $('genMain');
+  const total = main ? main.clientWidth : window.innerWidth;
+  const min = 280;
+  const max = Math.max(min, total - 10 - 280);
+  return Math.round(Math.max(min, Math.min(max, px)));
+}
+function applySplit(px) {
+  const main = $('genMain');
+  const handle = $('splitHandle');
+  if (!main) return;
+  // モバイル幅では1カラムに戻す (inline style がメディアクエリを上書きしないように)。
+  if (window.innerWidth <= 980) { main.style.gridTemplateColumns = ''; return; }
+  if (px === null || px === undefined) {
+    main.style.gridTemplateColumns = '';
+    if (handle) handle.removeAttribute('aria-valuenow');
+    return;
+  }
+  const w = clampSplit(px);
+  main.style.gridTemplateColumns = w + 'px 10px minmax(280px, 1fr)';
+  if (handle) handle.setAttribute('aria-valuenow', String(w));
+}
+function saveSplit(px) {
+  storedSplit = px;
+  try {
+    if (px === null) localStorage.removeItem(SPLIT_KEY);
+    else localStorage.setItem(SPLIT_KEY, String(px));
+  } catch (e) {}
+}
+function initSplitHandle() {
+  const handle = $('splitHandle');
+  const main = document.querySelector('.colMain');
+  if (!handle || !main) return;
+  try {
+    const saved = parseInt(localStorage.getItem(SPLIT_KEY) || '', 10);
+    if (Number.isFinite(saved)) { storedSplit = saved; applySplit(saved); }
+  } catch (e) {}
+  window.addEventListener('resize', () => {
+    if (storedSplit !== null) applySplit(storedSplit);
+  });
+  let dragStartX = 0;
+  let dragStartW = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth <= 980) return;
+    dragStartX = e.clientX;
+    dragStartW = main.getBoundingClientRect().width;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('dragging');
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.classList.contains('dragging')) return;
+    const w = clampSplit(dragStartW + (e.clientX - dragStartX));
+    storedSplit = w;
+    applySplit(w);
+  });
+  const endDrag = () => {
+    if (!handle.classList.contains('dragging')) return;
+    handle.classList.remove('dragging');
+    saveSplit(storedSplit);
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('dblclick', () => {
+    saveSplit(null);
+    applySplit(null);
+  });
+  handle.addEventListener('keydown', (e) => {
+    const cur = storedSplit !== null ? storedSplit : main.getBoundingClientRect().width;
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === 'ArrowLeft') { saveSplit(clampSplit(cur - step)); applySplit(storedSplit); e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { saveSplit(clampSplit(cur + step)); applySplit(storedSplit); e.preventDefault(); }
+  });
 }
 
 // 現在の bundle をバナーに大きく表示する (どの bundle が入っているか一目で分かるように)
@@ -1102,10 +1265,28 @@ function updateBanner(sourceLabel) {
   }
   $('saveBundleBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
   document.title = displayName + ' — Generate';
+  const sumName = $('bundleSummaryName');
+  if (sumName) sumName.textContent = '✓ ' + displayName;
+  const sumMeta = $('bundleSummaryMeta');
+  if (sumMeta) {
+    const nVariants = Array.isArray(bundle.variants) ? bundle.variants.length : 0;
+    sumMeta.textContent = sourceLabel + ((bundle.params || []).length ? ' · ' + bundle.params.length + ' params' : '')
+      + (nVariants ? ' · ' + nVariants + ' variants' : '');
+  }
 }
 
 function hasPaths(p) {
   return (Array.isArray(p.json_paths) && p.json_paths.length > 0) || !!p.json_path;
+}
+// トグル param は、別バリアント側にだけ使用先がある場合もある
+// (例: `if` の枝の中だけで使う param)。全バリアントで使用先が無いときだけ unused。
+function hasAnyPaths(p) {
+  if (hasPaths(p)) return true;
+  const variants = (bundle && Array.isArray(bundle.variants)) ? bundle.variants : [];
+  return variants.some(v => ((v.params || []).some(q => q.name === p.name && hasPaths(q))));
+}
+function isToggleParam(p) {
+  return !!(p && p.toggle);
 }
 
 function parseBundleText(text, sourceLabel, libraryId) {
@@ -1474,7 +1655,7 @@ function buildForm(restoreValues) {
   for (const p of bundle.params || []) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
-    if (!hasPaths(p)) wrap.classList.add('unused');
+    if (!hasAnyPaths(p) && !isToggleParam(p)) wrap.classList.add('unused');
     const t = paramTypeOf(p);
     const isFileList = isFileListParam(p);
     const isFile = isFileParam(p) || isFileList;
@@ -1482,7 +1663,7 @@ function buildForm(restoreValues) {
     const label = document.createElement('label');
     label.textContent = p.name;
     label.htmlFor = 'param-' + p.name;
-    if (!hasPaths(p)) {
+    if (!hasAnyPaths(p) && !isToggleParam(p)) {
       const badge = document.createElement('span');
       badge.className = 'badge';
       badge.textContent = 'unused — no effect';
@@ -1510,7 +1691,8 @@ function buildForm(restoreValues) {
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
-      if (t.widget === 'toggle') input.className = 'toggleSwitch';
+      // グラフを切り替えるトグル param は常にスイッチとして出す。
+      if (t.widget === 'toggle' || isToggleParam(p)) input.className = 'toggleSwitch';
       input.checked = !!p.default;
     } else if (t.kind === 'str') {
       if (t.multiline) { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
@@ -1554,13 +1736,14 @@ function buildForm(restoreValues) {
         row.appendChild(slider);
       }
       row.appendChild(input);
-      if (range || t.kind === 'seed') {
+      // dice (random) は seed 専用。通常の数値 param には付けない。
+      if (t.kind === 'seed') {
         const dice = document.createElement('button');
         dice.type = 'button';
         dice.className = 'miniBtn';
         dice.textContent = '🎲';
         dice.dataset.diceFor = p.name;
-        dice.title = range ? 'Random value in range' : 'Random seed';
+        dice.title = 'Random seed';
         row.appendChild(dice);
       }
       wrap.appendChild(row);
@@ -1583,6 +1766,12 @@ function buildForm(restoreValues) {
       const hint = document.createElement('div');
       hint.className = 'paramHint';
       hint.textContent = (t.on || 'true') + ' / ' + (t.off || 'false');
+      wrap.appendChild(hint);
+    }
+    if (isToggleParam(p)) {
+      const hint = document.createElement('div');
+      hint.className = 'toggleHint';
+      hint.textContent = 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: ' + (!!p.default ? 'ON' : 'OFF') + ')';
       wrap.appendChild(hint);
     }
     if (t.kind === 'color') {
@@ -2222,22 +2411,11 @@ $('params').addEventListener('click', (e) => {
   const t = e.target;
   const ds = t.dataset || {};
   if (ds.diceFor) {
+    // dice は seed 専用 (数値 param のランダム値は slider / 直接入力で足りる)。
     const p = paramByName(ds.diceFor);
     const el = $('param-' + ds.diceFor);
     if (!p || !el) return;
-    const range = numericRangeOf(p);
-    let v;
-    if (paramTypeOf(p).kind === 'seed' || !range) {
-      v = randomSeedValue();
-    } else if (paramTypeOf(p).kind === 'int') {
-      v = range.min + Math.floor(Math.random() * (range.max - range.min + 1));
-      if (paramTypeOf(p).step) {
-        const snapped = range.min + Math.round((v - range.min) / paramTypeOf(p).step) * paramTypeOf(p).step;
-        v = Math.max(range.min, Math.min(range.max, snapped));
-      }
-    } else {
-      v = Math.round((range.min + Math.random() * (range.max - range.min)) * 1000) / 1000;
-    }
+    const v = randomSeedValue();
     el.value = String(v);
     syncParamControl(p);
     scheduleStoreValues();
@@ -2475,6 +2653,13 @@ function buildBatchRuns() {
       label: p.name + '=' + o,
       overrides: { [p.name]: String(o) },
     }));
+  } else if (mode === 'sweepBool') {
+    const p = paramByName($('sweepParamBool').value);
+    if (!p) throw new Error('pick a bool parameter to sweep');
+    runs = [true, false].map(v => ({
+      label: p.name + '=' + (v ? 'on' : 'off'),
+      overrides: { [p.name]: v },
+    }));
   } else if (mode === 'sweepList') {
     const p = paramByName($('sweepParamList').value);
     if (!p) throw new Error('pick a parameter to sweep');
@@ -2573,14 +2758,29 @@ $('batchStop').addEventListener('click', () => {
   $('batchStop').disabled = true;
   $('batchProgress').textContent = 'stopping after the current run…';
 });
+const BATCH_MODE_HELP = {
+  repeat: 'Repeat: 同じ入力で Count 回生成します。「Vary seed」を ON にすると毎回 seed が変わります (seed param がある場合)。結果は History に batch タグ付きで1回ずつ残ります。',
+  sweepNumeric: 'Sweep numeric: 数値 param を1つ選び、列挙した値 (または範囲を等分した値) へ順に差し替えて生成します。他の入力はフォームのままです。',
+  sweepEnum: 'Sweep enum: enum param の選択肢を上から順に1つずつ生成します。checkpoint や sampler_name の比較にどうぞ。',
+  sweepList: 'Sweep string/file: 文字列・ファイル系 param を「1行1値」で列挙した値へ順に差し替えて生成します。',
+  sweepBool: 'Sweep bool: bool param を ON → OFF の順に2回生成します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
+  auto: 'Auto-generate: Stop を押すまで、現在の入力 (seed は毎回新しい値) で生成し続けます。Interval は合間の待ち秒数、Max runs は安全上限です。',
+};
+function updateBatchModeHelp() {
+  const el = $('batchModeHelp');
+  if (el) el.textContent = BATCH_MODE_HELP[$('batchMode').value] || '';
+}
 $('batchMode').addEventListener('change', (e) => {
   const mode = e.target.value;
   $('batchRepeatRow').hidden = mode !== 'repeat';
   $('batchSweepNumericRow').hidden = mode !== 'sweepNumeric';
   $('batchSweepEnumRow').hidden = mode !== 'sweepEnum';
   $('batchSweepListRow').hidden = mode !== 'sweepList';
+  $('batchSweepBoolRow').hidden = mode !== 'sweepBool';
   $('batchAutoRow').hidden = mode !== 'auto';
+  updateBatchModeHelp();
 });
+updateBatchModeHelp();
 $('sweepNumMode').addEventListener('change', (e) => {
   const range = e.target.value === 'range';
   $('sweepListRow').style.display = range ? 'none' : '';
@@ -2620,6 +2820,7 @@ function fillBatchParamSelects() {
   fill('sweepParamNum', all.filter(p => ['int', 'float'].includes(paramTypeOf(p).kind)));
   fill('sweepParamEnum', all.filter(p => paramTypeOf(p).kind === 'enum'));
   fill('sweepParamList', all.filter(p => ['str', 'list'].includes(paramTypeOf(p).kind)));
+  fill('sweepParamBool', all.filter(p => paramTypeOf(p).kind === 'bool'));
 }
 
 // ---------- presets (per bundle, localStorage) ----------
@@ -3244,6 +3445,8 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- init: handoff (?handoff=) / direct (?bundle=) / last library bundle ----------
 (async function init() {
+  initBundlePanel();
+  initSplitHandle();
   setHistoryPaneOpen(historyPaneOpen());
   await loadLibrary();
   const params = new URLSearchParams(location.search);

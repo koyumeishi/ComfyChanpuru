@@ -35,6 +35,10 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         current_kind: DeclKind::Graph,
         output_count: 0,
         decl_has_output: HashMap::new(),
+        bool_toggle_defaults: HashMap::new(),
+        bool_toggle_missing: HashSet::new(),
+        toggle_aliases: HashMap::new(),
+        toggle_aliases_missing: HashSet::new(),
     };
 
     // use エイリアス収集
@@ -473,6 +477,15 @@ struct Checker<'a> {
     output_count: usize,
     /// 宣言ごとに出力ノードを含むか (呼び出し側の CCP0401 判定用、宣言順に依存しない)。
     decl_has_output: HashMap<String, bool>,
+    /// 現在の `graph` 宣言の bool param のうち既定値 (bool 定数) を持つもの。
+    /// `if` 条件のトグル判定用 (param 自体は定数として扱わない)。
+    bool_toggle_defaults: HashMap<String, bool>,
+    /// 既定値の無い bool param (トグル `if` では案内付き CCP0314)。
+    bool_toggle_missing: HashSet<String>,
+    /// bool param への `let` エイリアス (名前 → param 名、既定値あり)。
+    toggle_aliases: HashMap<String, String>,
+    /// 既定値の無い bool param への `let` エイリアス。
+    toggle_aliases_missing: HashSet<String>,
 }
 
 const UNROLL_LIMIT: usize = 256;
@@ -516,6 +529,10 @@ impl<'a> Checker<'a> {
         self.current_decl = d.name.clone();
         self.current_kind = d.kind;
         self.output_count = 0;
+        self.bool_toggle_defaults.clear();
+        self.bool_toggle_missing.clear();
+        self.toggle_aliases.clear();
+        self.toggle_aliases_missing.clear();
         self.check_attrs(&d.attrs, "decl");
         let mut env = Env::new();
 
@@ -535,8 +552,10 @@ impl<'a> Checker<'a> {
                 self.diag("CCP0206", p.name_span, format!("duplicate parameter `{}`", p.name));
             }
             // 既定値式はこのパラメータ自身を参照できない (先行パラメータのみ)。
+            let mut default_konst: Option<ConstValue> = None;
             if let Some(def) = &p.default {
                 let typed = self.check_expr(def, &mut env);
+                default_konst = typed.konst.clone();
                 self.check_assignable(
                     &ty,
                     &typed,
@@ -545,6 +564,17 @@ impl<'a> Checker<'a> {
                     &format!("default value of parameter `{}`", p.name),
                 );
                 self.validate_ui_default(p, &ty, &typed);
+            }
+            // bool param は `if` トグル判定用に記録する (graph のみ)。
+            if d.kind == DeclKind::Graph && matches!(ty.unraw(), Ty::Bool) {
+                match &default_konst {
+                    Some(ConstValue::Bool(b)) => {
+                        self.bool_toggle_defaults.insert(p.name.clone(), *b);
+                    }
+                    _ => {
+                        self.bool_toggle_missing.insert(p.name.clone());
+                    }
+                }
             }
             env.bind_current(&p.name, Typed::new(ty.clone()));
         }
@@ -940,6 +970,88 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `let` 束縛が bool トグル param へのエイリアスかどうかを追跡する。
+    /// エイリアスは param そのものの写し (`let on = flag`) のみ。複合式の
+    /// 束縛は実行時 bool 演算として別途診断される (lowering と同じ制限)。
+    fn track_toggle_alias(&mut self, name: &str, value: &Expr, typed: &Typed) {
+        self.toggle_aliases.remove(name);
+        self.toggle_aliases_missing.remove(name);
+        if let ExprKind::Ident(src) = &value.kind {
+            if src != name {
+                if let Some(param) = self.toggle_aliases.get(src).cloned() {
+                    self.toggle_aliases.insert(name.to_owned(), param);
+                    return;
+                }
+                if self.bool_toggle_defaults.contains_key(src) {
+                    self.toggle_aliases.insert(name.to_owned(), src.clone());
+                    return;
+                }
+                if self.toggle_aliases_missing.contains(src)
+                    || self.bool_toggle_missing.contains(src)
+                {
+                    self.toggle_aliases_missing.insert(name.to_owned());
+                    return;
+                }
+            }
+            return;
+        }
+        // param 名への再束縛で定数でなくなった場合はトグル扱いを外す
+        // (定数への再束縛は環境の konst が優先されるためそのままよい)。
+        if typed.konst.is_none() {
+            self.bool_toggle_defaults.remove(name);
+            self.bool_toggle_missing.remove(name);
+        }
+    }
+
+    /// `if` 条件が bool トグル param の論理式かどうかを判定する。
+    /// 戻り値は (論理式か, 既定値の無い param 名一覧)。
+    fn toggle_formula(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        missing: &mut Vec<String>,
+    ) -> bool {
+        match &expr.kind {
+            ExprKind::Bool(_) => true,
+            ExprKind::Ident(name) => {
+                let Some(typed) = env.lookup(name) else {
+                    return false;
+                };
+                if matches!(typed.konst, Some(ConstValue::Bool(_))) {
+                    return true;
+                }
+                if typed.konst.is_some() {
+                    return false;
+                }
+                if self.toggle_aliases.contains_key(name)
+                    || self.bool_toggle_defaults.contains_key(name)
+                {
+                    return true;
+                }
+                if self.toggle_aliases_missing.contains(name)
+                    || self.bool_toggle_missing.contains(name)
+                {
+                    if !missing.contains(name) {
+                        missing.push(name.clone());
+                    }
+                    return true;
+                }
+                false
+            }
+            ExprKind::Unary { op: UnOp::Not, expr: inner } => {
+                self.toggle_formula(inner, env, missing)
+            }
+            ExprKind::Binary { op, lhs, rhs }
+                if matches!(op, BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne) =>
+            {
+                let l = self.toggle_formula(lhs, env, missing);
+                let r = self.toggle_formula(rhs, env, missing);
+                l && r
+            }
+            _ => false,
+        }
+    }
+
     fn check_stmt(&mut self, stmt: &Stmt, env: &mut Env) {
         self.check_attrs(&stmt.attrs, "stmt");
         if stmt.attrs.iter().any(|a| a.name == "limit")
@@ -994,6 +1106,7 @@ impl<'a> Checker<'a> {
                     name,
                     Typed { ty: eff_ty, konst: typed.konst.clone() },
                 );
+                self.track_toggle_alias(name, value, &typed);
             }
             StmtKind::Expr(e) => {
                 self.check_expr(e, env);
@@ -1055,11 +1168,32 @@ impl<'a> Checker<'a> {
                     Some(ConstValue::Bool(false)) => (false, true),
                     _ => {
                         if ct.konst.is_none() && self.in_graph() {
-                            self.diag(
-                                "CCP0314",
-                                cond.span,
-                                "if condition must be a compile-time constant".to_owned(),
-                            );
+                            // 既定値つき bool param の論理式は bundle トグルとして
+                            // 許可する (コンパイルは既定値で決定的、generate で切替)。
+                            let mut missing: Vec<String> = Vec::new();
+                            let is_toggle = self.toggle_formula(cond, env, &mut missing);
+                            if is_toggle && !missing.is_empty() {
+                                self.diag(
+                                    "CCP0314",
+                                    cond.span,
+                                    format!(
+                                        "bool parameter {} used in an `if` condition needs a \
+                                         default value: compile is deterministic on the declared \
+                                         default, and the generate toggle switches bundle variants",
+                                        missing
+                                            .iter()
+                                            .map(|n| format!("`{n}`"))
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    ),
+                                );
+                            } else if !is_toggle {
+                                self.diag(
+                                    "CCP0314",
+                                    cond.span,
+                                    "if condition must be a compile-time constant".to_owned(),
+                                );
+                            }
                         }
                         (false, false)
                     }
@@ -3479,12 +3613,80 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     }
 
     #[test]
-    fn nonconst_if_condition_is_ccp0314() {
+    fn bool_param_if_with_default_is_toggle_not_ccp0314() {
+        // 既定値つき bool param の `if` はトグルとして許可される。
+        // ただし枝内の新規束縛はバリアントによって存在しないため漏れない
+        // (この例では枝の後の `latent` 参照が CCP0201 になる)。
         let src = r#"use comfy.std as n;
 
 pub graph g(flag: bool = true) -> Image {
     if flag {
         let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    }
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+        let diags = check(src);
+        assert!(
+            !diags.iter().any(|d| d.code == "CCP0314"),
+            "toggle if must not be CCP0314: {diags:?}"
+        );
+        assert_has(src, "CCP0201");
+    }
+
+    #[test]
+    fn bool_param_toggle_if_clean_when_rebinding_outer_name() {
+        // 外側の名前の再束縛は従来通り可視 (典型的なトグル分岐の形)。
+        let src = r#"use comfy.std as n;
+
+pub graph g(flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if flag {
+        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
+    }
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+        assert_clean(src);
+    }
+
+    #[test]
+    fn bool_param_if_without_default_is_ccp0314_with_guidance() {
+        let src = r#"use comfy.std as n;
+
+pub graph g(flag: bool) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if flag {
+        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
+    }
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+        let diags = check(src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
+            "missing-default toggle must guide to a default: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn nonconst_if_condition_is_ccp0314() {
+        // bool param 以外の非定数条件 (文字列 param) は従来通り CCP0314。
+        let src = r#"use comfy.std as n;
+
+pub graph g(prompt: str) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if prompt {
+        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
     }
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let image = n.VAEDecode(samples = latent, vae = ckpt.vae);

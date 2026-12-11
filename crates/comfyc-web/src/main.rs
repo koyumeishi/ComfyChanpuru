@@ -1492,6 +1492,11 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         "ui_showcase.chanpuru",
         include_str!("../../../examples/ui_showcase.chanpuru"),
     ),
+    (
+        "bool トグル分岐 (if → bundle variants)",
+        "bundle_toggle.chanpuru",
+        include_str!("../../../examples/bundle_toggle.chanpuru"),
+    ),
 ];
 
 fn handle_samples(request: Request) {

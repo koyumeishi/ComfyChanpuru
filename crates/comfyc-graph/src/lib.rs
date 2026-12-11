@@ -484,6 +484,20 @@ pub struct Param {
     pub format: Option<String>,
 }
 
+/// bool パラメータの `if` 条件で切り替わるバリアントグラフ (bundle toggle)。
+///
+/// コンパイル結果 (prompt / workflow / bundle の既定グラフ) は常に宣言の
+/// 既定値で決定的に1つだけ生成し、他の分岐はバリアントとしてここに残す。
+/// bundle 化時に各バリアントも prompt 形式へ変換され、生成アプリが
+/// トグル値に応じて選んでパラメータをパッチする。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphVariant {
+    /// トグル条件: (param index, そのバリアントでの bool 値) の全組み合わせ。
+    pub when: Vec<(u32, bool)>,
+    /// この組み合わせで低下したグラフ (`variants` は空)。
+    pub graph: Box<Graph>,
+}
+
 /// グラフ全体。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
@@ -491,6 +505,10 @@ pub struct Graph {
     pub params: Vec<Param>,
     /// 出力ノード id (暗黙ルート収集の結果)。
     pub outputs: Vec<NodeId>,
+    /// bool param の `if` 条件に対するバリアント (既定グラフ以外)。
+    /// 空 = バリアントなし (従来形式)。
+    #[serde(default)]
+    pub variants: Vec<GraphVariant>,
 }
 
 impl Graph {
@@ -585,6 +603,7 @@ mod tests {
             ],
             params: Vec::new(),
             outputs: vec!["pos".into()],
+            variants: Vec::new(),
         };
         let order = topological_order(&graph).expect("acyclic");
         assert_eq!(order, vec![1, 0]);
@@ -742,6 +761,7 @@ mod tests {
             ],
             params: Vec::new(),
             outputs: vec!["a".into()],
+            variants: Vec::new(),
         };
         assert!(topological_order(&graph).is_err());
     }
