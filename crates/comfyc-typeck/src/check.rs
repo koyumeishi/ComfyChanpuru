@@ -20,7 +20,9 @@ use comfyc_schema::{
 };
 use comfyc_syntax::ast::*;
 
-use crate::{const_ty, fmt_const_float, schema_const_to_graph, ty_from_type_expr, Ty};
+use crate::{
+    const_ty, fmt_const_float, schema_const_to_graph, ty_from_type_expr, Ty, WidgetKind,
+};
 
 /// ファイル全体を型検査し、診断を位置順 (重複除去済み) で返す。
 pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
@@ -108,6 +110,43 @@ impl Typed {
     fn unknown() -> Self {
         Typed { ty: Ty::Unknown, konst: None }
     }
+}
+
+/// 色文字列か (`#rgb` / `#rrggbb` / `#rrggbbaa` / `rgb(...)` / CSS 色名)。
+/// emit 側の color chart 判定と同規則。
+fn is_color_string(s: &str) -> bool {
+    let v = s.trim().to_ascii_lowercase();
+    if let Some(hex) = v.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if v.starts_with("rgb(") || v.starts_with("rgba(") {
+        return true;
+    }
+    const CSS_NAMES: &[&str] = &[
+        "black", "white", "red", "green", "lime", "blue", "yellow", "cyan", "aqua",
+        "magenta", "fuchsia", "orange", "purple", "pink", "gray", "grey", "silver",
+        "brown", "navy", "teal", "maroon", "olive",
+    ];
+    CSS_NAMES.contains(&v.as_str())
+}
+
+/// ファイル名の拡張子が widget 種別に合うか (明示 widget 型の既定値検証用)。
+fn media_ext_matches(kind: WidgetKind, filename: &str) -> bool {
+    let base = filename.rsplit('/').next().unwrap_or(filename);
+    let Some(ext) = base.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()) else {
+        return false;
+    };
+    let exts: &[&str] = match kind {
+        WidgetKind::Image => &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
+        WidgetKind::Audio => &["wav", "mp3", "flac", "ogg", "m4a", "aac"],
+        WidgetKind::Video => &["mp4", "webm", "mov", "mkv", "avi", "m4v"],
+        WidgetKind::File => &[
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "wav", "mp3", "flac",
+            "ogg", "m4a", "aac", "mp4", "webm", "mov", "mkv", "avi", "m4v",
+        ],
+        _ => &[],
+    };
+    exts.contains(&ext.as_str())
 }
 
 /// 純粋式の抽象評価結果 (`fn` 呼び出しの定数伝播用)。
@@ -245,6 +284,9 @@ impl<'a> Checker<'a> {
                     format!("parameter `{}` cannot have socket type `{ty}`", p.name),
                 );
             }
+            if d.kind == DeclKind::Graph {
+                self.validate_widget_combo(p, &ty);
+            }
             if env.contains_current(&p.name) {
                 self.diag("CCP0206", p.name_span, format!("duplicate parameter `{}`", p.name));
             }
@@ -258,6 +300,9 @@ impl<'a> Checker<'a> {
                     "CCP0302",
                     &format!("default value of parameter `{}`", p.name),
                 );
+                if d.kind == DeclKind::Graph {
+                    self.validate_widget_default(p, &ty, &typed);
+                }
             }
         }
 
@@ -283,6 +328,120 @@ impl<'a> Checker<'a> {
                     "missing trailing expression for the declared return type".to_owned(),
                 ),
             }
+        }
+    }
+
+    /// 明示 widget 型 (`widget.checkbox<bool>` 等) の型引数との組み合わせ検証。
+    /// 種別と内側の型の不一致は CCP0317 (08-generate-widgets.md §6)。
+    fn validate_widget_combo(&mut self, p: &Param, ty: &Ty) {
+        let Ty::Widget { kind, inner } = ty else { return };
+        let kind = *kind;
+        let inner = inner.unraw();
+        if !matches!(p.ty.kind, TypeKind::Generic { .. })
+            && matches!(kind, WidgetKind::Slider | WidgetKind::Number | WidgetKind::List)
+        {
+            self.diag(
+                "CCP0317",
+                p.ty.span,
+                format!(
+                    "`widget.{}` requires a type argument (e.g. `widget.{}`)",
+                    kind.as_str(),
+                    match kind {
+                        WidgetKind::Slider => "slider<float>",
+                        WidgetKind::Number => "number<int>",
+                        _ => "list<float>",
+                    }
+                ),
+            );
+            return;
+        }
+        let expected = match kind {
+            WidgetKind::Checkbox => "bool",
+            WidgetKind::Color | WidgetKind::Text => "str",
+            WidgetKind::ColorChart => "list<str>",
+            WidgetKind::Image | WidgetKind::Audio | WidgetKind::Video | WidgetKind::File
+            | WidgetKind::Select => "DynamicEnum",
+            WidgetKind::Slider | WidgetKind::Number => "int or float",
+            WidgetKind::List => "list<T>",
+        };
+        let ok = match kind {
+            WidgetKind::Checkbox => matches!(inner, Ty::Bool),
+            WidgetKind::Color | WidgetKind::Text => matches!(inner, Ty::Str),
+            WidgetKind::ColorChart => {
+                matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Str))
+            }
+            WidgetKind::Image
+            | WidgetKind::Audio
+            | WidgetKind::Video
+            | WidgetKind::File
+            | WidgetKind::Select => matches!(inner, Ty::Str),
+            WidgetKind::Slider | WidgetKind::Number => matches!(
+                inner,
+                Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
+            ),
+            WidgetKind::List => matches!(inner, Ty::List(_)),
+        };
+        if !ok {
+            self.diag(
+                "CCP0317",
+                p.ty.span,
+                format!(
+                    "`widget.{}` requires {expected}, found `{inner}`",
+                    kind.as_str()
+                ),
+            );
+        }
+    }
+
+    /// 明示 widget 型の既定値検証 (色文字列・メディア拡張子)。
+    /// 宣言で種別を明示しているため、既定値もその種別に合うものを要求する。
+    fn validate_widget_default(&mut self, p: &Param, ty: &Ty, typed: &Typed) {
+        let Ty::Widget { kind, .. } = ty else { return };
+        let Some(konst) = &typed.konst else { return };
+        let bad = |checker: &mut Checker, what: String, span: Span| {
+            checker.diag("CCP0317", span, what);
+        };
+        match (kind, konst) {
+            (WidgetKind::Color, ConstValue::Str(s)) if !is_color_string(s) => {
+                bad(
+                    self,
+                    format!(
+                        "default of `widget.color` parameter `{}` is not a color: `{s}`",
+                        p.name
+                    ),
+                    p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
+                );
+            }
+            (WidgetKind::ColorChart, ConstValue::List(items)) => {
+                if let Some(item) = items.iter().find(|v| {
+                    !matches!(v, ConstValue::Str(s) if is_color_string(s))
+                }) {
+                    bad(
+                        self,
+                        format!(
+                            "default of `widget.color_chart` parameter `{}` contains a non-color element: `{item:?}`",
+                            p.name
+                        ),
+                        p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
+                    );
+                }
+            }
+            (
+                WidgetKind::Image | WidgetKind::Audio | WidgetKind::Video | WidgetKind::File,
+                ConstValue::Str(s),
+            ) if !s.is_empty() && !media_ext_matches(*kind, s) => {
+                bad(
+                    self,
+                    format!(
+                        "default of `widget.{}` parameter `{}` is not a {} file: `{s}`",
+                        kind.as_str(),
+                        p.name,
+                        kind.as_str()
+                    ),
+                    p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
+                );
+            }
+            _ => {}
         }
     }
 
@@ -867,6 +1026,38 @@ impl<'a> Checker<'a> {
                 Typed::unknown()
             }
             ExprKind::Field { base, name: class, .. } => {
+                // 明示 widget 型の `.get()` は透過ラッパーを外す恒等呼び出し
+                // (値そのままでも使えるが、widget であることを使用箇所で示せる)。
+                if class == "get" {
+                    let bt = self.check_expr(base, env);
+                    for a in args {
+                        self.check_expr(&a.value, env);
+                    }
+                    // 内側の型をそのまま返す (DynamicEnum 等の性質を潰さない)。
+                    let widget_inner = match &bt.ty {
+                        Ty::Widget { inner, .. } => Some((**inner).clone()),
+                        _ => None,
+                    };
+                    if let Some(inner_ty) = widget_inner {
+                        if !args.is_empty() {
+                            self.diag(
+                                "CCP0317",
+                                whole.span,
+                                "`widget.get()` takes no arguments".to_owned(),
+                            );
+                        }
+                        return Typed {
+                            ty: inner_ty,
+                            konst: bt.konst,
+                        };
+                    }
+                    self.diag(
+                        "CCP0313",
+                        callee.span,
+                        format!("`{}` has no method `get` (only widget types do)", bt.ty),
+                    );
+                    return Typed::unknown();
+                }
                 if let ExprKind::Ident(alias) = &base.kind {
                     if env.lookup(alias).is_some() {
                         self.check_expr(callee, env);
@@ -1346,6 +1537,10 @@ impl<'a> Checker<'a> {
                 }
                 // math ライブラリ関数: 定数オペランドなら折り込み、実行時値なら Runtime。
                 if let ExprKind::Field { base, name: fname, .. } = &callee.kind {
+                    // widget 型の `.get()` は恒等 (基部の評価結果そのまま)。
+                    if fname == "get" {
+                        return self.eval_pure(base, env, depth);
+                    }
                     if let ExprKind::Ident(alias) = &base.kind {
                         if self.aliases.get(alias).map(String::as_str)
                             == Some(MATH_LIBRARY_NAMESPACE)
@@ -1689,7 +1884,7 @@ impl<'a> Checker<'a> {
         typed: &Typed,
         span: Span,
     ) {
-        let raw = matches!(typed.ty, Ty::Raw(_) | Ty::DynamicEnum);
+        let raw = typed.ty.is_raw_like();
         let actual = typed.ty.unraw().clone();
         if actual.is_unknown() {
             return;
@@ -1943,7 +2138,7 @@ impl<'a> Checker<'a> {
     ) {
         let exp = expected.unraw().clone();
         let act = typed.ty.unraw().clone();
-        let raw = matches!(typed.ty, Ty::Raw(_) | Ty::DynamicEnum);
+        let raw = typed.ty.is_raw_like();
         if exp.is_unknown() || act.is_unknown() {
             return;
         }
@@ -2860,5 +3055,74 @@ pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum 
             &VALID.replace("steps = 20", "steps = 0"),
             "CCP0307",
         );
+    }
+
+    const WIDGET_SIG: &str = "pub graph txt2img(prompt: str, seed: seed = random) -> Image {";
+
+    #[test]
+    fn explicit_widget_types_are_transparent_and_get_is_identity() {
+        // widget.slider<float> は .get() でも直接でも同じ値として使える。
+        let src = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, cfg_w: widget.number<float> = 8.0) -> Image {",
+            )
+            .replace("steps = 20", "steps = steps_w.get()")
+            .replace("cfg = 8.0", "cfg = cfg_w");
+        assert_clean(&src);
+        // widget.image は DynamicEnum と同等に enum widget へ接続できる。
+        let src = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, img_w: widget.image = \"photo.png\") -> Image {",
+            )
+            .replace(
+                "ckpt_name = \"v1-5-pruned-emaonly.safetensors\"",
+                "ckpt_name = img_w.get()",
+            );
+        assert_clean(&src);
+        // widget.color / color_chart / checkbox の正しい宣言・既定値は通る。
+        let src = VALID.replace(
+            WIDGET_SIG,
+            "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\", pal: widget.color_chart = [\"#ff0000\", \"rgb(0, 0, 255)\"], flag: widget.checkbox<bool> = true) -> Image {",
+        );
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn explicit_widget_mismatches_are_ccp0317() {
+        let with_param = |decl: &str| {
+            VALID.replace(
+                WIDGET_SIG,
+                &format!("pub graph txt2img(prompt: str, seed: seed = random, {decl}) -> Image {{"),
+            )
+        };
+        // 種別と内側の型の不一致
+        assert_has(&with_param("bad: widget.checkbox<str> = \"x\""), "CCP0317");
+        assert_has(&with_param("bad: widget.slider<str> = \"x\""), "CCP0317");
+        // 型引数の省略 (slider / number / list は引数必須)
+        assert_has(&with_param("lv: widget.slider = 0.5"), "CCP0317");
+        assert_has(&with_param("lv: widget.list = [1.0]"), "CCP0317");
+        // 色でない既定値
+        assert_has(&with_param("tint: widget.color = \"banana\""), "CCP0317");
+        assert_has(
+            &with_param("pal: widget.color_chart = [\"#ff0000\", \"banana\"]"),
+            "CCP0317",
+        );
+        // 拡張子が種別と合わない既定値
+        assert_has(&with_param("img_w: widget.image = \"song.mp3\""), "CCP0317");
+        assert_has(&with_param("snd_w: widget.audio = \"pic.png\""), "CCP0317");
+        // .get() は widget 型以外では CCP0313、引数付きは CCP0317
+        assert_has(
+            &VALID.replace("steps = 20", "steps = prompt.get()"),
+            "CCP0313",
+        );
+        let src = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int> = 20) -> Image {",
+            )
+            .replace("steps = 20", "steps = steps_w.get(1)");
+        assert_has(&src, "CCP0317");
     }
 }

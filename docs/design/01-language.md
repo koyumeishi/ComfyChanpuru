@@ -303,6 +303,14 @@ if color_grade {
 - `seed` は専用型。`random` / `fixed(n)` / `increment(from)` を指定でき、
   アプリ側の `control_after_generate` 相当として manifest に記録する
   (JSON には送らない — フロントエンド専用機能のため)。
+- generate のコントロール種別を宣言で明示する **widget 型** (`widget.*`) がある
+  (詳細は [`08-generate-widgets.md`](08-generate-widgets.md) §6):
+  `widget.checkbox<bool>` / `widget.color` / `widget.color_chart` /
+  `widget.image` / `widget.audio` / `widget.video` / `widget.file` /
+  `widget.select` / `widget.slider<float>` / `widget.number<int>` /
+  `widget.text` / `widget.list<T>`。
+  値としては内側の型そのものとして使え、`.get()` で取り出すこともできる
+  (どちらも同じ値)。種別と内側の型・既定値が合わない組み合わせは CCP0317。
 
 ### 5.5 Bypass / Mute の表現
 

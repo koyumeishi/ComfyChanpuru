@@ -334,6 +334,20 @@ widget の仕様からコントロールを選ぶようにした（設計:
   変えない。CURVE 等のオブジェクト widget は位置を空けて占める既存方針のまま
   未対応（08 §4）。
 
+## 明示 widget 型の追加（2026-12-11 追加）
+
+コントロール判定が名前・既定値・使用先からの推定に依存していたため、言語側に
+明示 widget 型を追加した（設計: [`design/08-generate-widgets.md`](design/08-generate-widgets.md) §6）。
+
+- 書式: `widget.checkbox<bool>` / `widget.color` / `widget.color_chart` /
+  `widget.image` / `widget.audio` / `widget.video` / `widget.file` /
+  `widget.select` / `widget.slider<float<0.0..=1.0>>` / `widget.number<int>` /
+  `widget.text` / `widget.list<T>`（省略形も可）。ドット区切り型名を文法に追加。
+- 値は内側の型として透過的に使え、`.get()` も恒等として受理する。
+  種別と内側の型・既定値の不一致は CCP0317 でコンパイル時に弾く。
+- lowering が種別を `Param.widget` に記録し、emit は推定より優先して
+  descriptor を決める。推定は明示の無いパラメータと旧 bundle のフォールバック。
+
 ## 次の作業順序（提案）
 
 1. DYNAMICCOMBO のサブ入力表現を言語に取り込むか判断する。

@@ -856,6 +856,12 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         desc["widget"] = json!("seed");
     }
 
+    // 明示 widget.* 型 (param.widget) があれば推定結果を上書きする。
+    // これにより宣言だけでコントロールが決定的に決まる (08 §6)。
+    if let Some(w) = param.widget.as_deref() {
+        apply_explicit_widget(&mut desc, w, &widgets);
+    }
+
     if let Some(tooltip) = widgets
         .iter()
         .filter_map(|w| w.tooltip.as_deref())
@@ -870,6 +876,56 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         desc["control_after_generate"] = json!(true);
     }
     desc
+}
+
+/// 明示 widget 型 (`widget.checkbox<bool>` 等) の種別を descriptor に反映する。
+/// 推定 (名前・既定値・使用先からの heuristic) より優先され、宣言がそのまま
+/// コントロール種別を決める。種別名は lower の `param_widget_kind` が正規化済み。
+fn apply_explicit_widget(desc: &mut Value, widget: &str, widgets: &[&WidgetSpec]) {
+    let remove_media = |desc: &mut Value| {
+        if let Some(obj) = desc.as_object_mut() {
+            obj.remove("media");
+        }
+    };
+    match widget {
+        "checkbox" => {
+            desc["widget"] = json!("checkbox");
+            // on/off は全使用先が同一 bool-enum のときだけ (推定時と同じ規則)。
+            let mut maps = widgets.iter().filter_map(|w| w.bool_map.as_ref());
+            if let Some(first) = maps.next() {
+                if !widgets.iter().any(|w| w.bool_map.is_none()) && maps.all(|m| m == first) {
+                    desc["on"] = json!(first.on);
+                    desc["off"] = json!(first.off);
+                }
+            }
+        }
+        "color" => {
+            desc["widget"] = json!("color");
+            desc["format"] = json!("hex");
+            remove_media(desc);
+        }
+        "image" | "audio" | "video" | "file" => {
+            desc["widget"] = json!("file");
+            desc["media"] = json!(widget);
+        }
+        "color_chart" => {
+            desc["widget"] = json!("list");
+            desc["element_widget"] = json!("color");
+            remove_media(desc);
+        }
+        "select" => {
+            desc["widget"] = json!("select");
+            remove_media(desc);
+        }
+        "slider" => desc["widget"] = json!("slider"),
+        "number" => desc["widget"] = json!("number"),
+        "text" => {
+            desc["widget"] = json!("text");
+            remove_media(desc);
+        }
+        "list" => desc["widget"] = json!("list"),
+        _ => {}
+    }
 }
 
 /// メディア種別の推定 (generate の従来 heuristic をコンパイラ側へ移したもの)。
@@ -1170,6 +1226,7 @@ mod tests {
                 max: None,
                 max_exclusive: false,
                 element_ty: None,
+                widget: None,
             }],
             outputs: vec!["txt2img/ksampler#0".into()],
         }
@@ -1227,6 +1284,7 @@ mod tests {
                 max: None,
                 max_exclusive: false,
                 element_ty: None,
+                widget: None,
             }],
             outputs: vec!["n".into()],
         };
@@ -1463,6 +1521,7 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
+                widget: None,
         });
         let ksampler = graph
             .nodes
@@ -1480,6 +1539,7 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
+                widget: None,
         });
         ksampler
             .inputs
@@ -1556,6 +1616,7 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
+                widget: None,
         });
         let ksampler = graph
             .nodes
@@ -1592,6 +1653,7 @@ mod tests {
             max: Some(C::Int(20000)),
             max_exclusive: false,
             element_ty: None,
+                widget: None,
         });
         // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
         graph.params.push(Param {
@@ -1603,6 +1665,7 @@ mod tests {
             max: Some(C::Float(20.0)),
             max_exclusive: true,
             element_ty: None,
+                widget: None,
         });
         let ksampler = graph
             .nodes
@@ -1851,6 +1914,7 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
+                widget: None,
         }
     }
 
@@ -1969,5 +2033,50 @@ mod tests {
         assert_eq!(enum_node["widgets_values"][0], "disable");
         let color_node = find_node(&workflow, "ColorNode");
         assert_eq!(color_node["widgets_values"][0], "#aabbcc");
+    }
+
+    #[test]
+    fn explicit_widget_kind_overrides_inference() {
+        // 明示 widget.* 型 (Param.widget) は名前・既定値・使用先からの推定より優先する。
+        let schema = widget_fixture_schema();
+        let mut bg = widget_param(0, "bg", "str", Some(C::Str("#112233".into())));
+        bg.widget = Some("color".into());
+        let mut count = widget_param(1, "count", "int", Some(C::Int(5)));
+        count.min = Some(C::Int(0));
+        count.max = Some(C::Int(10));
+        count.widget = Some("number".into());
+        let mut pal = widget_param(2, "pal", "list", Some(C::List(vec![])));
+        pal.element_ty = Some("str".into());
+        pal.widget = Some("color_chart".into());
+        let graph = Graph {
+            nodes: vec![
+                // COLOR でない通常の STRING widget への接続でも明示が勝つ
+                Node::new("g/list", "ListNode")
+                    .with_input("items", InputValue::Param { index: 0 }),
+                Node::new("g/num", "ListNode")
+                    .with_input("items", InputValue::Param { index: 1 }),
+                Node::new("g/pal", "ListNode")
+                    .with_input("items", InputValue::Param { index: 2 }),
+            ],
+            params: vec![bg, count, pal],
+            outputs: vec!["g/list".into()],
+        };
+        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
+        let by_name = |n: &str| {
+            bundle["params"]
+                .as_array()
+                .expect("params")
+                .iter()
+                .find(|p| p["name"] == n)
+                .unwrap_or_else(|| panic!("param {n}"))
+                .clone()
+        };
+        assert_eq!(by_name("bg")["type"]["widget"], "color");
+        assert_eq!(by_name("bg")["type"]["format"], "hex");
+        // 範囲があっても明示 number が slider 推定に勝つ
+        assert_eq!(by_name("count")["type"]["widget"], "number");
+        assert_eq!(by_name("count")["type"]["min"], json!(0));
+        // 空リストでも明示 color_chart が element_widget: color になる
+        assert_eq!(by_name("pal")["type"]["element_widget"], "color");
     }
 }

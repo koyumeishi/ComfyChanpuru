@@ -270,7 +270,21 @@ impl Lowerer {
             return TypeExpr { span, kind: TypeKind::Name(String::new()) };
         };
         let base = match first {
-            NodeOrToken::Token(tok) => tok.text().to_owned(),
+            NodeOrToken::Token(tok) => {
+                // `widget.checkbox` のようなドット区切り名を連結する。
+                let mut s = tok.text().to_owned();
+                for el in elems.iter().skip(1) {
+                    match el {
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Dot => s.push('.'),
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
+                            s.push_str(t.text())
+                        }
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Whitespace => {}
+                        _ => break,
+                    }
+                }
+                s
+            }
             NodeOrToken::Node(_) => String::new(),
         };
         if elems.len() == 1 {

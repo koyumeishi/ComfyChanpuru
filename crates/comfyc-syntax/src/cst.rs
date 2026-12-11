@@ -647,6 +647,14 @@ impl Builder {
             }
             _ if self.at_name() => {
                 self.bump();
+                // `widget.checkbox` のようなドット区切り型名を許可する
+                // (明示 widget 型。08-generate-widgets.md §6)。
+                while self.at(SyntaxKind::Dot)
+                    && self.sig_leaf(1).map(|l| l.kind) == Some(SyntaxKind::Ident)
+                {
+                    self.bump(); // .
+                    self.bump(); // ident
+                }
                 if self.at(SyntaxKind::Lt) {
                     let next = self.sig_leaf(1).map(|l| l.kind);
                     let len_cmp = self.sig_leaf(1).is_some_and(|l| {

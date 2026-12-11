@@ -43,7 +43,9 @@
 | `media` | file の種別 (`"image"` / `"audio"` / `"video"` / `"file"`) |
 | `element_widget` | list 要素の widget (`"color"` / `"file"`)。要素種別は既存の `element_kind` |
 
-判定は**使用先 widget の仕様**から行う（`comfyc-schema` の正規化結果）:
+判定は**使用先 widget の仕様**から行う（`comfyc-schema` の正規化結果）。
+ただし言語側で `widget.*` 型を明示した場合はそちらが最優先される
+（§6。推定は明示の無いパラメータだけのフォールバック）:
 
 - **checkbox**: param が `bool`（宣言型 bool、または bool-enum 吸収済み
   widget への接続）。`bool_map` が全使用箇所で同一なら `on`/`off` を載せる。
@@ -123,7 +125,42 @@ prompt への変換責任:
   載せず bool のままにする（曖昧な変換をしない）。workflow 側は使用箇所ごとに
   変換されるためそちらは正しい。
 
-## 6. 実装箇所
+## 6. 明示 widget 型（決定的指定）
+
+推定は名前・既定値・使用先に依存するため、同じ宣言でも表示が変わりうる。
+そこで言語側に明示 widget 型を用意し、**宣言がコントロールをそのまま決める**
+形を正規の経路とする（推定はプレーンな型のパラメータに対する互換フォールバック）:
+
+```chanpuru
+pub graph g(
+    outline: widget.checkbox<bool> = true,          // checkbox
+    tint: widget.color = "#ffffff",                 // 色コントロール (hex)
+    src: widget.image = "photo.png",                //画像ファイル選択
+    pal: widget.color_chart = ["#ff0000", "#00ff00"], // 色見本 (スウォッチ列)
+    level: widget.slider<float<0.0..=1.0>> = 0.5,   // slider
+    count: widget.number<int> = 3,                  // 数値欄
+) -> Image { ... }
+```
+
+- 書式: `widget.<種別>`（省略形。内側の型は種別から決まる）と
+  `widget.<種別><型>` の両対応。種別は `checkbox` / `color` / `color_chart` /
+  `image` / `audio` / `video` / `file` / `select` / `slider` / `number` /
+  `text` / `list`。
+- widget 型の値は内側の型としてそのまま使え（透過ラッパー）、使用箇所で
+  明示したい場合は `.get()` で取り出せる。どちらも同じ値であり、`.get()` は
+  恒等（引数不可）。
+- 検証（CCP0317）: 種別と内側の型の組み合わせ（例 `widget.checkbox<str>`）、
+  `slider`/`number`/`list` の型引数省略、既定値が種別に合わない場合
+  （色でない文字列、拡張子の不一致など）をコンパイル時に弾く。
+- descriptor では `param.widget`（種別名）として記録され、emit は推定より
+  優先して `widget` / `media` / `element_widget` / `format` を決める。
+  明示が無いパラメータについては §2 の推定がそのまま使われる（旧 bundle も
+  従来 heuristic で表示できる）。
+- 残る推定: `widget.list<T>` の要素がファイルかどうかは使用先の仕様から
+  決まる（要素側にも `widget.file` のような複合指定は無い）。ここは宣言の
+  範囲外として明記する。
+
+## 7. 実装箇所
 
 | クレート / ファイル | 内容 |
 |---|---|

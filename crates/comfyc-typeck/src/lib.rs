@@ -54,13 +54,99 @@ pub enum Ty {
     /// 候補集合はコンパイル時に閉じず、値検査をしない点は `Unchecked<str>` と同じだが、
     /// 用途は「サーバ依存の候補 (ファイル・モデル・sampler 等) を持つ列挙接続」に限る。
     DynamicEnum,
+    /// 明示 widget 型 (`widget.checkbox<bool>` 等、08-generate-widgets.md §6)。
+    /// generate のコントロール種別を宣言から決定的に決めるための透過ラッパーで、
+    /// 型互換性は `inner` と同一 (`unraw()` で外れる)。値としてはそのまま使え、
+    /// `.get()` も恒等として受理する。
+    Widget { kind: WidgetKind, inner: Box<Ty> },
+}
+
+/// 明示 widget 型の種別 (`widget.` の後の部分)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WidgetKind {
+    Checkbox,
+    Color,
+    ColorChart,
+    Image,
+    Audio,
+    Video,
+    File,
+    Select,
+    Slider,
+    Number,
+    Text,
+    List,
+}
+
+impl WidgetKind {
+    /// bundle descriptor の `widget` 名 (`checkbox` / `color` / …)。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WidgetKind::Checkbox => "checkbox",
+            WidgetKind::Color => "color",
+            WidgetKind::ColorChart => "color_chart",
+            WidgetKind::Image => "image",
+            WidgetKind::Audio => "audio",
+            WidgetKind::Video => "video",
+            WidgetKind::File => "file",
+            WidgetKind::Select => "select",
+            WidgetKind::Slider => "slider",
+            WidgetKind::Number => "number",
+            WidgetKind::Text => "text",
+            WidgetKind::List => "list",
+        }
+    }
+
+    /// 型引数の省略形 (`widget.checkbox`) での内側の型。
+    pub fn default_inner(&self) -> Ty {
+        match self {
+            WidgetKind::Checkbox => Ty::Bool,
+            WidgetKind::Color | WidgetKind::Text => Ty::Str,
+            WidgetKind::ColorChart => Ty::List(Box::new(Ty::Str)),
+            WidgetKind::Image
+            | WidgetKind::Audio
+            | WidgetKind::Video
+            | WidgetKind::File
+            | WidgetKind::Select => Ty::DynamicEnum,
+            WidgetKind::List => Ty::List(Box::new(Ty::Unknown)),
+            WidgetKind::Slider | WidgetKind::Number => Ty::Float,
+        }
+    }
+}
+
+/// `widget.checkbox` のようなドット区切り型名から種別を取り出す。
+/// 接頭辞・種別名は大文字小文字を区別しない。
+pub fn widget_kind_of(name: &str) -> Option<WidgetKind> {
+    let mut parts = name.splitn(2, '.');
+    let head = parts.next()?;
+    let tail = parts.next()?;
+    if !head.eq_ignore_ascii_case("widget") {
+        return None;
+    }
+    match tail.to_ascii_lowercase().as_str() {
+        "checkbox" => Some(WidgetKind::Checkbox),
+        "color" => Some(WidgetKind::Color),
+        "color_chart" => Some(WidgetKind::ColorChart),
+        "image" => Some(WidgetKind::Image),
+        "audio" => Some(WidgetKind::Audio),
+        "video" => Some(WidgetKind::Video),
+        "file" => Some(WidgetKind::File),
+        "select" => Some(WidgetKind::Select),
+        "slider" => Some(WidgetKind::Slider),
+        "number" => Some(WidgetKind::Number),
+        "text" => Some(WidgetKind::Text),
+        "list" => Some(WidgetKind::List),
+        _ => None,
+    }
 }
 
 impl Ty {
-    /// `Unchecked` (旧名 `Raw`) を外した内側。`DynamicEnum` は `str` として扱う。
+    /// `Unchecked` (旧名 `Raw`) と明示 widget 型を外した内側。
+    /// `DynamicEnum` は `str` として扱う。
     pub fn unraw(&self) -> &Ty {
         match self {
             Ty::Raw(inner) => inner,
+            Ty::Widget { inner, .. } => inner.unraw(),
             Ty::DynamicEnum => &Ty::Str,
             other => other,
         }
@@ -68,6 +154,15 @@ impl Ty {
 
     pub fn is_unknown(&self) -> bool {
         matches!(self, Ty::Unknown)
+    }
+
+    /// 値検査を放棄する型 (`Unchecked` / `DynamicEnum`、widget ラッパー越し含む) か。
+    pub fn is_raw_like(&self) -> bool {
+        match self {
+            Ty::Raw(_) | Ty::DynamicEnum => true,
+            Ty::Widget { inner, .. } => inner.is_raw_like(),
+            _ => false,
+        }
     }
 }
 
@@ -120,6 +215,7 @@ impl fmt::Display for Ty {
             }
             Ty::Raw(inner) => write!(f, "Unchecked<{inner}>"),
             Ty::DynamicEnum => write!(f, "DynamicEnum"),
+            Ty::Widget { kind, inner } => write!(f, "widget.{}<{inner}>", kind.as_str()),
         }
     }
 }
@@ -142,9 +238,22 @@ fn fmt_usize(v: &Option<usize>) -> String {
 /// プリミティブ名 (`int`/`float`/`str`/`bool`/`seed`) は小文字比較で判定する。
 pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
     match &te.kind {
-        TypeKind::Name(name) => name_ty(name),
+        TypeKind::Name(name) => match widget_kind_of(name) {
+            Some(kind) => Ty::Widget { kind, inner: Box::new(kind.default_inner()) },
+            None => name_ty(name),
+        },
         TypeKind::Generic { base, arg } => {
             let inner = ty_from_type_expr(arg);
+            if let Some(kind) = widget_kind_of(base) {
+                // list / color_chart は引数が要素型で、内側は list 型になる。
+                let inner = match kind {
+                    WidgetKind::List | WidgetKind::ColorChart => {
+                        Ty::List(Box::new(inner))
+                    }
+                    _ => inner,
+                };
+                return Ty::Widget { kind, inner: Box::new(inner) };
+            }
             match base.as_str() {
                 "list" => Ty::List(Box::new(inner)),
                 // Unchecked<T> が正規名。Raw<T> は旧名の別名として受理する。

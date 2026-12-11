@@ -323,6 +323,11 @@ pub struct Param {
     /// `list<T>` の要素型の基本名 (`list<float>` → `"float"`)。list 型以外は None。
     #[serde(default)]
     pub element_ty: Option<String>,
+    /// 明示 widget 型の種別 (`widget.checkbox<bool>` → `Some("checkbox")`)。
+    /// 宣言があれば generate のコントロールはこれを最優先し、推定はしない
+    /// (08-generate-widgets.md §6)。明示が無い場合は None (従来の推定にフォールバック)。
+    #[serde(default)]
+    pub widget: Option<String>,
 }
 
 /// グラフ全体。

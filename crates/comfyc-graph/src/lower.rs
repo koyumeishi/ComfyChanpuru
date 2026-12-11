@@ -377,6 +377,7 @@ impl<'a> Builder<'a> {
                 max: declared_max,
                 max_exclusive,
                 element_ty: param_element_ty(&p.ty),
+                widget: param_widget_kind(&p.ty),
             });
             env.bind_current(
                 &p.name,
@@ -782,6 +783,20 @@ impl<'a> Builder<'a> {
                 Value::Unit
             }
             ExprKind::Field { base, name: class, .. } => {
+                // 明示 widget 型の `.get()` は恒等 (透過ラッパーを外すだけ)。
+                // 型検査で widget 型の場合だけ通るため、param / 定数なら基部を返す。
+                if class == "get" {
+                    let bound_ident = matches!(&base.kind, ExprKind::Ident(n) if env.lookup(n).is_some());
+                    if bound_ident || !matches!(&base.kind, ExprKind::Ident(_)) {
+                        let v = self.eval_expr(base, env, None);
+                        if matches!(v, Value::Param(_) | Value::SeedParam(_) | Value::Const(_)) {
+                            for a in args {
+                                self.eval_expr(&a.value, env, None);
+                            }
+                            return v;
+                        }
+                    }
+                }
                 if let ExprKind::Ident(alias) = &base.kind {
                     if env.lookup(alias).is_none() {
                         if self.aliases.get(alias).map(String::as_str)
@@ -1317,16 +1332,69 @@ fn param_is_seed(ty: &TypeExpr) -> bool {
     matches!(&ty.kind, TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
 }
 
+/// 明示 widget 型 (`widget.checkbox<bool>` 等) の種別名。
+/// `widget.` 接頭辞の後の部分を小文字化して返す。該当しなければ None。
+fn widget_kind_of(name: &str) -> Option<&'static str> {
+    let (head, tail) = name.split_once('.')?;
+    if !head.eq_ignore_ascii_case("widget") {
+        return None;
+    }
+    match tail.to_ascii_lowercase().as_str() {
+        "checkbox" => Some("checkbox"),
+        "color" => Some("color"),
+        "color_chart" => Some("color_chart"),
+        "image" => Some("image"),
+        "audio" => Some("audio"),
+        "video" => Some("video"),
+        "file" => Some("file"),
+        "select" => Some("select"),
+        "slider" => Some("slider"),
+        "number" => Some("number"),
+        "text" => Some("text"),
+        "list" => Some("list"),
+        _ => None,
+    }
+}
+
+/// 宣言型から明示 widget 種別を取り出す (`widget.checkbox` / `widget.checkbox<bool>` 両対応)。
+fn param_widget_kind(ty: &TypeExpr) -> Option<String> {
+    match &ty.kind {
+        TypeKind::Name(n) => widget_kind_of(n).map(str::to_owned),
+        TypeKind::Generic { base, .. } => widget_kind_of(base).map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// 明示 widget 型の省略形 (`widget.checkbox`) に対応する基本型名。
+fn widget_default_ty(kind: &str) -> &'static str {
+    match kind {
+        "checkbox" => "bool",
+        "color" | "text" => "str",
+        "color_chart" | "list" => "list",
+        "image" | "audio" | "video" | "file" | "select" => "dynamicenum",
+        "slider" | "number" => "float",
+        _ => "str",
+    }
+}
+
 fn param_ty_string(ty: &TypeExpr) -> String {
     match &ty.kind {
-        TypeKind::Name(n) => n.clone(),
+        TypeKind::Name(n) => match widget_kind_of(n) {
+            Some(kind) => widget_default_ty(kind).to_owned(),
+            None => n.clone(),
+        },
         // Unchecked<T> / Raw<T> (旧名) は内側の型名で代表する。
         TypeKind::Generic { base, arg }
             if base.eq_ignore_ascii_case("Unchecked") || base.eq_ignore_ascii_case("Raw") =>
         {
             param_ty_string(arg)
         }
-        TypeKind::Generic { base, .. } => base.clone(),
+        // 明示 widget 型も内側で代表する (list 系は "list" のまま)。
+        TypeKind::Generic { base, arg } => match widget_kind_of(base) {
+            Some("list") | Some("color_chart") => "list".to_owned(),
+            Some(_) => param_ty_string(arg),
+            None => base.clone(),
+        },
         TypeKind::Refined { base, .. } => base.clone(),
         TypeKind::Tuple(_) => "tuple".to_owned(),
         TypeKind::Record(_) => "record".to_owned(),
@@ -1338,6 +1406,12 @@ fn param_ty_string(ty: &TypeExpr) -> String {
 /// max-1 へ丸めて包括的にし、排他は float のときだけ残す。
 /// 範囲以外の絞り込み (`str<len>=1>`) や範囲なしは (None, None, false)。
 fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue>, bool) {
+    // `widget.slider<float<0.0..=1.0>>` の内側の絞り込みも対象にする。
+    if let TypeKind::Generic { base, arg } = &ty.kind {
+        if widget_kind_of(base).is_some() {
+            return param_declared_range(arg);
+        }
+    }
     let TypeKind::Refined { base, refinement: Refinement::Range { min, max, inclusive_end } } =
         &ty.kind
     else {
@@ -1366,21 +1440,38 @@ fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue
     (to_const(min), max, max_exclusive)
 }
 
-/// `list<T>` の要素型の基本名。list 以外の Generic (`Unchecked<str>` 等) は None。
-fn param_element_ty(ty: &TypeExpr) -> Option<String> {
-    let TypeKind::Generic { base, arg } = &ty.kind else {
-        return None;
-    };
-    if !base.eq_ignore_ascii_case("list") {
-        return None;
-    }
-    match &arg.kind {
+/// 型式1件を要素型の基本名にする (`float` / `list` / `tuple` …)。
+fn element_ty_name(ty: &TypeExpr) -> Option<String> {
+    match &ty.kind {
         TypeKind::Name(n) => Some(n.to_ascii_lowercase()),
         TypeKind::Generic { base, .. } => Some(base.to_ascii_lowercase()),
         TypeKind::Refined { base, .. } => Some(base.to_ascii_lowercase()),
         TypeKind::Tuple(_) => Some("tuple".to_owned()),
         TypeKind::Record(_) => Some("record".to_owned()),
     }
+}
+
+/// `list<T>` の要素型の基本名。list 以外の Generic (`Unchecked<str>` 等) は None。
+/// 明示 widget 型 (`widget.list<T>` / `widget.color_chart`) も対象にする。
+fn param_element_ty(ty: &TypeExpr) -> Option<String> {
+    if let TypeKind::Name(n) = &ty.kind {
+        if widget_kind_of(n) == Some("color_chart") {
+            return Some("str".to_owned());
+        }
+        return None;
+    }
+    let TypeKind::Generic { base, arg } = &ty.kind else {
+        return None;
+    };
+    match widget_kind_of(base) {
+        Some("list") => return element_ty_name(arg),
+        Some("color_chart") => return element_ty_name(arg).or_else(|| Some("str".to_owned())),
+        _ => {}
+    }
+    if !base.eq_ignore_ascii_case("list") {
+        return None;
+    }
+    element_ty_name(arg)
 }
 
 fn fmt_float(v: f64) -> String {
@@ -1938,6 +2029,45 @@ pub graph g(width: int = 512) -> Image {
         assert!(
             diags.iter().any(|d| d.code == "CCP0503"),
             "missing ComfyMathExpression must be CCP0503, got {diags:?}"
+        );
+    }
+
+    #[test]
+    fn explicit_widget_params_record_kind_range_and_get() {
+        // 明示 widget 型は Param.widget に種別が記録され、.get() は恒等に低下する。
+        let src = TXT2IMG
+            .replace(
+                "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, flag: widget.checkbox<bool> = true, pal: widget.color_chart = [\"#ff0000\"]) -> Image {",
+            )
+            .replace("steps = 20", "steps = steps_w.get()");
+        let (graph, _diags) = lower(&src);
+        let by_name = |n: &str| {
+            graph
+                .params
+                .iter()
+                .find(|p| p.name == n)
+                .unwrap_or_else(|| panic!("param {n}"))
+        };
+        let steps_w = by_name("steps_w");
+        assert_eq!(steps_w.widget.as_deref(), Some("slider"));
+        assert_eq!(steps_w.ty, "int");
+        assert_eq!(steps_w.min, Some(ConstValue::Int(1)));
+        assert_eq!(steps_w.max, Some(ConstValue::Int(50)));
+        let flag = by_name("flag");
+        assert_eq!(flag.widget.as_deref(), Some("checkbox"));
+        assert_eq!(flag.ty, "bool");
+        let pal = by_name("pal");
+        assert_eq!(pal.widget.as_deref(), Some("color_chart"));
+        assert_eq!(pal.ty, "list");
+        assert_eq!(pal.element_ty.as_deref(), Some("str"));
+        // プレーンな型は widget=None のまま (推定フォールバック)。
+        assert_eq!(by_name("prompt").widget, None);
+        // .get() は通常の Param 入力に低下する。
+        let sampler = node(&graph, "KSampler");
+        assert_eq!(
+            sampler.inputs["steps"],
+            InputValue::Param { index: steps_w.index }
         );
     }
 }

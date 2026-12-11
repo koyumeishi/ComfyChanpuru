@@ -430,6 +430,8 @@ function firstUsage(p) {
 function numericRangeOf(p) {
   const t = paramTypeOf(p);
   if (t.kind === 'seed') return null;
+  // 明示 widget.number は範囲があっても slider を出さない (宣言が決定的)
+  if (t.widget === 'number') return null;
   const min = typeof t.min === 'number' ? t.min : null;
   const max = typeof t.max === 'number' ? t.max : null;
   if (min === null || max === null || !isFinite(min) || !isFinite(max) || max <= min) return null;
