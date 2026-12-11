@@ -1,5 +1,10 @@
 # 08. generate 用 input widget 設計
 
+> **v2.0 以降、言語側の明示指定は `widget.*` 型ではなく `@ui(...)` ヒント +
+> プリミティブ型 `color` である (規範: [`../spec/language.md`](../spec/language.md) §7)。
+> 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor (bundle) の
+> 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である。**
+>
 > ステータス: 実装済み（明示 widget 型による決定的指定 + generate の
 > checkbox / list / image / color / color chart 対応。推定は撤去済み）。
 > 前提資料: [`03-json-format.md`](03-json-format.md) §4 (bundle)、

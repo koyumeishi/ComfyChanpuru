@@ -109,6 +109,32 @@
   .colorRow { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; flex-wrap: wrap; }
   input[type=color].colorInput { width: 54px; height: 34px; padding: 2px; flex: none; cursor: pointer; }
   input[type=color].listColorSwatch { width: 38px; height: 30px; padding: 2px; flex: none; cursor: pointer; align-self: center; }
+  button.colorSwatchBtn { width: 54px; height: 34px; padding: 0; margin: 0; flex: none; cursor: pointer; border: 1px solid #3a4050; border-radius: 6px; }
+  button.listColorSwatchBtn { width: 38px; height: 30px; padding: 0; margin: 0; flex: none; cursor: pointer; border: 1px solid #3a4050; border-radius: 6px; align-self: center; }
+  #colorPop { position: fixed; z-index: 200; width: 300px; max-width: calc(100vw - 16px); background: #1c1f26; border: 1px solid #3a4050; border-radius: 12px; padding: .7rem; box-shadow: 0 14px 36px rgba(0,0,0,.6); }
+  #colorPop canvas { display: block; cursor: crosshair; touch-action: none; border-radius: 8px; }
+  #colorPop canvas:focus-visible { outline: 2px solid #4f7cff; outline-offset: 2px; }
+  .colorPopTop { display: flex; gap: .45rem; align-items: stretch; }
+  #colorPopPlane { flex: 1; min-width: 0; height: auto; }
+  #colorPopHue { flex: none; width: 18px; }
+  .colorModeBtns { display: flex; gap: .3rem; margin: .5rem 0; }
+  .colorModeBtns button { margin: 0; padding: .25rem .6rem; font-size: .8rem; background: #2b303c; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; color: #e8eaed; flex: 1; }
+  .colorModeBtns button.active { background: #2f5fd0; border-color: #4f7cff; }
+  .colorFieldRow { display: flex; align-items: center; gap: .4rem; margin: .25rem 0; }
+  .colorFieldRow label { width: 46px; flex: none; font-size: .8rem; color: #b9bec7; }
+  .colorFieldRow input[type=range] { flex: 1; min-width: 60px; -webkit-appearance: none; appearance: none; height: 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); padding: 0; margin: 0; cursor: pointer; }
+  .colorFieldRow input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid #111; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .colorFieldRow input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid #111; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  input[type=checkbox].toggleSwitch { -webkit-appearance: none; appearance: none; width: 44px; height: 24px; border-radius: 12px; background: #3a4050; position: relative; cursor: pointer; vertical-align: middle; margin: 0; transition: background .15s; flex: none; }
+  input[type=checkbox].toggleSwitch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #e8eaed; transition: transform .15s; }
+  input[type=checkbox].toggleSwitch:checked { background: #2f6fed; }
+  input[type=checkbox].toggleSwitch:checked::after { transform: translateX(20px); }
+  input[type=checkbox].toggleSwitch:focus-visible { outline: 2px solid #4f7cff; outline-offset: 2px; }
+  .colorFieldRow input[type=number] { width: 64px; flex: none; }
+  .colorHexRow { display: flex; gap: .4rem; align-items: center; margin-top: .5rem; }
+  .colorHexRow .swatchPrev { width: 30px; height: 28px; border-radius: 6px; border: 1px solid #3a4050; flex: none; }
+  .colorHexRow input[type=text] { flex: 1; min-width: 0; }
+  .colorHexRow button.miniBtn { margin: 0; flex: none; }
   .fileTools { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
   .fileUpBtn { margin: 0; padding: .3rem .7rem; background: #2b303c; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; font-size: .8rem; display: inline-block; }
   .fileUpBtn:hover { background: #363d4d; }
@@ -426,7 +452,7 @@ function firstUsage(p) {
 function numericRangeOf(p) {
   const t = paramTypeOf(p);
   if (t.kind === 'seed') return null;
-  // 明示 widget.number は範囲があっても slider を出さない (宣言が決定的)
+  // `@ui(number)` は範囲があっても slider を出さない (宣言が決定的)
   if (t.widget === 'number') return null;
   const min = typeof t.min === 'number' ? t.min : null;
   const max = typeof t.max === 'number' ? t.max : null;
@@ -473,6 +499,499 @@ function hexOf(r, g, b) {
   const h2 = (x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0');
   return '#' + h2(r) + h2(g) + h2(b);
 }
+// ---------- custom color picker v2 ----------
+// Oklch の Lightness × Chroma 面 + 色相バー + RGB/HSL/Oklch/CMYK フィールド +
+// グラデーション付きスライダー + Alpha。設計参考: https://oklch.com/ (Evil Martians)。
+// 値は正規化 hex (#rrggbb / alpha ありは #rrggbbaa) として既存入力へ書き戻す。
+function rgbToHsvObj(c) {
+  const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 0) {
+    if (mx === r) h = ((g - b) / d) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h, s: mx === 0 ? 0 : d / mx, v: mx };
+}
+function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+  let rp = 0, gp = 0, bp = 0;
+  if (h < 60) { rp = c; gp = x; }
+  else if (h < 120) { rp = x; gp = c; }
+  else if (h < 180) { gp = c; bp = x; }
+  else if (h < 240) { gp = x; bp = c; }
+  else if (h < 300) { rp = x; bp = c; }
+  else { rp = c; bp = x; }
+  return { r: Math.round((rp + m) * 255), g: Math.round((gp + m) * 255), b: Math.round((bp + m) * 255) };
+}
+function rgbToHslObj(c) {
+  const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  const l = (mx + mn) / 2;
+  let h = 0;
+  if (d > 0) {
+    if (mx === r) h = ((g - b) / d) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return { h, s, l };
+}
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const pure = hsvToRgb(h, 1, 1);
+  const m = l - c / 2;
+  return {
+    r: Math.round((pure.r / 255 * c + m) * 255),
+    g: Math.round((pure.g / 255 * c + m) * 255),
+    b: Math.round((pure.b / 255 * c + m) * 255),
+  };
+}
+function linChannel(x255) {
+  const x = x255 / 255;
+  return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+}
+function unlinChannel(x) {
+  const v = x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(v * 255)));
+}
+function rgbToOklab(c) {
+  const r = linChannel(c.r), g = linChannel(c.g), b = linChannel(c.b);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return {
+    L: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  };
+}
+function oklabToLinear(o) {
+  const l_ = o.L + 0.3963377774 * o.a + 0.2158037573 * o.b;
+  const m_ = o.L - 0.1055613458 * o.a - 0.0638541728 * o.b;
+  const s_ = o.L - 0.0894841775 * o.a - 1.2914855480 * o.b;
+  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ];
+}
+function oklabToRgb(o) {
+  const [r, g, b] = oklabToLinear(o);
+  return { r: unlinChannel(r), g: unlinChannel(g), b: unlinChannel(b) };
+}
+function rgbToOklch(c) {
+  const o = rgbToOklab(c);
+  const C = Math.hypot(o.a, o.b);
+  let H = C < 0.0001 ? 0 : Math.atan2(o.b, o.a) * 180 / Math.PI;
+  if (H < 0) H += 360;
+  return { L: o.L, C, H };
+}
+function oklchToRgb(o) {
+  const rad = o.H * Math.PI / 180;
+  return oklabToRgb({ L: o.L, a: o.C * Math.cos(rad), b: o.C * Math.sin(rad) });
+}
+function rgbToCmyk(c) {
+  const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 1) return { c: 0, m: 0, y: 0, k: 100 };
+  return {
+    c: (1 - r - k) / (1 - k) * 100,
+    m: (1 - g - k) / (1 - k) * 100,
+    y: (1 - b - k) / (1 - k) * 100,
+    k: k * 100,
+  };
+}
+function cmykToRgb(o) {
+  const c = o.c / 100, m = o.m / 100, y = o.y / 100, k = o.k / 100;
+  return {
+    r: Math.round(255 * (1 - c) * (1 - k)),
+    g: Math.round(255 * (1 - m) * (1 - k)),
+    b: Math.round(255 * (1 - y) * (1 - k)),
+  };
+}
+function hexWithAlpha(rgb, a) {
+  const base = hexOf(rgb.r, rgb.g, rgb.b);
+  if (a >= 0.999) return base;
+  const aa = Math.max(0, Math.min(255, Math.round(a * 255)));
+  return base + aa.toString(16).padStart(2, '0');
+}
+let colorPopEl = null;
+let colorPopState = null;
+let colorPlaneCache = { hue: -1, canvas: null };
+const COLOR_PLANE = 232;
+const COLOR_CHROMA_MAX = 0.37;
+function renderColorPlane(hue) {
+  const key = Math.round(hue * 2);
+  if (colorPlaneCache.hue === key && colorPlaneCache.canvas) return colorPlaneCache.canvas;
+  const off = document.createElement('canvas');
+  off.width = COLOR_PLANE; off.height = COLOR_PLANE;
+  const ctx = off.getContext('2d');
+  const img = ctx.createImageData(COLOR_PLANE, COLOR_PLANE);
+  const rad = hue * Math.PI / 180;
+  const cosH = Math.cos(rad), sinH = Math.sin(rad);
+  for (let y = 0; y < COLOR_PLANE; y++) {
+    const L = 1 - y / (COLOR_PLANE - 1);
+    for (let x = 0; x < COLOR_PLANE; x++) {
+      const C = COLOR_CHROMA_MAX * x / (COLOR_PLANE - 1);
+      const lin = oklabToLinear({ L, a: C * cosH, b: C * sinH });
+      const inGamut = lin.every(v => v >= -0.001 && v <= 1.001);
+      let r = unlinChannel(lin[0]), g = unlinChannel(lin[1]), b = unlinChannel(lin[2]);
+      if (!inGamut) {
+        const gray = Math.round((r + g + b) / 3);
+        r = Math.round(r * 0.35 + gray * 0.65);
+        g = Math.round(g * 0.35 + gray * 0.65);
+        b = Math.round(b * 0.35 + gray * 0.65);
+      }
+      const i = (y * COLOR_PLANE + x) * 4;
+      img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  colorPlaneCache = { hue: key, canvas: off };
+  return off;
+}
+function drawColorPlaneAndHue() {
+  if (!colorPopState) return;
+  const plane = document.getElementById('colorPopPlane');
+  const strip = document.getElementById('colorPopHue');
+  const oc = rgbToOklch(colorPopState.rgb);
+  if (plane) {
+    const ctx = plane.getContext('2d');
+    ctx.clearRect(0, 0, COLOR_PLANE, COLOR_PLANE);
+    ctx.drawImage(renderColorPlane(oc.H), 0, 0);
+    const hx = Math.min(COLOR_PLANE - 1, oc.C / COLOR_CHROMA_MAX * (COLOR_PLANE - 1));
+    const hy = (1 - Math.max(0, Math.min(1, oc.L))) * (COLOR_PLANE - 1);
+    ctx.beginPath(); ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+  }
+  if (strip) {
+    const ctx = strip.getContext('2d');
+    const H0 = strip.height;
+    for (let y = 0; y < H0; y++) {
+      const hh = 360 - 360 * y / (H0 - 1);
+      const c = oklchToRgb({ L: 0.7, C: 0.25, H: hh });
+      ctx.fillStyle = hexOf(c.r, c.g, c.b);
+      ctx.fillRect(0, y, strip.width, 1);
+    }
+    const hy = (1 - oc.H / 360) * (H0 - 1);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, hy - 1.5, strip.width, 3);
+  }
+}
+function colorModeFieldDefs(mode) {
+  if (mode === 'rgb') return [
+    { key: 'r', label: 'R', min: 0, max: 255, step: 1, digits: 0 },
+    { key: 'g', label: 'G', min: 0, max: 255, step: 1, digits: 0 },
+    { key: 'b', label: 'B', min: 0, max: 255, step: 1, digits: 0 },
+  ];
+  if (mode === 'hsl') return [
+    { key: 'h', label: 'H °', min: 0, max: 360, step: 1, digits: 0 },
+    { key: 's', label: 'S %', min: 0, max: 100, step: 0.5, digits: 1 },
+    { key: 'l', label: 'L %', min: 0, max: 100, step: 0.5, digits: 1 },
+  ];
+  if (mode === 'cmyk') return [
+    { key: 'c', label: 'C %', min: 0, max: 100, step: 1, digits: 0 },
+    { key: 'm', label: 'M %', min: 0, max: 100, step: 1, digits: 0 },
+    { key: 'y', label: 'Y %', min: 0, max: 100, step: 1, digits: 0 },
+    { key: 'k', label: 'K %', min: 0, max: 100, step: 1, digits: 0 },
+  ];
+  return [
+    { key: 'L', label: 'L %', min: 0, max: 100, step: 0.5, digits: 1 },
+    { key: 'C', label: 'C', min: 0, max: COLOR_CHROMA_MAX, step: 0.005, digits: 3 },
+    { key: 'H', label: 'H °', min: 0, max: 360, step: 1, digits: 0 },
+  ];
+}
+function colorModeValues(mode, rgb) {
+  if (mode === 'rgb') return { r: rgb.r, g: rgb.g, b: rgb.b };
+  if (mode === 'hsl') {
+    const o = rgbToHslObj(rgb);
+    return { h: Math.round(o.h), s: o.s * 100, l: o.l * 100 };
+  }
+  if (mode === 'cmyk') return rgbToCmyk(rgb);
+  const o = rgbToOklch(rgb);
+  return { L: o.L * 100, C: o.C, H: Math.round(o.H) };
+}
+function colorModeApply(mode, vals) {
+  if (mode === 'rgb') return { r: vals.r, g: vals.g, b: vals.b };
+  if (mode === 'hsl') return hslToRgb(vals.h, vals.s / 100, vals.l / 100);
+  if (mode === 'cmyk') return cmykToRgb(vals);
+  return oklchToRgb({ L: vals.L / 100, C: vals.C, H: vals.H });
+}
+function sliderGradient(rangeEl, def, mode) {
+  const stops = [];
+  const cur = colorModeValues(mode, colorPopState.rgb);
+  for (let i = 0; i <= 8; i++) {
+    const v = def.min + (def.max - def.min) * i / 8;
+    const rgb = colorModeApply(mode, { ...cur, [def.key]: v });
+    stops.push(hexOf(rgb.r, rgb.g, rgb.b));
+  }
+  rangeEl.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+}
+function buildColorModeFields() {
+  const host = document.getElementById('colorModeFields');
+  if (!host || !colorPopState) return;
+  host.innerHTML = '';
+  document.querySelectorAll('#colorPop .colorModeBtn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.colorMode === colorPopState.mode);
+  });
+  for (const def of colorModeFieldDefs(colorPopState.mode)) {
+    const row = document.createElement('div');
+    row.className = 'colorFieldRow';
+    const lab = document.createElement('label'); lab.textContent = def.label;
+    const range = document.createElement('input');
+    range.type = 'range'; range.min = def.min; range.max = def.max; range.step = def.step;
+    range.dataset.colorField = def.key;
+    const num = document.createElement('input');
+    num.type = 'number'; num.min = def.min; num.max = def.max; num.step = def.step;
+    num.dataset.colorFieldNum = def.key;
+    const apply = () => {
+      const vals = {};
+      for (const d of colorModeFieldDefs(colorPopState.mode)) {
+        const el = host.querySelector(`[data-color-field-num="${d.key}"]`);
+        const n = el ? parseFloat(el.value) : NaN;
+        vals[d.key] = Number.isFinite(n) ? n : colorModeValues(colorPopState.mode, colorPopState.rgb)[d.key];
+      }
+      applyColorRgb(colorModeApply(colorPopState.mode, vals), true);
+    };
+    range.addEventListener('input', () => { num.value = range.value; apply(); });
+    num.addEventListener('input', () => { range.value = num.value; apply(); });
+    row.appendChild(lab); row.appendChild(range); row.appendChild(num);
+    host.appendChild(row);
+  }
+  refreshColorModeFields();
+}
+function refreshColorModeFields() {
+  if (!colorPopState) return;
+  const mode = colorPopState.mode;
+  const vals = colorModeValues(mode, colorPopState.rgb);
+  for (const def of colorModeFieldDefs(mode)) {
+    const range = document.querySelector(`#colorPop [data-color-field="${def.key}"]`);
+    const num = document.querySelector(`#colorPop [data-color-field-num="${def.key}"]`);
+    const v = vals[def.key];
+    if (range) {
+      if (document.activeElement !== range) range.value = v;
+      sliderGradient(range, def, mode);
+    }
+    if (num && document.activeElement !== num) num.value = Number(v).toFixed(def.digits);
+  }
+  const ar = document.getElementById('colorPopAlphaRange');
+  const an = document.getElementById('colorPopAlphaNum');
+  if (ar) {
+    if (document.activeElement !== ar) ar.value = Math.round(colorPopState.a * 100);
+    const hex = hexOf(colorPopState.rgb.r, colorPopState.rgb.g, colorPopState.rgb.b);
+    ar.style.background = `linear-gradient(90deg, transparent, ${hex})`;
+  }
+  if (an && document.activeElement !== an) an.value = Math.round(colorPopState.a * 100);
+}
+function refreshColorPop(fire) {
+  if (!colorPopState) return;
+  drawColorPlaneAndHue();
+  const hex = hexWithAlpha(colorPopState.rgb, colorPopState.a);
+  const prev = document.getElementById('colorPopPreview');
+  if (prev) prev.style.background = hex;
+  const hexIn = document.getElementById('colorPopHex');
+  if (hexIn && document.activeElement !== hexIn) hexIn.value = hex;
+  refreshColorModeFields();
+  if (fire && colorPopState.onPick) colorPopState.onPick(hex);
+}
+function applyColorRgb(rgb, fire) {
+  if (!colorPopState) return;
+  const cl = (x) => Math.max(0, Math.min(255, Math.round(x)));
+  colorPopState.rgb = { r: cl(rgb.r), g: cl(rgb.g), b: cl(rgb.b) };
+  refreshColorPop(fire);
+}
+function ensureColorPicker() {
+  if (colorPopEl) return colorPopEl;
+  const pop = document.createElement('div');
+  pop.id = 'colorPop';
+  pop.hidden = true;
+  const top = document.createElement('div');
+  top.className = 'colorPopTop';
+  const plane = document.createElement('canvas');
+  plane.id = 'colorPopPlane'; plane.width = COLOR_PLANE; plane.height = COLOR_PLANE;
+  plane.tabIndex = 0; plane.title = 'Lightness × Chroma (Oklch). Arrow keys adjust.';
+  const strip = document.createElement('canvas');
+  strip.id = 'colorPopHue'; strip.width = 18; strip.height = COLOR_PLANE;
+  strip.tabIndex = 0; strip.title = 'Hue (Oklch)';
+  top.appendChild(plane); top.appendChild(strip);
+  pop.appendChild(top);
+  const modes = document.createElement('div');
+  modes.className = 'colorModeBtns';
+  for (const [m, label] of [['rgb', 'RGB'], ['hsl', 'HSL'], ['oklch', 'Oklch'], ['cmyk', 'CMYK']]) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'colorModeBtn'; b.dataset.colorMode = m; b.textContent = label;
+    b.addEventListener('click', () => {
+      if (!colorPopState) return;
+      colorPopState.mode = m;
+      buildColorModeFields();
+    });
+    modes.appendChild(b);
+  }
+  pop.appendChild(modes);
+  const fields = document.createElement('div');
+  fields.id = 'colorModeFields';
+  pop.appendChild(fields);
+  const alphaRow = document.createElement('div');
+  alphaRow.className = 'colorFieldRow';
+  const aLab = document.createElement('label'); aLab.textContent = 'A %';
+  const aRange = document.createElement('input');
+  aRange.type = 'range'; aRange.id = 'colorPopAlphaRange'; aRange.min = 0; aRange.max = 100; aRange.step = 1;
+  const aNum = document.createElement('input');
+  aNum.type = 'number'; aNum.id = 'colorPopAlphaNum'; aNum.min = 0; aNum.max = 100; aNum.step = 1;
+  const applyAlpha = () => {
+    if (!colorPopState) return;
+    const n = parseFloat(aNum.value);
+    if (!Number.isFinite(n)) return;
+    colorPopState.a = Math.max(0, Math.min(100, n)) / 100;
+    refreshColorPop(true);
+  };
+  aRange.addEventListener('input', () => { aNum.value = aRange.value; applyAlpha(); });
+  aNum.addEventListener('input', () => { aRange.value = aNum.value; applyAlpha(); });
+  alphaRow.appendChild(aLab); alphaRow.appendChild(aRange); alphaRow.appendChild(aNum);
+  pop.appendChild(alphaRow);
+  const hexRow = document.createElement('div');
+  hexRow.className = 'colorHexRow';
+  const prev = document.createElement('span');
+  prev.id = 'colorPopPreview'; prev.className = 'swatchPrev';
+  const hexIn = document.createElement('input');
+  hexIn.type = 'text'; hexIn.id = 'colorPopHex'; hexIn.title = 'Hex color (#rrggbb or #rrggbbaa)';
+  hexIn.addEventListener('change', () => {
+    const p = parseColorString(hexIn.value);
+    if (p) {
+      colorPopState.a = p.a !== undefined ? p.a : 1;
+      applyColorRgb(p, true);
+    }
+  });
+  const done = document.createElement('button');
+  done.type = 'button'; done.className = 'miniBtn'; done.textContent = 'Done';
+  done.addEventListener('click', () => hideColorPicker());
+  hexRow.appendChild(prev); hexRow.appendChild(hexIn);
+  if (window.EyeDropper) {
+    const drop = document.createElement('button');
+    drop.type = 'button'; drop.className = 'miniBtn'; drop.textContent = '💧';
+    drop.title = 'Pick from screen (EyeDropper)';
+    drop.addEventListener('click', async () => {
+      try {
+        const res = await new window.EyeDropper().open();
+        const p = parseColorString(res.sRGBHex);
+        if (p) applyColorRgb(p, true);
+      } catch (e) { /* キャンセル時は無視 */ }
+    });
+    hexRow.appendChild(drop);
+  }
+  hexRow.appendChild(done);
+  pop.appendChild(hexRow);
+  document.body.appendChild(pop);
+  const planePoint = (e) => {
+    const r = plane.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(COLOR_PLANE - 1, (e.clientX - r.left) * COLOR_PLANE / r.width)),
+      y: Math.max(0, Math.min(COLOR_PLANE - 1, (e.clientY - r.top) * COLOR_PLANE / r.height)),
+    };
+  };
+  const applyPlanePoint = (p) => {
+    if (!colorPopState) return;
+    const cur = rgbToOklch(colorPopState.rgb);
+    const L = 1 - p.y / (COLOR_PLANE - 1);
+    const C = COLOR_CHROMA_MAX * p.x / (COLOR_PLANE - 1);
+    applyColorRgb(oklchToRgb({ L, C, H: cur.H }), true);
+  };
+  plane.addEventListener('pointerdown', (e) => {
+    if (!colorPopState) return;
+    colorPopState.dragging = 'plane';
+    plane.setPointerCapture(e.pointerId);
+    applyPlanePoint(planePoint(e));
+    e.preventDefault();
+  });
+  plane.addEventListener('pointermove', (e) => {
+    if (colorPopState && colorPopState.dragging === 'plane') applyPlanePoint(planePoint(e));
+  });
+  strip.addEventListener('pointerdown', (e) => {
+    if (!colorPopState) return;
+    colorPopState.dragging = 'hue';
+    strip.setPointerCapture(e.pointerId);
+    const applyHue = (ev) => {
+      const r = strip.getBoundingClientRect();
+      const y = Math.max(0, Math.min(COLOR_PLANE - 1, (ev.clientY - r.top) * COLOR_PLANE / r.height));
+      const H = 360 - 360 * y / (COLOR_PLANE - 1);
+      const cur = rgbToOklch(colorPopState.rgb);
+      applyColorRgb(oklchToRgb({ L: cur.L, C: cur.C, H }), true);
+    };
+    strip.onpointermove = applyHue;
+    applyHue(e);
+    e.preventDefault();
+  });
+  const endDrag = () => {
+    if (colorPopState) colorPopState.dragging = null;
+    strip.onpointermove = null;
+  };
+  plane.addEventListener('pointerup', endDrag);
+  plane.addEventListener('pointercancel', endDrag);
+  strip.addEventListener('pointerup', endDrag);
+  strip.addEventListener('pointercancel', endDrag);
+  plane.addEventListener('keydown', (e) => {
+    if (!colorPopState) return;
+    const cur = rgbToOklch(colorPopState.rgb);
+    const stepC = 0.01, stepL = 0.02;
+    let used = true;
+    if (e.key === 'ArrowLeft') applyColorRgb(oklchToRgb({ L: cur.L, C: Math.max(0, cur.C - stepC), H: cur.H }), true);
+    else if (e.key === 'ArrowRight') applyColorRgb(oklchToRgb({ L: cur.L, C: Math.min(COLOR_CHROMA_MAX, cur.C + stepC), H: cur.H }), true);
+    else if (e.key === 'ArrowUp') applyColorRgb(oklchToRgb({ L: Math.min(1, cur.L + stepL), C: cur.C, H: cur.H }), true);
+    else if (e.key === 'ArrowDown') applyColorRgb(oklchToRgb({ L: Math.max(0, cur.L - stepL), C: cur.C, H: cur.H }), true);
+    else used = false;
+    if (used) e.preventDefault();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!colorPopEl || colorPopEl.hidden) return;
+    if (colorPopState && (e.target === colorPopState.anchor || colorPopEl.contains(e.target))) return;
+    hideColorPicker();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideColorPicker();
+  });
+  colorPopEl = pop;
+  return pop;
+}
+function hideColorPicker() {
+  if (colorPopEl) colorPopEl.hidden = true;
+  if (colorPopState) colorPopState.dragging = null;
+}
+function openColorPicker(anchor, value, onPick) {
+  const pop = ensureColorPicker();
+  if (!pop.hidden && colorPopState && colorPopState.anchor === anchor) {
+    hideColorPicker();
+    return;
+  }
+  const parsed = parseColorString(String(value ?? '')) || { r: 0, g: 0, b: 0 };
+  colorPopState = {
+    rgb: { r: parsed.r, g: parsed.g, b: parsed.b },
+    a: parsed.a !== undefined ? parsed.a : 1,
+    mode: colorPopState ? colorPopState.mode : 'oklch',
+    onPick, anchor, dragging: null,
+  };
+  pop.hidden = false;
+  const rect = anchor.getBoundingClientRect();
+  const pw = 300, ph = 560;
+  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pw - 8)) + 'px';
+  pop.style.top = (rect.bottom + ph + 12 <= window.innerHeight
+    ? rect.bottom + 6
+    : Math.max(8, rect.top - ph - 6)) + 'px';
+  buildColorModeFields();
+  refreshColorPop(false);
+}
+function setColorSwatch(el, hex) {
+  if (el) el.style.background = hex;
+}
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const $ = (id) => document.getElementById(id);
@@ -991,6 +1510,7 @@ function buildForm(restoreValues) {
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
+      if (t.widget === 'toggle') input.className = 'toggleSwitch';
       input.checked = !!p.default;
     } else if (t.kind === 'str') {
       if (t.multiline) { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
@@ -1068,13 +1588,20 @@ function buildForm(restoreValues) {
     if (t.kind === 'color') {
       const row = document.createElement('div');
       row.className = 'colorRow';
-      const picker = document.createElement('input');
-      picker.type = 'color';
-      picker.className = 'colorInput';
+      const picker = document.createElement('button');
+      picker.type = 'button';
+      picker.className = 'colorSwatchBtn';
       picker.dataset.colorPickerFor = p.name;
-      picker.title = 'Pick a color (output format is decided by .to_str(fmt = ...) in the graph)';
+      picker.title = 'Pick a color (Oklch plane + hue bar; RGB/HSL/Oklch/CMYK). Output format is decided by .to_str/.to_int(fmt = ...) in the graph';
       const parsed = parseColorString(input.value);
-      picker.value = parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000';
+      setColorSwatch(picker, parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000');
+      picker.addEventListener('click', () => {
+        openColorPicker(picker, input.value, (hex) => {
+          input.value = hex;
+          setColorSwatch(picker, hex);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      });
       row.appendChild(picker);
       wrap.appendChild(row);
     }
@@ -1191,14 +1718,21 @@ function renderListItems(p, arr, holderEl) {
     rm.dataset.listRemove = p.name; rm.dataset.listIndex = String(i);
     rm.title = 'Remove element';
     if (listElementWidget(p) === 'color') {
-      const sw = document.createElement('input');
-      sw.type = 'color';
-      sw.className = 'listColorSwatch';
+      const sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'listColorSwatchBtn';
       sw.dataset.colorListFor = p.name;
       sw.dataset.listIndex = String(i);
       const parsed = parseColorString(String(v ?? ''));
-      sw.value = parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000';
+      setColorSwatch(sw, parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000');
       sw.title = 'Pick a color for element ' + (i + 1) + ' (color chart)';
+      sw.addEventListener('click', () => {
+        openColorPicker(sw, inp.value, (hex) => {
+          inp.value = hex;
+          setColorSwatch(sw, hex);
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      });
       row.appendChild(sw);
     }
     row.appendChild(inp);
@@ -1514,7 +2048,7 @@ function syncParamControl(p) {
   if (kind === 'color') {
     const picker = document.querySelector('[data-color-picker-for="' + p.name + '"]');
     const parsed = picker ? parseColorString(el.value) : null;
-    if (picker && parsed) picker.value = hexOf(parsed.r, parsed.g, parsed.b);
+    if (picker && parsed) setColorSwatch(picker, hexOf(parsed.r, parsed.g, parsed.b));
   }
   if (el.dataset.fileParam) updateFileThumb(p.name);
 }
@@ -1628,7 +2162,7 @@ $('params').addEventListener('input', (e) => {
     const picker = document.querySelector(
       '[data-color-picker-for="' + (t.id || '').slice('param-'.length) + '"]');
     const parsed = picker ? parseColorString(t.value) : null;
-    if (picker && parsed) picker.value = hexOf(parsed.r, parsed.g, parsed.b);
+    if (picker && parsed) setColorSwatch(picker, hexOf(parsed.r, parsed.g, parsed.b));
   }
   if (t.classList && t.classList.contains('listElem') && ds.listFor) {
     syncListHidden(ds.listFor);
@@ -1636,9 +2170,9 @@ $('params').addEventListener('input', (e) => {
     if (idx >= 0) syncListFileRow(ds.listFor, idx);
     if (idx >= 0) {
       const sw = document.querySelector(
-        '.listColorSwatch[data-color-list-for="' + ds.listFor + '"][data-list-index="' + idx + '"]');
+        '.listColorSwatchBtn[data-color-list-for="' + ds.listFor + '"][data-list-index="' + idx + '"]');
       const parsed = parseColorString(t.value);
-      if (sw && parsed) sw.value = hexOf(parsed.r, parsed.g, parsed.b);
+      if (sw && parsed) setColorSwatch(sw, hexOf(parsed.r, parsed.g, parsed.b));
     }
   }
   if (ds.colorListFor) {

@@ -323,6 +323,25 @@ pub const COLOR_FORMATS: &[&str] = &[
     "hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva",
 ];
 
+/// 色を整数として出力する形式名 (`.to_int(fmt = ...)` 用)。
+/// - `rgb24`: `0xRRGGBB` (24bit、alpha は落とす)
+/// - `rgba32`: `0xRRGGBBAA` (32bit)
+/// - `argb32`: `0xAARRGGBB` (32bit)
+pub const COLOR_INT_FORMATS: &[&str] = &["rgb24", "rgba32", "argb32"];
+
+/// 色文字列を整数形式へ変換する (`.to_int(fmt = ...)` の実体、prompt への埋め込み用)。
+/// 形式名に `int:` 接頭辞が付いた形 (`int:rgba32`) も受理する (descriptor の format 表記)。
+pub fn format_color_int_value(s: &str, fmt: &str) -> Option<i64> {
+    let (r, g, b, a) = parse_color_str(s)?;
+    let (r, g, b, a) = (r as i64, g as i64, b as i64, a as i64);
+    match fmt.strip_prefix("int:").unwrap_or(fmt) {
+        "rgb24" => Some((r << 16) | (g << 8) | b),
+        "rgba32" => Some((r << 24) | (g << 16) | (b << 8) | a),
+        "argb32" => Some((a << 24) | (r << 16) | (g << 8) | b),
+        _ => None,
+    }
+}
+
 /// 色文字列を指定形式で書き直す (`.to_str(fmt = ...)` の実体)。
 /// 入力は正規化済みの hex 文字列でなくてもよく、`parse_color_str` が読める
 /// 形式なら変換できる。未知の形式名は None。
@@ -454,9 +473,9 @@ pub struct Param {
     /// `list<T>` の要素型の基本名 (`list<float>` → `"float"`)。list 型以外は None。
     #[serde(default)]
     pub element_ty: Option<String>,
-    /// 明示 widget 型の種別 (`widget.checkbox<bool>` → `Some("checkbox")`)。
-    /// generate のコントロールはこの宣言だけで決まる (推定はしない。
-    /// 08-generate-widgets.md §6)。明示が無い場合は None。
+    /// `@ui(...)` ヒントから合成されたコントロール種別
+    /// (`@ui(checkbox)` → `Some("checkbox")`、仕様 docs/spec/language.md §7.4)。
+    /// ヒントが無い場合は None (種別は宣言型からの既定写像で決まる)。
     #[serde(default)]
     pub widget: Option<String>,
     /// color param の出力形式 (`.to_str(fmt = ...)` の指定。未指定は hex)。
@@ -689,6 +708,23 @@ mod tests {
         );
         assert!(math_builtin("pow").is_none());
         assert_eq!(MATH_LIBRARY_NAMESPACE, "comfy.math");
+    }
+
+    #[test]
+    fn color_int_formats_pack_rgb_rgba_argb() {
+        // 24bit は alpha を落とす。32bit は rgba32 / argb32 の順序を守る。
+        assert_eq!(format_color_int_value("#ff8800", "rgb24"), Some(0xFF8800));
+        assert_eq!(format_color_int_value("#ff880080", "rgb24"), Some(0xFF8800));
+        assert_eq!(format_color_int_value("#ff8800", "rgba32"), Some(0xFF8800FF));
+        assert_eq!(format_color_int_value("#ff880080", "rgba32"), Some(0xFF880080));
+        assert_eq!(format_color_int_value("#ff880080", "argb32"), Some(0x80FF8800));
+        // descriptor 形式 (`int:` 接頭辞) も受理する。
+        assert_eq!(
+            format_color_int_value("#2266ff", "int:rgba32"),
+            Some(0x2266FFFF)
+        );
+        assert_eq!(format_color_int_value("#ff0000", "bogus"), None);
+        assert_eq!(format_color_int_value("banana", "rgb24"), None);
     }
 
     #[test]

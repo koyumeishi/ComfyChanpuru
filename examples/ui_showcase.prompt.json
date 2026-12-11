@@ -1,0 +1,193 @@
+{
+  "ui_showcase/CheckpointLoaderSimple#0": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "v1-5-pruned-emaonly.safetensors"
+    },
+    "_meta": {
+      "title": "CheckpointLoaderSimple"
+    }
+  },
+  "ui_showcase/CLIPTextEncode#0": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "ui_showcase/CheckpointLoaderSimple#0",
+        1
+      ],
+      "text": "a cat sitting on a roof"
+    },
+    "_meta": {
+      "title": "CLIPTextEncode"
+    }
+  },
+  "ui_showcase/CLIPTextEncode#1": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "ui_showcase/CheckpointLoaderSimple#0",
+        1
+      ],
+      "text": "blurry, low quality"
+    },
+    "_meta": {
+      "title": "CLIPTextEncode"
+    }
+  },
+  "ui_showcase/EmptyLatentImage#0": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "batch_size": 1,
+      "height": 768,
+      "width": 1024
+    },
+    "_meta": {
+      "title": "EmptyLatentImage"
+    }
+  },
+  "ui_showcase/KSampler#0": {
+    "class_type": "KSampler",
+    "inputs": {
+      "cfg": 7.0,
+      "denoise": 0.85,
+      "latent_image": [
+        "ui_showcase/EmptyLatentImage#0",
+        0
+      ],
+      "model": [
+        "ui_showcase/CheckpointLoaderSimple#0",
+        0
+      ],
+      "negative": [
+        "ui_showcase/CLIPTextEncode#1",
+        0
+      ],
+      "positive": [
+        "ui_showcase/CLIPTextEncode#0",
+        0
+      ],
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "steps": 28
+    },
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "ui_showcase/LatentUpscaleBy#0": {
+    "class_type": "LatentUpscaleBy",
+    "inputs": {
+      "samples": [
+        "ui_showcase/KSampler#0",
+        0
+      ],
+      "scale_by": 1.5,
+      "upscale_method": "nearest-exact"
+    },
+    "_meta": {
+      "title": "LatentUpscaleBy"
+    }
+  },
+  "ui_showcase/KSamplerAdvanced#0": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "enable",
+      "cfg": 7.0,
+      "end_at_step": 10000,
+      "latent_image": [
+        "ui_showcase/LatentUpscaleBy#0",
+        0
+      ],
+      "model": [
+        "ui_showcase/CheckpointLoaderSimple#0",
+        0
+      ],
+      "negative": [
+        "ui_showcase/CLIPTextEncode#1",
+        0
+      ],
+      "noise_seed": 577175551,
+      "positive": [
+        "ui_showcase/CLIPTextEncode#0",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "sampler_name": "euler",
+      "scheduler": "normal",
+      "start_at_step": 0,
+      "steps": 28
+    },
+    "_meta": {
+      "title": "KSamplerAdvanced"
+    }
+  },
+  "ui_showcase/VAEDecode#0": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "ui_showcase/KSamplerAdvanced#0",
+        0
+      ],
+      "vae": [
+        "ui_showcase/CheckpointLoaderSimple#0",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "VAEDecode"
+    }
+  },
+  "ui_showcase/TextOverlay#0": {
+    "class_type": "TextOverlay",
+    "inputs": {
+      "align": "left",
+      "color": "#ff8800ff",
+      "font_size": 5.0,
+      "images": [
+        "ui_showcase/VAEDecode#0",
+        0
+      ],
+      "outline": true,
+      "position": "top",
+      "text": "ComfyChanpuru"
+    },
+    "_meta": {
+      "title": "TextOverlay"
+    }
+  },
+  "ui_showcase/LoadImage#0": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "cfl_test.png"
+    },
+    "_meta": {
+      "title": "LoadImage"
+    }
+  },
+  "ui_showcase/SaveImage#0": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "ui_showcase",
+      "images": [
+        "ui_showcase/TextOverlay#0",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SaveImage"
+    }
+  },
+  "ui_showcase/SaveImage#1": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "ui_showcase_src",
+      "images": [
+        "ui_showcase/LoadImage#0",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "SaveImage"
+    }
+  }
+}

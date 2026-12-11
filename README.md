@@ -8,13 +8,13 @@ JSON にシリアライズして API に投げているだけです。ComfyChanp
 テキストで書き、編集時に型エラーや接続ミスを即座に検出できるようにします。
 
 ```chanpuru
-use comfy.std as n
+use comfy.std as n;
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU 実行用)。
 pub graph classical_upscale() -> Image {
-    let img = n.LoadImage(image = "cfl_test.png")
-    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
-    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")
+    let img = n.LoadImage(image = "cfl_test.png");
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);
+    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled");
     up
 }
 ```
@@ -34,8 +34,10 @@ pub graph classical_upscale() -> Image {
   生成アプリ側でフォームを自動生成できます
 - **一方向コンパイル** — `.chanpuru` → `prompt.json` の一方向に特化しています。
   既存 workflow の移行は LLM 等に `.chanpuru` を書かせる想定で、逆変換は持ちません
-- **LSP** — 診断・補完（`.get()` / `.to_str(fmt = ...)` 等のメンバーも提案）・
+- **LSP** — 診断・補完（`.to_str(fmt = ...)` 等のメンバーも提案）・
   hover・signature help・定義ジャンプ・整形
+- **言語仕様** — 形式文法 (EBNF) と意味論は [docs/spec/](docs/spec/README.md) が規範。
+  入門は [チュートリアル](docs/spec/tutorial.md) を参照
 - **実サーバ検証済み** — 実 ComfyUI（CPU）で古典的処理グラフの実行と
   workflow.json 形状一致、WebSocket 進捗表示まで確認しています
 
@@ -215,10 +217,10 @@ cargo run -p comfyc-lsp
 対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名・
 メンバ）、hover、signature help、定義ジャンプ、document symbols、formatting。
 メンバ補完はレシーバの型から候補を出し、チェーンにも効きます。たとえば
-`tint.` と打てば `get` / `to_str`、`tint.get().` と打てば `to_str`、
+`tint.` と打てば `to_str`、
 `ckpt.`（CheckpointLoaderSimple の結果）と打てば `model` / `clip` / `vae` が
 出て、`to_str(fmt = "` の後は形式名（`hex` / `0x` / `rgb` …）を選べます
-（詳細は [docs/design/01-language.md](docs/design/01-language.md) §5.10）。
+（詳細は [docs/spec/language.md](docs/spec/language.md) §6.3）。
 
 ### Web UI エディタ（comfyc-web）
 
@@ -316,8 +318,8 @@ bundle.json からパラメータフォームで生成するページは
 `/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名に加えて
 **メンバ**（`.` の後のフィールド／メソッド）もポップアップ表示します
 （`n.` の後、変数や呼び出しの後の `.`、`(` の後、Ctrl+Space）。
-`ckpt.` なら出力の `model` / `clip` / `vae`、`tint.` なら `get` / `to_str`、
-`tint.get().` なら `to_str` が出て、メソッドを選ぶと `(` が続きます。
+`ckpt.` なら出力の `model` / `clip` / `vae`、`tint.` なら `to_str` が出て、
+メソッドを選ぶと `(` が続きます。
 `.to_str(fmt = "` の後は形式名の候補も出ます
 ツールバーの **Samples** から同梱サンプル
 （[examples/](examples/)）を読み込むこともできます。
@@ -325,7 +327,7 @@ bundle.json からパラメータフォームで生成するページは
 #### generate ページで入力フォームになる条件
 
 `comfyc compile --bundle` が出す bundle.json の `params` がフォームになります。
-条件は以下のとおりです（言語設計は [docs/design/01-language.md](docs/design/01-language.md) §5.4）。
+条件は以下のとおりです（言語仕様は [docs/spec/language.md](docs/spec/language.md) §7）。
 
 1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
    インライン展開されるためフォームにはなりません。
@@ -336,15 +338,15 @@ bundle.json からパラメータフォームで生成するページは
 
    | 宣言した型（`pub graph` 引数） | bundle の種別 | `/generate` のフォーム |
    |---|---|---|
-   | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `widget.image` 等で宣言します |
+   | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `@ui(file, media = "image")` を付けます |
    | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](examples/img2img.chanpuru)） |
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が bundle にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
    | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
    | 列挙型（名前付き enum） | `enum` | プルダウン |
-   | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックスになります（色リストは `widget.color_chart`、画像リストは `widget.image_list` と明示します） |
-   | `widget.color`（明示 widget 型） | `color`（`format` は `.to_str(fmt = ...)` 由来） | テキスト＋カラーピッカー。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
-   | `widget.checkbox<bool>` / `widget.image` / `widget.color_chart` / `widget.slider<T>` / `widget.number<T>` / `widget.list<T>` / `widget.image_list` 等（明示 widget 型） | 内側の型（種別は descriptor の `widget`） | 宣言した種別のコントロール（推定なし）。値としては内側の型のまま使え、`.get()` でも取り出せます（具体例: [examples/bundle_widgets.chanpuru](examples/bundle_widgets.chanpuru)、設計: [docs/design/08-generate-widgets.md](docs/design/08-generate-widgets.md) §6） |
+   | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、`list<color>` は色見本になります（画像リストは `@ui(file_list, media = "image")` と明示します） |
+   | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | テキスト＋カラーピッカー。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
+   | `@ui(...)` ヒント付きパラメータ | 宣言型（種別は descriptor の `widget`） | ヒントで宣言した種別のコントロール（推定なし）。値は宣言型のまま使います（具体例: [examples/bundle_widgets.chanpuru](examples/bundle_widgets.chanpuru)、仕様: [docs/spec/language.md](docs/spec/language.md) §7.4） |
    | `IMAGE` / `MODEL` 等のソケット型、レコード、タプル | — | 宣言できません（CCP0315） |
 3. **ノードの widget 入力へ渡されること**。bundle には宣言パラメータ全件が
    `params` として載りますが、実際にフォーム値が効くのは
@@ -373,18 +375,20 @@ bundle.json からパラメータフォームで生成するページは
 ## 言語の概要
 
 - 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種
-- 呼び出しは名前空間 `n`（`use comfy.std as n`）越しのノードクラスで、
-  引数はすべてキーワード引数（位置引数は禁止。誤接続の早期検出のため）
+- 呼び出しは名前空間 `n`（`use comfy.std as n;`）越しのノードクラスで、
+  引数はすべてキーワード引数（位置引数は組込み関数だけ。誤接続の早期検出のため）
+- 文は `;` で終わる（`let` 文・式文・`use`）。末尾式だけが `;` を取らない
 - 型はソケットの公称型（`IMAGE`, `MODEL`, ...）、プリミティブ
-  （`int` / `float` / `str` / `bool` / `seed`）、絞り込み型
-  （`int<64..=2048>`）、列挙型、`list<T>`、タプル、レコード
+  （`int` / `float` / `str` / `bool` / `seed` / `color`）、絞り込み型
+  （`int<64..=2048>`）、`DynamicEnum`、`list<T>`、レコード型（注釈専用）
 - `for` / `if` はすべてコンパイル時展開される（上限 256 件、範囲式 `0..3` も使用可）
 - 四則演算はコンパイル時定数同士で折り込まれる（`512 * 2` 等）。
   入力値依存の計算は基本 math ライブラリ（`use comfy.math as math` の
   `math.add(width, 768)` 等。実態は `ComfyMathExpression` ノード）で行う
 - 出力表現は暗黙ルート（出力ノード呼び出しの収集）＋末尾式 return の併用
 
-詳細は [docs/design/01-language.md](docs/design/01-language.md) を参照してください。
+詳細は言語仕様 [docs/spec/](docs/spec/README.md)（文法・型・意味論）と
+[チュートリアル](docs/spec/tutorial.md) を参照してください。`docs/design/` は設計の経緯資料です。
 
 ## リポジトリ構成
 
@@ -419,7 +423,8 @@ cargo test --workspace
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 現在の到達点・既知制限・次の作業順序 |
 | [docs/FAQ.md](docs/FAQ.md) | よくある疑問（文字列・複数出力・ファイル読み込み・debug 等） |
 | [docs/design/00-overview.md](docs/design/00-overview.md) | 概要とロードマップ要約 |
-| [docs/design/01-language.md](docs/design/01-language.md) | 言語仕様 |
+| [docs/spec/](docs/spec/README.md) | 言語仕様 v2.0（文法 EBNF・意味論・チュートリアル。規範） |
+| [docs/design/01-language.md](docs/design/01-language.md) | 言語設計の経緯（v1。現行仕様は docs/spec） |
 | [docs/design/02-architecture.md](docs/design/02-architecture.md) | アーキテクチャ・クレート構成 |
 | [docs/design/03-json-format.md](docs/design/03-json-format.md) | JSON 出力仕様 |
 | [docs/design/04-diagnostics.md](docs/design/04-diagnostics.md) | 診断コード一覧 |

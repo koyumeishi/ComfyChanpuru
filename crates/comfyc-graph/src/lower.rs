@@ -4,10 +4,10 @@
 //! - 前提: 型検査済み (`comfyc-typeck`)。おかしな入力でも診断を出して続行するが、
 //!   正常系では診断ゼロを想定する
 //! - `for` / `if` はコンパイル時に展開する。展開上限は既定 256
-//!   (`#limit(unroll = N)` アトリビュートで変更可)。超過分は CCP0404
+//!   (`@limit(unroll = N)` アトリビュートで変更可)。超過分は CCP0404
 //! - node id はパスベースで決定的: `<graph>/<文脈>/<Class>#<番号>`
 //!   (例: `txt2img/for[1]/LatentUpscaleBy#0`)
-//! - CSE は別レイヤ (`cse`)。`#[no_cse]` / `@no_cse` のノードは対象外
+//! - CSE は別レイヤ (`cse`)。`@no_cse` のノードは対象外
 //! - 到達不能ノードは剪定し CCP0402 を出す
 //! - bool-enum 吸収済み widget (`bool_map`) はこの段階で文字列へ変換する
 //!   (emit 層がスキーマ非依存でいられるようにする)
@@ -212,7 +212,7 @@ enum Value {
     Handles(Vec<Value>),
     /// graph の param (index は Param.index)
     Param(u32),
-    /// color param (`widget.color`)。`format` は `.to_str(fmt = ...)` の指定。
+    /// color param (型 `color`)。`format` は `.to_str(fmt = ...)` の指定。
     ColorParam { index: u32, format: Option<String> },
     /// seed 型 param、または int param を seed として使う場合
     SeedParam(u32),
@@ -370,7 +370,8 @@ impl<'a> Builder<'a> {
             };
             let (declared_min, declared_max, max_exclusive) =
                 param_declared_range(&p.ty);
-            let widget_kind = param_widget_kind(&p.ty);
+            let widget_kind = ui_widget_kind(&p.attrs);
+            let is_color = matches!(&p.ty.kind, TypeKind::Name(n) if n == "color");
             self.params.push(Param {
                 index,
                 name: p.name.clone(),
@@ -387,7 +388,7 @@ impl<'a> Builder<'a> {
                 &p.name,
                 if is_seed {
                     Value::SeedParam(index)
-                } else if widget_kind.as_deref() == Some("color") {
+                } else if is_color {
                     Value::ColorParam { index, format: None }
                 } else {
                     Value::Param(index)
@@ -789,31 +790,11 @@ impl<'a> Builder<'a> {
                 Value::Unit
             }
             ExprKind::Field { base, name: class, .. } => {
-                // 明示 widget 型の `.get()` は恒等 (透過ラッパーを外すだけ)。
-                // 型検査で widget 型の場合だけ通るため、param / 定数なら基部を返す。
-                if class == "get" {
-                    let bound_ident = matches!(&base.kind, ExprKind::Ident(n) if env.lookup(n).is_some());
-                    if bound_ident || !matches!(&base.kind, ExprKind::Ident(_)) {
-                        let v = self.eval_expr(base, env, None);
-                        if matches!(
-                            v,
-                            Value::Param(_)
-                                | Value::ColorParam { .. }
-                                | Value::SeedParam(_)
-                                | Value::Const(_)
-                        ) {
-                            for a in args {
-                                self.eval_expr(&a.value, env, None);
-                            }
-                            return v;
-                        }
-                    }
-                }
                 // color 値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
                 // 唯一の変換点 (widget 側で自動変換はしない。08 §6)。
                 if class == "to_str" {
                     let base_val = self.eval_expr(base, env, None);
-                    let fmt = self.color_fmt_arg(args, env, whole.span);
+                    let fmt = self.color_fmt_arg(args, env, whole.span, "to_str", "hex");
                     return match base_val {
                         Value::Const(ConstValue::Str(s)) => {
                             match crate::format_color_value(&s, &fmt) {
@@ -848,6 +829,45 @@ impl<'a> Builder<'a> {
                         }
                     };
                 }
+                // color 値の `.to_int(fmt = ...)` は整数 (24bit RGB / 32bit) として出力する変換点。
+                if class == "to_int" {
+                    let base_val = self.eval_expr(base, env, None);
+                    let fmt = self.color_fmt_arg(args, env, whole.span, "to_int", "rgb24");
+                    let stored = format!("int:{fmt}");
+                    return match base_val {
+                        Value::Const(ConstValue::Str(s)) => {
+                            match crate::format_color_int_value(&s, &fmt) {
+                                Some(out) => Value::Const(ConstValue::Int(out)),
+                                None => {
+                                    self.diag(
+                                        "CCP0317",
+                                        whole.span,
+                                        format!("invalid color value or format `{fmt}`"),
+                                    );
+                                    Value::Const(ConstValue::Int(0))
+                                }
+                            }
+                        }
+                        Value::ColorParam { index, .. } => {
+                            self.record_color_format(index, &stored, whole.span);
+                            Value::ColorParam { index, format: Some(stored) }
+                        }
+                        Value::Param(index)
+                            if self.params.get(index as usize).is_some_and(|p| p.ty == "color") =>
+                        {
+                            self.record_color_format(index, &stored, whole.span);
+                            Value::ColorParam { index, format: Some(stored) }
+                        }
+                        _ => {
+                            self.diag(
+                                "CCP0313",
+                                callee.span,
+                                "only color values have a `to_int` method".to_owned(),
+                            );
+                            Value::Unit
+                        }
+                    };
+                }
                 if let ExprKind::Ident(alias) = &base.kind {
                     if env.lookup(alias).is_none() {
                         if self.aliases.get(alias).map(String::as_str)
@@ -875,10 +895,17 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `.to_str(fmt = "...")` の fmt 引数を定数文字列として取り出す。
-    /// 省略時は "hex"。位置引数・未知の引数名・非定数は CCP0317。
-    fn color_fmt_arg(&mut self, args: &[Arg], env: &mut Env, span: Span) -> String {
-        let mut fmt = "hex".to_owned();
+    /// `.to_str(fmt = "...")` / `.to_int(fmt = "...")` の fmt 引数を定数文字列として取り出す。
+    /// 省略時は `default`。位置引数・未知の引数名・非定数は CCP0317。
+    fn color_fmt_arg(
+        &mut self,
+        args: &[Arg],
+        env: &mut Env,
+        span: Span,
+        method: &str,
+        default: &str,
+    ) -> String {
+        let mut fmt = default.to_owned();
         for a in args {
             match a.name.as_deref() {
                 Some("fmt") => match self.eval_expr(&a.value, env, None) {
@@ -886,21 +913,21 @@ impl<'a> Builder<'a> {
                     _ => self.diag(
                         "CCP0317",
                         a.value.span,
-                        "`to_str(fmt = ...)` requires a constant string format".to_owned(),
+                        format!("`{method}(fmt = ...)` requires a constant string format"),
                     ),
                 },
                 Some(other) => {
                     self.diag(
                         "CCP0317",
                         a.value.span,
-                        format!("`to_str` has no argument `{other}` (only `fmt`)"),
+                        format!("`{method}` has no argument `{other}` (only `fmt`)"),
                     );
                 }
                 None => {
                     self.diag(
                         "CCP0317",
                         a.value.span,
-                        "`to_str` arguments must be named (`fmt = \"0x\"`)".to_owned(),
+                        format!("`{method}` arguments must be named (`fmt = \"...\"`)"),
                     );
                 }
             }
@@ -910,14 +937,21 @@ impl<'a> Builder<'a> {
     }
 
     /// color param の出力形式を記録する。複数の使用箇所で食い違う場合は CCP0317。
+    /// 整数出力は `int:` 接頭辞付き (`int:rgb24` 等) で記録する。
     fn record_color_format(&mut self, index: u32, fmt: &str, span: Span) {
-        if !crate::COLOR_FORMATS.contains(&fmt) {
+        let valid = if let Some(rest) = fmt.strip_prefix("int:") {
+            crate::COLOR_INT_FORMATS.contains(&rest)
+        } else {
+            crate::COLOR_FORMATS.contains(&fmt)
+        };
+        if !valid {
             self.diag(
                 "CCP0317",
                 span,
                 format!(
-                    "unknown color format `{fmt}` (expected one of {})",
-                    crate::COLOR_FORMATS.join(", ")
+                    "unknown color format `{fmt}` (expected one of {} or int:{})",
+                    crate::COLOR_FORMATS.join(", "),
+                    crate::COLOR_INT_FORMATS.join(", int:")
                 ),
             );
             return;
@@ -1414,9 +1448,18 @@ fn unroll_limit(attrs: &[Attr]) -> usize {
     for attr in attrs {
         if attr.name == "limit" {
             if let Some(arg) = attr.args.iter().find(|a| a.name.as_deref() == Some("unroll")) {
-                if let ExprKind::Int(n) = arg.value.kind {
+                let value = match &arg.value.kind {
+                    ExprKind::Int(n) => Some(*n),
+                    ExprKind::Unary { op: UnOp::Neg, expr } => match &expr.kind {
+                        ExprKind::Int(n) => n.checked_neg(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(n) = value {
                     if n >= 0 {
-                        return n as usize;
+                        // 絶対上限は 256 (型検査の CCP0404 と一致させる)。
+                        return (n as usize).min(DEFAULT_UNROLL_LIMIT);
                     }
                 }
             }
@@ -1459,78 +1502,69 @@ fn param_is_seed(ty: &TypeExpr) -> bool {
     matches!(&ty.kind, TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
 }
 
-/// 明示 widget 型 (`widget.checkbox<bool>` 等) の種別名。
-/// `widget.` 接頭辞の後の部分を小文字化して返す。該当しなければ None。
-fn widget_kind_of(name: &str) -> Option<&'static str> {
-    let (head, tail) = name.split_once('.')?;
-    if !head.eq_ignore_ascii_case("widget") {
-        return None;
+/// `@ui(...)` ヒントから bundle descriptor 用の widget 種別名を合成する。
+/// ヒントは型ではなく提示情報であり、生成元はここに集約される (仕様 language §7.4)。
+/// 不正なヒントは型検査で CCP0317 として診断済みなので、ここでは無視してよい。
+fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
+    let attr = attrs.iter().find(|a| a.name == "ui")?;
+    let mut kind: Option<&str> = None;
+    let mut media: &str = "file";
+    for a in &attr.args {
+        match a.name.as_deref() {
+            None => {
+                if let ExprKind::Ident(n) = &a.value.kind {
+                    kind = Some(match n.as_str() {
+                        "checkbox" => "checkbox",
+                        "toggle" => "toggle",
+                        "slider" => "slider",
+                        "number" => "number",
+                        "text" => "text",
+                        "color" => "color",
+                        "color_chart" => "color_chart",
+                        "select" => "select",
+                        "file" => "file",
+                        "file_list" => "file_list",
+                        _ => "",
+                    });
+                }
+            }
+            Some("media") => {
+                if let ExprKind::Str(s) = &a.value.kind {
+                    media = match s.as_str() {
+                        "image" => "image",
+                        "audio" => "audio",
+                        "video" => "video",
+                        _ => "file",
+                    };
+                }
+            }
+            _ => {}
+        }
     }
-    match tail.to_ascii_lowercase().as_str() {
-        "checkbox" => Some("checkbox"),
-        "color" => Some("color"),
-        "color_chart" => Some("color_chart"),
-        "image" => Some("image"),
-        "audio" => Some("audio"),
-        "video" => Some("video"),
-        "file" => Some("file"),
-        "select" => Some("select"),
-        "slider" => Some("slider"),
-        "number" => Some("number"),
-        "text" => Some("text"),
-        "list" => Some("list"),
-        "image_list" => Some("image_list"),
-        "audio_list" => Some("audio_list"),
-        "video_list" => Some("video_list"),
-        "file_list" => Some("file_list"),
-        _ => None,
-    }
-}
-
-/// 宣言型から明示 widget 種別を取り出す (`widget.checkbox` / `widget.checkbox<bool>` 両対応)。
-fn param_widget_kind(ty: &TypeExpr) -> Option<String> {
-    match &ty.kind {
-        TypeKind::Name(n) => widget_kind_of(n).map(str::to_owned),
-        TypeKind::Generic { base, .. } => widget_kind_of(base).map(str::to_owned),
-        _ => None,
-    }
-}
-
-/// 明示 widget 型の省略形 (`widget.checkbox`) に対応する基本型名。
-fn widget_default_ty(kind: &str) -> &'static str {
     match kind {
-        "checkbox" => "bool",
-        "color" => "color",
-        "text" => "str",
-        "color_chart" | "list" | "image_list" | "audio_list" | "video_list"
-        | "file_list" => "list",
-        "image" | "audio" | "video" | "file" | "select" => "dynamicenum",
-        "slider" | "number" => "float",
-        _ => "str",
+        Some("file") => Some(match media {
+            "image" => "image".to_owned(),
+            "audio" => "audio".to_owned(),
+            "video" => "video".to_owned(),
+            _ => "file".to_owned(),
+        }),
+        Some("file_list") => Some(match media {
+            "image" => "image_list".to_owned(),
+            "audio" => "audio_list".to_owned(),
+            "video" => "video_list".to_owned(),
+            _ => "file_list".to_owned(),
+        }),
+        Some(other) if !other.is_empty() => Some(other.to_owned()),
+        _ => None,
     }
 }
 
 fn param_ty_string(ty: &TypeExpr) -> String {
     match &ty.kind {
-        TypeKind::Name(n) => match widget_kind_of(n) {
-            Some(kind) => widget_default_ty(kind).to_owned(),
-            None => n.clone(),
-        },
-        // Unchecked<T> / Raw<T> (旧名) は内側の型名で代表する。
-        TypeKind::Generic { base, arg }
-            if base.eq_ignore_ascii_case("Unchecked") || base.eq_ignore_ascii_case("Raw") =>
-        {
-            param_ty_string(arg)
-        }
-        // 明示 widget 型も内側で代表する (list 系は "list" のまま)。
-        TypeKind::Generic { base, arg } => match widget_kind_of(base) {
-            Some("list") | Some("color_chart") | Some("image_list")
-            | Some("audio_list") | Some("video_list") | Some("file_list") => {
-                "list".to_owned()
-            }
-            Some(_) => param_ty_string(arg),
-            None => base.clone(),
-        },
+        TypeKind::Name(n) => n.clone(),
+        // Unchecked<T> は内側の型名で代表する。
+        TypeKind::Generic { base, arg } if base == "Unchecked" => param_ty_string(arg),
+        TypeKind::Generic { base, .. } => base.clone(),
         TypeKind::Refined { base, .. } => base.clone(),
         TypeKind::Tuple(_) => "tuple".to_owned(),
         TypeKind::Record(_) => "record".to_owned(),
@@ -1542,9 +1576,9 @@ fn param_ty_string(ty: &TypeExpr) -> String {
 /// max-1 へ丸めて包括的にし、排他は float のときだけ残す。
 /// 範囲以外の絞り込み (`str<len>=1>`) や範囲なしは (None, None, false)。
 fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue>, bool) {
-    // `widget.slider<float<0.0..=1.0>>` の内側の絞り込みも対象にする。
+    // `Unchecked<T>` は内側の範囲をそのまま使う。
     if let TypeKind::Generic { base, arg } = &ty.kind {
-        if widget_kind_of(base).is_some() {
+        if base == "Unchecked" {
             return param_declared_range(arg);
         }
     }
@@ -1558,7 +1592,7 @@ fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue
         Some(NumLit::Float(v)) => Some(ConstValue::Float(*v)),
         None => None,
     };
-    let is_int = base.eq_ignore_ascii_case("int");
+    let is_int = base == "int";
     let mut max = to_const(max);
     let mut max_exclusive = false;
     if !inclusive_end {
@@ -1588,29 +1622,14 @@ fn element_ty_name(ty: &TypeExpr) -> Option<String> {
 }
 
 /// `list<T>` の要素型の基本名。list 以外の Generic (`Unchecked<str>` 等) は None。
-/// 明示 widget 型 (`widget.list<T>` / `widget.color_chart`) も対象にする。
 fn param_element_ty(ty: &TypeExpr) -> Option<String> {
-    if let TypeKind::Name(n) = &ty.kind {
-        return match widget_kind_of(n) {
-            Some("color_chart") => Some("str".to_owned()),
-            Some("image_list") | Some("audio_list") | Some("video_list")
-            | Some("file_list") => Some("dynamicenum".to_owned()),
-            _ => None,
-        };
-    }
     let TypeKind::Generic { base, arg } = &ty.kind else {
         return None;
     };
-    match widget_kind_of(base) {
-        Some("list") => return element_ty_name(arg),
-        Some("color_chart") => return element_ty_name(arg).or_else(|| Some("str".to_owned())),
-        Some("image_list") | Some("audio_list") | Some("video_list")
-        | Some("file_list") => {
-            return element_ty_name(arg).or_else(|| Some("dynamicenum".to_owned()))
-        }
-        _ => {}
+    if base == "Unchecked" {
+        return param_element_ty(arg);
     }
-    if !base.eq_ignore_ascii_case("list") {
+    if base != "list" {
         return None;
     }
     element_ty_name(arg)
@@ -1743,26 +1762,37 @@ mod tests {
         graph.nodes.iter().filter(|n| n.class == class).collect()
     }
 
-    const TXT2IMG: &str = r##"
-use comfy.std as n
+    const TXT2IMG: &str = r#"use comfy.std as n;
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = seed, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
     for scale in [1.5, 2.0] {
-        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
-        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
+        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale);
+        n.SaveImage(
+            images = n.VAEDecode(samples = up, vae = ckpt.vae),
+            filename_prefix = f"x{scale}",
+        );
     }
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "hires")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "hires");
     image
 }
-"##;
+"#;
 
     #[test]
     fn lowers_txt2img_shape() {
@@ -1807,15 +1837,19 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 
     #[test]
     fn refined_param_range_and_list_element_are_kept() {
-        let src = r##"
-use comfy.std as n
-pub graph g(width: int<64..2048> = 512, denoise: float<0.0..1.0> = 0.6, scales: list<float>) -> Image {
-    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = scales)
-    n.SaveImage(images = image, filename_prefix = "x")
+        let src = r#"use comfy.std as n;
+
+pub graph g(
+    width: int<64..2048> = 512,
+    denoise: float<0.0..1.0> = 0.6,
+    scales: list<float>,
+) -> Image {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = scales);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (graph, _diags) = lower(src);
         let by_name = |name: &str| graph.params.iter().find(|p| p.name == name).expect(name);
         let width = by_name("width");
@@ -1834,17 +1868,17 @@ pub graph g(width: int<64..2048> = 512, denoise: float<0.0..1.0> = 0.6, scales: 
 
     #[test]
     fn unchecked_param_ty_string_unwraps_inner_type() {
-        // Unchecked<T> / Raw<T> (旧名) は内側の型名で bundle へ記録される。
-        let src = r##"
-use comfy.std as n
-pub graph g(steps: Unchecked<int> = 0, scale: Raw<float> = 1.5) -> Image {
-    let latent = n.EmptyLatentImage(width = steps, height = 512, batch_size = 1)
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+        // Unchecked<T> は内側の型名で bundle へ記録される。
+        let src = r#"use comfy.std as n;
+
+pub graph g(steps: Unchecked<int> = 0, scale: Unchecked<float> = 1.5) -> Image {
+    let latent = n.EmptyLatentImage(width = steps, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (graph, _diags) = lower(src);
         let by_name = |name: &str| graph.params.iter().find(|p| p.name == name).expect(name);
         assert_eq!(by_name("steps").ty, "int");
@@ -1853,21 +1887,30 @@ pub graph g(steps: Unchecked<int> = 0, scale: Raw<float> = 1.5) -> Image {
 
     #[test]
     fn cse_merges_identical_calls() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
-                        seed = 1, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
+    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = a,
+        negative = b,
+        latent_image = latent,
+        seed = 1,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (graph, _diags) = lower(src);
         assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 1, "CSE must merge");
         let sampler = node(&graph, "KSampler");
@@ -1885,18 +1928,18 @@ pub graph g() -> Image {
     #[test]
     fn no_cse_attr_keeps_duplicates() {
         let src = r##"
-use comfy.std as n
+use comfy.std as n;
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    #[no_cse]
-    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
+    @no_cse
+    let b = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     let latent = n.KSampler(model = ckpt.model, positive = a, negative = b, latent_image = latent,
                         seed = 1, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
 "##;
@@ -1906,17 +1949,17 @@ pub graph g() -> Image {
 
     #[test]
     fn unreachable_nodes_are_pruned_with_ccp0402() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let extra = n.CLIPTextEncode(text = "unused", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let extra = n.CLIPTextEncode(text = "unused", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (graph, diags) = lower(src);
         assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 0, "unused node must be pruned");
         assert!(diags.iter().any(|d| d.code == "CCP0402"), "{diags:?}");
@@ -1924,17 +1967,17 @@ pub graph g() -> Image {
 
     #[test]
     fn bypass_returns_pass_through_handle() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     @bypass(if = true)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (graph, _diags) = lower(src);
         assert_eq!(nodes_of(&graph, "VAEDecode").len(), 0, "bypassed node must not be emitted");
         let save = node(&graph, "SaveImage");
@@ -1948,27 +1991,35 @@ pub graph g() -> Image {
 
     #[test]
     fn const_arithmetic_folds_in_lowering() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
 
 fn doubled(x: int) -> int {
     x * 2
 }
 
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let base = 256
-    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = doubled(x = 512), batch_size = 1 + 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = 42 + 1, steps = 10 * 2, cfg = 7.5 + 0.5,
-                        sampler_name = "euler", scheduler = "normal", denoise = 0.5 + 0.25)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = f"w{base * 2}")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let base = 256;
+    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = doubled(x = 512), batch_size = 1 + 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42 + 1,
+        steps = 10 * 2,
+        cfg = 7.5 + 0.5,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 0.5 + 0.25,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"w{base * 2}");
     image
 }
-"##;
+"#;
         let (graph, diags) = lower(src);
         assert!(diags.is_empty(), "{diags:?}");
         let latent = node(&graph, "EmptyLatentImage");
@@ -1995,16 +2046,16 @@ pub graph g() -> Image {
 
     #[test]
     fn const_arithmetic_failure_is_ccp0316_in_lowering() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = 512 / 0, height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512 / 0, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         let (_graph, diags) = lower(src);
         assert!(
             diags.iter().any(|d| d.code == "CCP0316"),
@@ -2012,18 +2063,18 @@ pub graph g() -> Image {
         );
     }
 
-    const MATH_RUNTIME_SRC: &str = r##"
-use comfy.std as n
-use comfy.math as math
+    const MATH_RUNTIME_SRC: &str = r#"use comfy.std as n;
+use comfy.math as math;
+
 pub graph g(width: int = 512) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let wide = math.add(a = width, b = 768)
-    let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let wide = math.add(a = width, b = 768);
+    let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
 
     #[test]
     fn math_runtime_operands_emit_expression_node() {
@@ -2102,7 +2153,7 @@ pub graph g(width: int = 512) -> Image {
         // 比較演算子は定数専用のまま (const 文脈でなくても CCP0314)。
         let src = MATH_RUNTIME_SRC.replace(
             "let wide = math.add(a = width, b = 768)",
-            "let wide = width\n    let flag = width > 0",
+            "let wide = width;\n    let flag = width > 0",
         );
         let (_graph, diags) = lower(&src);
         assert!(
@@ -2175,15 +2226,15 @@ pub graph g(width: int = 512) -> Image {
     }
 
     #[test]
-    fn explicit_widget_params_record_kind_range_and_get() {
-        // 明示 widget 型は Param.widget に種別が記録され、.get() は恒等に低下する。
+    fn ui_hint_params_record_kind_range_and_color() {
+        // `@ui` ヒントは Param.widget に種別が合成され、値は宣言型のまま低下する。
         let src = TXT2IMG
             .replace(
                 "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, flag: widget.checkbox<bool> = true, pal: widget.color_chart = [\"#ff0000\"], tint: widget.color = \"#ff0000\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider) steps_w: int<1..=50> = 20, @ui(checkbox) flag: bool = true, @ui(toggle) tg: bool = false, @ui(color_chart) pal: list<color> = [\"#ff0000\"], tint: color = \"#ff0000\") -> Image {",
             )
-            .replace("steps = 20", "steps = steps_w.get()")
-            .replace("text = prompt", "text = tint.get().to_str(fmt = \"0x\")");
+            .replace("steps = 20", "steps = steps_w")
+            .replace("text = prompt", "text = tint.to_str(fmt = \"0x\")");
         let (graph, _diags) = lower(&src);
         let by_name = |n: &str| {
             graph
@@ -2200,23 +2251,26 @@ pub graph g(width: int = 512) -> Image {
         let flag = by_name("flag");
         assert_eq!(flag.widget.as_deref(), Some("checkbox"));
         assert_eq!(flag.ty, "bool");
+        let tg = by_name("tg");
+        assert_eq!(tg.widget.as_deref(), Some("toggle"));
+        assert_eq!(tg.ty, "bool");
         let pal = by_name("pal");
         assert_eq!(pal.widget.as_deref(), Some("color_chart"));
         assert_eq!(pal.ty, "list");
-        assert_eq!(pal.element_ty.as_deref(), Some("str"));
-        // プレーンな型は widget=None のまま (推定フォールバック)。
+        assert_eq!(pal.element_ty.as_deref(), Some("color"));
+        // プレーンな型は widget=None のまま (既定写像は emit 側で決まる)。
         assert_eq!(by_name("prompt").widget, None);
-        // .get() は通常の Param 入力に低下する。
+        // ヒント付きパラメータも通常の Param 入力に低下する。
         let sampler = node(&graph, "KSampler");
         assert_eq!(
             sampler.inputs["steps"],
             InputValue::Param { index: steps_w.index, format: None }
         );
-        // color param は型名 "color" + widget 種別で記録され、
+        // color param は型名 "color" で記録され (種別は型から決まる)、
         // `.to_str(fmt = "0x")` の形式が Param と使用箇所の両方に残る。
         let tint = by_name("tint");
         assert_eq!(tint.ty, "color");
-        assert_eq!(tint.widget.as_deref(), Some("color"));
+        assert_eq!(tint.widget, None);
         assert_eq!(tint.format.as_deref(), Some("0x"));
         let pos = nodes_of(&graph, "CLIPTextEncode")[0];
         assert_eq!(
@@ -2225,6 +2279,43 @@ pub graph g(width: int = 512) -> Image {
                 index: tint.index,
                 format: Some("0x".to_owned()),
             }
+        );
+    }
+
+    #[test]
+    fn color_to_int_records_int_format_and_folds_const() {
+        // `.to_int(fmt = "rgba32")` は使用箇所と Param の両方に `int:rgba32` が残る。
+        let src = TXT2IMG
+            .replace(
+                "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
+            )
+            .replace("seed = seed", "seed = tint.to_int(fmt = \"rgba32\")");
+        let (graph, _diags) = lower(&src);
+        let tint = graph
+            .params
+            .iter()
+            .find(|p| p.name == "tint")
+            .expect("tint param");
+        assert_eq!(tint.format.as_deref(), Some("int:rgba32"));
+        let sampler = node(&graph, "KSampler");
+        assert_eq!(
+            sampler.inputs["seed"],
+            InputValue::Param {
+                index: tint.index,
+                format: Some("int:rgba32".to_owned()),
+            }
+        );
+        // 定数色の `.to_int()` (既定 rgb24) は定数へ折り込まれる。
+        let src = TXT2IMG
+            .replace("let pos =", "let c: color = \"#000028\";\n    let pos =")
+            .replace("steps = 20", "steps = c.to_int()");
+        let (graph, diags) = lower(&src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let sampler = node(&graph, "KSampler");
+        assert_eq!(
+            sampler.inputs["steps"],
+            InputValue::Const(ConstValue::Int(40))
         );
     }
 }

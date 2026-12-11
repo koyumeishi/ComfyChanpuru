@@ -387,6 +387,47 @@ widget の仕様からコントロールを選ぶようにした（設計:
 言語仕様は [`design/01-language.md`](design/01-language.md) §5.10、
 よくある疑問は [`FAQ.md`](FAQ.md)「`.` の後に何が書けるか」を参照。
 
+## 言語仕様 v2.0 の確定（2026-12-11 追加）
+
+「Rust 風なのにセミコロン不要で widget が特殊扱い」という指摘を受け、
+形式言語として整備し直した。**後方互換は持たない。** 規範は [`spec/`](spec/README.md)
+（文法 EBNF・意味論・診断表・[チュートリアル](spec/tutorial.md)）。
+
+- **文の終端を統一**: `let` 文・式文・`use` は `;` 必須 (CCP0108)、末尾式と
+  `for`/`if` 文は `;` を取らない、空文なし。整形器は欠落した `;` / `let` を補える。
+- **`widget.*` 型を廃止**: 型は素の型に戻し、UI 種別は `@ui(...)` ヒント
+  (slider/number/checkbox/text/color/color_chart/select/file/file_list) に分離した。
+  `.get()` は削除。色はプリミティブ型 `color` となり、`.to_str(fmt = ...)` が唯一の変換点。
+  bundle descriptor の形式は不変で、`Param.widget` はヒントから合成される。
+- **二重仕様の解消**: 属性は `@attr(args)` 一形式 (`#[...]` 廃止)、真理値は
+  `true`/`false` のみ、`Raw[T]` 別名と `DynamicEnum<...>` 綴りを廃止、
+  ドット区切り型名を廃止。未知の型コンストラクタは CCP0318、未知の属性は CCP0209。
+- **意味論の修正**: 絞り込み型の排他上限を型検査でも尊重する。平たい
+  `int`/`float`/`str` から絞り込み型への暗黙代入を禁止。裸のノード呼び出しを
+  CCP0203 (修飾必須)。死に枝内の出力ノードを CCP0401 判定から除外し、
+  `fn` 内の出力ノードは呼び出し側の根として数える。宣言の再帰閉路を CCP0208。
+- 全テスト・同梱例・FAQ・README を v2 記法へ移行済み (`cargo test --workspace` 全通過)。
+
+## 色の数値出力・カラーピッカー・UIサンプル（2026-12-11 追加）
+
+- **`.to_int(fmt = ...)` を追加**: 色を整数として出力する変換点。形式は
+  `rgb24` (既定、0xRRGGBB) / `rgba32` (0xRRGGBBAA) / `argb32` (0xAARRGGBB)。
+  descriptor の `format` には `int:rgba32` の形で記録され、emit (prompt/workflow) と
+  `apply_params` が数値 JSON へ変換する。同一パラメータでの文字列形式との混在は CCP0317。
+- **generate のカラーピッカーを自作実装に置換**: ネイティブの色入力を廃止し、
+  Oklch の Lightness × Chroma 面 (sRGB ガマット外を減彩表示) ＋色相バーと
+  RGB / HSL / Oklch / CMYK のグラデーション付きスライダー＋数値入力、Alpha、
+  hex 入力、スポイト (EyeDropper API) を持つポップオーバーにした (設計参考: oklch.com)。
+  値は従来通り正規化 hex で保持され、出力形式への変換はグラフ側の指定どおり。
+- **`@ui(toggle)` を追加**: `bool` パラメータをスイッチ表示にできる (on/off 符号化は
+  checkbox と同一)。descriptor の `widget` は `toggle`、生成UIはスイッチとして描画する。
+- **UI確認用サンプル `examples/ui_showcase.chanpuru` を追加**: 全コントロール種別
+  (slider/number/checkbox/bool-enum/select/seed/色・数値色/ファイル/画像リスト/
+  色見本/list\<bool\>) を宣言する総合例。コンパイル成果物
+  (`.prompt.json` / `.workflow.json` / `.bundle.json`) を同梱し、Web エディタの
+  Samples 一覧にも登録した。ブラウザで /generate に読み込み、ピッカーの
+  表示・HSL/Oklab 切替・hex 反映を実機確認済み。
+
 ## 次の作業順序（提案）
 
 1. DYNAMICCOMBO のサブ入力表現を言語に取り込むか判断する。

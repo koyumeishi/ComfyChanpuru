@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use comfyc_schema::{ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef};
 use comfyc_syntax::ast::*;
-use comfyc_typeck::{ty_from_type_expr, Ty, WidgetKind};
+use comfyc_typeck::{ty_from_type_expr, Ty};
 use comfyc_syntax::cst::{parse_cst, SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
 use tower_lsp_server::ls_types::*;
@@ -251,8 +251,12 @@ pub fn completion_items(
     // 1. 文字列トークン内: 列挙値 (enum widget) / `.to_str(fmt = "...")` の形式名
     if let Some((tok, path)) = &at {
         if matches!(tok.kind(), SyntaxKind::Str | SyntaxKind::FStr) {
-            if is_to_str_fmt_arg(path) {
-                return color_format_items(&prefix);
+            if let Some(method) = fmt_call_method(path) {
+                return if method == "to_int" {
+                    color_int_format_items(&prefix)
+                } else {
+                    color_format_items(&prefix)
+                };
             }
             if let Some(items) = enum_value_items(path, schema) {
                 return items;
@@ -280,8 +284,8 @@ pub fn completion_items(
             return Vec::new();
         }
         // それ以外はレシーバのメンバー (ノード出力レコードのフィールド /
-        // widget の `.get()` / 色の `.to_str()` 等) を型推論から提案する。
-        // `tint.get().to_str()` のようなチェーンにも効くよう、`.` の直前の
+        // 色の `.to_str()` 等) を型推論から提案する。
+        // メソッドチェーン (`tint.to_str(...)` 等) にも効くよう、`.` の直前の
         // 式全体をレシーバとして評価する (member_items 参照)。
         let dot_pos = word_start - 1;
         return member_items(source, dot_pos, &prefix, schema);
@@ -342,11 +346,10 @@ pub fn completion_items(
                     }
                 }
             }
-            // `.to_str(...)` / `.get()`: 唯一の引数 `fmt` と色形式名を提案する。
-            // (`.get()` は引数を取らない。値位置の変数候補も出さない。)
+            // `.to_str(...)` / `.to_int(...)`: 唯一の引数 `fmt` と色形式名を提案する。
             if let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) {
                 if let Some((_, fname)) = callee_field_parts(call) {
-                    if fname == "to_str" {
+                    if fname == "to_str" || fname == "to_int" {
                         if after_open_or_comma || on_name_token {
                             let fmt_used = sig_children(arg_list).iter().any(|e| {
                                 if let NodeOrToken::Node(n) = e {
@@ -368,11 +371,12 @@ pub fn completion_items(
                             };
                         }
                         if current_name.as_deref() == Some("fmt") {
-                            return color_format_items(&prefix);
+                            return if fname == "to_int" {
+                                color_int_format_items(&prefix)
+                            } else {
+                                color_format_items(&prefix)
+                            };
                         }
-                        return Vec::new();
-                    }
-                    if fname == "get" {
                         return Vec::new();
                     }
                 }
@@ -515,7 +519,7 @@ fn math_builtin_items(prefix: &str) -> Vec<CompletionItem> {
 }
 
 /// ノード配下の IDENT トークンを出現順に再帰収集する。
-/// チェーン (`tint.get().to_str` のような入れ子の Field/Call) でも
+/// チェーン (`make().to_str` のような入れ子の Field/Call) でも
 /// 先頭と末尾を取り出せるようにするためのもの。
 fn collect_ident_tokens(node: &SyntaxNode, out: &mut Vec<(String, (usize, usize))>) {
     for el in node.children_with_tokens() {
@@ -531,7 +535,7 @@ fn collect_ident_tokens(node: &SyntaxNode, out: &mut Vec<(String, (usize, usize)
 }
 
 /// CALL_EXPR の callee が `alias.Field` 形なら (alias, field) を返す。
-/// チェーン呼び出し (`tint.get().to_str(...)`) では先頭の識別子と
+/// チェーン呼び出し (`make().to_str(...)`) では先頭の識別子と
 /// 最後のフィールド名 (`to_str`) を返す。
 fn callee_field_parts(call: &SyntaxNode) -> Option<(String, String)> {
     let elems = sig_children(call);
@@ -608,33 +612,6 @@ fn to_str_fmt_item() -> CompletionItem {
     }
 }
 
-fn get_method_doc(kind: WidgetKind, inner: &Ty) -> String {
-    let mut doc = format!(
-        "Returns the inner `{inner}` value of this `widget.{}` value. \
-         `.get()` is the identity — the value can also be used directly, \
-         but calling `.get()` makes the widget origin explicit at the use site.",
-        kind.as_str()
-    );
-    if kind == WidgetKind::Color {
-        doc.push_str(
-            "\n\nFor colors, chain `.to_str(fmt = \"...\")` to choose the \
-             output format, e.g. `tint.get().to_str(fmt = \"0x\")`.",
-        );
-    }
-    doc
-}
-
-fn get_method_item(kind: WidgetKind, inner: &Ty) -> CompletionItem {
-    let doc = get_method_doc(kind, inner);
-    CompletionItem {
-        label: "get".to_owned(),
-        kind: Some(CompletionItemKind::METHOD),
-        detail: Some(format!("get() -> {inner}")),
-        documentation: markdown_doc(&doc),
-        ..Default::default()
-    }
-}
-
 fn to_str_method_doc() -> String {
     format!(
         "Converts a color value to `str` (no implicit conversion exists).\n\n{}",
@@ -652,21 +629,71 @@ fn to_str_method_item() -> CompletionItem {
     }
 }
 
-/// `path` が `.to_str(fmt = ...)` の `fmt` 引数内かどうか。
-fn is_to_str_fmt_arg(path: &[SyntaxNode]) -> bool {
-    let Some(arg) = ancestor_of_kind(path, SyntaxKind::Arg) else {
-        return false;
-    };
-    let Some((name, _)) = arg_name(arg) else {
-        return false;
-    };
-    if name != "fmt" {
-        return false;
+fn color_int_format_example(fmt: &str) -> &'static str {
+    match fmt {
+        "rgb24" => "0xff0000",
+        "rgba32" => "0xff0000ff",
+        _ => "0xffff0000",
     }
-    let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) else {
-        return false;
-    };
-    callee_field_parts(call).is_some_and(|(_, f)| f == "to_str")
+}
+
+fn color_int_format_doc() -> String {
+    let mut s = "Integer output formats for `.to_int(fmt = ...)`:\n".to_owned();
+    for fmt in comfyc_graph::COLOR_INT_FORMATS {
+        s.push_str(&format!("- `{fmt}` → `{}` (example for #ff0000)\n", color_int_format_example(fmt)));
+    }
+    s.trim_end().to_owned()
+}
+
+fn color_int_format_items(prefix: &str) -> Vec<CompletionItem> {
+    comfyc_graph::COLOR_INT_FORMATS
+        .iter()
+        .filter(|f| f.starts_with(prefix))
+        .map(|f| CompletionItem {
+            label: (*f).to_owned(),
+            kind: Some(CompletionItemKind::ENUM_MEMBER),
+            detail: Some(color_int_format_example(f).to_owned()),
+            documentation: markdown_doc(&format!(
+                "`{f}` → {}\n\n{}",
+                color_int_format_example(f),
+                color_int_format_doc()
+            )),
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn to_int_method_doc() -> String {
+    format!(
+        "Converts a color value to `int` (24bit RGB or 32bit RGBA/ARGB).\n\n{}",
+        color_int_format_doc()
+    )
+}
+
+fn to_int_method_item() -> CompletionItem {
+    CompletionItem {
+        label: "to_int".to_owned(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some("to_int(fmt = \"rgb24\") -> int".to_owned()),
+        documentation: markdown_doc(&to_int_method_doc()),
+        ..Default::default()
+    }
+}
+
+/// `path` が `.to_str(fmt = ...)` / `.to_int(fmt = ...)` の `fmt` 引数内ならメソッド名を返す。
+fn fmt_call_method(path: &[SyntaxNode]) -> Option<String> {
+    let arg = ancestor_of_kind(path, SyntaxKind::Arg)?;
+    let (name, _) = arg_name(arg)?;
+    if name != "fmt" {
+        return None;
+    }
+    let call = ancestor_of_kind(path, SyntaxKind::CallExpr)?;
+    let (_, f) = callee_field_parts(call)?;
+    if f == "to_str" || f == "to_int" {
+        Some(f.to_owned())
+    } else {
+        None
+    }
 }
 
 /// 型からメンバーの候補を作る (レコードのフィールド / widget のメソッド / 色のメソッド)。
@@ -674,13 +701,10 @@ fn members_of_ty(ty: &Ty, prefix: &str) -> Vec<CompletionItem> {
     let lower = prefix.to_lowercase();
     let mut items = Vec::new();
     match ty {
-        Ty::Widget { kind, inner } => {
-            items.push(get_method_item(*kind, inner));
-            if *kind == WidgetKind::Color {
-                items.push(to_str_method_item());
-            }
+        Ty::Color => {
+            items.push(to_str_method_item());
+            items.push(to_int_method_item());
         }
-        Ty::Color => items.push(to_str_method_item()),
         Ty::Record(fields) => {
             for (name, fty) in fields {
                 items.push(CompletionItem {
@@ -843,7 +867,7 @@ fn matching_open_paren(s: &str, close_pos: usize) -> Option<usize> {
 }
 
 /// テキストを後方走査して、`.` の直前の式 (チェーン) の範囲を取り出す。
-/// (例: `tint.get().` → `tint.get()`、`n.Foo(x = 1).` → その呼び出し全体)
+/// (例: `make().` → `make()`、`n.Foo(x = 1).` → その呼び出し全体)
 fn receiver_text_span(s: &str, dot_pos: usize) -> Option<(usize, usize)> {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut pos = dot_pos;
@@ -878,7 +902,7 @@ fn receiver_text_span(s: &str, dot_pos: usize) -> Option<(usize, usize)> {
             pos = p2 - 1;
             continue;
         }
-        // 呼び出しの callee 名 (例: `tint.get()` の `get`) を取り込む。
+        // 呼び出しの callee 名 (例: `make()` の `get`) を取り込む。
         if c == ')' && is_word(prev) {
             pos = p2;
             continue;
@@ -1028,20 +1052,13 @@ fn infer_typed(
         ExprKind::Call { callee, args } => {
             match &callee.kind {
                 ExprKind::Field { base, name, .. } => {
-                    if name == "get" {
+                    if name == "to_str" || name == "to_int" {
+                        let want_int = name == "to_int";
                         return match infer_typed(
                             base, bindings, file, schema, aliases, depth + 1, seen,
                         )? {
-                            Ty::Widget { inner, .. } => Some((*inner).clone()),
-                            _ => None,
-                        };
-                    }
-                    if name == "to_str" {
-                        return match infer_typed(
-                            base, bindings, file, schema, aliases, depth + 1, seen,
-                        )? {
-                            Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. } => {
-                                Some(Ty::Str)
+                            t if matches!(t.unraw(), Ty::Color) => {
+                                Some(if want_int { Ty::Int } else { Ty::Str })
                             }
                             _ => None,
                         };
@@ -1635,11 +1652,11 @@ fn method_or_fn_signature_help(
                 }
                 return None;
             }
-            if fname != "get" && fname != "to_str" {
+            if fname != "to_str" && fname != "to_int" {
                 return None;
             }
             // レシーバ式を取り出して型を見る (例: `tint.get` → `tint`、
-            // `tint.get().to_str` → `tint.get()`)。
+            // `make().to_str` → `make()`)。
             let (callee_start, _) = node_range(n);
             let receiver_text = source
                 .get(callee_start..*fname_start)?
@@ -1658,28 +1675,27 @@ fn method_or_fn_signature_help(
                 0,
                 &mut Vec::new(),
             )?;
-            if fname == "get" {
-                if let Ty::Widget { kind, inner } = &base_ty {
-                    return Some(make_signature_help(
-                        format!("get() -> {inner}"),
-                        Some(get_method_doc(*kind, inner)),
-                        Vec::new(),
-                        None,
-                    ));
-                }
-                return None;
-            }
-            // to_str
-            if matches!(
-                &base_ty,
-                Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. }
-            ) {
+            // to_str / to_int
+            if matches!(base_ty.unraw(), Ty::Color) {
+                let (label, doc, fmt_doc) = if fname == "to_int" {
+                    (
+                        "to_int(fmt: str) -> int".to_owned(),
+                        to_int_method_doc(),
+                        color_int_format_doc(),
+                    )
+                } else {
+                    (
+                        "to_str(fmt: str) -> str".to_owned(),
+                        to_str_method_doc(),
+                        color_format_doc(),
+                    )
+                };
                 return Some(make_signature_help(
-                    "to_str(fmt: str) -> str".to_owned(),
-                    Some(to_str_method_doc()),
+                    label,
+                    Some(doc),
                     vec![ParameterInformation {
                         label: ParameterLabel::Simple("fmt".to_owned()),
-                        documentation: markdown_doc(&color_format_doc()),
+                        documentation: markdown_doc(&fmt_doc),
                     }],
                     Some(0),
                 ));
@@ -1838,19 +1854,33 @@ pub fn hover_at(
         })
     };
 
-    // 4a. `.to_str(fmt = ...)` の `fmt` 引数名と形式値の文字列
-    if is_to_str_fmt_arg(&path) {
+    // 4a. `.to_str(fmt = ...)` / `.to_int(fmt = ...)` の `fmt` 引数名と形式値の文字列
+    if let Some(method) = fmt_call_method(&path) {
         let on_fmt_name = ancestor_of_kind(&path, SyntaxKind::Arg)
             .and_then(|a| arg_name(a))
             .is_some_and(|(_, (s, e))| s == ts && e == te);
         if on_fmt_name {
-            return mk_hover(format!(
-                "### `to_str(fmt = ...)`\n\nThe only argument of `.to_str()` — the color output format (constant string; omitted means `\"hex\"`).\n\n{}",
-                color_format_doc()
-            ));
+            return mk_hover(if method == "to_int" {
+                format!(
+                    "### `to_int(fmt = ...)`\n\nThe only argument of `.to_int()` — the color integer format (constant string; omitted means `\"rgb24\"`).\n\n{}",
+                    color_int_format_doc()
+                )
+            } else {
+                format!(
+                    "### `to_str(fmt = ...)`\n\nThe only argument of `.to_str()` — the color output format (constant string; omitted means `\"hex\"`).\n\n{}",
+                    color_format_doc()
+                )
+            });
         }
         if matches!(tok.kind(), SyntaxKind::Str | SyntaxKind::FStr) {
             let value = tok.text().trim_matches('"');
+            if method == "to_int" && comfyc_graph::COLOR_INT_FORMATS.contains(&value) {
+                return mk_hover(format!(
+                    "### `\"{value}\"`\n\nColor int format `{value}` → `{}` (example for #ff0000)\n\n{}",
+                    color_int_format_example(value),
+                    color_int_format_doc()
+                ));
+            }
             if comfyc_graph::COLOR_FORMATS.contains(&value) {
                 return mk_hover(format!(
                     "### `\"{value}\"`\n\nColor format `{value}` → `{}`\n\n{}",
@@ -1865,8 +1895,8 @@ pub fn hover_at(
         }
     }
 
-    // 4b. メソッド名 `.get()` / `.to_str()`
-    if tok_text == "get" || tok_text == "to_str" {
+    // 4b. メソッド名 `.to_str()` / `.to_int()`
+    if tok_text == "to_str" || tok_text == "to_int" {
         for item in &file.items {
             let Item::Decl(d) = item else { continue };
             if let Some((base, field)) = find_field_in_block(&d.body, ts, te) {
@@ -1886,21 +1916,18 @@ pub fn hover_at(
                 ) else {
                     continue;
                 };
-                if tok_text == "get" {
-                    if let Ty::Widget { kind, inner } = &base_ty {
-                        return mk_hover(format!(
-                            "### `get()`\n\n`{base_ty}` → `{inner}`\n\n{}",
-                            get_method_doc(*kind, inner)
-                        ));
-                    }
-                } else if matches!(
-                    &base_ty,
-                    Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. }
-                ) {
-                    return mk_hover(format!(
-                        "### `to_str(fmt = ...)`\n\n`{base_ty}` → `str`\n\n{}",
-                        to_str_method_doc()
-                    ));
+                if matches!(base_ty.unraw(), Ty::Color) {
+                    return mk_hover(if tok_text == "to_int" {
+                        format!(
+                            "### `to_int(fmt = ...)`\n\n`{base_ty}` → `int`\n\n{}",
+                            to_int_method_doc()
+                        )
+                    } else {
+                        format!(
+                            "### `to_str(fmt = ...)`\n\n`{base_ty}` → `str`\n\n{}",
+                            to_str_method_doc()
+                        )
+                    });
                 }
             }
         }
@@ -2909,7 +2936,13 @@ mod tests {
         // 日本語コメントがあるソースで、文字の途中を指すオフセットや
         // UTF-16 単位のオフセット (旧 Web editor の selectionStart そのまま) が
         // 来ても panic しないこと (2026-12-10 の実機パニック再発防止)。
-        let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { let x = n.KS }";
+        let src = r"// 画像を拡大とか・日本語コメントです
+use comfy.std as n;
+
+pub graph g() {
+    let x = n.KS;
+}
+";
         let schema = test_schema();
         let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
         let _ = completion_items(src, inside, Some(&schema));
@@ -2929,7 +2962,12 @@ mod tests {
 
     #[test]
     fn completes_classes_after_alias_dot() {
-        let src = "use comfy.std as n\npub graph g() { let x = n.KS }";
+        let src = r"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KS;
+}
+";
         let offset = src.find("n.KS").unwrap() + 4;
         let items = completion_items(src, offset, Some(&test_schema()));
         assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
@@ -2984,7 +3022,13 @@ mod tests {
         let model = items.iter().find(|i| i.label == "model").unwrap();
         assert_eq!(model.detail.as_deref(), Some("MODEL"), "{model:?}");
         // 絞り込み: `ckpt.cl` → clip のみ
-        let src2 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt.cl }";
+        let src2 = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
+    let c = ckpt.cl;
+}
+"#;
         let offset2 = src2.find("ckpt.cl").unwrap() + "ckpt.cl".len();
         let items2 = completion_items(src2, offset2, Some(&schema));
         assert_eq!(labels(&items2), vec!["clip"], "{:?}", labels(&items2));
@@ -3019,36 +3063,30 @@ mod tests {
     }
 
     #[test]
-    fn completes_widget_and_color_methods() {
+    fn completes_color_methods() {
         let schema = test_schema();
-        // widget.color 変数: get + to_str
-        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint. }";
+        // color 変数: to_str のみ (`.get()` は無い)
+        let src = "pub graph g(tint: color = \"#ffffff\") { let x = tint. }";
         let offset = src.find("tint.").unwrap() + 5;
         let items = completion_items(src, offset, Some(&schema));
         let got = labels(&items);
-        assert!(got.contains(&"get"), "{got:?}");
         assert!(got.contains(&"to_str"), "{got:?}");
+        assert!(got.contains(&"to_int"), "{got:?}");
+        assert!(!got.contains(&"get"), "{got:?}");
         let to_str = items.iter().find(|i| i.label == "to_str").unwrap();
         assert!(
             to_str.detail.as_deref().unwrap_or("").contains("-> str"),
             "{to_str:?}"
         );
-        // widget.checkbox<bool>: get のみ (to_str は出ない)
-        let src2 = "pub graph g(outline: widget.checkbox<bool> = true) { let x = outline. }";
+        // bool 変数: メンバーなし
+        let src2 = "pub graph g(outline: bool = true) { let x = outline. }";
         let offset2 = src2.find("outline.").unwrap() + 8;
         let items2 = completion_items(src2, offset2, Some(&schema));
         let got2 = labels(&items2);
-        assert!(got2.contains(&"get"), "{got2:?}");
+        assert!(!got2.contains(&"get"), "{got2:?}");
         assert!(!got2.contains(&"to_str"), "{got2:?}");
-        // チェーン: `tint.get().` → to_str のみ
-        let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get(). }";
-        let offset3 = src3.find("get().").unwrap() + "get().".len();
-        let items3 = completion_items(src3, offset3, Some(&schema));
-        let got3 = labels(&items3);
-        assert!(got3.contains(&"to_str"), "{got3:?}");
-        assert!(!got3.contains(&"get"), "{got3:?}");
-        // `tint.get()` を let で受けた色値にも to_str が出る
-        let src4 = "pub graph g(tint: widget.color = \"#ffffff\") { let c = tint.get(); let x = c. }";
+        // let で受けた色値にも to_str が出る
+        let src4 = "pub graph g(tint: color = \"#ffffff\") { let c = tint; let x = c. }";
         let offset4 = src4.rfind("c.").unwrap() + 2;
         let items4 = completion_items(src4, offset4, Some(&schema));
         assert!(labels(&items4).contains(&"to_str"), "{:?}", labels(&items4));
@@ -3063,42 +3101,27 @@ mod tests {
     fn completes_to_str_fmt_argument_and_formats() {
         let schema = test_schema();
         // `to_str(` の直後: fmt 引数名
-        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(";
+        let src = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(";
         let items = completion_items(src, src.len(), Some(&schema));
         assert!(labels(&items).contains(&"fmt"), "{:?}", labels(&items));
         // `fmt = ` の後: 形式名すべて
-        let src2 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(fmt = ";
+        let src2 = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = ";
         let items2 = completion_items(src2, src2.len(), Some(&schema));
         let got2 = labels(&items2);
         for f in ["hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva"] {
             assert!(got2.contains(&f), "{f} not in {got2:?}");
         }
         // 文字列の中: プレフィックスで絞る (`"0` → 0x 系のみ)
-        let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(fmt = \"0\") }";
+        let src3 = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = \"0\") }";
         let offset3 = src3.find("fmt = \"0").unwrap() + "fmt = \"0".len();
         let items3 = completion_items(src3, offset3, Some(&schema));
         assert_eq!(labels(&items3), vec!["0x", "0x_alpha"], "{:?}", labels(&items3));
-        // チェーン経由 (`tint.get().to_str(`) でも fmt が出る
-        let src5 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = ";
-        let items5 = completion_items(src5, src5.len(), Some(&schema));
-        let got5 = labels(&items5);
-        assert!(got5.contains(&"hex"), "{got5:?}");
-        assert!(got5.contains(&"0x"), "{got5:?}");
-        // `.get(` の中身: 候補なし (引数不可)
-        let src4 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get(";
-        let items4 = completion_items(src4, src4.len(), Some(&schema));
-        assert!(items4.is_empty(), "{:?}", labels(&items4));
     }
 
     #[test]
     fn hover_shows_method_and_fmt_docs() {
         let schema = test_schema();
-        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = \"0x\") }";
-        // `.get` のメソッド名
-        let off_get = src.find(".get()").unwrap() + 1;
-        let text_get = hover_text(src, off_get, Some(&schema));
-        assert!(text_get.contains("get()"), "{text_get}");
-        assert!(text_get.contains("to_str"), "{text_get}");
+        let src = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = \"0x\") }";
         // `.to_str` のメソッド名
         let off_to_str = src.find(".to_str").unwrap() + 1;
         let text_ts = hover_text(src, off_to_str, Some(&schema));
@@ -3117,17 +3140,12 @@ mod tests {
     #[test]
     fn signature_help_shows_methods_math_and_user_fn() {
         let schema = test_schema();
-        // to_str (チェーン経由・スキーマ無しでも出る)
-        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = \"0x\") }";
+        // to_str (スキーマ無しでも出る)
+        let src = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = \"0x\") }";
         let offset = src.find("\"0x\"").unwrap() + 1;
         let help = signature_help(src, offset, None).expect("to_str signature");
         assert!(help.signatures[0].label.contains("to_str(fmt: str) -> str"), "{help:?}");
         assert_eq!(help.active_parameter, Some(0));
-        // get
-        let src2 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get() }";
-        let offset2 = src2.find("get()").unwrap() + 5;
-        let help2 = signature_help(src2, offset2, Some(&schema)).expect("get signature");
-        assert!(help2.signatures[0].label.contains("get() -> color"), "{help2:?}");
         // math 関数: 2 番目の引数で active = 1
         let src3 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
         let offset3 = src3.rfind(", }").unwrap() + 1;
@@ -3144,7 +3162,12 @@ mod tests {
 
     #[test]
     fn completes_enum_values_in_string() {
-        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(sampler_name = \"eu\") }";
+        let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KSampler(sampler_name = "eu");
+}
+"#;
         let offset = src.find("\"eu\"").unwrap() + 3;
         let items = completion_items(src, offset, Some(&test_schema()));
         assert!(labels(&items).contains(&"euler"), "{:?}", labels(&items));
@@ -3162,7 +3185,12 @@ mod tests {
 
     #[test]
     fn hover_shows_class_documentation() {
-        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
+        let src = r"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KSampler(seed = 1);
+}
+";
         let offset = src.find("KSampler").unwrap() + 2;
         let hover = hover_at(src, offset, Some(&test_schema())).expect("hover");
         let HoverContents::Markup(m) = hover.contents else {
@@ -3179,7 +3207,12 @@ mod tests {
         // クラス名頭は `.` の終了位置と一致するため、境界で前のトークンを
         // 掴むと情報が返らなくなる (実機報告の再現)。
         let schema = test_schema();
-        let src = "use comfy.std as n\npub graph g() { let x = n.CLIPTextEncode(text = \"x\", clip = ckpt.clip) }";
+        let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let x = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
+}
+"#;
         let off_class = src.find("CLIPTextEncode").unwrap();
         let text = hover_text(src, off_class, Some(&schema));
         assert!(text.contains("CLIPTextEncode"), "{text}");
@@ -3193,7 +3226,12 @@ mod tests {
 
     #[test]
     fn hover_shows_arg_documentation() {
-        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
+        let src = r"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KSampler(seed = 1);
+}
+";
         let offset = src.find("seed =").unwrap() + 2;
         let hover = hover_at(src, offset, Some(&test_schema())).expect("hover");
         let HoverContents::Markup(m) = hover.contents else {
@@ -3205,7 +3243,10 @@ mod tests {
 
     #[test]
     fn hover_shows_param_type() {
-        let src = "pub graph g(width: int<64..=2048> = 512) { width }";
+        let src = r"pub graph g(width: int<64..=2048> = 512) {
+    width
+}
+";
         let offset = src.find("width:").unwrap() + 2;
         let hover = hover_at(src, offset, None).expect("hover");
         let HoverContents::Markup(m) = hover.contents else {
@@ -3226,7 +3267,10 @@ mod tests {
     fn hover_shows_variable_usage_type_and_definition() {
         let schema = test_schema();
         // パラメータ使用箇所: 宣言型と既定値が見える
-        let src = "pub graph g(width: int<64..=2048> = 512) { let w = width }";
+        let src = r"pub graph g(width: int<64..=2048> = 512) {
+    let w = width;
+}
+";
         let off = src.find("= width").unwrap() + 3;
         let text = hover_text(src, off, Some(&schema));
         assert!(text.contains("int<64..=2048>"), "{text}");
@@ -3234,8 +3278,14 @@ mod tests {
         assert!(text.contains("512"), "{text}");
 
         // let 使用箇所: ノード呼び出しの出力型が推論される
-        let src2 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); ckpt }";
-        let off2 = src2.rfind("ckpt }").unwrap() + 2;
+        let src2 = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
+    ckpt
+}
+"#;
+        let off2 = src2.rfind("ckpt\n}").unwrap() + 2;
         let text2 = hover_text(src2, off2, Some(&schema));
         assert!(text2.contains("(MODEL, CLIP, VAE)"), "{text2}");
         assert!(text2.contains("let binding in `g`"), "{text2}");
@@ -3245,7 +3295,14 @@ mod tests {
     #[test]
     fn hover_shows_field_output_type() {
         let schema = test_schema();
-        let src = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt.clip; c }";
+        let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
+    let c = ckpt.clip;
+    c
+}
+"#;
         let off = src.find("ckpt.clip").unwrap() + "ckpt.".len() + 1;
         let text = hover_text(src, off, Some(&schema));
         assert!(text.contains("ckpt.clip"), "{text}");
@@ -3255,7 +3312,17 @@ mod tests {
 
     #[test]
     fn hover_shows_fn_signature_and_alias() {
-        let src = "use comfy.std as n\npub fn helper(x: int) -> float { x }\npub graph main() { let y = helper(1); let z = n.KSampler(seed = y) }";
+        let src = r"use comfy.std as n;
+
+pub fn helper(x: int) -> float {
+    x
+}
+
+pub graph main() {
+    let y = helper(1);
+    let z = n.KSampler(seed = y);
+}
+";
         // helper 呼び出し箇所
         let off = src.find("helper(1)").unwrap() + 2;
         let text = hover_text(src, off, None);
@@ -3270,7 +3337,12 @@ mod tests {
     fn signature_help_tracks_current_arg() {
         let schema = test_schema();
         // seed の値位置 → active は seed (index 1)
-        let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
+        let src = r"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KSampler(seed = 1);
+}
+";
         let offset = src.find("seed = 1").unwrap() + "seed = ".len();
         let help = signature_help(src, offset, Some(&schema)).expect("signature help");
         assert_eq!(help.active_parameter, Some(1));
@@ -3297,7 +3369,13 @@ mod tests {
 
     #[test]
     fn definition_jumps_to_let_and_param() {
-        let src = "use comfy.std as n\npub graph g(prompt: str) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\"); let t = n.CLIPTextEncode(text = prompt, clip = ckpt.clip) }";
+        let src = r#"use comfy.std as n;
+
+pub graph g(prompt: str) {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5.safetensors");
+    let t = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+}
+"#;
         // prompt 使用箇所 → パラメータ宣言
         let off = src.find("text = prompt").unwrap() + "text = ".len() + 2;
         let (s, e) = definition_at(src, off).expect("prompt def");
@@ -3312,7 +3390,17 @@ mod tests {
 
     #[test]
     fn definition_jumps_alias_and_decl() {
-        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main() { let y = helper(1); let z = n.KSampler(seed = y) }";
+        let src = r"use comfy.std as n;
+
+pub fn helper(x: int) {
+    x
+}
+
+pub graph main() {
+    let y = helper(1);
+    let z = n.KSampler(seed = y);
+}
+";
         // n → use エイリアス ("n.KSampler" の 'n' の上にカーソルがある場合)
         let off = src.rfind("n.KSampler").unwrap();
         let (s, e) = definition_at(src, off).expect("alias def");
@@ -3327,7 +3415,20 @@ mod tests {
 
     #[test]
     fn document_symbols_are_hierarchical() {
-        let src = "use comfy.std as n\npub fn helper(x: int) { x }\npub graph main(width: int = 512) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); for i in 0..3 { let y = n.KSampler(seed = i) }; ckpt }";
+        let src = r#"use comfy.std as n;
+
+pub fn helper(x: int) {
+    x
+}
+
+pub graph main(width: int = 512) {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
+    for i in 0 .. 3 {
+        let y = n.KSampler(seed = i);
+    }
+    ckpt
+}
+"#;
         let syms = document_symbols(src);
         assert_eq!(syms.len(), 3, "use + fn + graph: {syms:?}");
         assert_eq!(syms[0].name, "n");

@@ -1487,6 +1487,11 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         "bundle_widgets.chanpuru",
         include_str!("../../../examples/bundle_widgets.chanpuru"),
     ),
+    (
+        "UI確認用ショーケース (全コントロール種別)",
+        "ui_showcase.chanpuru",
+        include_str!("../../../examples/ui_showcase.chanpuru"),
+    ),
 ];
 
 fn handle_samples(request: Request) {

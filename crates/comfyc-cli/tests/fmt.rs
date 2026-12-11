@@ -4,7 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MESSY: &str = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
-const CANONICAL: &str = "use comfy.std as n\n\npub graph g(a: str, b: int = 3) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"x\")\n    let image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae)\n    image\n}\n";
+const CANONICAL: &str = r#"use comfy.std as n;
+
+pub graph g(a: str, b: int = 3) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "x");
+    let image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae);
+    image
+}
+"#;
 
 fn test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("comfyc-fmt-{tag}-{}", std::process::id()));

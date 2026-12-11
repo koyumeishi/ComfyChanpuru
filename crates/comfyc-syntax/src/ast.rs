@@ -141,7 +141,7 @@ pub enum TypeKind {
     Record(Vec<(String, Span, TypeExpr)>),
 }
 
-/// 呼び出し引数。位置引数は構文上禁止だが、回復のため `name: None` で保持する。
+/// 呼び出し引数。位置引数は構文上は受理し、組込み関数以外は型検査で CCP0106 にする。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Arg {
     pub name: Option<String>,
@@ -149,7 +149,7 @@ pub struct Arg {
     pub value: Expr,
 }
 
-/// アトリビュート (`@bypass(if = …)` / `#[no_cse]` の両形式)。
+/// アトリビュート (`@bypass(if = …)` / `@no_cse`。一形式のみ)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attr {
     pub name: String,
@@ -236,6 +236,7 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Param {
     pub span: Span,
+    pub attrs: Vec<Attr>,
     pub name: String,
     pub name_span: Span,
     pub ty: TypeExpr,

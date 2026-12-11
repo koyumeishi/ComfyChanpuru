@@ -1,5 +1,8 @@
 # 04. 診断カタログ
 
+> **規範は [`../spec/language.md`](../spec/language.md) §9 の表である。本書は経緯資料であり、
+> 未発行のコード (CCP0105 等) や旧定義 (CCP0317 の widget 型) を含む。**
+>
 > ステータス: ドラフト。LSP の diagnostics / code action と 1:1 対応させる。
 
 ---

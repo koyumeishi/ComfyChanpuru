@@ -1,4 +1,4 @@
-use comfy.std as n
+use comfy.std as n;
 
 // テキストから画像を生成する基本グラフ。
 // 宣言パラメータは bundle.json の param となり、generate ページの
@@ -10,10 +10,10 @@ pub graph txt2img(
     cfg: float = 7.0,
     seed: seed = random,
 ) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     let latent = n.KSampler(
         model = ckpt.model,
         positive = pos,
@@ -25,8 +25,8 @@ pub graph txt2img(
         sampler_name = "euler",
         scheduler = "normal",
         denoise = 1.0,
-    )
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "txt2img")
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "txt2img");
     image
 }

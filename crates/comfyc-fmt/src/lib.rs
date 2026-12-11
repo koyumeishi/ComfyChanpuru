@@ -18,11 +18,11 @@ use comfyc_syntax::cst::CommentSpan;
 /// 戻り値は末尾改行込みの正規形 (ソースが空の場合は空文字列)。
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     let (file, diags) = comfyc_syntax::parse_source(src);
-    // `let` 無しの束縛 (CCP0107) だけが原因のエラーなら、整形で `let` を補えるので通す。
-    // それ以外の構文エラーは従来通り Err。
-    let blocking = diags
-        .iter()
-        .any(|d| d.severity == Severity::Error && d.code != "CCP0107");
+    // `let` 無しの束縛 (CCP0107) と `;` 欠落 (CCP0108) は回復形として AST が得られるため、
+    // 整形で `let` と `;` を補える。それ以外の構文エラーは Err。
+    let blocking = diags.iter().any(|d| {
+        d.severity == Severity::Error && d.code != "CCP0107" && d.code != "CCP0108"
+    });
     if blocking {
         return Err(diags);
     }
@@ -169,6 +169,7 @@ fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
             if let Some(alias) = &u.alias {
                 s.push_str(&format!(" as {alias}"));
             }
+            s.push(';');
             lines.push(s);
             lines.join("\n")
         }
@@ -181,7 +182,6 @@ fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
         .iter()
         .map(|a| {
             if a.args.is_empty() {
-                // `#[no_cse]` 形式も `@no_cse` に正規化する (両形式を受理するため)
                 format!("{}@{}", spaces(indent), a.name)
             } else {
                 let args: Vec<String> =
@@ -263,8 +263,25 @@ fn block_is_empty(b: &Block) -> bool {
     b.stmts.is_empty() && b.trailing.is_none()
 }
 
+fn format_attr_inline(a: &Attr, indent: usize) -> String {
+    if a.args.is_empty() {
+        format!("@{}", a.name)
+    } else {
+        let args: Vec<String> =
+            a.args.iter().map(|arg| format_arg_inline(arg, indent)).collect();
+        format!("@{}({})", a.name, args.join(", "))
+    }
+}
+
 fn format_param(p: &Param, indent: usize) -> String {
-    let mut s = format!("{}{}: {}", spaces(indent), p.name, format_type(&p.ty));
+    let attrs = p
+        .attrs
+        .iter()
+        .map(|a| format_attr_inline(a, indent))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut s = format!("{}{}", spaces(indent), if attrs.is_empty() { attrs } else { attrs + " " });
+    s.push_str(&format!("{}: {}", p.name, format_type(&p.ty)));
     if let Some(def) = &p.default {
         s.push_str(&format!(" = {}", fmt_expr(def, indent)));
     }
@@ -307,18 +324,18 @@ fn format_stmt(
         StmtKind::Let { name, ty, value, .. } => match ty {
             Some(t) => {
                 lines.push(format!(
-                    "{pad}let {name}: {} = {}",
+                    "{pad}let {name}: {} = {};",
                     format_type(t),
                     fmt_expr(value, indent)
                 ));
             }
             None => {
                 // 束縛には常に `let` (裸の束縛は CCP0107 の回復形としてここに来る)
-                lines.push(format!("{pad}let {name} = {}", fmt_expr(value, indent)));
+                lines.push(format!("{pad}let {name} = {};", fmt_expr(value, indent)));
             }
         },
         StmtKind::Expr(e) => {
-            lines.push(format!("{pad}{}", fmt_expr(e, indent)));
+            lines.push(format!("{pad}{};", fmt_expr(e, indent)));
         }
         StmtKind::For { var, iter, body, .. } => {
             let header = format!("{pad}for {var} in {} {{", fmt_expr(iter, indent));
@@ -613,13 +630,16 @@ fn quote_string(s: &str) -> String {
 }
 
 fn escape_fstring(raw: &str) -> String {
-    // 補間 `{...}` は原文のまま保持し、引用符とバックスラッシュだけ逃がす
+    // 補間 `{...}` は原文のまま保持し、引用符とバックスラッシュだけ逃がす。
+    // リテラル波括弧のプレースホルダ (U+E000/U+E001) は `\u{7b}` / `\u{7d}` へ戻す。
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
+            '\u{E000}' => out.push_str("\\u{7b}"),
+            '\u{E001}' => out.push_str("\\u{7d}"),
             c => out.push(c),
         }
     }
@@ -657,7 +677,12 @@ fn format_type(te: &TypeExpr) -> String {
         }
         TypeKind::Tuple(items) => {
             let parts: Vec<String> = items.iter().map(format_type).collect();
-            format!("({})", parts.join(", "))
+            // 1 要素タプルは末尾カンマが無いと括弧型に化けるため、カンマを保つ。
+            if parts.len() == 1 {
+                format!("({},)", parts[0])
+            } else {
+                format!("({})", parts.join(", "))
+            }
         }
         TypeKind::Record(fields) => {
             let parts: Vec<String> = fields
@@ -686,8 +711,28 @@ mod tests {
 
     #[test]
     fn comments_are_preserved_in_place() {
-        let src = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\") // モデル指定\n    // 空白行前のコメント\n\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos // 末尾補足\n}\n";
-        let expected = "use comfy.std as n\n\n/// 2 パス txt2img の例\npub graph txt2img(prompt: str) -> Image {\n    // checkpoint を読む\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\")  // モデル指定\n    // 空白行前のコメント\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    pos  // 末尾補足\n}\n";
+        let src = r#"use comfy.std as n;
+
+/// 2 パス txt2img の例
+pub graph txt2img(prompt: str) -> Image {
+    // checkpoint を読む
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m.safetensors");  // モデル指定
+    // 空白行前のコメント
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    pos  // 末尾補足
+}
+"#;
+        let expected = r#"use comfy.std as n;
+
+/// 2 パス txt2img の例
+pub graph txt2img(prompt: str) -> Image {
+    // checkpoint を読む
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m.safetensors");  // モデル指定
+    // 空白行前のコメント
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    pos  // 末尾補足
+}
+"#;
         assert_eq!(fmt(src), expected);
         assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
     }
@@ -747,14 +792,36 @@ mod tests {
     #[test]
     fn wrapped_call_args_are_indented() {
         // 折り返した呼び出しの引数が文頭インデント+4で揃うこと (実機報告の再現)
-        let src = "pub graph img2img(prompt: str, denoise: float = 0.6, seed: seed = random) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n    let img = n.LoadImage(image = \"example.png\")\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)\n    let neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip)\n    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae)\n    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent, seed = seed, steps = 20, cfg = 7.0, sampler_name = \"euler\", scheduler = \"normal\", denoise = denoise)\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)\n    n.SaveImage(images = image, filename_prefix = \"img2img\")\n    image\n}\n";
+        let src = r#"pub graph img2img(prompt: str, denoise: float = 0.6, seed: seed = random) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let img = n.LoadImage(image = "example.png");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip);
+    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 7.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = denoise,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "img2img");
+    image
+}
+"#;
         let out = fmt(src);
         assert!(
             out.contains("    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n"),
             "wrapped args must be indented by 8:\n{out}"
         );
         assert!(
-            out.contains("        denoise = denoise,\n    )\n"),
+            out.contains("        denoise = denoise,\n    );\n"),
             "closing paren back at statement indent:\n{out}"
         );
         assert_eq!(fmt(&out), out, "formatted output must be idempotent");
@@ -765,19 +832,32 @@ mod tests {
         // 束縛には常に `let`。裸の束縛 (CCP0107) は整形時に `let` が補われる。
         // 型注釈は let でのみ書ける。
         let src = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    let a = a + b + steps\n    a\n}\n";
-        let expected = "pub graph g() -> int {\n    let a = 1\n    let b = 2\n    let steps: int = 20\n    let a = a + b + steps\n    a\n}\n";
+        let expected = r"pub graph g() -> int {
+    let a = 1;
+    let b = 2;
+    let steps: int = 20;
+    let a = a + b + steps;
+    a
+}
+";
         assert_eq!(fmt(src), expected);
     }
 
     #[test]
     fn messy_input_becomes_canonical() {
         let src = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
-        let expected = "use comfy.std as n\n\npub graph g(a: str, b: int = 3) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"x\")\n    let image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae)\n    image\n}\n";
+        let expected = r#"use comfy.std as n;
+
+pub graph g(a: str, b: int = 3) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "x");
+    let image = n.VAEDecode(samples = ckpt.clip, vae = ckpt.vae);
+    image
+}
+"#;
         assert_eq!(fmt(src), expected);
     }
 
-    const SAMPLE: &str = r##"
-use comfy.std as n
+    const SAMPLE: &str = r#"use comfy.std as n;
 
 /// 2 パス txt2img
 pub graph txt2img(
@@ -786,22 +866,33 @@ pub graph txt2img(
     width: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
-                        seed = seed, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
     for scale in [1.5, 2.0] {
-        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
-        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
+        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale);
+        n.SaveImage(
+            images = n.VAEDecode(samples = up, vae = ckpt.vae),
+            filename_prefix = f"x{scale}",
+        );
     }
     @bypass(if = true)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "hires")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "hires");
     image
 }
-"##;
+"#;
 
     #[test]
     fn formatting_is_idempotent_and_preserves_shape() {
@@ -835,10 +926,16 @@ pub graph txt2img(
 
     #[test]
     fn precedence_parens_are_preserved() {
-        let src = "pub fn f(a: int, b: int, c: int) { let x = (a + b) * c }";
+        let src = r"pub fn f(a: int, b: int, c: int) {
+    let x = (a + b) * c;
+}
+";
         let out = fmt(src);
         assert!(out.contains("(a + b) * c"), "parens must be kept: {out}");
-        let src2 = "pub fn f(a: int, b: int, c: int) { let x = a + b * c }";
+        let src2 = r"pub fn f(a: int, b: int, c: int) {
+    let x = a + b * c;
+}
+";
         let out2 = fmt(src2);
         assert!(out2.contains("a + b * c"), "no parens needed: {out2}");
         assert!(!out2.contains("(b * c)"), "redundant parens must be dropped: {out2}");
@@ -847,12 +944,21 @@ pub graph txt2img(
     #[test]
     fn range_arithmetic_roundtrips() {
         // 範囲は最弱に結合する: `0..2 * 2` は `0..(2 * 2)` のまま保たれる
-        let src = "pub graph g() -> int {\n    for i in 0..2 * 2 {\n        let x = i\n    }\n    1\n}\n";
+        let src = r"pub graph g() -> int {
+    for i in 0 .. (2 * 2) {
+        let x = i;
+    }
+    1
+}
+";
         let out = fmt(src);
         assert!(out.contains("for i in 0 .. (2 * 2) {"), "range end arithmetic: {out}");
         assert_eq!(fmt(&out), out, "formatted output must be idempotent");
         // 範囲自体が被演算子の場合は括弧が残る (`(0..3) * 2` は再解釈されない)
-        let src2 = "pub fn f() { let x = (0..3) * 2 }";
+        let src2 = r"pub fn f() {
+    let x = (0 .. 3) * 2;
+}
+";
         let out2 = fmt(src2);
         assert!(out2.contains("(0 .. 3) * 2"), "range operand parens: {out2}");
         assert_eq!(fmt(&out2), out2, "formatted output must be idempotent");

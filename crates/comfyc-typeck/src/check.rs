@@ -11,8 +11,9 @@
 use std::collections::{HashMap, HashSet};
 
 use comfyc_graph::{
-    eval_binary_const, eval_math_const, eval_unary_const, format_color_value, math_builtin,
-    ConstEvalError, ConstValue, COLOR_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+    eval_binary_const, eval_math_const, eval_unary_const, format_color_int_value,
+    format_color_value, math_builtin, ConstEvalError, ConstValue, COLOR_FORMATS,
+    COLOR_INT_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
 };
 use comfyc_schema::{
     ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef,
@@ -20,9 +21,7 @@ use comfyc_schema::{
 };
 use comfyc_syntax::ast::*;
 
-use crate::{
-    const_ty, fmt_const_float, schema_const_to_graph, ty_from_type_expr, Ty, WidgetKind,
-};
+use crate::{const_ty, fmt_const_float, schema_const_to_graph, ty_from_type_expr, Ty};
 
 /// ファイル全体を型検査し、診断を位置順 (重複除去済み) で返す。
 pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
@@ -35,17 +34,26 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         current_decl: String::new(),
         current_kind: DeclKind::Graph,
         output_count: 0,
+        decl_has_output: HashMap::new(),
     };
 
     // use エイリアス収集
     for item in &file.items {
         if let Item::Use(u) = item {
+            checker.check_attrs(&u.attrs, "use");
             let alias = u
                 .alias
                 .clone()
                 .or_else(|| u.path.last().cloned())
                 .unwrap_or_default();
             if !alias.is_empty() {
+                if checker.aliases.contains_key(&alias) {
+                    checker.diag(
+                        "CCP0206",
+                        u.alias_span.unwrap_or(u.span),
+                        format!("duplicate `use` alias `{alias}`"),
+                    );
+                }
                 checker.aliases.insert(alias, u.path.join("."));
             }
         }
@@ -76,6 +84,61 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         }
     }
 
+    // 出力ノードを含む宣言か (本体走査。宣言順に依存せず、呼び出し側の CCP0401 に使う)
+    {
+        let names: Vec<String> = checker.decls.keys().cloned().collect();
+        for name in &names {
+            let mut visited: HashSet<String> = HashSet::new();
+            let has = decl_has_output(name, &checker.decls, schema, &mut visited);
+            checker.decl_has_output.insert(name.clone(), has);
+        }
+    }
+
+    // 再帰呼び出し (直接・相互) の検出: 呼び出しグラフの閉路に属する宣言を CCP0208。
+    {
+        let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+        for (name, decl) in &checker.decls {
+            let mut calls = Vec::new();
+            collect_calls_block(&decl.body, &mut calls);
+            edges.insert(
+                name.clone(),
+                calls
+                    .iter()
+                    .filter_map(|c| match c {
+                        CallRef::Bare(n) if checker.decls.contains_key(n) => Some(n.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+        }
+        // 各宣言から到達できるかを各点について辿る (閉路判定)
+        let mut cyclic_decls: Vec<(String, Span)> = Vec::new();
+        for (name, decl) in checker.decls.iter() {
+            let mut stack: Vec<String> = edges.get(name).cloned().unwrap_or_default();
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut cyclic = false;
+            while let Some(n) = stack.pop() {
+                if n == *name {
+                    cyclic = true;
+                    break;
+                }
+                if seen.insert(n.clone()) {
+                    stack.extend(edges.get(&n).cloned().unwrap_or_default());
+                }
+            }
+            if cyclic {
+                cyclic_decls.push((name.clone(), decl.name_span));
+            }
+        }
+        for (name, span) in cyclic_decls {
+            checker.diag(
+                "CCP0208",
+                span,
+                format!("recursive call cycle involving `{name}` is not allowed"),
+            );
+        }
+    }
+
     for item in &file.items {
         if let Item::Decl(d) = item {
             checker.check_decl(d);
@@ -89,6 +152,199 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
     });
     checker.diags.sort_by_key(|d| d.span.start);
     checker.diags
+}
+
+/// 呼び出し参照 (本体走査用)。
+#[allow(dead_code)]
+enum CallRef {
+    /// `name(...)` (ユーザー宣言または組込み)
+    Bare(String),
+    /// `alias.name(...)` (ノードクラスの可能性)
+    Qualified(String),
+}
+
+fn collect_calls_expr(e: &Expr, out: &mut Vec<CallRef>) {
+    match &e.kind {
+        ExprKind::Call { callee, args } => {
+            match &callee.kind {
+                ExprKind::Ident(n) => out.push(CallRef::Bare(n.clone())),
+                ExprKind::Field { base, name, .. } => {
+                    out.push(CallRef::Qualified(name.clone()));
+                    collect_calls_expr(base, out);
+                }
+                _ => collect_calls_expr(callee, out),
+            }
+            for a in args {
+                collect_calls_expr(&a.value, out);
+            }
+        }
+        ExprKind::Field { base, .. } => collect_calls_expr(base, out),
+        ExprKind::List(items) => {
+            for it in items {
+                collect_calls_expr(it, out);
+            }
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_calls_expr(start, out);
+            collect_calls_expr(end, out);
+        }
+        ExprKind::Unary { expr, .. } => collect_calls_expr(expr, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_calls_expr(lhs, out);
+            collect_calls_expr(rhs, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_calls_block(b: &Block, out: &mut Vec<CallRef>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { value, .. } => collect_calls_expr(value, out),
+            StmtKind::Expr(e) => collect_calls_expr(e, out),
+            StmtKind::For { iter, body, .. } => {
+                collect_calls_expr(iter, out);
+                collect_calls_block(body, out);
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                collect_calls_expr(cond, out);
+                collect_calls_block(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_calls_block(eb, out);
+                }
+            }
+        }
+    }
+    if let Some(t) = &b.trailing {
+        collect_calls_expr(t, out);
+    }
+}
+
+fn decl_has_output(
+    name: &str,
+    decls: &HashMap<String, Decl>,
+    schema: &SchemaSet,
+    visited: &mut HashSet<String>,
+) -> bool {
+    if visited.contains(name) {
+        return false;
+    }
+    let Some(decl) = decls.get(name) else { return false };
+    visited.insert(name.to_owned());
+    let found = block_has_output(&decl.body, decls, schema, visited);
+    visited.remove(name);
+    found
+}
+
+/// 出力ノードを含むか (字句走査。リテラル定数条件の死に枝・空の `for` 本体・
+/// `@mute(if = true)` の文は数えない)。
+fn block_has_output(
+    b: &Block,
+    decls: &HashMap<String, Decl>,
+    schema: &SchemaSet,
+    visited: &mut HashSet<String>,
+) -> bool {
+    b.stmts.iter().any(|s| stmt_has_output(s, decls, schema, visited))
+        || b.trailing
+            .as_ref()
+            .is_some_and(|e| expr_has_output(e, decls, schema, visited))
+}
+
+fn attr_if_bool(a: &Attr) -> Option<bool> {
+    a.args.iter().find_map(|x| {
+        if x.name.as_deref() == Some("if") {
+            match &x.value.kind {
+                ExprKind::Bool(v) => Some(*v),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })
+}
+
+fn stmt_has_output(
+    stmt: &Stmt,
+    decls: &HashMap<String, Decl>,
+    schema: &SchemaSet,
+    visited: &mut HashSet<String>,
+) -> bool {
+    if stmt
+        .attrs
+        .iter()
+        .any(|a| a.name == "mute" && attr_if_bool(a) == Some(true))
+    {
+        return false;
+    }
+    match &stmt.kind {
+        StmtKind::Let { value, .. } => expr_has_output(value, decls, schema, visited),
+        StmtKind::Expr(e) => expr_has_output(e, decls, schema, visited),
+        StmtKind::For { iter, body, .. } => {
+            if matches!(&iter.kind, ExprKind::List(items) if items.is_empty()) {
+                false
+            } else {
+                block_has_output(body, decls, schema, visited)
+            }
+        }
+        StmtKind::If { cond, then_block, else_block } => match &cond.kind {
+            ExprKind::Bool(true) => block_has_output(then_block, decls, schema, visited),
+            ExprKind::Bool(false) => else_block
+                .as_ref()
+                .is_some_and(|eb| block_has_output(eb, decls, schema, visited)),
+            _ => {
+                block_has_output(then_block, decls, schema, visited)
+                    || else_block
+                        .as_ref()
+                        .is_some_and(|eb| block_has_output(eb, decls, schema, visited))
+            }
+        },
+    }
+}
+
+fn expr_has_output(
+    e: &Expr,
+    decls: &HashMap<String, Decl>,
+    schema: &SchemaSet,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match &e.kind {
+        ExprKind::Call { callee, args } => {
+            let hit = match &callee.kind {
+                ExprKind::Ident(n) => {
+                    decls.contains_key(n) && decl_has_output(n, decls, schema, visited)
+                }
+                ExprKind::Field { base, name, .. } => {
+                    (schema.get(name).is_some_and(|n| n.output_node)
+                        && matches!(&base.kind, ExprKind::Ident(_)))
+                        || expr_has_output(base, decls, schema, visited)
+                }
+                _ => expr_has_output(callee, decls, schema, visited),
+            };
+            hit || args.iter().any(|a| expr_has_output(&a.value, decls, schema, visited))
+        }
+        ExprKind::Field { base, .. } => expr_has_output(base, decls, schema, visited),
+        ExprKind::List(items) => items.iter().any(|it| expr_has_output(it, decls, schema, visited)),
+        ExprKind::Range { start, end, .. } => {
+            expr_has_output(start, decls, schema, visited)
+                || expr_has_output(end, decls, schema, visited)
+        }
+        ExprKind::Unary { expr, .. } => expr_has_output(expr, decls, schema, visited),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_has_output(lhs, decls, schema, visited)
+                || expr_has_output(rhs, decls, schema, visited)
+        }
+        _ => false,
+    }
+}
+
+/// `graph` パラメータに宣言できない型 (ソケット型・レコード・タプル) を
+/// 入れ子含み (list / Unchecked の内側) で探す。
+fn ty_contains_forbidden_param_ty(ty: &Ty) -> bool {
+    match ty {
+        Ty::Socket(_) | Ty::Record(_) | Ty::Tuple(_) => true,
+        Ty::List(inner) | Ty::Raw(inner) => ty_contains_forbidden_param_ty(inner),
+        _ => false,
+    }
 }
 
 /// 型付き式 (型 + 定数値)。
@@ -112,39 +368,26 @@ impl Typed {
     }
 }
 
-/// 色文字列か (`#rgb` / `#rrggbb` / `#rrggbbaa` / `rgb(...)` / CSS 色名)。
-/// emit 側の color chart 判定と同規則。
+/// 色文字列か。定義はグラフ側の `parse_color_str` に一本化する
+/// (`#rgb` / `#rrggbb` / `#rrggbbaa`、`0x...`、`rgb(...)` / `rgba(...)`)。
 fn is_color_string(s: &str) -> bool {
-    let v = s.trim().to_ascii_lowercase();
-    if let Some(hex) = v.strip_prefix('#') {
-        return matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    }
-    if v.starts_with("rgb(") || v.starts_with("rgba(") {
-        return true;
-    }
-    const CSS_NAMES: &[&str] = &[
-        "black", "white", "red", "green", "lime", "blue", "yellow", "cyan", "aqua",
-        "magenta", "fuchsia", "orange", "purple", "pink", "gray", "grey", "silver",
-        "brown", "navy", "teal", "maroon", "olive",
-    ];
-    CSS_NAMES.contains(&v.as_str())
+    comfyc_graph::parse_color_str(s).is_some()
 }
 
-/// ファイル名の拡張子が widget 種別に合うか (明示 widget 型の既定値検証用)。
-fn media_ext_matches(kind: WidgetKind, filename: &str) -> bool {
+/// ファイル名の拡張子が `@ui(file, media = ...)` の媒体に合うか (既定値検証用)。
+fn media_ext_matches(media: &str, filename: &str) -> bool {
     let base = filename.rsplit('/').next().unwrap_or(filename);
     let Some(ext) = base.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()) else {
         return false;
     };
-    let exts: &[&str] = match kind {
-        WidgetKind::Image => &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
-        WidgetKind::Audio => &["wav", "mp3", "flac", "ogg", "m4a", "aac"],
-        WidgetKind::Video => &["mp4", "webm", "mov", "mkv", "avi", "m4v"],
-        WidgetKind::File => &[
+    let exts: &[&str] = match media {
+        "image" => &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
+        "audio" => &["wav", "mp3", "flac", "ogg", "m4a", "aac"],
+        "video" => &["mp4", "webm", "mov", "mkv", "avi", "m4v"],
+        _ => &[
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "wav", "mp3", "flac",
             "ogg", "m4a", "aac", "mp4", "webm", "mov", "mkv", "avi", "m4v",
         ],
-        _ => &[],
     };
     exts.contains(&ext.as_str())
 }
@@ -228,6 +471,8 @@ struct Checker<'a> {
     current_decl: String,
     current_kind: DeclKind,
     output_count: usize,
+    /// 宣言ごとに出力ノードを含むか (呼び出し側の CCP0401 判定用、宣言順に依存しない)。
+    decl_has_output: HashMap<String, bool>,
 }
 
 const UNROLL_LIMIT: usize = 256;
@@ -271,44 +516,37 @@ impl<'a> Checker<'a> {
         self.current_decl = d.name.clone();
         self.current_kind = d.kind;
         self.output_count = 0;
+        self.check_attrs(&d.attrs, "decl");
         let mut env = Env::new();
 
         for p in &d.params {
+            self.check_attrs(&p.attrs, "param");
+            self.validate_type_expr(&p.ty);
             let ty = ty_from_type_expr(&p.ty);
-            if d.kind == DeclKind::Graph
-                && matches!(ty.unraw(), Ty::Socket(_) | Ty::Record(_) | Ty::Tuple(_))
-            {
+            if d.kind == DeclKind::Graph && ty_contains_forbidden_param_ty(&ty) {
                 self.diag(
                     "CCP0315",
                     p.name_span,
                     format!("parameter `{}` cannot have socket type `{ty}`", p.name),
                 );
             }
-            if d.kind == DeclKind::Graph {
-                self.validate_widget_combo(p, &ty);
-            }
+            self.validate_ui_hint(p, &ty);
             if env.contains_current(&p.name) {
                 self.diag("CCP0206", p.name_span, format!("duplicate parameter `{}`", p.name));
             }
-            env.bind_current(&p.name, Typed::new(ty.clone()));
+            // 既定値式はこのパラメータ自身を参照できない (先行パラメータのみ)。
             if let Some(def) = &p.default {
                 let typed = self.check_expr(def, &mut env);
-                // widget.color の既定値は色文字列リテラルで書く (値自体は str)。
-                let assign_ty = match &ty {
-                    Ty::Widget { kind: WidgetKind::Color, .. } => Ty::Str,
-                    other => other.clone(),
-                };
                 self.check_assignable(
-                    &assign_ty,
+                    &ty,
                     &typed,
                     def.span,
                     "CCP0302",
                     &format!("default value of parameter `{}`", p.name),
                 );
-                if d.kind == DeclKind::Graph {
-                    self.validate_widget_default(p, &ty, &typed);
-                }
+                self.validate_ui_default(p, &ty, &typed);
             }
+            env.bind_current(&p.name, Typed::new(ty.clone()));
         }
 
         let trailing = self.check_block(&d.body, &mut env);
@@ -322,6 +560,7 @@ impl<'a> Checker<'a> {
         }
 
         if let Some(rt) = &d.ret_ty {
+            self.validate_type_expr(rt);
             let expected = ty_from_type_expr(rt);
             match &trailing {
                 Some((typed, span)) => {
@@ -336,127 +575,353 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// 明示 widget 型 (`widget.checkbox<bool>` 等) の型引数との組み合わせ検証。
-    /// 種別と内側の型の不一致は CCP0317 (08-generate-widgets.md §6)。
-    fn validate_widget_combo(&mut self, p: &Param, ty: &Ty) {
-        let Ty::Widget { kind, inner } = ty else { return };
-        let kind = *kind;
-        let inner = inner.unraw();
-        if !matches!(p.ty.kind, TypeKind::Generic { .. })
-            && matches!(kind, WidgetKind::Slider | WidgetKind::Number | WidgetKind::List)
-        {
+    /// 属性の対象位置検証 (仕様 language §8 のレジストリ)。未知・誤配置は CCP0209。
+    fn check_attrs(&mut self, attrs: &[Attr], target: &str) {
+        for a in attrs {
+            let ok = match target {
+                "decl" => false,
+                "stmt" => matches!(a.name.as_str(), "bypass" | "mute" | "no_cse" | "limit"),
+                "param" => a.name == "ui",
+                _ => false,
+            };
+            if !ok {
+                self.diag(
+                    "CCP0209",
+                    a.name_span,
+                    format!("unknown or misplaced attribute `@{}` on {target}", a.name),
+                );
+                continue;
+            }
+            self.check_attr_args(a);
+        }
+    }
+
+    /// 属性の引数検証 (`@ui` は CCP0317 側で検証するため対象外)。
+    fn check_attr_args(&mut self, a: &Attr) {
+        match a.name.as_str() {
+            "bypass" | "mute" => {
+                let ok = a.args.len() == 1
+                    && matches!(&a.args[0].name, Some(n) if n == "if");
+                if !ok {
+                    self.diag(
+                        "CCP0209",
+                        a.name_span,
+                        format!("`@{}` requires exactly one argument `if = ...`", a.name),
+                    );
+                }
+            }
+            "no_cse" => {
+                if !a.args.is_empty() {
+                    self.diag(
+                        "CCP0209",
+                        a.name_span,
+                        "`@no_cse` takes no arguments".to_owned(),
+                    );
+                }
+            }
+            "limit" => {
+                let ok = a.args.len() == 1
+                    && matches!(&a.args[0].name, Some(n) if n == "unroll")
+                    && int_literal_value(&a.args[0].value).is_some_and(|n| n >= 0);
+                if !ok {
+                    self.diag(
+                        "CCP0209",
+                        a.name_span,
+                        "`@limit` requires one non-negative integer argument `unroll = N`".to_owned(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `for` 文の展開上限 (`@limit(unroll = N)`、上限は 256 に丸める)。
+    fn for_limit(&self, attrs: &[Attr]) -> usize {
+        for a in attrs {
+            if a.name == "limit" {
+                if let Some(arg) =
+                    a.args.iter().find(|x| x.name.as_deref() == Some("unroll"))
+                {
+                    if let Some(n) = int_literal_value(&arg.value) {
+                        if n >= 0 {
+                            return (n as usize).min(UNROLL_LIMIT);
+                        }
+                    }
+                }
+            }
+        }
+        UNROLL_LIMIT
+    }
+
+    /// 型注釈の検証 (未知の型コンストラクタ・基底との組み合わせ違いは CCP0318)。
+    fn validate_type_expr(&mut self, te: &TypeExpr) {
+        match &te.kind {
+            TypeKind::Name(name) => {
+                if matches!(name.as_str(), "list" | "Unchecked") {
+                    self.diag(
+                        "CCP0318",
+                        te.span,
+                        format!("type constructor `{name}` requires a type argument"),
+                    );
+                }
+            }
+            TypeKind::Generic { base, arg } => {
+                if !matches!(base.as_str(), "list" | "Unchecked") {
+                    self.diag(
+                        "CCP0318",
+                        te.span,
+                        format!("unknown type constructor `{base}`"),
+                    );
+                }
+                self.validate_type_expr(arg);
+            }
+            TypeKind::Refined { base, refinement } => {
+                let ok = match refinement {
+                    Refinement::Range { .. } => matches!(base.as_str(), "int" | "float"),
+                    Refinement::LenCmp { .. } => base == "str",
+                };
+                if !ok {
+                    self.diag(
+                        "CCP0318",
+                        te.span,
+                        format!("invalid refinement base `{base}`"),
+                    );
+                }
+                // int の境界に浮動小数リテラルは暗黙に切り捨てない。
+                if base == "int" {
+                    if let Refinement::Range { min, max, .. } = refinement {
+                        let float_bound = [min, max]
+                            .iter()
+                            .any(|b| matches!(b, Some(NumLit::Float(_))));
+                        if float_bound {
+                            self.diag(
+                                "CCP0318",
+                                te.span,
+                                "integer literal bounds are required for `int<...>`".to_owned(),
+                            );
+                        }
+                    }
+                }
+            }
+            TypeKind::Tuple(items) => {
+                for it in items {
+                    self.validate_type_expr(it);
+                }
+            }
+            TypeKind::Record(fields) => {
+                let mut seen: HashSet<&str> = HashSet::new();
+                for (n, nspan, fty) in fields {
+                    if !seen.insert(n.as_str()) {
+                        self.diag(
+                            "CCP0206",
+                            *nspan,
+                            format!("duplicate field `{n}` in record type"),
+                        );
+                    }
+                    self.validate_type_expr(fty);
+                }
+            }
+        }
+    }
+
+    /// `@ui(...)` ヒントと宣言型の組み合わせ検証 (CCP0317、仕様 language §7.4)。
+    fn validate_ui_hint(&mut self, p: &Param, ty: &Ty) {
+        let ui_attrs: Vec<&Attr> = p.attrs.iter().filter(|a| a.name == "ui").collect();
+        if ui_attrs.len() > 1 {
             self.diag(
                 "CCP0317",
-                p.ty.span,
-                format!(
-                    "`widget.{}` requires a type argument (e.g. `widget.{}`)",
-                    kind.as_str(),
-                    match kind {
-                        WidgetKind::Slider => "slider<float>",
-                        WidgetKind::Number => "number<int>",
-                        _ => "list<float>",
-                    }
-                ),
+                ui_attrs[1].name_span,
+                format!("duplicate `@ui` on parameter `{}`", p.name),
             );
             return;
         }
-        let expected = match kind {
-            WidgetKind::Checkbox => "bool",
-            WidgetKind::Color => "color",
-            WidgetKind::Text => "str",
-            WidgetKind::ColorChart => "list<str>",
-            WidgetKind::Image | WidgetKind::Audio | WidgetKind::Video | WidgetKind::File
-            | WidgetKind::Select => "DynamicEnum",
-            WidgetKind::Slider | WidgetKind::Number => "int or float",
-            WidgetKind::List => "list<T>",
-            WidgetKind::ImageList
-            | WidgetKind::AudioList
-            | WidgetKind::VideoList
-            | WidgetKind::FileList => "list<DynamicEnum>",
-        };
-        let ok = match kind {
-            WidgetKind::Checkbox => matches!(inner, Ty::Bool),
-            WidgetKind::Color => matches!(inner, Ty::Color),
-            WidgetKind::Text => matches!(inner, Ty::Str),
-            WidgetKind::ColorChart => {
-                matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Str))
+        let Some(attr) = ui_attrs.first().copied() else { return };
+        if self.current_kind != DeclKind::Graph {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                "`@ui` is only allowed on graph parameters".to_owned(),
+            );
+            return;
+        }
+        // 1 番目の引数は位置付きの種別名でなければならない。
+        let (kind, media) = self.ui_kind_and_media(p, attr);
+        let Some(kind) = kind else { return };
+        // `Unchecked` は剥がすが `DynamicEnum` は区別を保つ (`unraw()` は Str へ潰す)。
+        let mut inner_buf = ty.clone();
+        while matches!(inner_buf, Ty::Raw(_)) {
+            inner_buf = inner_buf.unraw().clone();
+        }
+        let inner = &inner_buf;
+        let expected = match kind.as_str() {
+            "checkbox" | "toggle" => "bool",
+            "slider" => "ranged int or float",
+            "number" => "int or float",
+            "text" => "str",
+            "color" => "color",
+            "color_chart" => "list<color>",
+            "select" => "DynamicEnum",
+            "file" => "DynamicEnum or str",
+            "file_list" => "list<DynamicEnum> or list<str>",
+            other => {
+                self.diag(
+                    "CCP0317",
+                    attr.name_span,
+                    format!("unknown ui kind `{other}`"),
+                );
+                return;
             }
-            WidgetKind::Image
-            | WidgetKind::Audio
-            | WidgetKind::Video
-            | WidgetKind::File
-            | WidgetKind::Select => matches!(inner, Ty::Str),
-            WidgetKind::Slider | WidgetKind::Number => matches!(
+        };
+        let ok = match kind.as_str() {
+            "checkbox" | "toggle" => matches!(inner, Ty::Bool),
+            "slider" => matches!(
+                inner,
+                Ty::RefinedInt { min: Some(_), max: Some(_), .. }
+                    | Ty::RefinedFloat { min: Some(_), max: Some(_), .. }
+            ),
+            "number" => matches!(
                 inner,
                 Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
             ),
-            WidgetKind::List => matches!(inner, Ty::List(_)),
-            WidgetKind::ImageList
-            | WidgetKind::AudioList
-            | WidgetKind::VideoList
-            | WidgetKind::FileList => {
-                matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Str))
+            "text" => matches!(inner, Ty::Str | Ty::RefinedStr { .. }),
+            "color" => matches!(inner, Ty::Color),
+            "color_chart" => {
+                matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Color))
             }
+            "select" => matches!(inner, Ty::DynamicEnum),
+            "file" => matches!(inner, Ty::DynamicEnum | Ty::Str | Ty::RefinedStr { .. }),
+            "file_list" => matches!(
+                inner,
+                Ty::List(e) if matches!(e.unraw(), Ty::DynamicEnum | Ty::Str | Ty::RefinedStr { .. })
+            ),
+            _ => false,
         };
+        // `media` は file / file_list のときだけ意味を持つ。
+        if media.is_some() && !matches!(kind.as_str(), "file" | "file_list") {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                format!("`media` is only allowed with `@ui(file)` / `@ui(file_list)`, not `@ui({kind})`"),
+            );
+            return;
+        }
         if !ok {
             self.diag(
                 "CCP0317",
-                p.ty.span,
-                format!(
-                    "`widget.{}` requires {expected}, found `{inner}`",
-                    kind.as_str()
-                ),
+                attr.name_span,
+                format!("`@ui({kind})` requires {expected}, found `{ty}`"),
             );
         }
     }
 
-    /// 明示 widget 型の既定値検証 (色文字列・メディア拡張子)。
-    /// 宣言で種別を明示しているため、既定値もその種別に合うものを要求する。
-    fn validate_widget_default(&mut self, p: &Param, ty: &Ty, typed: &Typed) {
-        let Ty::Widget { kind, .. } = ty else { return };
+    /// `@ui` の種別名と `media` 値を取り出す (不正な形は CCP0317 を出す)。
+    fn ui_kind_and_media(&mut self, p: &Param, attr: &Attr) -> (Option<String>, Option<String>) {
+        let mut kind: Option<String> = None;
+        let mut media: Option<String> = None;
+        for (i, a) in attr.args.iter().enumerate() {
+            match a.name.as_deref() {
+                None => {
+                    if i != 0 {
+                        self.diag(
+                            "CCP0317",
+                            a.value.span,
+                            format!("`@ui` on parameter `{}` has an unexpected positional argument", p.name),
+                        );
+                        continue;
+                    }
+                    match &a.value.kind {
+                        ExprKind::Ident(n) => kind = Some(n.clone()),
+                        _ => self.diag(
+                            "CCP0317",
+                            a.value.span,
+                            "`@ui` kind must be a name (e.g. `@ui(slider)`)".to_owned(),
+                        ),
+                    }
+                }
+                Some("media") => match &a.value.kind {
+                    ExprKind::Str(s) if matches!(s.as_str(), "image" | "audio" | "video" | "file") => {
+                        media = Some(s.clone());
+                    }
+                    _ => self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        "`media` must be one of \"image\", \"audio\", \"video\", \"file\"".to_owned(),
+                    ),
+                },
+                Some(other) => self.diag(
+                    "CCP0317",
+                    a.value.span,
+                    format!("`@ui` has no argument `{other}` (only `media`)"),
+                ),
+            }
+        }
+        if kind.is_none() && attr.args.is_empty() {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                "`@ui` requires a kind (e.g. `@ui(slider)`)".to_owned(),
+            );
+        }
+        (kind, media)
+    }
+
+    /// `@ui` ヒントに対する既定値の検証 (メディア拡張子)。
+    /// 色の既定値は `check_assignable` が代入位置共通で検証する (CCP0317)。
+    fn validate_ui_default(&mut self, p: &Param, _ty: &Ty, typed: &Typed) {
         let Some(konst) = &typed.konst else { return };
-        let bad = |checker: &mut Checker, what: String, span: Span| {
-            checker.diag("CCP0317", span, what);
-        };
-        match (kind, konst) {
-            (WidgetKind::Color, ConstValue::Str(s)) if !is_color_string(s) => {
-                bad(
-                    self,
+        let span = p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span);
+        // ファイル系ヒントの拡張子。
+        let ui = p.attrs.iter().find(|a| a.name == "ui");
+        let Some(ui) = ui else { return };
+        let mut media = "file";
+        let mut kind = "";
+        for a in &ui.args {
+            match a.name.as_deref() {
+                None => {
+                    if let ExprKind::Ident(n) = &a.value.kind {
+                        kind = match n.as_str() {
+                            "file" => "file",
+                            "file_list" => "file_list",
+                            _ => "",
+                        };
+                    }
+                }
+                Some("media") => {
+                    if let ExprKind::Str(s) = &a.value.kind {
+                        media = match s.as_str() {
+                            "image" => "image",
+                            "audio" => "audio",
+                            "video" => "video",
+                            _ => "file",
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        if kind.is_empty() {
+            return;
+        }
+        let check_file = |s: &str, this: &mut Checker| {
+            if !s.is_empty() && !media_ext_matches(media, s) {
+                this.diag(
+                    "CCP0317",
+                    span,
                     format!(
-                        "default of `widget.color` parameter `{}` is not a color: `{s}`",
+                        "default of `@ui({kind})` parameter `{}` is not a {media} file: `{s}`",
                         p.name
                     ),
-                    p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
                 );
             }
-            (WidgetKind::ColorChart, ConstValue::List(items)) => {
-                if let Some(item) = items.iter().find(|v| {
-                    !matches!(v, ConstValue::Str(s) if is_color_string(s))
-                }) {
-                    bad(
-                        self,
-                        format!(
-                            "default of `widget.color_chart` parameter `{}` contains a non-color element: `{item:?}`",
-                            p.name
-                        ),
-                        p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
-                    );
+        };
+        match (kind, konst) {
+            ("file", ConstValue::Str(s)) => check_file(s, self),
+            ("file_list", ConstValue::List(items)) => {
+                for item in items {
+                    if let ConstValue::Str(s) = item {
+                        check_file(s, self);
+                    }
                 }
-            }
-            (
-                WidgetKind::Image | WidgetKind::Audio | WidgetKind::Video | WidgetKind::File,
-                ConstValue::Str(s),
-            ) if !s.is_empty() && !media_ext_matches(*kind, s) => {
-                bad(
-                    self,
-                    format!(
-                        "default of `widget.{}` parameter `{}` is not a {} file: `{s}`",
-                        kind.as_str(),
-                        p.name,
-                        kind.as_str()
-                    ),
-                    p.default.as_ref().map(|d| d.span).unwrap_or(p.ty.span),
-                );
             }
             _ => {}
         }
@@ -476,9 +941,44 @@ impl<'a> Checker<'a> {
     }
 
     fn check_stmt(&mut self, stmt: &Stmt, env: &mut Env) {
+        self.check_attrs(&stmt.attrs, "stmt");
+        if stmt.attrs.iter().any(|a| a.name == "limit")
+            && !matches!(stmt.kind, StmtKind::For { .. })
+        {
+            self.diag(
+                "CCP0209",
+                stmt.span,
+                "`@limit` is only allowed on `for` statements".to_owned(),
+            );
+        }
+        // `@bypass` / `@mute` はノード呼び出しの文 (let 束縛の呼び出しを含む) にのみ付く。
+        if stmt.attrs.iter().any(|a| matches!(a.name.as_str(), "bypass" | "mute")) {
+            let is_node_call = match &stmt.kind {
+                StmtKind::Expr(e) => matches!(e.kind, ExprKind::Call { .. }),
+                StmtKind::Let { value, .. } => matches!(value.kind, ExprKind::Call { .. }),
+                _ => false,
+            };
+            if !is_node_call {
+                self.diag(
+                    "CCP0209",
+                    stmt.span,
+                    "`@bypass` / `@mute` are only allowed on node call statements".to_owned(),
+                );
+            }
+        }
         match &stmt.kind {
             StmtKind::Let { name, ty, value, .. } => {
                 let typed = self.check_expr(value, env);
+                if matches!(typed.ty.unraw(), Ty::Unit) {
+                    self.diag(
+                        "CCP0311",
+                        value.span,
+                        format!("cannot bind the unit value of `{name}` (node has no outputs)"),
+                    );
+                }
+                if let Some(t) = ty {
+                    self.validate_type_expr(t);
+                }
                 let declared = ty.as_ref().map(ty_from_type_expr);
                 if let Some(dt) = &declared {
                     self.check_assignable(
@@ -499,21 +999,22 @@ impl<'a> Checker<'a> {
                 self.check_expr(e, env);
             }
             StmtKind::For { var, iter, body, .. } => {
+                let limit = self.for_limit(&stmt.attrs);
                 let iter_typed = self.check_expr(iter, env);
                 match &iter_typed.konst {
                     Some(ConstValue::List(items)) => {
-                        if items.len() > UNROLL_LIMIT {
+                        if items.len() > limit {
                             self.diag(
                                 "CCP0404",
                                 iter.span,
                                 format!(
-                                    "unroll limit exceeded ({} > {UNROLL_LIMIT})",
+                                    "unroll limit exceeded ({} > {limit})",
                                     items.len()
                                 ),
                             );
                         }
                         env.push_scope();
-                        for item in items.iter().take(UNROLL_LIMIT) {
+                        for item in items.iter().take(limit) {
                             env.bind_current(
                                 var,
                                 Typed {
@@ -542,6 +1043,13 @@ impl<'a> Checker<'a> {
             }
             StmtKind::If { cond, then_block, else_block } => {
                 let ct = self.check_expr(cond, env);
+                if !matches!(ct.ty.unraw(), Ty::Bool | Ty::Unknown) {
+                    self.diag(
+                        "CCP0301",
+                        cond.span,
+                        format!("if condition must be bool, found `{}`", ct.ty),
+                    );
+                }
                 let (then_visible, else_visible) = match &ct.konst {
                     Some(ConstValue::Bool(true)) => (true, false),
                     Some(ConstValue::Bool(false)) => (false, true),
@@ -559,17 +1067,26 @@ impl<'a> Checker<'a> {
                 if then_visible {
                     self.check_block(then_block, env);
                 } else {
+                    // 採られない枝の中の出力ノードは根として数えない (仕様 §10)。
+                    let saved_outputs = self.output_count;
                     env.push_scope();
                     self.check_block(then_block, env);
                     env.pop_scope();
+                    if matches!(&ct.konst, Some(ConstValue::Bool(false))) {
+                        self.output_count = saved_outputs;
+                    }
                 }
                 if let Some(eb) = else_block {
                     if else_visible {
                         self.check_block(eb, env);
                     } else {
+                        let saved_outputs = self.output_count;
                         env.push_scope();
                         self.check_block(eb, env);
                         env.pop_scope();
+                        if matches!(&ct.konst, Some(ConstValue::Bool(true))) {
+                            self.output_count = saved_outputs;
+                        }
                     }
                 }
             }
@@ -657,11 +1174,39 @@ impl<'a> Checker<'a> {
                     }
                     tys.push(t.ty);
                 }
-                let elem_ty = tys
-                    .iter()
-                    .find(|t| !t.is_unknown())
-                    .cloned()
-                    .unwrap_or(Ty::Unknown);
+                // 要素型は先頭の既知要素から決める。数値混在は float へ昇格し、
+                // それ以外の異種要素は CCP0301 にする。
+                let mut elem_ty = Ty::Unknown;
+                for (idx, t) in tys.iter().enumerate() {
+                    if t.is_unknown() {
+                        continue;
+                    }
+                    if elem_ty.is_unknown() {
+                        elem_ty = t.clone();
+                        continue;
+                    }
+                    let cur = elem_ty.unraw().clone();
+                    let u = t.unraw().clone();
+                    if cur == u {
+                        continue;
+                    }
+                    if is_num_ty(&cur) && is_num_ty(&u) {
+                        if matches!(cur, Ty::Int) && is_float_ty(&u) {
+                            elem_ty = Ty::Float;
+                        }
+                        continue;
+                    }
+                    if self.assignable_quiet(&cur, &u) || self.assignable_quiet(&u, &cur) {
+                        continue;
+                    }
+                    self.diag(
+                        "CCP0301",
+                        elems[idx].span,
+                        format!(
+                            "list element has a different type than the first element (`{cur}` vs `{u}`)"
+                        ),
+                    );
+                }
                 Typed {
                     ty: Ty::List(Box::new(elem_ty)),
                     konst: if all_const {
@@ -765,7 +1310,7 @@ impl<'a> Checker<'a> {
             UnOp::Neg => {
                 let result_ty = match &ty {
                     Ty::Int | Ty::RefinedInt { .. } => negated_refined_int(&ty),
-                    Ty::Float | Ty::RefinedFloat { .. } => ty.clone(),
+                    Ty::Float | Ty::RefinedFloat { .. } => negated_refined_float(&ty),
                     Ty::Unknown => Ty::Unknown,
                     _ => {
                         self.diag(
@@ -852,6 +1397,36 @@ impl<'a> Checker<'a> {
                 Typed { ty: Ty::Bool, konst }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                // オペランドの比較可能性: 順序比較は数値同士か文字列同士、
+                // 等価比較は同じ族 (数値/文字列/真理値) か同一ソケット型に限る。
+                let fam = |t: &Ty| -> u8 {
+                    match t {
+                        Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. } => 1,
+                        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } => 2,
+                        Ty::Bool => 3,
+                        _ => 4,
+                    }
+                };
+                let known = !lt.is_unknown() && !rt.is_unknown();
+                let comparable = if !known {
+                    true
+                } else if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    fam(&lt) == fam(&rt) && (fam(&lt) < 4 || lt == rt)
+                } else {
+                    (fam(&lt) == 1 && fam(&rt) == 1) || (fam(&lt) == 2 && fam(&rt) == 2)
+                };
+                if !comparable {
+                    self.diag(
+                        "CCP0301",
+                        span,
+                        format!(
+                            "operands of '{}' are not comparable: `{}` and `{}`",
+                            binop_str(op),
+                            l.ty,
+                            r.ty
+                        ),
+                    );
+                }
                 if l.konst.is_none() || r.konst.is_none() {
                     self.diag_const_only_op(op, span);
                 }
@@ -994,6 +1569,8 @@ impl<'a> Checker<'a> {
                 i = next;
             }
         }
+        // リテラル波括弧のプレースホルダ (parser の `\u{7b}` / `\u{7d}` 退避) を戻す。
+        let out = out.replace('\u{E000}', "{").replace('\u{E001}', "}");
         Typed {
             ty: Ty::Str,
             konst: if all_const {
@@ -1009,23 +1586,47 @@ impl<'a> Checker<'a> {
     fn check_call(&mut self, whole: &Expr, callee: &Expr, args: &[Arg], env: &mut Env) -> Typed {
         match &callee.kind {
             ExprKind::Ident(name) if name == "fixed" || name == "increment" => {
+                // 組込み seed 構築子: 引数はちょうど 1 個のコンパイル時整数 (仕様 §5.4)。
+                if args.len() != 1 {
+                    self.diag(
+                        "CCP0314",
+                        whole.span,
+                        format!("`{name}(...)` requires exactly one argument"),
+                    );
+                }
                 for a in args {
-                    self.check_expr(&a.value, env);
+                    let t = self.check_expr(&a.value, env);
+                    if a.name.is_some() {
+                        self.diag(
+                            "CCP0106",
+                            a.value.span,
+                            format!("`{name}` takes a positional argument (e.g. `{name}(42)`)"),
+                        );
+                    }
+                    if !matches!(t.konst, Some(ConstValue::Int(_))) {
+                        self.diag(
+                            "CCP0314",
+                            a.value.span,
+                            format!("`{name}(...)` requires a compile-time integer"),
+                        );
+                    }
                 }
                 Typed::new(Ty::Seed)
             }
             ExprKind::Ident(name) => {
-                if name == &self.current_decl && self.sigs.contains_key(name) {
-                    self.diag(
-                        "CCP0208",
-                        callee.span,
-                        format!("recursive call to `{name}` is not allowed in a graph"),
-                    );
-                }
+                // 再帰閉路は宣言単位で CCP0208 を出す (check_file の閉路検出)。
                 if self.sigs.contains_key(name) {
                     return self.check_user_call(name, args, whole.span, env);
                 }
                 if self.schema.get(name).is_some() {
+                    // ノード呼び出しは `alias.Class` 修飾形のみ (仕様 §6.1)。
+                    self.diag(
+                        "CCP0203",
+                        callee.span,
+                        format!(
+                            "node class `{name}` must be qualified (e.g. `n.{name}` with a `use` alias)"
+                        ),
+                    );
                     return self.check_node_call(name, args, whole.span, env);
                 }
                 if env.lookup(name).is_some() {
@@ -1043,18 +1644,18 @@ impl<'a> Checker<'a> {
                 Typed::unknown()
             }
             ExprKind::Field { base, name: class, .. } => {
-                // 色値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
-                // 唯一の変換点。形式名は定数文字列でなければならない。
-                if class == "to_str" {
+                // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は出力形式を
+                // chanpuru 側で決める唯一の変換点。形式名は定数文字列でなければならない。
+                if class == "to_str" || class == "to_int" {
+                    let is_int = class == "to_int";
                     let bt = self.check_expr(base, env);
-                    let is_color = matches!(bt.ty, Ty::Color)
-                        || matches!(&bt.ty, Ty::Widget { kind: WidgetKind::Color, .. });
+                    let is_color = matches!(bt.ty.unraw(), Ty::Color);
                     if !is_color {
                         self.diag(
                             "CCP0313",
                             callee.span,
                             format!(
-                                "`{}` has no method `to_str` (only color values do)",
+                                "`{}` has no method `{class}` (only color values do)",
                                 bt.ty
                             ),
                         );
@@ -1063,15 +1664,33 @@ impl<'a> Checker<'a> {
                         }
                         return Typed::unknown();
                     }
-                    let mut fmt: &str = "hex";
+                    let mut fmt: &str = if is_int { "rgb24" } else { "hex" };
+                    let mut seen_fmt = false;
                     for a in args {
                         match a.name.as_deref() {
                             Some("fmt") => {
+                                if seen_fmt {
+                                    self.diag(
+                                        "CCP0305",
+                                        a.value.span,
+                                        "duplicate argument `fmt`".to_owned(),
+                                    );
+                                    continue;
+                                }
+                                seen_fmt = true;
                                 let at = self.check_expr(&a.value, env);
-                                match &at.konst {
-                                    Some(ConstValue::Str(s))
-                                        if COLOR_FORMATS.contains(&s.as_str()) =>
-                                    {
+                                let valid = match &at.konst {
+                                    Some(ConstValue::Str(s)) => {
+                                        if is_int {
+                                            COLOR_INT_FORMATS.contains(&s.as_str())
+                                        } else {
+                                            COLOR_FORMATS.contains(&s.as_str())
+                                        }
+                                    }
+                                    _ => false,
+                                };
+                                match (&at.konst, valid) {
+                                    (Some(ConstValue::Str(s)), true) => {
                                         fmt = match s.as_str() {
                                             "hex" => "hex",
                                             "hex_alpha" => "hex_alpha",
@@ -1080,7 +1699,10 @@ impl<'a> Checker<'a> {
                                             "rgb" => "rgb",
                                             "rgba" => "rgba",
                                             "hsv" => "hsv",
-                                            _ => "hsva",
+                                            "hsva" => "hsva",
+                                            "rgb24" => "rgb24",
+                                            "rgba32" => "rgba32",
+                                            _ => "argb32",
                                         };
                                     }
                                     _ => self.diag(
@@ -1088,7 +1710,11 @@ impl<'a> Checker<'a> {
                                         a.value.span,
                                         format!(
                                             "color format must be a constant one of {}",
-                                            COLOR_FORMATS.join(", ")
+                                            if is_int {
+                                                COLOR_INT_FORMATS.join(", ")
+                                            } else {
+                                                COLOR_FORMATS.join(", ")
+                                            }
                                         ),
                                     ),
                                 }
@@ -1096,52 +1722,40 @@ impl<'a> Checker<'a> {
                             Some(other) => self.diag(
                                 "CCP0317",
                                 a.value.span,
-                                format!("`to_str` has no argument `{other}` (only `fmt`)"),
+                                format!("`{class}` has no argument `{other}` (only `fmt`)"),
                             ),
                             None => self.diag(
-                                "CCP0317",
+                                "CCP0106",
                                 a.value.span,
-                                "`to_str` arguments must be named (`fmt = \"0x\"`)".to_owned(),
+                                format!("`{class}` arguments must be named (`fmt = \"...\"`)"),
                             ),
                         }
                     }
                     let konst = match &bt.konst {
                         Some(ConstValue::Str(s)) => {
-                            format_color_value(s, fmt).map(ConstValue::Str)
+                            if is_int {
+                                format_color_int_value(s, fmt).map(ConstValue::Int)
+                            } else {
+                                format_color_value(s, fmt).map(ConstValue::Str)
+                            }
                         }
                         _ => None,
                     };
-                    return Typed { ty: Ty::Str, konst };
+                    return Typed {
+                        ty: if is_int { Ty::Int } else { Ty::Str },
+                        konst,
+                    };
                 }
-                // 明示 widget 型の `.get()` は透過ラッパーを外す恒等呼び出し
-                // (値そのままでも使えるが、widget であることを使用箇所で示せる)。
+                // `.get()` は存在しない (恒等ラッパーは v2 で廃止。値はそのまま使う)。
                 if class == "get" {
                     let bt = self.check_expr(base, env);
                     for a in args {
                         self.check_expr(&a.value, env);
                     }
-                    // 内側の型をそのまま返す (DynamicEnum 等の性質を潰さない)。
-                    let widget_inner = match &bt.ty {
-                        Ty::Widget { inner, .. } => Some((**inner).clone()),
-                        _ => None,
-                    };
-                    if let Some(inner_ty) = widget_inner {
-                        if !args.is_empty() {
-                            self.diag(
-                                "CCP0317",
-                                whole.span,
-                                "`widget.get()` takes no arguments".to_owned(),
-                            );
-                        }
-                        return Typed {
-                            ty: inner_ty,
-                            konst: bt.konst,
-                        };
-                    }
                     self.diag(
                         "CCP0313",
                         callee.span,
-                        format!("`{}` has no method `get` (only widget types do)", bt.ty),
+                        format!("`{}` has no method `get`", bt.ty),
                     );
                     return Typed::unknown();
                 }
@@ -1187,6 +1801,10 @@ impl<'a> Checker<'a> {
     }
 
     fn check_user_call(&mut self, name: &str, args: &[Arg], call_span: Span, env: &mut Env) -> Typed {
+        // 呼び出し先が本体で出力ノードを呼ぶなら、呼び出し側の根として数える (仕様 §10)。
+        if self.decl_has_output.get(name).copied().unwrap_or(false) {
+            self.output_count += 1;
+        }
         let sig = self.sigs.get(name).expect("sig exists").clone();
         let param_map: HashMap<&str, (&Ty, bool)> = sig
             .params
@@ -1624,12 +2242,9 @@ impl<'a> Checker<'a> {
                 }
                 // math ライブラリ関数: 定数オペランドなら折り込み、実行時値なら Runtime。
                 if let ExprKind::Field { base, name: fname, .. } = &callee.kind {
-                    // widget 型の `.get()` は恒等 (基部の評価結果そのまま)。
-                    if fname == "get" {
-                        return self.eval_pure(base, env, depth);
-                    }
-                    // 色値の `.to_str(fmt = ...)` は定数なら折り込む。
-                    if fname == "to_str" {
+                    // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は定数なら折り込む。
+                    if fname == "to_str" || fname == "to_int" {
+                        let is_int = fname == "to_int";
                         return match self.eval_pure(base, env, depth) {
                             PureEval::Value(ConstValue::Str(s)) => {
                                 let fmt = args
@@ -1639,10 +2254,23 @@ impl<'a> Checker<'a> {
                                         PureEval::Value(ConstValue::Str(f)) => Some(f),
                                         _ => None,
                                     })
-                                    .unwrap_or_else(|| "hex".to_owned());
-                                match format_color_value(&s, &fmt) {
-                                    Some(out) => PureEval::Value(ConstValue::Str(out)),
-                                    None => PureEval::Blocked,
+                                    .unwrap_or_else(|| {
+                                        if is_int {
+                                            "rgb24".to_owned()
+                                        } else {
+                                            "hex".to_owned()
+                                        }
+                                    });
+                                if is_int {
+                                    match format_color_int_value(&s, &fmt) {
+                                        Some(out) => PureEval::Value(ConstValue::Int(out)),
+                                        None => PureEval::Blocked,
+                                    }
+                                } else {
+                                    match format_color_value(&s, &fmt) {
+                                        Some(out) => PureEval::Value(ConstValue::Str(out)),
+                                        None => PureEval::Blocked,
+                                    }
                                 }
                             }
                             other => other,
@@ -2019,7 +2647,10 @@ impl<'a> Checker<'a> {
                     return matches!(e, Ty::Bool);
                 }
                 if expected_elem == Ty::Str {
-                    return matches!(e, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. });
+                    return matches!(e, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::Color);
+                }
+                if matches!(&expected_elem, Ty::Socket(s) if s == "COLOR") && matches!(e, Ty::Color) {
+                    return true;
                 }
                 // マルチ型要素 (`"FLOAT,INT,BOOLEAN"` 等) は各プリミティブ型で受ける。
                 if let Ty::Socket(s) = &expected_elem {
@@ -2130,7 +2761,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                     (Ty::Float, _) => {}
-                    (Ty::RefinedFloat { min, max }, _) => {
+                    (Ty::RefinedFloat { min, max, .. }, _) => {
                         if !raw && !f64_subset(*min, *max, smin, smax) {
                             self.diag("CCP0307", span, format!("{ctx}: float range is not within {smin:?}..={smax:?}"));
                         }
@@ -2253,25 +2884,30 @@ impl<'a> Checker<'a> {
             return;
         }
 
-        // 絞り込み型への定数の値域検査
+        // 絞り込み型への定数の値域検査 (範囲内ならそのまま受理する)
         match (&exp, &typed.konst) {
             (Ty::RefinedInt { min, max }, Some(ConstValue::Int(v))) => {
                 if out_of_range_i64(*v, *min, *max) {
                     self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
                     return;
                 }
+                return;
             }
-            (Ty::RefinedFloat { min, max }, Some(ConstValue::Float(v))) => {
-                if out_of_range_f64(*v, *min, *max) {
+            (Ty::RefinedFloat { min, max, max_exclusive }, Some(ConstValue::Float(v))) => {
+                let at_excl_hi = *max_exclusive && max.is_some_and(|m| *v == m);
+                if out_of_range_f64(*v, *min, *max) || at_excl_hi {
                     self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
                     return;
                 }
+                return;
             }
-            (Ty::RefinedFloat { min, max }, Some(ConstValue::Int(v))) => {
-                if out_of_range_f64(*v as f64, *min, *max) {
+            (Ty::RefinedFloat { min, max, max_exclusive }, Some(ConstValue::Int(v))) => {
+                let at_excl_hi = *max_exclusive && max.is_some_and(|m| *v as f64 == m);
+                if out_of_range_f64(*v as f64, *min, *max) || at_excl_hi {
                     self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
                     return;
                 }
+                return;
             }
             (Ty::RefinedStr { min_len, max_len }, Some(ConstValue::Str(s))) => {
                 let len = s.chars().count();
@@ -2281,8 +2917,43 @@ impl<'a> Checker<'a> {
                     self.diag("CCP0307", span, format!("{what}: string length {len} is out of range"));
                     return;
                 }
+                return;
             }
             _ => {}
+        }
+
+        // 色型への代入は色としてパース可能な定数文字列に限る (仕様 §3.4 / §7.3)。
+        // 代入位置共通 (パラメータ既定値・let 注釈・引数) で CCP0317 を出す。
+        if matches!(exp, Ty::Color) && matches!(act, Ty::Str) {
+            if let Some(ConstValue::Str(s)) = &typed.konst {
+                if is_color_string(s) {
+                    return;
+                }
+                self.diag(
+                    "CCP0317",
+                    span,
+                    format!("{what}: value `{s}` is not a color"),
+                );
+                return;
+            }
+        }
+        if let (Ty::List(e), Ty::List(a)) = (&exp, &act) {
+            if matches!(e.unraw(), Ty::Color) && matches!(a.unraw(), Ty::Str) {
+                if let Some(ConstValue::List(items)) = &typed.konst {
+                    if items
+                        .iter()
+                        .all(|v| matches!(v, ConstValue::Str(s) if is_color_string(s)))
+                    {
+                        return;
+                    }
+                    self.diag(
+                        "CCP0317",
+                        span,
+                        format!("{what}: list elements must all be color strings"),
+                    );
+                    return;
+                }
+            }
         }
 
         if exp == act {
@@ -2291,18 +2962,44 @@ impl<'a> Checker<'a> {
 
         let ok = match (&exp, &act) {
             (Ty::Int, Ty::RefinedInt { .. }) => true,
-            (Ty::RefinedInt { .. }, Ty::Int) => true,
+            // 定数でない平たい int/float/str から絞り込み型への代入は不可 (証明できない)。
             (Ty::RefinedInt { min: emin, max: emax }, Ty::RefinedInt { min: amin, max: amax }) => {
                 i64_subset(*amin, *amax, *emin, *emax)
             }
             (Ty::Float, Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. } | Ty::Float) => true,
-            (Ty::RefinedFloat { .. }, Ty::Int | Ty::RefinedInt { .. } | Ty::Float) => true,
-            (Ty::RefinedFloat { min: emin, max: emax }, Ty::RefinedFloat { min: amin, max: amax }) => {
-                f64_subset(*amin, *amax, *emin, *emax)
-            }
+            (
+                Ty::RefinedFloat { min: emin, max: emax, max_exclusive: eexcl },
+                Ty::RefinedInt { min: amin, max: amax },
+            ) => refined_float_subset(
+                amin.map(|v| v as f64),
+                amax.map(|v| v as f64),
+                false,
+                *emin,
+                *emax,
+                *eexcl,
+            ),
+            (
+                Ty::RefinedFloat { min: emin, max: emax, max_exclusive: eexcl },
+                Ty::RefinedFloat { min: amin, max: amax, max_exclusive: aexcl },
+            ) => refined_float_subset(*amin, *amax, *aexcl, *emin, *emax, *eexcl),
             (Ty::Str, Ty::RefinedStr { .. }) => true,
             (Ty::Str, Ty::Enum { .. }) => true,
-            (Ty::RefinedStr { .. }, Ty::Str | Ty::RefinedStr { .. }) => true,
+            (
+                Ty::RefinedStr { min_len: emin, max_len: emax },
+                Ty::RefinedStr { min_len: amin, max_len: amax },
+            ) => {
+                let lo_ok = match (amin, emin) {
+                    (_, None) => true,
+                    (Some(a), Some(e)) => a >= e,
+                    (None, Some(_)) => false,
+                };
+                let hi_ok = match (amax, emax) {
+                    (_, None) => true,
+                    (Some(a), Some(e)) => a <= e,
+                    (None, Some(_)) => false,
+                };
+                lo_ok && hi_ok
+            }
             (Ty::List(e), Ty::List(a)) => {
                 // 要素型の再帰検査は診断位置が同じになるため、構造一致のみで判定する
                 e.unraw() == a.unraw() || self.assignable_quiet(e, a)
@@ -2313,7 +3010,7 @@ impl<'a> Checker<'a> {
             }
             (Ty::Record(e), Ty::Record(a)) => e.iter().all(|(n, et)| {
                 a.iter()
-                    .find(|(an, _)| an == n)
+                    .find(|(an, _)| an.eq_ignore_ascii_case(n))
                     .is_some_and(|(_, at)| et.unraw() == at.unraw() || self.assignable_quiet(et, at))
             }),
             (Ty::Enum { options }, Ty::Enum { options: ao }) => same_options(options, ao),
@@ -2380,9 +3077,25 @@ impl<'a> Checker<'a> {
                 | (Ty::Float, Ty::RefinedFloat { .. })
                 | (Ty::Int, Ty::RefinedInt { .. })
                 | (Ty::Str, Ty::Enum { .. })
+                // 色リテラルは文字列として書くため、list<str> への list<color> の要素は互換とする
+                // (逆向き str -> color は定数リストの要素検査でのみ許可し、
+                //  実行時の str 変数からは color へ変換しない。直接代入も禁止のまま)。
+                | (Ty::Str, Ty::Color)
                 | (Ty::Any, _)
                 | (_, Ty::Any)
         )
+    }
+}
+
+/// RefinedFloat の否定 (符号反転で境界が入れ替わる。排他下限は型に保持できず包括側へ丸める)。
+fn negated_refined_float(ty: &Ty) -> Ty {
+    match ty {
+        Ty::RefinedFloat { min, max, .. } => Ty::RefinedFloat {
+            min: max.map(|v| -v),
+            max: min.map(|v| -v),
+            max_exclusive: false,
+        },
+        other => other.clone(),
     }
 }
 
@@ -2394,6 +3107,18 @@ fn negated_refined_int(ty: &Ty) -> Ty {
             max: min.map(|v| v.wrapping_neg()),
         },
         other => other.clone(),
+    }
+}
+
+/// 整数リテラル (単項 `-` 含む) ならその値。属性引数の検証用。
+fn int_literal_value(e: &Expr) -> Option<i64> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(*n),
+        ExprKind::Unary { op: UnOp::Neg, expr } => match &expr.kind {
+            ExprKind::Int(n) => n.checked_neg(),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -2460,6 +3185,34 @@ fn i64_subset(amin: Option<i64>, amax: Option<i64>, smin: Option<i64>, smax: Opt
     let hi_ok = match (amax, smax) {
         (_, None) => true,
         (Some(a), Some(s)) => a <= s,
+        (None, Some(_)) => false,
+    };
+    lo_ok && hi_ok
+}
+
+/// 絞り込み float の包含判定 (排他上限を考慮する)。
+fn refined_float_subset(
+    amin: Option<f64>,
+    amax: Option<f64>,
+    amax_exclusive: bool,
+    smin: Option<f64>,
+    smax: Option<f64>,
+    smax_exclusive: bool,
+) -> bool {
+    let lo_ok = match (amin, smin) {
+        (_, None) => true,
+        (Some(a), Some(s)) => a >= s,
+        (None, Some(_)) => false,
+    };
+    let hi_ok = match (amax, smax) {
+        (_, None) => true,
+        (Some(a), Some(s)) => {
+            if smax_exclusive {
+                a < s || (a == s && amax_exclusive)
+            } else {
+                a <= s
+            }
+        }
         (None, Some(_)) => false,
     };
     lo_ok && hi_ok
@@ -2618,26 +3371,37 @@ mod tests {
         }))
     }
 
-    const VALID: &str = r##"
-use comfy.std as n
+    const VALID: &str = r#"use comfy.std as n;
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = seed, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
     for scale in [1.5, 2.0] {
-        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale)
-        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
+        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale);
+        n.SaveImage(
+            images = n.VAEDecode(samples = up, vae = ckpt.vae),
+            filename_prefix = f"x{scale}",
+        );
     }
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "hires")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "hires");
     image
 }
-"##;
+"#;
 
     fn check(src: &str) -> Vec<Diagnostic> {
         let (file, parse_diags) = comfyc_syntax::parse_source(src);
@@ -2677,7 +3441,7 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 
     #[test]
     fn missing_required_is_ccp0303() {
-        let src = VALID.replace(", latent_image = latent", "");
+        let src = VALID.replace("latent_image = latent,\n        ", "");
         assert_has(&src, "CCP0303");
     }
 
@@ -2703,7 +3467,7 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     fn undefined_class_is_ccp0202() {
         let src = VALID.replace(
             "let latent = n.EmptyLatentImage",
-            "let latent = n.NoSuchNode(width = 512, height = 512, batch_size = 1)\n    let latent = n.EmptyLatentImage",
+            "let latent = n.NoSuchNode(width = 512, height = 512, batch_size = 1);\n    let latent = n.EmptyLatentImage",
         );
         assert_has(&src, "CCP0202");
     }
@@ -2716,35 +3480,35 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 
     #[test]
     fn nonconst_if_condition_is_ccp0314() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g(flag: bool = true) -> Image {
     if flag {
-        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     }
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_has(src, "CCP0314");
     }
 
     #[test]
     fn const_if_branch_definitions_are_visible() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g() -> Image {
     if 1 < 2 {
-        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+        let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     }
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_clean(src);
     }
 
@@ -2770,30 +3534,30 @@ pub graph g() -> Image {
     #[test]
     fn runtime_neg_is_allowed_but_not_is_ccp0314() {
         // 単項 `-` は数値の実行時オペランド可 (math ノードへ低下)。
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g(width: int = 512) -> Image {
-    let latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1)
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_clean(src);
         // `!` はコンパイル時定数のみ。
-        let src_not = r##"
-use comfy.std as n
+        let src_not = r#"use comfy.std as n;
+
 pub graph g(flag: bool = true) -> Image {
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     if !flag {
-        let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+        let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     }
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_has(src_not, "CCP0314");
     }
 
@@ -2808,7 +3572,7 @@ pub graph g(flag: bool = true) -> Image {
         // let 束縛した定数も被演算子にできる。
         let src = VALID.replace(
             "let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)",
-            "let base = 256\n    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = (512 + 256) * 2 - 512, batch_size = 1)",
+            "let base = 256;\n    let latent = n.EmptyLatentImage(width = base * 2 + 512 / 2, height = (512 + 256) * 2 - 512, batch_size = 1)",
         );
         assert_clean(&src);
     }
@@ -2827,33 +3591,33 @@ pub graph g(flag: bool = true) -> Image {
     fn runtime_arithmetic_in_const_contexts_is_ccp0314() {
         // コンパイル時文脈 (for 反復回数・範囲・if 条件・f-string 補間) では
         // 実行時演算の結果は使えない。
-        let for_src = r##"
-use comfy.std as n
+        let for_src = r#"use comfy.std as n;
+
 pub graph g(width: int = 512) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = width * 2, height = 512, batch_size = 1)
-    for i in 0..width * 2 {
-        n.SaveImage(images = n.VAEDecode(samples = latent, vae = ckpt.vae), filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = width * 2, height = 512, batch_size = 1);
+    for i in 0 .. (width * 2) {
+        n.SaveImage(images = n.VAEDecode(samples = latent, vae = ckpt.vae), filename_prefix = "x");
     }
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_has(for_src, "CCP0314");
-        let if_src = r##"
-use comfy.std as n
+        let if_src = r#"use comfy.std as n;
+
 pub graph g(width: int = 512) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     if width * 2 > 0 {
-        let extra = n.VAEDecode(samples = latent, vae = ckpt.vae)
+        let extra = n.VAEDecode(samples = latent, vae = ckpt.vae);
     }
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_has(if_src, "CCP0314");
         // f-string 補間も定数必須。
         assert_has(
@@ -2895,26 +3659,34 @@ pub graph g(width: int = 512) -> Image {
 
     #[test]
     fn fn_const_arithmetic_propagates_to_callers() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
 
 fn doubled(x: int) -> int {
     x * 2
 }
 
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = doubled(x = 512), height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = 43, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = doubled(x = 512), height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 43,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_clean(src);
         // 伝播した定数で widget レンジ検査も効く (40000 > steps.max=10000)。
         assert_has(
@@ -2930,21 +3702,20 @@ pub graph g() -> Image {
 
     #[test]
     fn fn_arithmetic_with_runtime_arg_is_allowed() {
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
 
 fn doubled(x: int) -> int {
     x * 2
 }
 
 pub graph g(width: int = 512) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = doubled(x = width), height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = doubled(x = width), height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         // 実行時引数でも `x * 2` は math ノード化されるためエラーにならない。
         assert_clean(src);
     }
@@ -2952,17 +3723,17 @@ pub graph g(width: int = 512) -> Image {
     #[test]
     fn prim_socket_outputs_link_to_widgets_and_runtime_arith() {
         // ComfyMathExpression の INT 出力は int ウィジェットへ繋げられる (実行時値)。
-        let src = r##"
-use comfy.std as n
+        let src = r#"use comfy.std as n;
+
 pub graph g(width: int = 512) -> Image {
-    let wide = n.ComfyMathExpression(expression = "a * 2", values = [width])
-    let latent = n.EmptyLatentImage(width = wide.int, height = 512, batch_size = 1)
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let wide = n.ComfyMathExpression(expression = "a * 2", values = [width]);
+    let latent = n.EmptyLatentImage(width = wide.int, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_clean(src);
         // 実行時値同士の四則演算もできる (math ノード化される)。
         assert_clean(&src.replace("width = wide.int", "width = wide.int * 2"));
@@ -2976,22 +3747,31 @@ pub graph g(width: int = 512) -> Image {
         assert_clean(&src);
     }
 
-    const MATH_GRAPH: &str = r##"
-use comfy.std as n
-use comfy.math as math
+    const MATH_GRAPH: &str = r#"use comfy.std as n;
+use comfy.math as math;
+
 pub graph g(width: int = 512, seed: seed = random) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = math.add(a = width, b = 768), height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = seed, steps = math.div(a = 40, b = 2), cfg = math.add(a = 7.5, b = 0.5),
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = math.add(a = width, b = 768), height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = math.div(a = 40, b = 2),
+        cfg = math.add(a = 7.5, b = 0.5),
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
 
     #[test]
     fn math_library_runtime_and_const_operands_are_clean() {
@@ -3073,17 +3853,20 @@ pub graph g(width: int = 512, seed: seed = random) -> Image {
             "CCP0106",
         );
         // ユーザー fn 呼び出しも禁止。
-        let src = r##"
-use comfy.std as n
-fn doubled(x: int) -> int { x * 2 }
+        let src = r#"use comfy.std as n;
+
+fn doubled(x: int) -> int {
+    x * 2
+}
+
 pub graph g() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let latent = n.EmptyLatentImage(width = doubled(512), height = 512, batch_size = 1)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = doubled(512), height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
         assert_has(src, "CCP0106");
         // fixed(n) の位置引数は従来の組み込みとして許される。
         assert_clean(&VALID.replace("seed: seed = random", "seed: seed = fixed(42)"));
@@ -3096,7 +3879,7 @@ pub graph g() -> Image {
             "let latent = n.EmptyLatentImage(width = doubled(x = 256), height = 512, batch_size = 1)",
         );
         let src = format!(
-            "use comfy.std as n\nuse comfy.math as math\nfn doubled(x: int) -> int {{\n    math.mul(a = x, b = 2)\n}}\n{}",
+            "use comfy.std as n;\nuse comfy.math as math;\nfn doubled(x: int) -> int {{\n    math.mul(a = x, b = 2)\n}}\n{}",
             src.splitn(3, '\n').nth(2).unwrap_or("")
         );
         assert_clean(&src);
@@ -3107,21 +3890,35 @@ pub graph g() -> Image {
         );
     }
 
-    const DYNAMIC_ENUM_GRAPH: &str = r##"
-use comfy.std as n
-pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum = "bogus_sampler", prompt: str = "cat", seed: seed = random) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = ckpt)
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = seed, steps = 20, cfg = 8.0,
-                        sampler_name = sampler, scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "x")
+    const DYNAMIC_ENUM_GRAPH: &str = r#"use comfy.std as n;
+
+pub graph g(
+    ckpt: DynamicEnum = "not-in-list.safetensors",
+    sampler: DynamicEnum = "bogus_sampler",
+    prompt: str = "cat",
+    seed: seed = random,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = ckpt);
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = sampler,
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
     image
 }
-"##;
+"#;
 
     #[test]
     fn dynamic_enum_param_bypasses_candidate_checks() {
@@ -3144,19 +3941,20 @@ pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum 
     }
 
     #[test]
-    fn unchecked_and_raw_alias_bypass_widget_range() {
+    fn unchecked_bypasses_widget_range() {
         let mk = |ty: &str| {
             VALID.replace(
                 "let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)",
                 &format!(
-                    "let steps: {ty} = 0\n    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)"
+                    "let steps: {ty} = 0;\n    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)"
                 ),
             )
             .replace("steps = 20", "steps = steps")
         };
-        // Unchecked<int> と旧名 Raw<int> の両方で範囲外リテラルが通る。
+        // Unchecked<int> で範囲外リテラルが通る。
         assert_clean(&mk("Unchecked<int>"));
-        assert_clean(&mk("Raw<int>"));
+        // 旧名 Raw<int> は CCP0318 (未知の型コンストラクタ)。
+        assert_has(&mk("Raw<int>"), "CCP0318");
         // 注釈なしでは CCP0307 (widget min=1)。
         assert_has(
             &VALID.replace("steps = 20", "steps = 0"),
@@ -3167,45 +3965,45 @@ pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum 
     const WIDGET_SIG: &str = "pub graph txt2img(prompt: str, seed: seed = random) -> Image {";
 
     #[test]
-    fn explicit_widget_types_are_transparent_and_get_is_identity() {
-        // widget.slider<float> は .get() でも直接でも同じ値として使える。
+    fn ui_hints_and_color_type_are_plain_values() {
+        // `@ui(slider)` は範囲付き int の宣言型のままで使える (型は提示情報を含まない)。
         let src = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, cfg_w: widget.number<float> = 8.0) -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider) steps_w: int<1..=50> = 20, @ui(number) cfg_w: float = 8.0) -> Image {",
             )
-            .replace("steps = 20", "steps = steps_w.get()")
+            .replace("steps = 20", "steps = steps_w")
             .replace("cfg = 8.0", "cfg = cfg_w");
         assert_clean(&src);
-        // widget.image は DynamicEnum と同等に enum widget へ接続できる。
+        // `@ui(file, media = "image")` の DynamicEnum は enum widget へ接続できる。
         let src = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, img_w: widget.image = \"photo.png\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, @ui(file, media = \"image\") img_w: DynamicEnum = \"photo.png\") -> Image {",
             )
             .replace(
                 "ckpt_name = \"v1-5-pruned-emaonly.safetensors\"",
-                "ckpt_name = img_w.get()",
+                "ckpt_name = img_w",
             );
         assert_clean(&src);
-        // widget.color / color_chart / checkbox の正しい宣言・既定値は通る。
+        // color / list<color> / bool の正しい宣言・既定値は通る。
         let src = VALID.replace(
             WIDGET_SIG,
-            "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\", pal: widget.color_chart = [\"#ff0000\", \"rgb(0, 0, 255)\"], flag: widget.checkbox<bool> = true) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\", @ui(color_chart) pal: list<color> = [\"#ff0000\", \"rgb(0, 0, 255)\"], flag: bool = true) -> Image {",
         );
         assert_clean(&src);
         // 色値は `.to_str(fmt = ...)` で文字列化してから渡す (直接渡しは型不一致)。
         let src = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\") -> Image {",
             )
-            .replace("text = prompt", "text = tint.get().to_str(fmt = \"0x\")");
+            .replace("text = prompt", "text = tint.to_str(fmt = \"0x\")");
         assert_clean(&src);
         let direct = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\") -> Image {",
             )
             .replace("text = prompt", "text = tint");
         assert_has(&direct, "CCP0302");
@@ -3213,46 +4011,161 @@ pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum 
         let bad_fmt = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\") -> Image {",
             )
             .replace("text = prompt", "text = tint.to_str(fmt = \"banana\")");
         assert_has(&bad_fmt, "CCP0317");
+        // `@ui(select)` / `@ui(text)` / `@ui(color)` / `@ui(file_list)` の肯定形。
+        let src = VALID.replace(
+            WIDGET_SIG,
+            "pub graph txt2img(prompt: str, seed: seed = random, @ui(select) sel: DynamicEnum = \"euler\", @ui(text) note: str = \"hi\", @ui(color) tint2: color = \"#00ff00\", @ui(file_list, media = \"image\") imgs: list<DynamicEnum> = [\"a.png\"]) -> Image {",
+        );
+        assert_clean(&src);
+        // `.to_int(fmt = ...)` は int として INT widget へ接続できる。
+        let src = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
+            )
+            .replace("seed = seed", "seed = tint.to_int(fmt = \"rgba32\")");
+        assert_clean(&src);
+        // 定数色の `.to_int()` は定数へ折り込まれる (既定値 rgb24、0x28 = 40)。
+        assert_clean(
+            &VALID
+                .replace("let pos =", "let c: color = \"#000028\";\n    let pos =")
+                .replace("steps = 20", "steps = c.to_int()"),
+        );
+        // 未知の整数形式は CCP0317、位置引数は CCP0106、重複 fmt は CCP0305。
+        let bad_int_fmt = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
+            )
+            .replace("seed = seed", "seed = tint.to_int(fmt = \"banana\")");
+        assert_has(&bad_int_fmt, "CCP0317");
+        let pos_int = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
+            )
+            .replace("seed = seed", "seed = tint.to_int(\"rgb24\")");
+        assert_has(&pos_int, "CCP0106");
+        let dup_int = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
+            )
+            .replace("seed = seed", "seed = tint.to_int(fmt = \"rgb24\", fmt = \"rgba32\")");
+        assert_has(&dup_int, "CCP0305");
     }
 
     #[test]
-    fn explicit_widget_mismatches_are_ccp0317() {
+    fn ui_hint_mismatches_are_ccp0317() {
         let with_param = |decl: &str| {
             VALID.replace(
                 WIDGET_SIG,
                 &format!("pub graph txt2img(prompt: str, seed: seed = random, {decl}) -> Image {{"),
             )
         };
-        // 種別と内側の型の不一致
-        assert_has(&with_param("bad: widget.checkbox<str> = \"x\""), "CCP0317");
-        assert_has(&with_param("bad: widget.slider<str> = \"x\""), "CCP0317");
-        // 型引数の省略 (slider / number / list は引数必須)
-        assert_has(&with_param("lv: widget.slider = 0.5"), "CCP0317");
-        assert_has(&with_param("lv: widget.list = [1.0]"), "CCP0317");
+        // ヒント種別と宣言型の不一致
+        assert_has(&with_param("@ui(checkbox) bad: str = \"x\""), "CCP0317");
+        assert_has(&with_param("@ui(toggle) bad: str = \"x\""), "CCP0317");
+        // `@ui(toggle)` の肯定形 (bool のスイッチ表示)。
+        assert_clean(&with_param("@ui(toggle) tg: bool = true"));
+        assert_has(&with_param("@ui(slider) bad: str = \"x\""), "CCP0317");
+        // slider には範囲が要る
+        assert_has(&with_param("@ui(slider) lv: float = 0.5"), "CCP0317");
+        // 未知の種別
+        assert_has(&with_param("@ui(bogus) lv: bool = true"), "CCP0317");
         // 色でない既定値
-        assert_has(&with_param("tint: widget.color = \"banana\""), "CCP0317");
+        assert_has(&with_param("tint: color = \"banana\""), "CCP0317");
         assert_has(
-            &with_param("pal: widget.color_chart = [\"#ff0000\", \"banana\"]"),
+            &with_param("pal: list<color> = [\"#ff0000\", \"banana\"]"),
             "CCP0317",
         );
-        // 拡張子が種別と合わない既定値
-        assert_has(&with_param("img_w: widget.image = \"song.mp3\""), "CCP0317");
-        assert_has(&with_param("snd_w: widget.audio = \"pic.png\""), "CCP0317");
-        // .get() は widget 型以外では CCP0313、引数付きは CCP0317
+        // 拡張子が媒体と合わない既定値
+        assert_has(
+            &with_param("@ui(file, media = \"image\") img_w: DynamicEnum = \"song.mp3\""),
+            "CCP0317",
+        );
+        assert_has(
+            &with_param("@ui(file, media = \"audio\") snd_w: DynamicEnum = \"pic.png\""),
+            "CCP0317",
+        );
+        // `.get()` は存在しない (CCP0313)
         assert_has(
             &VALID.replace("steps = 20", "steps = prompt.get()"),
             "CCP0313",
         );
-        let src = VALID
-            .replace(
-                WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int> = 20) -> Image {",
-            )
-            .replace("steps = 20", "steps = steps_w.get(1)");
-        assert_has(&src, "CCP0317");
+        // `@ui(text)` は DynamicEnum を受けない (select との区別)
+        assert_has(&with_param("@ui(text) sel: DynamicEnum = \"euler\""), "CCP0317");
+        // `let` 注釈の list<color> でも色でない要素は CCP0317
+        assert_has(
+            &VALID.replace(
+                "let pos =",
+                "let pal2: list<color> = [\"banana\"];\n    let pos =",
+            ),
+            "CCP0317",
+        );
     }
+
+    #[test]
+    fn v2_registry_and_call_diagnostics() {
+        // 未知の属性は CCP0209
+        assert_has(
+            &VALID.replace("let pos =", "@bogus\n    let pos ="),
+            "CCP0209",
+        );
+        // `@bypass` に `if` が無い形は CCP0209
+        assert_has(
+            &VALID.replace("let pos =", "@bypass\n    let pos ="),
+            "CCP0209",
+        );
+        // `@limit` は宣言ではなく `for` 文に付く (宣言形は CCP0209)
+        assert_has(
+            &VALID.replace("let pos =", "@limit(unroll = 4)\n    let pos ="),
+            "CCP0209",
+        );
+        // `@limit(unroll = 1)` の `for` は 2 要素で CCP0404
+        assert_has(
+            &VALID.replace("for scale in [1.5, 2.0] {", "@limit(unroll = 1)\n    for scale in [1.5, 2.0] {"),
+            "CCP0404",
+        );
+        // 裸のノード呼び出しは CCP0203 (修飾必須)
+        assert_has(
+            &VALID.replace("n.CheckpointLoaderSimple", "CheckpointLoaderSimple"),
+            "CCP0203",
+        );
+        // 平たい int パラメータから絞り込み型注釈への代入は弾く (CCP0301)
+        assert_has(
+            &VALID
+                .replace(
+                    "pub graph txt2img(prompt: str, seed: seed = random)",
+                    "pub graph txt2img(prompt: str, seed: seed = random, nsteps: int = 20)",
+                )
+                .replace(
+                    "let latent = n.KSampler(",
+                    "let bounded: int<1..=50> = nsteps;\n    let latent = n.KSampler(",
+                )
+                .replace("steps = 20", "steps = bounded"),
+            "CCP0301",
+        );
+        // ただし平たい int パラメータを直接 widget 入力へ渡すのは従来通り可
+        let direct = VALID.replace(
+            "pub graph txt2img(prompt: str, seed: seed = random)",
+            "pub graph txt2img(prompt: str, seed: seed = random, nsteps: int = 20)",
+        );
+        let direct = direct.replace("steps = 20", "steps = nsteps");
+        assert_clean(&direct);
+        // f-string のリテラル波括弧 `\u{7b}` が補間と誤認されない
+        assert_clean(
+            &VALID.replace("f\"x{scale}\"", "f\"x\\u{7b}scale\\u{7d}\""),
+        );
+        // Unit の束縛は CCP0311
+        assert_has(
+            &VALID.replace("let pos =", "let u = n.SaveImage(images = latent, filename_prefix = \"z\");\n    let pos ="),
+            "CCP0311",
+        );
+    }
+
 }

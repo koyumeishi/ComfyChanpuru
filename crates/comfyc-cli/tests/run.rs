@@ -64,22 +64,30 @@ const SCHEMA_JSON: &str = r#"{
   }
 }"#;
 
-const SOURCE: &str = r##"
-use comfy.std as n
+const SOURCE: &str = r#"use comfy.std as n;
 
 pub graph txt2img() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = 42, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "out")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "out");
     image
 }
-"##;
+"#;
 
 fn serve(routes: Vec<(&'static str, &'static str, String)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");

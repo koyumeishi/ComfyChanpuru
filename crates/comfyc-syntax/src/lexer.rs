@@ -251,7 +251,24 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        let text: String = self.src[start..self.pos].chars().filter(|c| *c != '_').collect();
+        let raw = &self.src[start..self.pos];
+        // `_` は数字の間だけに置ける (CCP0104)。位置は字句規則 (grammar §1.2)。
+        let raw_chars: Vec<char> = raw.chars().collect();
+        for (i, c) in raw_chars.iter().enumerate() {
+            if *c == '_' {
+                let prev_ok = i > 0 && raw_chars[i - 1].is_ascii_digit();
+                let next_ok = raw_chars.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+                if !(prev_ok && next_ok) {
+                    self.diag(
+                        "CCP0104",
+                        Span::new(start, self.pos),
+                        "invalid underscore in numeric literal (underscores must be between digits)",
+                    );
+                    break;
+                }
+            }
+        }
+        let text: String = raw.chars().filter(|c| *c != '_').collect();
         let kind = if is_float { TokenKind::Float } else { TokenKind::Int };
         self.push(kind, start, text);
     }
@@ -500,7 +517,7 @@ fn keyword_kind(text: &str) -> Option<TokenKind> {
         "in" => TokenKind::In,
         "if" => TokenKind::If,
         "else" => TokenKind::Else,
-        "true" | "True" | "false" | "False" => TokenKind::Bool,
+        "true" | "false" => TokenKind::Bool,
         _ => return None,
     })
 }
@@ -579,7 +596,10 @@ mod tests {
         assert_eq!(tokens[1].kind, TokenKind::Ident);
         assert_eq!(tokens[1].text, "x");
         // CST の原文保持 (tree.text == source) も崩れない
-        let src = "pub graph g() { let x = r#\"multi\nline\"# }";
+        let src = r#"pub graph g() {
+    let x = "multi\nline";
+}
+"#;
         let (green, cdiags) = crate::cst::parse_cst(src);
         assert!(cdiags.is_empty(), "{cdiags:?}");
         let tree = crate::cst::SyntaxNode::new_root(green);

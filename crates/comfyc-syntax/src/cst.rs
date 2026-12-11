@@ -2,9 +2,8 @@
 //!
 //! 字句解析結果 (有意トークン) の合間に原文の空白・コメントを trivia として
 //! 挿入し、構文木全体で原文を再現可能にする (`text == source`)。
-//! 現在の AST パーサ (`parser` モジュール) とは別に構築しており、
-//! AST への低下 (lowering) は次ステップで切り替える。
-//! 診断コードは AST パーサと揃えてある (CCP0101/CCP0102)。
+//! AST への低下は `parser` モジュールが行う。診断コード体系は
+//! `docs/spec/language.md` §9 に従う。
 
 use crate::ast::{Diagnostic, Span};
 use crate::lexer::{lex, Token, TokenKind};
@@ -312,6 +311,16 @@ fn push_trivia(leaves: &mut Vec<Leaf>, gap: &str, base: usize) {
     }
 }
 
+/// 文のパース結果がブロック側に要求する終端 (grammar §5)。
+enum StmtOutcome {
+    /// 末尾式として Block 直子になった (終端なし)。
+    Trailing,
+    /// `;` が必須 (let 文・式文・裸束縛)。
+    NeedsSemi,
+    /// `}` で終わるブロック文 (for / if)。`;` は取らない。
+    NoSemi,
+}
+
 struct Builder {
     leaves: Vec<Leaf>,
     pos: usize,
@@ -417,20 +426,54 @@ impl Builder {
 
     // ---- 構文 (構造のみ。意味解釈は AST 低下側) ----
 
+    /// 属性の列の後に `use` が続くか (属性付き `use` を decl と誤認しないため)。
+    fn attrs_then_use(&self) -> bool {
+        let mut n = 0usize;
+        while self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::At) {
+            n += 2; // `@` と名前
+            if self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::LParen) {
+                let mut depth = 0usize;
+                while let Some(leaf) = self.sig_leaf(n) {
+                    n += 1;
+                    match leaf.kind {
+                        SyntaxKind::LParen => depth += 1,
+                        SyntaxKind::RParen => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::Use)
+    }
+
+    fn expect_semi(&mut self, what: &str) {
+        if !self.eat(SyntaxKind::Semi) {
+            let span = self.cur_span();
+            self.err("CCP0108", span, format!("expected ';' after {what}"));
+        }
+    }
+
     fn file(&mut self) {
         self.start(SyntaxKind::File);
         while !self.at_eof() {
-            if self.eat(SyntaxKind::Semi) {
+            if self.at(SyntaxKind::Semi) {
+                let span = self.cur_span();
+                self.err("CCP0108", span, "unexpected ';' (empty statements do not exist)");
+                self.bump();
                 continue;
             }
             let before = self.pos;
-            if self.at(SyntaxKind::Use) {
+            if self.at(SyntaxKind::Use) || self.attrs_then_use() {
                 self.use_decl();
             } else if self.at(SyntaxKind::Pub)
                 || self.at(SyntaxKind::Graph)
                 || self.at(SyntaxKind::Fn)
                 || self.at(SyntaxKind::At)
-                || self.at(SyntaxKind::Hash)
             {
                 self.decl();
             } else {
@@ -460,22 +503,6 @@ impl Builder {
                 }
                 if self.at(SyntaxKind::LParen) {
                     self.arg_list();
-                }
-                self.finish();
-            } else if self.at(SyntaxKind::Hash) {
-                self.start(SyntaxKind::Attr);
-                self.bump();
-                if self.eat(SyntaxKind::LBracket) {
-                    if self.at_name() {
-                        self.bump();
-                    } else {
-                        let span = self.cur_span();
-                        self.err("CCP0101", span, "expected attribute name");
-                    }
-                    let _ = self.expect(SyntaxKind::RBracket);
-                } else {
-                    let span = self.cur_span();
-                    self.err("CCP0101", span, "expected '[' after '#'");
                 }
                 self.finish();
             } else {
@@ -514,7 +541,7 @@ impl Builder {
                 self.err("CCP0101", span, "expected alias after 'as'");
             }
         }
-        self.eat(SyntaxKind::Semi);
+        self.expect_semi("use declaration");
         self.finish();
     }
 
@@ -588,6 +615,7 @@ impl Builder {
 
     fn param(&mut self) -> bool {
         self.start(SyntaxKind::Param);
+        self.attrs();
         if !self.at(SyntaxKind::Ident) {
             let span = self.cur_span();
             self.err("CCP0101", span, "expected parameter name");
@@ -631,7 +659,7 @@ impl Builder {
             Some(SyntaxKind::LBrace) => {
                 self.bump();
                 while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
-                    if !self.at_name() {
+                    if !self.at(SyntaxKind::Ident) {
                         let span = self.cur_span();
                         self.err("CCP0101", span, "expected field name in record type");
                         break;
@@ -647,14 +675,7 @@ impl Builder {
             }
             _ if self.at_name() => {
                 self.bump();
-                // `widget.checkbox` のようなドット区切り型名を許可する
-                // (明示 widget 型。08-generate-widgets.md §6)。
-                while self.at(SyntaxKind::Dot)
-                    && self.sig_leaf(1).map(|l| l.kind) == Some(SyntaxKind::Ident)
-                {
-                    self.bump(); // .
-                    self.bump(); // ident
-                }
+                // 型名は単一の識別子のみ (ドット区切り型名は v2 で廃止)。
                 if self.at(SyntaxKind::Lt) {
                     let next = self.sig_leaf(1).map(|l| l.kind);
                     let len_cmp = self.sig_leaf(1).is_some_and(|l| {
@@ -746,39 +767,44 @@ impl Builder {
                 self.err("CCP0102", span, "missing closing '}'");
                 break;
             }
-            if self.eat(SyntaxKind::Semi) {
+            if self.at(SyntaxKind::Semi) {
+                let span = self.cur_span();
+                self.err("CCP0108", span, "unexpected ';' (empty statements do not exist)");
+                self.bump();
                 continue;
             }
             let before = self.pos;
-            let trailing = self.stmt(top);
+            let outcome = self.stmt(top);
             if self.pos == before {
                 self.bump();
             }
-            if trailing {
-                if self.eat(SyntaxKind::RBrace) {
-                    break;
-                }
-                if self.at_eof() {
+            match outcome {
+                StmtOutcome::Trailing => {
+                    if self.eat(SyntaxKind::RBrace) {
+                        break;
+                    }
+                    if self.at_eof() {
+                        let span = self.cur_span();
+                        self.err("CCP0102", span, "missing closing '}'");
+                        break;
+                    }
                     let span = self.cur_span();
-                    self.err("CCP0102", span, "missing closing '}'");
+                    self.err("CCP0101", span, "unexpected token after trailing expression");
+                    while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
+                        self.bump();
+                    }
+                    self.eat(SyntaxKind::RBrace);
                     break;
                 }
-                let span = self.cur_span();
-                self.err("CCP0101", span, "unexpected token after trailing expression");
-                while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
-                    self.bump();
-                }
-                self.eat(SyntaxKind::RBrace);
-                break;
+                StmtOutcome::NeedsSemi => self.expect_semi("statement"),
+                StmtOutcome::NoSemi => {}
             }
         }
         self.finish();
     }
 
-    /// 戻り値: 末尾式として EXPR が直接 BLOCK の子になったか。
-    fn stmt(&mut self, top: bool) -> bool {
+    fn stmt(&mut self, top: bool) -> StmtOutcome {
         let bare_expr = !self.at(SyntaxKind::At)
-            && !self.at(SyntaxKind::Hash)
             && !self.at(SyntaxKind::For)
             && !self.at(SyntaxKind::If)
             && !self.at(SyntaxKind::Let)
@@ -788,15 +814,16 @@ impl Builder {
             let checkpoint = self.green.checkpoint();
             self.expr(0);
             if top && self.at(SyntaxKind::RBrace) {
-                return true;
+                return StmtOutcome::Trailing;
             }
             self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::Stmt));
             self.green.finish_node();
-            return false;
+            return StmtOutcome::NeedsSemi;
         }
 
         self.start(SyntaxKind::Stmt);
         self.attrs();
+        let block_like = self.at(SyntaxKind::For) || self.at(SyntaxKind::If);
 
         if self.at(SyntaxKind::For) {
             self.bump();
@@ -833,7 +860,11 @@ impl Builder {
             self.expr(0);
         }
         self.finish();
-        false
+        if block_like {
+            StmtOutcome::NoSemi
+        } else {
+            StmtOutcome::NeedsSemi
+        }
     }
 
     fn let_tail(&mut self) {
@@ -897,9 +928,11 @@ impl Builder {
                 continue;
             }
             if self.at(SyntaxKind::PipeGt) {
+                // `|>` は言語に無い。診断して右辺まで消費し、次文への再解釈を防ぐ。
                 let span = self.cur_span();
-                self.err("CCP0101", span, "pipeline operator '|>' is not supported yet");
+                self.err("CCP0101", span, "unexpected token '|>'");
                 self.bump();
+                self.expr(0);
                 break;
             }
             let Some((_, l_bp, r_bp)) =
@@ -1070,26 +1103,21 @@ mod tests {
         (SyntaxNode::new_root(green), diags)
     }
 
-    const SAMPLE: &str = r##"
-use comfy.std as n
+    const SAMPLE: &str = r#"use comfy.std as n;
 
 /// 2 パス txt2img
-pub graph txt2img(
-    prompt: str,
-    width: int<64..=2048> = 512,
-    seed: seed = random,
-) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+pub graph txt2img(prompt: str, width: int<64..=2048> = 512, seed: seed = random) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     // hires fix
-    let latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20)
+    let latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20);
     for scale in [1.5, 2.0] {
-        n.SaveImage(images = latent, filename_prefix = f"x{scale}")
+        n.SaveImage(images = latent, filename_prefix = f"x{scale}");
     }
     @bypass(if = true)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
     image
 }
-"##;
+"#;
 
     #[test]
     fn cst_is_lossless() {

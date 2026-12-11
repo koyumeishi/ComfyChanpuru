@@ -1,41 +1,49 @@
-use comfy.std as n
+use comfy.std as n;
 
-// generate 用 input widget の例です (docs/design/08-generate-widgets.md §6)。
-// コントロール種別はパラメータ宣言の明示 widget 型から決まります (推定なし):
-//   tint: widget.color               → 色ピッカー
-//   outline: widget.checkbox<bool>   → checkbox
-//   add_noise: widget.checkbox       → checkbox (prompt では "enable"/"disable")
-//
-// widget 型の値はそのまま使えますが、使用箇所で明示したい場合は
-// `.get()` で取り出せます (どちらも同じ値です)。
-// 色の出力形式は `.to_str(fmt = ...)` で chanpuru 側が決めます
-// ("hex" / "hex_alpha" / "0x" / "0x_alpha" / "rgb" / "rgba" / "hsv" / "hsva")。
-// エディタでは `.` を打つと候補が出ます:
-// `tint.` → get / to_str、`tint.get().` → to_str、`ckpt.` → model / clip / vae。
-
+// generate 用 UI の例です (docs/spec/language.md §7)。
+// コントロール種別は宣言型だけで決まり (推定なし)、例外だけを `@ui(...)` で上書きします:
+//   tint: color                      → 色ピッカー
+//   outline: bool                    → checkbox
+//   @ui(checkbox) add_noise: bool    → checkbox (prompt では "enable"/"disable")
+// 値は宣言型のまま使います (`.get()` のようなラッパーはありません)。
+// 色の出力形式は `.to_str(fmt = ...)` で使用箇所ごとに決めます。
 pub graph bundle_widgets(
     prompt: str = "a cat sitting on a roof",
     caption: str = "ComfyChanpuru",
-    tint: widget.color = "#ffffff",
-    outline: widget.checkbox<bool> = true,
-    add_noise: widget.checkbox = true,
+    tint: color = "#ffffff",
+    outline: bool = true,
+    @ui(checkbox) add_noise: bool = true,
     seed: seed = random,
 ) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 1024, height = 768, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 1024, height = 768, batch_size = 1);
     let sampled = n.KSamplerAdvanced(
-        model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-        add_noise = add_noise.get(), noise_seed = seed, steps = 28, cfg = 7.0,
-        sampler_name = "euler", scheduler = "normal",
-        start_at_step = 0, end_at_step = 10000, return_with_leftover_noise = false,
-    )
-    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae)
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        add_noise = add_noise,
+        noise_seed = seed,
+        steps = 28,
+        cfg = 7.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        start_at_step = 0,
+        end_at_step = 10000,
+        return_with_leftover_noise = false,
+    );
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae);
     let overlay = n.TextOverlay(
-        images = image, text = caption, font_size = 5.0,
-        color = tint.get().to_str(), position = "top", align = "left", outline = outline.get(),
-    )
-    n.SaveImage(images = overlay, filename_prefix = "bundle_widgets")
+        images = image,
+        text = caption,
+        font_size = 5.0,
+        color = tint.to_str(),
+        position = "top",
+        align = "left",
+        outline = outline,
+    );
+    n.SaveImage(images = overlay, filename_prefix = "bundle_widgets");
     overlay
 }

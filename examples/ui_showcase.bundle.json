@@ -1,0 +1,767 @@
+{
+  "comfyc_version": "0.1.0",
+  "schema_fingerprint": "sha256:873019b3961c8bb8532be55b73e56b02261fe783bd1841e37cdca9e107614273",
+  "graph": {
+    "ui_showcase/CheckpointLoaderSimple#0": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "v1-5-pruned-emaonly.safetensors"
+      },
+      "_meta": {
+        "title": "CheckpointLoaderSimple"
+      }
+    },
+    "ui_showcase/CLIPTextEncode#0": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": [
+          "ui_showcase/CheckpointLoaderSimple#0",
+          1
+        ],
+        "text": "a cat sitting on a roof"
+      },
+      "_meta": {
+        "title": "CLIPTextEncode"
+      }
+    },
+    "ui_showcase/CLIPTextEncode#1": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": [
+          "ui_showcase/CheckpointLoaderSimple#0",
+          1
+        ],
+        "text": "blurry, low quality"
+      },
+      "_meta": {
+        "title": "CLIPTextEncode"
+      }
+    },
+    "ui_showcase/EmptyLatentImage#0": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+        "batch_size": 1,
+        "height": 768,
+        "width": 1024
+      },
+      "_meta": {
+        "title": "EmptyLatentImage"
+      }
+    },
+    "ui_showcase/KSampler#0": {
+      "class_type": "KSampler",
+      "inputs": {
+        "cfg": 7.0,
+        "denoise": 0.85,
+        "latent_image": [
+          "ui_showcase/EmptyLatentImage#0",
+          0
+        ],
+        "model": [
+          "ui_showcase/CheckpointLoaderSimple#0",
+          0
+        ],
+        "negative": [
+          "ui_showcase/CLIPTextEncode#1",
+          0
+        ],
+        "positive": [
+          "ui_showcase/CLIPTextEncode#0",
+          0
+        ],
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "steps": 28
+      },
+      "_meta": {
+        "title": "KSampler"
+      }
+    },
+    "ui_showcase/LatentUpscaleBy#0": {
+      "class_type": "LatentUpscaleBy",
+      "inputs": {
+        "samples": [
+          "ui_showcase/KSampler#0",
+          0
+        ],
+        "scale_by": 1.5,
+        "upscale_method": "nearest-exact"
+      },
+      "_meta": {
+        "title": "LatentUpscaleBy"
+      }
+    },
+    "ui_showcase/KSamplerAdvanced#0": {
+      "class_type": "KSamplerAdvanced",
+      "inputs": {
+        "add_noise": "enable",
+        "cfg": 7.0,
+        "end_at_step": 10000,
+        "latent_image": [
+          "ui_showcase/LatentUpscaleBy#0",
+          0
+        ],
+        "model": [
+          "ui_showcase/CheckpointLoaderSimple#0",
+          0
+        ],
+        "negative": [
+          "ui_showcase/CLIPTextEncode#1",
+          0
+        ],
+        "noise_seed": 577175551,
+        "positive": [
+          "ui_showcase/CLIPTextEncode#0",
+          0
+        ],
+        "return_with_leftover_noise": "enable",
+        "sampler_name": "euler",
+        "scheduler": "normal",
+        "start_at_step": 0,
+        "steps": 28
+      },
+      "_meta": {
+        "title": "KSamplerAdvanced"
+      }
+    },
+    "ui_showcase/VAEDecode#0": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": [
+          "ui_showcase/KSamplerAdvanced#0",
+          0
+        ],
+        "vae": [
+          "ui_showcase/CheckpointLoaderSimple#0",
+          2
+        ]
+      },
+      "_meta": {
+        "title": "VAEDecode"
+      }
+    },
+    "ui_showcase/TextOverlay#0": {
+      "class_type": "TextOverlay",
+      "inputs": {
+        "align": "left",
+        "color": "#ff8800ff",
+        "font_size": 5.0,
+        "images": [
+          "ui_showcase/VAEDecode#0",
+          0
+        ],
+        "outline": true,
+        "position": "top",
+        "text": "ComfyChanpuru"
+      },
+      "_meta": {
+        "title": "TextOverlay"
+      }
+    },
+    "ui_showcase/LoadImage#0": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "cfl_test.png"
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "ui_showcase/SaveImage#0": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "filename_prefix": "ui_showcase",
+        "images": [
+          "ui_showcase/TextOverlay#0",
+          0
+        ]
+      },
+      "_meta": {
+        "title": "SaveImage"
+      }
+    },
+    "ui_showcase/SaveImage#1": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "filename_prefix": "ui_showcase_src",
+        "images": [
+          "ui_showcase/LoadImage#0",
+          0
+        ]
+      },
+      "_meta": {
+        "title": "SaveImage"
+      }
+    }
+  },
+  "params": [
+    {
+      "index": 0,
+      "name": "prompt",
+      "json_path": [
+        "ui_showcase/CLIPTextEncode#0",
+        "inputs",
+        "text"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/CLIPTextEncode#0",
+          "inputs",
+          "text"
+        ]
+      ],
+      "type": {
+        "kind": "str",
+        "multiline": true,
+        "widget": "text",
+        "tooltip": "The text to be encoded."
+      },
+      "default": "a cat sitting on a roof"
+    },
+    {
+      "index": 1,
+      "name": "negative",
+      "json_path": [
+        "ui_showcase/CLIPTextEncode#1",
+        "inputs",
+        "text"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/CLIPTextEncode#1",
+          "inputs",
+          "text"
+        ]
+      ],
+      "type": {
+        "kind": "str",
+        "multiline": true,
+        "widget": "text",
+        "tooltip": "The text to be encoded."
+      },
+      "default": "blurry, low quality"
+    },
+    {
+      "index": 2,
+      "name": "caption",
+      "json_path": [
+        "ui_showcase/TextOverlay#0",
+        "inputs",
+        "text"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/TextOverlay#0",
+          "inputs",
+          "text"
+        ]
+      ],
+      "type": {
+        "kind": "str",
+        "multiline": true,
+        "widget": "text"
+      },
+      "default": "ComfyChanpuru"
+    },
+    {
+      "index": 3,
+      "name": "width",
+      "json_path": [
+        "ui_showcase/EmptyLatentImage#0",
+        "inputs",
+        "width"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/EmptyLatentImage#0",
+          "inputs",
+          "width"
+        ]
+      ],
+      "type": {
+        "kind": "int",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "widget": "slider",
+        "tooltip": "The width of the latent images in pixels."
+      },
+      "default": 1024
+    },
+    {
+      "index": 4,
+      "name": "height",
+      "json_path": [
+        "ui_showcase/EmptyLatentImage#0",
+        "inputs",
+        "height"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/EmptyLatentImage#0",
+          "inputs",
+          "height"
+        ]
+      ],
+      "type": {
+        "kind": "int",
+        "min": 64,
+        "max": 2048,
+        "step": 8,
+        "widget": "number",
+        "tooltip": "The height of the latent images in pixels."
+      },
+      "default": 768
+    },
+    {
+      "index": 5,
+      "name": "steps",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "steps"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "steps"
+        ],
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "steps"
+        ]
+      ],
+      "type": {
+        "kind": "int",
+        "min": 1,
+        "max": 50,
+        "widget": "slider",
+        "tooltip": "The number of steps used in the denoising process."
+      },
+      "default": 28
+    },
+    {
+      "index": 6,
+      "name": "cfg",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "cfg"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "cfg"
+        ],
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "cfg"
+        ]
+      ],
+      "type": {
+        "kind": "float",
+        "min": 0.0,
+        "max": 20.0,
+        "step": 0.1,
+        "widget": "slider",
+        "tooltip": "The Classifier-Free Guidance scale balances creativity and adherence to the prompt. Higher values result in images more closely matching the prompt however too high values will negatively impact quality."
+      },
+      "default": 7.0
+    },
+    {
+      "index": 7,
+      "name": "denoise",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "denoise"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "denoise"
+        ]
+      ],
+      "type": {
+        "kind": "float",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.01,
+        "widget": "number",
+        "tooltip": "The amount of denoising applied, lower values will maintain the structure of the initial image allowing for image to image sampling."
+      },
+      "default": 0.85
+    },
+    {
+      "index": 8,
+      "name": "sampler",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "sampler_name"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "sampler_name"
+        ],
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "sampler_name"
+        ]
+      ],
+      "type": {
+        "kind": "enum",
+        "options": [
+          "euler",
+          "euler_cfg_pp",
+          "euler_ancestral",
+          "euler_ancestral_cfg_pp",
+          "heun",
+          "heunpp2",
+          "exp_heun_2_x0",
+          "exp_heun_2_x0_sde",
+          "dpm_2",
+          "dpm_2_ancestral",
+          "lms",
+          "dpm_fast",
+          "dpm_adaptive",
+          "dpmpp_2s_ancestral",
+          "dpmpp_2s_ancestral_cfg_pp",
+          "dpmpp_sde",
+          "dpmpp_sde_gpu",
+          "dpmpp_2m",
+          "dpmpp_2m_cfg_pp",
+          "dpmpp_2m_sde",
+          "dpmpp_2m_sde_gpu",
+          "dpmpp_2m_sde_heun",
+          "dpmpp_2m_sde_heun_gpu",
+          "dpmpp_3m_sde",
+          "dpmpp_3m_sde_gpu",
+          "ddpm",
+          "lcm",
+          "ipndm",
+          "ipndm_v",
+          "deis",
+          "cfgpp_ud10_ab",
+          "res_multistep",
+          "res_multistep_cfg_pp",
+          "res_multistep_ancestral",
+          "res_multistep_ancestral_cfg_pp",
+          "gradient_estimation",
+          "gradient_estimation_cfg_pp",
+          "er_sde",
+          "seeds_2",
+          "seeds_3",
+          "sa_solver",
+          "sa_solver_pece",
+          "ddim",
+          "uni_pc",
+          "uni_pc_bh2"
+        ],
+        "widget": "select",
+        "tooltip": "The algorithm used when sampling, this can affect the quality, speed, and style of the generated output."
+      },
+      "default": "euler"
+    },
+    {
+      "index": 9,
+      "name": "scheduler",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "scheduler"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "scheduler"
+        ],
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "scheduler"
+        ]
+      ],
+      "type": {
+        "kind": "enum",
+        "options": [
+          "simple",
+          "sgm_uniform",
+          "karras",
+          "exponential",
+          "ddim_uniform",
+          "beta",
+          "normal",
+          "linear_quadratic",
+          "kl_optimal"
+        ],
+        "widget": "select",
+        "tooltip": "The scheduler controls how noise is gradually removed to form the image."
+      },
+      "default": "normal"
+    },
+    {
+      "index": 10,
+      "name": "outline",
+      "json_path": [
+        "ui_showcase/TextOverlay#0",
+        "inputs",
+        "outline"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/TextOverlay#0",
+          "inputs",
+          "outline"
+        ]
+      ],
+      "type": {
+        "kind": "bool",
+        "widget": "checkbox",
+        "tooltip": "Draw a black outline around the text."
+      },
+      "default": true
+    },
+    {
+      "index": 11,
+      "name": "add_noise",
+      "json_path": [
+        "ui_showcase/KSamplerAdvanced#0",
+        "inputs",
+        "add_noise"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "add_noise"
+        ]
+      ],
+      "type": {
+        "kind": "bool",
+        "widget": "checkbox",
+        "on": "enable",
+        "off": "disable"
+      },
+      "default": true
+    },
+    {
+      "index": 12,
+      "name": "leftover_noise",
+      "json_path": [
+        "ui_showcase/KSamplerAdvanced#0",
+        "inputs",
+        "return_with_leftover_noise"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "return_with_leftover_noise"
+        ]
+      ],
+      "type": {
+        "kind": "bool",
+        "widget": "toggle",
+        "on": "enable",
+        "off": "disable"
+      },
+      "default": true
+    },
+    {
+      "index": 13,
+      "name": "tint_str",
+      "json_path": [
+        "ui_showcase/TextOverlay#0",
+        "inputs",
+        "color"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/TextOverlay#0",
+          "inputs",
+          "color"
+        ]
+      ],
+      "type": {
+        "kind": "color",
+        "widget": "color",
+        "format": "hex_alpha",
+        "tooltip": "Color of the text."
+      },
+      "default": "#ff8800"
+    },
+    {
+      "index": 14,
+      "name": "tint_int",
+      "json_path": [
+        "ui_showcase/KSamplerAdvanced#0",
+        "inputs",
+        "noise_seed"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSamplerAdvanced#0",
+          "inputs",
+          "noise_seed"
+        ]
+      ],
+      "type": {
+        "kind": "color",
+        "widget": "color",
+        "format": "int:rgba32",
+        "control_after_generate": true
+      },
+      "default": "#2266ff"
+    },
+    {
+      "index": 15,
+      "name": "src",
+      "json_path": [
+        "ui_showcase/LoadImage#0",
+        "inputs",
+        "image"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/LoadImage#0",
+          "inputs",
+          "image"
+        ]
+      ],
+      "type": {
+        "kind": "enum",
+        "options": [
+          "cfl_test.png",
+          "example.png"
+        ],
+        "widget": "file",
+        "media": "image"
+      },
+      "default": "cfl_test.png"
+    },
+    {
+      "index": 16,
+      "name": "pal",
+      "json_path": [],
+      "json_paths": [],
+      "type": {
+        "kind": "list",
+        "element_kind": "color",
+        "element_widget": "color",
+        "widget": "list"
+      },
+      "default": [
+        "#ff0000",
+        "#00ff00",
+        "#0000ff"
+      ]
+    },
+    {
+      "index": 17,
+      "name": "imgs",
+      "json_path": [],
+      "json_paths": [],
+      "type": {
+        "kind": "list",
+        "element_kind": "dynamicenum",
+        "widget": "list",
+        "element_widget": "file",
+        "media": "image"
+      },
+      "default": [
+        "cfl_test.png"
+      ]
+    },
+    {
+      "index": 18,
+      "name": "flags",
+      "json_path": [],
+      "json_paths": [],
+      "type": {
+        "kind": "list",
+        "element_kind": "bool",
+        "widget": "list"
+      },
+      "default": [
+        true,
+        false
+      ]
+    },
+    {
+      "index": 19,
+      "name": "seed",
+      "json_path": [
+        "ui_showcase/KSampler#0",
+        "inputs",
+        "seed"
+      ],
+      "json_paths": [
+        [
+          "ui_showcase/KSampler#0",
+          "inputs",
+          "seed"
+        ]
+      ],
+      "type": {
+        "kind": "seed",
+        "min": 0.0,
+        "max": 1.8446744073709552e+19,
+        "widget": "seed",
+        "tooltip": "The random seed used for creating the noise.",
+        "control_after_generate": true
+      },
+      "default": null,
+      "control": "randomize"
+    },
+    {
+      "index": 20,
+      "name": "seed_fixed",
+      "json_path": [],
+      "json_paths": [],
+      "type": {
+        "kind": "seed",
+        "widget": "seed"
+      },
+      "default": 42
+    }
+  ],
+  "outputs": [
+    {
+      "node": "ui_showcase/SaveImage#0",
+      "kind": "image",
+      "json_id": "ui_showcase/SaveImage#0"
+    },
+    {
+      "node": "ui_showcase/SaveImage#1",
+      "kind": "image",
+      "json_id": "ui_showcase/SaveImage#1"
+    }
+  ],
+  "meta": {
+    "name": "ui_showcase",
+    "description": "",
+    "source_format": "comfyc-source/1",
+    "source_filename": "ui_showcase.chanpuru",
+    "source_sha256": "sha256:8e0677039a8109d3e1f5f9ce10a1aeecb58848d676a82b551a0ea5c7eb1770a9"
+  },
+  "source": {
+    "format": "comfyc-source/1",
+    "filename": "ui_showcase.chanpuru",
+    "graph": "ui_showcase",
+    "comfyc_version": "0.1.0",
+    "schema_fingerprint": "sha256:873019b3961c8bb8532be55b73e56b02261fe783bd1841e37cdca9e107614273",
+    "source_sha256": "sha256:8e0677039a8109d3e1f5f9ce10a1aeecb58848d676a82b551a0ea5c7eb1770a9",
+    "source_bytes": 3496,
+    "text": "use comfy.std as n;\n\n// UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。\n// コンパイル成果物 (ui_showcase.bundle.json) を generate に読み込むと、\n// 下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):\n//   - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox\n//   - select (DynamicEnum) / seed (randomize・fixed)\n//   - 色ピッカー (color → .to_str(fmt = \"hex_alpha\"))\n//   - 数値色 (color → .to_int(fmt = \"rgba32\")、2 回目サンプルの seed へ)\n//   - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>\n// 未使用の宣言 (pal / imgs / flags / seed_fixed) は UI 確認専用で、\n// generate 上では \"unused — no effect\" バッジ付きで表示されます。\npub graph ui_showcase(\n    prompt: str = \"a cat sitting on a roof\",\n    negative: str = \"blurry, low quality\",\n    caption: str = \"ComfyChanpuru\",\n    width: int<64..=2048> = 1024,\n    @ui(number) height: int<64..=2048> = 768,\n    steps: int<1..=50> = 28,\n    @ui(slider) cfg: float<0.0..=20.0> = 7.0,\n    @ui(number) denoise: float<0.0..=1.0> = 0.85,\n    sampler: DynamicEnum = \"euler\",\n    @ui(select) scheduler: DynamicEnum = \"normal\",\n    outline: bool = true,\n    @ui(checkbox) add_noise: bool = true,\n    @ui(toggle) leftover_noise: bool = true,\n    tint_str: color = \"#ff8800\",\n    tint_int: color = \"#2266ff\",\n    @ui(file, media = \"image\") src: DynamicEnum = \"cfl_test.png\",\n    pal: list<color> = [\"#ff0000\", \"#00ff00\", \"#0000ff\"],\n    @ui(file_list, media = \"image\") imgs: list<DynamicEnum> = [\"cfl_test.png\"],\n    flags: list<bool> = [true, false],\n    seed: seed = random,\n    seed_fixed: seed = fixed(42),\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip);\n    let latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1);\n    let sampled = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        denoise = denoise,\n    );\n    let up = n.LatentUpscaleBy(samples = sampled, upscale_method = \"nearest-exact\", scale_by = 1.5);\n    let refined = n.KSamplerAdvanced(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = up,\n        add_noise = add_noise,\n        noise_seed = tint_int.to_int(fmt = \"rgba32\"),\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        start_at_step = 0,\n        end_at_step = 10000,\n        return_with_leftover_noise = leftover_noise,\n    );\n    let image = n.VAEDecode(samples = refined, vae = ckpt.vae);\n    let overlay = n.TextOverlay(\n        images = image,\n        text = caption,\n        font_size = 5.0,\n        color = tint_str.to_str(fmt = \"hex_alpha\"),\n        position = \"top\",\n        align = \"left\",\n        outline = outline,\n    );\n    let loaded = n.LoadImage(image = src);\n    n.SaveImage(images = overlay, filename_prefix = \"ui_showcase\");\n    n.SaveImage(images = loaded.image, filename_prefix = \"ui_showcase_src\");\n    overlay\n}\n"
+  }
+}

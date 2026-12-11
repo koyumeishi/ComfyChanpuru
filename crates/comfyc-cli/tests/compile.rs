@@ -90,22 +90,30 @@ const SCHEMA_JSON: &str = r#"{
   }
 }"#;
 
-const VALID_SOURCE: &str = r##"
-use comfy.std as n
+const VALID_SOURCE: &str = r#"use comfy.std as n;
 
 pub graph txt2img() -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip)
-    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
-    let latent = n.KSampler(model = ckpt.model, positive = pos, negative = neg, latent_image = latent,
-                        seed = 42, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "out")
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "out");
     image
 }
-"##;
+"#;
 
 fn test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("comfyc-compile-{tag}-{}", std::process::id()));
@@ -225,22 +233,21 @@ fn compile_debug_map_writes_step_table() {
 fn compile_autogrow_and_raw_string_expand_to_dotted_inputs() {
     let dir = test_dir("autogrow");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let src = r##"
-use comfy.std as n
+    let src = r#"use comfy.std as n;
 
 pub graph g() {
-    let img = n.LoadImage(image = "test.png")
-    let s = n.PrimitiveFloat(value = 0.5)
+    let img = n.LoadImage(image = "test.png");
+    let s = n.PrimitiveFloat(value = 0.5);
     let out = n.GLSLShader(
-        fragment_shader = r#"void main() { let fragColor0 = texture(u_image0, v_texCoord); }"#,
+        fragment_shader = "void main() { let fragColor0 = texture(u_image0, v_texCoord); }",
         size_mode = "from_input",
         images = [img.image],
         floats = [s],
-    )
-    n.SaveImage(images = out)
+    );
+    n.SaveImage(images = out);
     out
 }
-"##;
+"#;
     let source = write(&dir, "g.chanpuru", src);
     let out_dir = dir.join("out");
 
@@ -283,7 +290,10 @@ fn compile_type_error_writes_nothing() {
 fn compile_without_graph_decl_is_ccp0401() {
     let dir = test_dir("nograph");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let source = write(&dir, "only_fn.chanpuru", "pub fn helper() { 42 }\n");
+    let source = write(&dir, "only_fn.chanpuru", r"pub fn helper() {
+    42
+}
+");
     let out_dir = dir.join("out");
 
     let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));

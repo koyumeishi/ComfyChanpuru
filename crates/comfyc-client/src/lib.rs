@@ -431,20 +431,34 @@ pub fn apply_params(
                 if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("color") =>
             {
                 // color param の出力形式は descriptor の format が決める
-                // (`.to_str(fmt = ...)` の指定。widget 側の自動変換ではない)。
+                // (`.to_str(fmt = ...)` / `.to_int(fmt = ...)` の指定。widget 側の自動変換ではない)。
                 let fmt = ty
                     .and_then(|t| t.get("format"))
                     .and_then(Value::as_str)
                     .unwrap_or("hex");
-                match comfyc_graph::format_color_value(s, fmt) {
-                    Some(out) => {
-                        value_holder = json!(out);
-                        &value_holder
+                if fmt.starts_with("int:") {
+                    match comfyc_graph::format_color_int_value(s, fmt) {
+                        Some(n) => {
+                            value_holder = json!(n);
+                            &value_holder
+                        }
+                        None => {
+                            return Err(format!(
+                                "invalid color value `{s}` for format `{fmt}`"
+                            ))
+                        }
                     }
-                    None => {
-                        return Err(format!(
-                            "invalid color value `{s}` for format `{fmt}`"
-                        ))
+                } else {
+                    match comfyc_graph::format_color_value(s, fmt) {
+                        Some(out) => {
+                            value_holder = json!(out);
+                            &value_holder
+                        }
+                        None => {
+                            return Err(format!(
+                                "invalid color value `{s}` for format `{fmt}`"
+                            ))
+                        }
                     }
                 }
             }
@@ -880,7 +894,8 @@ mod tests {
         let bundle = json!({
             "graph": {
                 "n1": {"class_type": "TextNode", "inputs": {"color": "0xff0000"}},
-                "n2": {"class_type": "TextNode", "inputs": {"color": "#ff0000"}}
+                "n2": {"class_type": "TextNode", "inputs": {"color": "#ff0000"}},
+                "n3": {"class_type": "TextNode", "inputs": {"color": 0}}
             },
             "params": [
                 {"name": "tint0x", "json_path": ["n1", "inputs", "color"],
@@ -888,15 +903,21 @@ mod tests {
                  "type": {"kind": "color", "widget": "color", "format": "0x"}},
                 {"name": "tintHsv", "json_path": ["n2", "inputs", "color"],
                  "json_paths": [["n2", "inputs", "color"]],
-                 "type": {"kind": "color", "widget": "color", "format": "hsv"}}
+                 "type": {"kind": "color", "widget": "color", "format": "hsv"}},
+                {"name": "tintInt", "json_path": ["n3", "inputs", "color"],
+                 "json_paths": [["n3", "inputs", "color"]],
+                 "type": {"kind": "color", "widget": "color", "format": "int:rgba32"}}
             ]
         });
-        let values: serde_json::Map<String, Value> =
-            serde_json::from_value(json!({"tint0x": "#00ff00", "tintHsv": "rgb(255, 0, 0)"}))
-                .unwrap();
+        let values: serde_json::Map<String, Value> = serde_json::from_value(
+            json!({"tint0x": "#00ff00", "tintHsv": "rgb(255, 0, 0)", "tintInt": "#00ff00"}),
+        )
+        .unwrap();
         let prompt = apply_params(&bundle, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["color"], "0x00ff00");
         assert_eq!(prompt["n2"]["inputs"]["color"], "hsv(0, 100%, 100%)");
+        // `.to_int(fmt = "rgba32")` は数値 JSON として出力される。
+        assert_eq!(prompt["n3"]["inputs"]["color"], 16711935);
         // 解釈できない色値はエラーにする
         let bad: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"tint0x": "banana"})).unwrap();

@@ -217,10 +217,17 @@ pub fn to_prompt_json_with_schema(
                 }
                 InputValue::Param { index, format } => {
                     if let Some(default) = graph.param_default(*index) {
-                        // color param の使用箇所の `.to_str(fmt = ...)` は既定値を
-                        // その形式へ変換する (widget 側の自動変換ではない)。
+                        // color param の使用箇所の `.to_str(fmt = ...)` / `.to_int(fmt = ...)`
+                        // は既定値をその形式へ変換する (widget 側の自動変換ではない)。
                         let converted;
                         let v = match (format, default) {
+                            (Some(f), ConstValue::Str(s)) if f.starts_with("int:") => {
+                                converted =
+                                    comfyc_graph::format_color_int_value(s, f)
+                                        .map(ConstValue::Int)
+                                        .unwrap_or_else(|| default.clone());
+                                &converted
+                            }
                             (Some(f), ConstValue::Str(s)) => {
                                 converted = format_color_value(s, f)
                                     .map(ConstValue::Str)
@@ -399,7 +406,20 @@ pub fn to_workflow_json_with_source(
             let value = match node.inputs.get(name) {
                 Some(InputValue::Const(v)) => graph_const_to_widget(v, spec),
                 Some(InputValue::Link { .. }) => schema_default_or_zero(ty, spec),
-                Some(InputValue::Param { index, .. }) => match graph.param_default(*index) {
+                Some(InputValue::Param { index, format }) => match graph.param_default(*index) {
+                    Some(ConstValue::Str(s))
+                        if format.as_deref().is_some_and(|f| f.starts_with("int:")) =>
+                    {
+                        match format.as_deref().and_then(|f| {
+                            comfyc_graph::format_color_int_value(s, f)
+                        }) {
+                            Some(n) => graph_const_to_widget(&ConstValue::Int(n), spec),
+                            None => graph_const_to_widget(
+                                graph.param_default(*index).expect("checked above"),
+                                spec,
+                            ),
+                        }
+                    }
                     Some(v) => graph_const_to_widget(v, spec),
                     None => schema_default_or_zero(ty, spec),
                 },
@@ -763,6 +783,10 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
                 let mut d = json!({ "kind": "list" });
                 if let Some(elem) = &param.element_ty {
                     d["element_kind"] = json!(elem);
+                    // `list<color>` は要素型から決定的に色見本になる (language §7.2)。
+                    if elem == "color" {
+                        d["element_widget"] = json!("color");
+                    }
                 }
                 d
             }
@@ -877,9 +901,9 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
     desc
 }
 
-/// 明示 widget 型 (`widget.checkbox<bool>` 等) の種別を descriptor に反映する。
+/// `@ui(...)` ヒントから合成された種別 (`param.widget`) を descriptor に反映する。
 /// 宣言がそのままコントロール種別を決める (推定はどこにも無い)。
-/// 種別名は lower の `param_widget_kind` が正規化済み。
+/// 種別名は lower の `ui_widget_kind` が正規化済み。
 fn apply_explicit_widget(
     desc: &mut Value,
     widget: &str,
@@ -892,8 +916,8 @@ fn apply_explicit_widget(
         }
     };
     match widget {
-        "checkbox" => {
-            desc["widget"] = json!("checkbox");
+        "checkbox" | "toggle" => {
+            desc["widget"] = json!(widget);
             // on/off は全使用先が同一 bool-enum のときだけ (推定時と同じ規則)。
             let mut maps = widgets.iter().filter_map(|w| w.bool_map.as_ref());
             if let Some(first) = maps.next() {
@@ -1576,7 +1600,12 @@ mod tests {
     }
 
     const SAMPLE_SOURCE: &str =
-        "use comfy.std as n\n\npub graph txt2img() {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\")\n}\n";
+        r#"use comfy.std as n;
+
+pub graph txt2img() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+}
+"#;
 
     fn sample_embed() -> SourceEmbed<'static> {
         SourceEmbed {
@@ -1735,25 +1764,30 @@ mod tests {
                  "flags": {}, "order": 5, "mode": 0, "inputs": [], "outputs": [],
                  "properties": {"comfyc_source": {
                      "format": SOURCE_FORMAT, "filename": "g.chanpuru", "graph": "g",
-                     "source_sha256": source_sha256("pub graph g() {}")
+                     "source_sha256": source_sha256(r"pub graph g() {}
+")
                  }},
-                 "widgets_values": ["pub graph g() {}"]}
+                 "widgets_values": [r"pub graph g() {}
+"]}
             ],
             "links": [], "groups": [], "config": {}, "extra": {}, "version": 0.4
         });
         let got = extract_embedded_source(&workflow).expect("extract from Note");
-        assert_eq!(got["text"], "pub graph g() {}");
+        assert_eq!(got["text"], r"pub graph g() {}
+");
         assert_eq!(got["filename"], "g.chanpuru");
 
         // メタ無しでも `pub graph` を含む Note が1件だけなら拾う。
         let bare = json!({
             "nodes": [
-                {"id": 1, "type": "Note", "widgets_values": ["pub graph h() {}"]},
+                {"id": 1, "type": "Note", "widgets_values": [r"pub graph h() {}
+"]},
                 {"id": 2, "type": "Note", "widgets_values": ["ただのメモ"]}
             ]
         });
         let got = extract_embedded_source(&bare).expect("extract bare Note");
-        assert_eq!(got["text"], "pub graph h() {}");
+        assert_eq!(got["text"], r"pub graph h() {}
+");
     }
 
     fn widget_fixture_schema() -> comfyc_schema::SchemaSet {
@@ -1827,7 +1861,7 @@ mod tests {
                 widget_param(0, "preview", "bool", Some(C::Bool(false))),
                 widget_param(1, "flag", "bool", Some(C::Bool(true))),
                 {
-                    // widget.color は型名 "color" + widget 種別で宣言する (推定なし)
+                    // color 型は型名 "color" + widget 種別で宣言する (推定なし)
                     let mut p = widget_param(2, "bg", "color", Some(C::Str("#112233".into())));
                     p.widget = Some("color".into());
                     p

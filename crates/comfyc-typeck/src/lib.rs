@@ -38,7 +38,7 @@ pub enum Ty {
     /// seed 専用型 (`random` / `fixed(n)` / `increment(from)`)。
     Seed,
     RefinedInt { min: Option<i64>, max: Option<i64> },
-    RefinedFloat { min: Option<f64>, max: Option<f64> },
+    RefinedFloat { min: Option<f64>, max: Option<f64>, max_exclusive: bool },
     RefinedStr { min_len: Option<usize>, max_len: Option<usize> },
     /// COMBO の候補集合。
     Enum { options: Vec<SchemaConst> },
@@ -48,125 +48,21 @@ pub enum Ty {
     Tuple(Vec<Ty>),
     Record(Vec<(String, Ty)>),
     /// `Unchecked[T]` エスケープハッチ (列挙値・範囲などの値検査を放棄する)。
-    /// 旧名 `Raw[T]` も別名として受理する。
     Raw(Box<Ty>),
     /// `DynamicEnum` 型 (graph 引数として enum widget へ接続するための型)。
     /// 候補集合はコンパイル時に閉じず、値検査をしない点は `Unchecked<str>` と同じだが、
     /// 用途は「サーバ依存の候補 (ファイル・モデル・sampler 等) を持つ列挙接続」に限る。
     DynamicEnum,
-    /// 明示 widget 型 (`widget.checkbox<bool>` 等、08-generate-widgets.md §6)。
-    /// generate のコントロール種別を宣言から決定的に決めるための透過ラッパーで、
-    /// 型互換性は `inner` と同一 (`unraw()` で外れる)。値としてはそのまま使え、
-    /// `.get()` も恒等として受理する。
-    Widget { kind: WidgetKind, inner: Box<Ty> },
-    /// 色値 (`widget.color` の内側)。文字列への変換は `.to_str(fmt = ...)` で
-    /// 明示的に行う (widget 側で形式を推定・自動変換はしない)。
+    /// 色値 (プリミティブ型 `color`)。文字列への変換は `.to_str(fmt = ...)` で
+    /// 明示的に行う。UI コントロール種別は型ではなく `@ui` ヒントで別に扱う。
     Color,
-}
-
-/// 明示 widget 型の種別 (`widget.` の後の部分)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WidgetKind {
-    Checkbox,
-    Color,
-    ColorChart,
-    Image,
-    Audio,
-    Video,
-    File,
-    Select,
-    Slider,
-    Number,
-    Text,
-    List,
-    ImageList,
-    AudioList,
-    VideoList,
-    FileList,
-}
-
-impl WidgetKind {
-    /// bundle descriptor の `widget` 名 (`checkbox` / `color` / …)。
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            WidgetKind::Checkbox => "checkbox",
-            WidgetKind::Color => "color",
-            WidgetKind::ColorChart => "color_chart",
-            WidgetKind::Image => "image",
-            WidgetKind::Audio => "audio",
-            WidgetKind::Video => "video",
-            WidgetKind::File => "file",
-            WidgetKind::Select => "select",
-            WidgetKind::Slider => "slider",
-            WidgetKind::Number => "number",
-            WidgetKind::Text => "text",
-            WidgetKind::List => "list",
-            WidgetKind::ImageList => "image_list",
-            WidgetKind::AudioList => "audio_list",
-            WidgetKind::VideoList => "video_list",
-            WidgetKind::FileList => "file_list",
-        }
-    }
-
-    /// 型引数の省略形 (`widget.checkbox`) での内側の型。
-    pub fn default_inner(&self) -> Ty {
-        match self {
-            WidgetKind::Checkbox => Ty::Bool,
-            WidgetKind::Color => Ty::Color,
-            WidgetKind::Text => Ty::Str,
-            WidgetKind::ColorChart => Ty::List(Box::new(Ty::Str)),
-            WidgetKind::Image
-            | WidgetKind::Audio
-            | WidgetKind::Video
-            | WidgetKind::File
-            | WidgetKind::Select => Ty::DynamicEnum,
-            WidgetKind::List => Ty::List(Box::new(Ty::Unknown)),
-            WidgetKind::ImageList
-            | WidgetKind::AudioList
-            | WidgetKind::VideoList
-            | WidgetKind::FileList => Ty::List(Box::new(Ty::DynamicEnum)),
-            WidgetKind::Slider | WidgetKind::Number => Ty::Float,
-        }
-    }
-}
-
-/// `widget.checkbox` のようなドット区切り型名から種別を取り出す。
-/// 接頭辞・種別名は大文字小文字を区別しない。
-pub fn widget_kind_of(name: &str) -> Option<WidgetKind> {
-    let mut parts = name.splitn(2, '.');
-    let head = parts.next()?;
-    let tail = parts.next()?;
-    if !head.eq_ignore_ascii_case("widget") {
-        return None;
-    }
-    match tail.to_ascii_lowercase().as_str() {
-        "checkbox" => Some(WidgetKind::Checkbox),
-        "color" => Some(WidgetKind::Color),
-        "color_chart" => Some(WidgetKind::ColorChart),
-        "image" => Some(WidgetKind::Image),
-        "audio" => Some(WidgetKind::Audio),
-        "video" => Some(WidgetKind::Video),
-        "file" => Some(WidgetKind::File),
-        "select" => Some(WidgetKind::Select),
-        "slider" => Some(WidgetKind::Slider),
-        "number" => Some(WidgetKind::Number),
-        "text" => Some(WidgetKind::Text),
-        "list" => Some(WidgetKind::List),
-        "image_list" => Some(WidgetKind::ImageList),
-        "audio_list" => Some(WidgetKind::AudioList),
-        "video_list" => Some(WidgetKind::VideoList),
-        "file_list" => Some(WidgetKind::FileList),
-        _ => None,
-    }
 }
 
 impl Ty {
-    /// `Unchecked` (旧名 `Raw`) と明示 widget 型を外した内側。
-    /// `DynamicEnum` は `str` として扱う。
+    /// `Unchecked` を外した内側。`DynamicEnum` は `str` として扱う。
     pub fn unraw(&self) -> &Ty {
         match self {
             Ty::Raw(inner) => inner,
-            Ty::Widget { inner, .. } => inner.unraw(),
             Ty::DynamicEnum => &Ty::Str,
             other => other,
         }
@@ -176,13 +72,9 @@ impl Ty {
         matches!(self, Ty::Unknown)
     }
 
-    /// 値検査を放棄する型 (`Unchecked` / `DynamicEnum`、widget ラッパー越し含む) か。
+    /// 値検査を放棄する型 (`Unchecked` / `DynamicEnum`) か。
     pub fn is_raw_like(&self) -> bool {
-        match self {
-            Ty::Raw(_) | Ty::DynamicEnum => true,
-            Ty::Widget { inner, .. } => inner.is_raw_like(),
-            _ => false,
-        }
+        matches!(self, Ty::Raw(_) | Ty::DynamicEnum)
     }
 }
 
@@ -201,8 +93,12 @@ impl fmt::Display for Ty {
             Ty::RefinedInt { min, max } => {
                 write!(f, "int<{}..={}>", fmt_i64(min), fmt_i64(max))
             }
-            Ty::RefinedFloat { min, max } => {
-                write!(f, "float<{}..={}>", fmt_f64(min), fmt_f64(max))
+            Ty::RefinedFloat { min, max, max_exclusive } => {
+                if *max_exclusive {
+                    write!(f, "float<{}..{}>", fmt_f64(min), fmt_f64(max))
+                } else {
+                    write!(f, "float<{}..={}>", fmt_f64(min), fmt_f64(max))
+                }
             }
             Ty::RefinedStr { min_len, max_len } => {
                 write!(f, "str<len in {}..={}>", fmt_usize(min_len), fmt_usize(max_len))
@@ -235,7 +131,6 @@ impl fmt::Display for Ty {
             }
             Ty::Raw(inner) => write!(f, "Unchecked<{inner}>"),
             Ty::DynamicEnum => write!(f, "DynamicEnum"),
-            Ty::Widget { kind, inner } => write!(f, "widget.{}<{inner}>", kind.as_str()),
             Ty::Color => write!(f, "color"),
         }
     }
@@ -255,41 +150,18 @@ fn fmt_usize(v: &Option<usize>) -> String {
 
 /// [`TypeExpr`] を型検査層の型に変換する。
 ///
-/// ソケット型名は正規化のため大文字化する (例: 戻り値注釈の `Image` → `IMAGE`)。
-/// プリミティブ名 (`int`/`float`/`str`/`bool`/`seed`) は小文字比較で判定する。
+/// 名前規則は仕様 (docs/spec/language.md §2) の正規化表に従う:
+/// プリミティブ名・汎用コンストラクタ・`DynamicEnum` は完全一致、
+/// それ以外はソケット型として大文字化する (例: `Image` → `IMAGE`)。
+/// 未知の型コンストラクタは `Unknown` になり、呼び出し側で CCP0318 として診断する。
 pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
     match &te.kind {
-        TypeKind::Name(name) => match widget_kind_of(name) {
-            Some(kind) => Ty::Widget { kind, inner: Box::new(kind.default_inner()) },
-            None => name_ty(name),
-        },
+        TypeKind::Name(name) => name_ty(name),
         TypeKind::Generic { base, arg } => {
             let inner = ty_from_type_expr(arg);
-            if let Some(kind) = widget_kind_of(base) {
-                // list 系は引数が要素型で、内側は list 型になる。
-                // widget.color<color> の引数は色値型として扱う (`color` は単独では
-                // ソケット型 COLOR を指すため、ここだけの解釈にする)。
-                let inner = match kind {
-                    WidgetKind::List
-                    | WidgetKind::ColorChart
-                    | WidgetKind::ImageList
-                    | WidgetKind::AudioList
-                    | WidgetKind::VideoList
-                    | WidgetKind::FileList => Ty::List(Box::new(inner)),
-                    WidgetKind::Color => match &arg.kind {
-                        TypeKind::Name(n) if n.eq_ignore_ascii_case("color") => Ty::Color,
-                        _ => inner,
-                    },
-                    _ => inner,
-                };
-                return Ty::Widget { kind, inner: Box::new(inner) };
-            }
             match base.as_str() {
                 "list" => Ty::List(Box::new(inner)),
-                // Unchecked<T> が正規名。Raw<T> は旧名の別名として受理する。
-                "Unchecked" | "Raw" => Ty::Raw(Box::new(inner)),
-                // DynamicEnum<str> のような綴りも受理する (引数は無視する)。
-                "DynamicEnum" => Ty::DynamicEnum,
+                "Unchecked" => Ty::Raw(Box::new(inner)),
                 _ => Ty::Unknown,
             }
         }
@@ -307,27 +179,32 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
 }
 
 fn name_ty(name: &str) -> Ty {
-    match name.to_ascii_lowercase().as_str() {
+    // プリミティブ名は完全一致 (小文字) のみ。`color` は色プリミティブであり
+    // `COLOR` はソケット型として区別される (仕様 §2)。
+    match name {
         "int" => Ty::Int,
         "float" => Ty::Float,
         "str" => Ty::Str,
         "bool" => Ty::Bool,
         "seed" => Ty::Seed,
-        "dynamicenum" => Ty::DynamicEnum,
+        "color" => Ty::Color,
+        "DynamicEnum" => Ty::DynamicEnum,
         "any" => Ty::Any,
         _ => Ty::Socket(name.to_uppercase()),
     }
 }
 
 fn refined_ty(base: &str, refinement: &Refinement) -> Ty {
-    match (base.to_ascii_lowercase().as_str(), refinement) {
-        ("int", Refinement::Range { min, max, .. }) => Ty::RefinedInt {
+    match (base, refinement) {
+        ("int", Refinement::Range { min, max, inclusive_end }) => Ty::RefinedInt {
             min: min.as_ref().and_then(numlit_i64),
-            max: max.as_ref().and_then(numlit_i64),
+            // 排他上限 `..<max>` は max-1 を包括的上限にする (仕様 §3.3)。
+            max: max.as_ref().and_then(numlit_i64).map(|v| if *inclusive_end { v } else { v - 1 }),
         },
-        ("float", Refinement::Range { min, max, .. }) => Ty::RefinedFloat {
+        ("float", Refinement::Range { min, max, inclusive_end }) => Ty::RefinedFloat {
             min: min.as_ref().and_then(numlit_f64),
             max: max.as_ref().and_then(numlit_f64),
+            max_exclusive: !inclusive_end,
         },
         ("str", Refinement::LenCmp { op, value }) => {
             let n = numlit_i64(value).map(|v| v.max(0) as usize);

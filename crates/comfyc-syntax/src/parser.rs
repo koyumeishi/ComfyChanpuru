@@ -136,6 +136,7 @@ impl Lowerer {
     fn param(&mut self, node: &SyntaxNode) -> Param {
         let elems = sig_elems(node);
         let mut cur = Cur::new(&elems);
+        let attrs = self.attrs(&mut cur);
         let (name, name_span) = match cur.eat_ident() {
             Some(tok) => (tok.text().to_owned(), token_span(tok)),
             None => (String::new(), node_span(node)),
@@ -152,6 +153,7 @@ impl Lowerer {
         };
         Param {
             span: node_span(node),
+            attrs,
             name,
             name_span,
             ty,
@@ -270,21 +272,7 @@ impl Lowerer {
             return TypeExpr { span, kind: TypeKind::Name(String::new()) };
         };
         let base = match first {
-            NodeOrToken::Token(tok) => {
-                // `widget.checkbox` のようなドット区切り名を連結する。
-                let mut s = tok.text().to_owned();
-                for el in elems.iter().skip(1) {
-                    match el {
-                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Dot => s.push('.'),
-                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
-                            s.push_str(t.text())
-                        }
-                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Whitespace => {}
-                        _ => break,
-                    }
-                }
-                s
-            }
+            NodeOrToken::Token(tok) => tok.text().to_owned(),
             NodeOrToken::Node(_) => String::new(),
         };
         if elems.len() == 1 {
@@ -535,9 +523,7 @@ impl Lowerer {
             }
             SyntaxKind::Str => ExprKind::Str(decode_str_token(tok.text())),
             SyntaxKind::FStr => ExprKind::FString(decode_fstr_token(tok.text())),
-            SyntaxKind::Bool => {
-                ExprKind::Bool(tok.text() == "true" || tok.text() == "True")
-            }
+            SyntaxKind::Bool => ExprKind::Bool(tok.text() == "true"),
             SyntaxKind::Ident => ExprKind::Ident(tok.text().to_owned()),
             _ => ExprKind::Ident(tok.text().to_owned()),
         };
@@ -796,7 +782,54 @@ fn decode_fstr_token(raw: &str) -> String {
         .strip_prefix("f\"")
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(raw);
-    decode_escapes(inner)
+    decode_escapes_fstring(inner)
+}
+
+/// f-string のデコード。リテラル波括弧用の `\u{7b}` / `\u{7d}` は補間分割前に
+/// プレースホルダ (U+E000 / U+E001) へ退避し、型検査側で戻す (仕様 language §5.5)。
+fn decode_escapes_fstring(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            None => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('0') => out.push('\0'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('u') => {
+                if chars.next() == Some('{') {
+                    let mut hex = String::new();
+                    for c2 in chars.by_ref() {
+                        if c2 == '}' {
+                            break;
+                        }
+                        hex.push(c2);
+                    }
+                    let ch = u32::from_str_radix(&hex, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap_or('\u{FFFD}');
+                    out.push(match ch {
+                        '{' => '\u{E000}',
+                        '}' => '\u{E001}',
+                        other => other,
+                    });
+                } else {
+                    out.push('u');
+                }
+            }
+            Some(other) => out.push(other),
+        }
+    }
+    out
 }
 
 fn decode_escapes(s: &str) -> String {
@@ -845,7 +878,7 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = r##"
-use comfy.std as n
+use comfy.std as n;
 
 /// 2 パス txt2img
 pub graph txt2img(
@@ -854,24 +887,24 @@ pub graph txt2img(
     width: int<64..=2048> = 512,
     seed: seed = random,
 ) -> Image {
-    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
-    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1)
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
     let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
                         seed = seed, steps = 20, cfg = 8.0,
-                        sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+                        sampler_name = "euler", scheduler = "normal", denoise = 1.0);
     for scale in [1.5, 2.0] {
-        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale)
-        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}")
+        let up = n.LatentUpscaleBy(samples = latent, scale_by = scale);
+        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = f"x{scale}");
     }
     if prompt == "x" {
         let latent = n.KSampler(model = ckpt.model, positive = pos, latent_image = latent,
                             seed = seed, steps = 1, cfg = 1.0,
-                            sampler_name = "euler", scheduler = "normal", denoise = 1.0)
+                            sampler_name = "euler", scheduler = "normal", denoise = 1.0);
     }
     @bypass(if = true)
-    let image = n.VAEDecode(samples = latent, vae = ckpt.vae)
-    n.SaveImage(images = image, filename_prefix = "hires")
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "hires");
     image
 }
 "##;
@@ -994,7 +1027,7 @@ pub graph txt2img(
     fn positional_argument_parses_without_name() {
         // 位置引数の禁止 (CCP0106) は呼び出し先依存のため型検査層で判定する。
         // 構文層では名前なし引数として保持するだけに留める。
-        let (file, diags) = crate::parse_source("pub fn f() { let y = g(1, x = 2)\n y }");
+        let (file, diags) = crate::parse_source("pub fn f() { let y = g(1, x = 2);\n y }");
         assert!(diags.is_empty(), "positional arg must parse cleanly: {diags:?}");
         let decl = the_decl(&file);
         let stmt = &decl.body.stmts[0];
@@ -1022,14 +1055,14 @@ pub graph txt2img(
         assert_eq!(decl.body.stmts.len(), 1);
         assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Let { name, .. } if name == "x"));
         // let 付きは診断なし
-        let (_f, diags) = crate::parse_source("pub graph g() { let x = 1\n y }");
+        let (_f, diags) = crate::parse_source("pub graph g() { let x = 1;\n y }");
         assert!(!diags.iter().any(|d| d.code == "CCP0107"), "{diags:?}");
     }
 
     #[test]
     fn bom_prefixed_source_parses() {
         // Windows エディタ由来の BOM 付きファイルで panic しないこと
-        let src = "\u{feff}pub graph g() { let x = 1\n x }";
+        let src = "\u{feff}pub graph g() { let x = 1;\n x }";
         let (file, diags) = crate::parse_source(src);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(file.items.len(), 1);
@@ -1043,7 +1076,7 @@ pub graph txt2img(
     fn range_binds_looser_than_arithmetic() {
         // `0..2 * 2` は `0..(2 * 2)`、`0..n + 1` は `0..(n + 1)` (範囲が最弱)。
         let (file, diags) = crate::parse_source(
-            "pub graph g() { for i in 0..2 * 2 { let x = i } for j in 0..k + 1 { let y = j } }",
+            "pub graph g() { for i in 0..2 * 2 { let x = i; } for j in 0..k + 1 { let y = j; } }",
         );
         assert!(diags.is_empty(), "{diags:?}");
         let decl = the_decl(&file);
@@ -1078,7 +1111,7 @@ pub graph txt2img(
     #[test]
     fn exponent_float_literals_parse_as_float() {
         let (file, diags) =
-            crate::parse_source("pub graph g() { let a = 1.5e-3\n let b = 1e3\n let c = 2E+2\n a }");
+            crate::parse_source("pub graph g() { let a = 1.5e-3;\n let b = 1e3;\n let c = 2E+2;\n a }");
         assert!(diags.is_empty(), "{diags:?}");
         let decl = the_decl(&file);
         let float_of = |i: usize| match &decl.body.stmts[i].kind {

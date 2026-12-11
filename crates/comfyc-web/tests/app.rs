@@ -31,12 +31,12 @@ fn unique_data_dir() -> std::path::PathBuf {
     ))
 }
 
-const EXAMPLE_SOURCE: &str = r#"use comfy.std as n
+const EXAMPLE_SOURCE: &str = r#"use comfy.std as n;
 
 pub graph classical_upscale() -> Image {
-    let img = n.LoadImage(image = "cfl_test.png")
-    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0)
-    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")
+    let img = n.LoadImage(image = "cfl_test.png");
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);
+    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled");
     up
 }
 "#;
@@ -765,7 +765,13 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
     // 再現: 日本語コメントのあるソースで文字の途中を指す offset が来ると
     // features.rs が char boundary panic でプロセスごと落ちていた。
     let mut app = App::spawn();
-    let src = "// 画像を拡大とか・日本語コメントです\nuse comfy.std as n\npub graph g() { let x = n.KS }";
+    let src = r"// 画像を拡大とか・日本語コメントです
+use comfy.std as n;
+
+pub graph g() {
+    let x = n.KS;
+}
+";
     let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
     let body = serde_json::json!({"source": src, "offset": inside}).to_string();
     let resp = app.post_json("/api/completion", &body);
@@ -790,17 +796,17 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
 
 #[test]
 fn app_member_completion_suggests_fields_and_methods() {
-    // `tint.get().to_str()` のようなチェーンでもエディタがヒントを出すこと:
-    // `.` の後のメンバー補完 (widget メソッド / ノード出力フィールド) と
+    // `.` の後のメンバー補完 (color のメソッド / ノード出力フィールド) と
     // `.to_str(fmt = ...)` の形式名候補が /api/completion 経由で返る。
     let mut app = App::spawn();
-    let src = "use comfy.std as n\npub graph g(tint: widget.color = \"#ffffff\") { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\"); let a = tint. }";
+    let src = "use comfy.std as n\npub graph g(tint: color = \"#ffffff\") { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\"); let a = tint. }";
     let offset = src.find("tint.").unwrap() + 5;
     let body = serde_json::json!({"source": src, "offset": offset}).to_string();
     let resp = app.post_json("/api/completion", &body);
     let b = json_body(&resp);
-    assert!(b.contains("\"label\":\"get\""), "get suggestion: {b}");
+    assert!(!b.contains("\"label\":\"get\""), "no get method: {b}");
     assert!(b.contains("\"label\":\"to_str\""), "to_str suggestion: {b}");
+    assert!(b.contains("\"label\":\"to_int\""), "to_int suggestion: {b}");
     assert!(b.contains("\"kind\":\"method\""), "method kind: {b}");
 
     // `ckpt.` → CheckpointLoaderSimple の出力フィールド
@@ -813,8 +819,8 @@ fn app_member_completion_suggests_fields_and_methods() {
     assert!(b2.contains("\"label\":\"clip\""), "clip field: {b2}");
     assert!(b2.contains("\"label\":\"vae\""), "vae field: {b2}");
 
-    // `tint.get().to_str(fmt = ` → 形式名候補
-    let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = ";
+    // `tint.to_str(fmt = ` → 形式名候補
+    let src3 = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = ";
     let body3 = serde_json::json!({"source": src3, "offset": src3.len()}).to_string();
     let resp3 = app.post_json("/api/completion", &body3);
     let b3 = json_body(&resp3);
@@ -862,7 +868,12 @@ fn app_hover_definition_upload_chain_and_combo_endpoints() {
     let enc = comfy.replace(':', "%3A").replace('/', "%2F");
 
     // hover: クラス名上でノード情報の markdown が返る
-    let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(seed = 1) }";
+    let src = r"use comfy.std as n;
+
+pub graph g() {
+    let x = n.KSampler(seed = 1);
+}
+";
     let offset = src.find("KSampler").unwrap() + 2;
     let body = serde_json::json!({"source": src, "offset": offset}).to_string();
     let resp = app.post_json("/api/hover", &body);
@@ -882,7 +893,12 @@ fn app_hover_definition_upload_chain_and_combo_endpoints() {
     assert!(b.contains("KSampler"), "hover markdown at token head: {b}");
 
     // definition: パラメータ使用箇所から宣言へジャンプできる
-    let src2 = "use comfy.std as n\npub graph g(prompt: str) { let t = n.CLIPTextEncode(text = prompt, clip = ckpt) }";
+    let src2 = r"use comfy.std as n;
+
+pub graph g(prompt: str) {
+    let t = n.CLIPTextEncode(text = prompt, clip = ckpt);
+}
+";
     let use_off = src2.find("text = prompt").unwrap() + "text = ".len() + 2;
     let body = serde_json::json!({"source": src2, "offset": use_off}).to_string();
     let resp = app.post_json("/api/definition", &body);

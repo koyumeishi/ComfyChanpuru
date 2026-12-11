@@ -1,6 +1,6 @@
 # ComfyChanpuru FAQ — 想定疑問とその答え
 
-> 言語仕様は [`design/01-language.md`](design/01-language.md)、
+> 言語仕様は [`spec/language.md`](spec/language.md)（文法は [`spec/grammar.md`](spec/grammar.md)）、
 > 現在の到達点は [`PROGRESS.md`](PROGRESS.md) を参照。
 
 ## 文字列について（一番よく使う型のはず）
@@ -36,8 +36,8 @@ r##"also "# inside"##        // "# を含むときは数を増やす
   本文中にその並びが現れないよう、必要に応じて `#` を増やしてください
 
 ```chanpuru
-text = r#"first line
-second line with "quotes""#
+let text = r#"first line
+second line with "quotes""#;
 ```
 
 ### Q. 文字列を埋め込む（f-string）はありますか？
@@ -46,7 +46,7 @@ second line with "quotes""#
 
 ```chanpuru
 for scale in [1.5, 2.0] {
-    n.SaveImage(images = image, filename_prefix = f"x{scale}")
+    n.SaveImage(images = image, filename_prefix = f"x{scale}");
 }
 ```
 
@@ -78,13 +78,13 @@ raw string には補間機能がありません。
 （型検査時に定数へ折り込まれ、折り込み後の値で widget のレンジ検査も効きます）。
 
 ```chanpuru
-let base = 256
+let base = 256;
 let latent = n.EmptyLatentImage(
     width = base * 2 + 512 / 2,              // 768
     height = (512 + 256) * 2 - 512,          // 1024
     batch_size = 1,
-)
-let steps = 10 * 2                           // 20
+);
+let steps = 10 * 2;                           // 20
 ```
 
 - `int` 同士の `/` は 0 方向への trunc 除算（`7 / 2 == 3`、`-7 / 2 == -3`）、
@@ -103,7 +103,7 @@ let steps = 10 * 2                           // 20
 結果としてそのままウィジェットに繋げられます）。
 
 ```chanpuru
-let wide = width * 2 + 768
+let wide = width * 2 + 768;
 ```
 
 ただしコンパイル時定数が必須の文脈では実行時演算は使えません（CCP0314）:
@@ -116,12 +116,12 @@ let wide = width * 2 + 768
 使えます。定数オペランドだけの呼び出しは折り込まれます。
 
 ```chanpuru
-use comfy.std as n
-use comfy.math as math
+use comfy.std as n;
+use comfy.math as math;
 
 pub graph g(width: int = 512) -> Image {
-    let wide = math.mul(width, 2)
-    let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
+    let wide = math.mul(width, 2);
+    let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1);
     // ...
 }
 ```
@@ -164,7 +164,7 @@ math ライブラリの ComfyUI 依存についての考え方は
 出力が **1 つ**のノードは、そのまま変数に bind できます。
 
 ```chanpuru
-up = n.ImageScaleBy(image = img.image, ...)   // IMAGE を直接受け取る
+let up = n.ImageScaleBy(image = img.image, ...);   // IMAGE を直接受け取る
 ```
 
 出力が **複数**のノードはレコード（record）として返ります。
@@ -172,10 +172,10 @@ up = n.ImageScaleBy(image = img.image, ...)   // IMAGE を直接受け取る
 スキーマの `output_name` を小文字化したものです。
 
 ```chanpuru
-ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors")
+let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
 // CheckpointLoaderSimple の出力: MODEL, CLIP, VAE → フィールドは model / clip / vae
-pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip)
-image = n.VAEDecode(samples = latent, vae = ckpt.vae)
+let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
 ```
 
 `LoadImage`（出力 IMAGE, MASK）も同じで、`img.image` / `img.mask` です。
@@ -195,20 +195,20 @@ image = n.VAEDecode(samples = latent, vae = ckpt.vae)
   変数に bind せず、式文として呼び出します。
 
 ```chanpuru
-n.SaveImage(images = image, filename_prefix = "out")
+n.SaveImage(images = image, filename_prefix = "out");
 ```
 
-### Q. ビット数や引数の順序は関係ありますか？
+### Q. 引数の順序は関係ありますか？
 
-引数の順序は無意味です。すべてキーワード引数で書きます
+引数の順序は無意味です。ノード呼び出しとユーザー関数はすべてキーワード引数で書きます
 （位置引数は禁止で、CCP0106 になります。誤接続を防ぐためです。
-ただし math ライブラリ関数（`math.add(width, 768)` 等）と組み込みの
-`fixed(42)` は位置引数で書けます）。
+ただし組込み関数だけは位置引数で書けます: math ライブラリ関数
+（`math.add(width, 768)` 等）と組み込みの `fixed(42)` / `increment(0)`）。
 
 ```chanpuru
 // どちらも同じ意味
-n.KSampler(model = m, seed = 42, steps = 20)
-n.KSampler(seed = 42, model = m, steps = 20)
+n.KSampler(model = m, seed = 42, steps = 20);
+n.KSampler(seed = 42, model = m, steps = 20);
 ```
 
 ### Q. `.` の後に何が書けるか分かりません。補完でヒントは出ますか？
@@ -219,16 +219,15 @@ Ctrl+Space）と、レシーバの型に応じたメンバーが候補に出ま�
 
 - `ckpt.`（`CheckpointLoaderSimple` の結果）→ `model` / `clip` / `vae`
   （出力フィールド。ノード呼び出し直後の `n.CheckpointLoaderSimple(...).` でも同じ）
-- `tint.`（`widget.color` パラメータ）→ `get` / `to_str`
-- `tint.get().` → `to_str` のみ（`.get()` の戻り値は色値）
-- `outline.`（`widget.checkbox<bool>` 等の他の `widget.*`）→ `get` のみ
+- `tint.`（`color` 型パラメータ）→ `to_str` / `to_int`
 - レコード型のパラメータ／`fn` 戻り値 → そのフィールド名
 
 `.to_str(` の後は引数名 `fmt`、`.to_str(fmt = "` の後は形式名
 （`hex` / `hex_alpha` / `0x` / `0x_alpha` / `rgb` / `rgba` / `hsv` / `hsva`）が
-候補に出ます。`.get` / `.to_str` / `fmt` / 形式値にホバーしても説明が出て、
+候補に出ます。`.to_int(` の後は整数形式（`rgb24` / `rgba32` / `argb32`）が候補に出ます。
+`.to_str` / `.to_int` / `fmt` / 形式値にホバーしても説明が出て、
 LSP では `(` の後に signature help も表示されます（仕様は
-[`design/01-language.md`](design/01-language.md) §5.10）。
+[`spec/language.md`](spec/language.md) §6.3）。
 
 なお単一出力ノードの値（`IMAGE` 等のソケット値そのもの）や `int` 等の
 プリミティブにはメンバーが無いため、候補は出ず、書けば CCP0313 になります。
@@ -246,8 +245,8 @@ LSP では `(` の後に signature help も表示されます（仕様は
 
 ```chanpuru
 pub graph classical_upscale() -> Image {
-    up = n.ImageScaleBy(...)
-    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled")  // ← グラフの根
+    let up = n.ImageScaleBy(...);
+    n.SaveImage(images = up, filename_prefix = "comfyc_upscaled");  // ← グラフの根
     up                                                           // ← 戻り値 (宣言型がある場合)
 }
 ```
@@ -292,7 +291,7 @@ pub graph txt2img(
 
 ```chanpuru
 pub graph img2img(image: DynamicEnum = "example.png", ...) -> Image {
-    let img = n.LoadImage(image = image)
+    let img = n.LoadImage(image = image);
     ...
 }
 ```
@@ -309,12 +308,12 @@ bundle では enum パラメータになり、`/generate` ではプルダウン�
 これらは `COMFY_AUTOGROW_V3` 型の動的入力で、言語では `list<要素型>` として書きます。
 
 ```chanpuru
-image = n.GLSLShader(
+let image = n.GLSLShader(
     fragment_shader = r#"..."#,
     size_mode = "from_input",
     images = [img.image],
     floats = [strength],
-)
+);
 ```
 
 lowering で `images.image0`, `floats.u_float0` のような展開名に変換されます。
@@ -401,7 +400,7 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 ### Q. カスタムノードのクラスは使えますか？
 
 はい。`/object_info` に現れるクラスであれば、`n.<ClassName>(...)` で
-同じように使えます（名前空間は `use comfy.std as n` の `n` です）。
+同じように使えます（名前空間は `use comfy.std as n;` の `n` です）。
 
 ### Q. 終了コードと主な診断コードは？
 
@@ -410,7 +409,11 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 | コード | 意味 |
 |---|---|
 | CCP0103 | 文字列リテラルの終端が無い（改行を含む場合は raw string を使う） |
+| CCP0106 | 位置引数（組込み関数以外） |
+| CCP0107 | `let` 無しの変数束縛 |
+| CCP0108 | 文末の `;` が無い |
 | CCP0202 | 未定義のノードクラス |
+| CCP0209 | 未知の属性 |
 | CCP0302 | 型の不一致（ソケット型の食い違い等） |
 | CCP0303 | 必須入力が欠けている |
 | CCP0304 | 存在しない入力名 |
@@ -419,6 +422,8 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 | CCP0314 | コンパイル時定数でなければならない式（f-string 補間、演算子等） |
 | CCP0315 | graph 引数にソケット型等を指定した |
 | CCP0316 | 定数演算の失敗（0 除算・整数オーバーフロー・非有限な浮動小数） |
+| CCP0317 | `@ui` ヒントと型・既定値の不一致、色の形式の競合 |
+| CCP0318 | 未知の型コンストラクタ |
 | CCP0401 | 出力ノードが無い graph（または graph 宣言が無い） |
 
 ## その他
@@ -429,7 +434,7 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 
 ```chanpuru
 // これはコメント
-let img = n.LoadImage(image = "cfl_test.png")  // 行末コメントも可
+let img = n.LoadImage(image = "cfl_test.png");  // 行末コメントも可
 ```
 
 コメントは `comfyc fmt`（Web editor の Format）でも保持されます。
@@ -437,24 +442,16 @@ let img = n.LoadImage(image = "cfl_test.png")  // 行末コメントも可
 
 ### Q. 変数束縛に `let` は必要ですか？型注釈は付けられますか？
 
-必要ありません。`x = ...` がそのまま束縛で、`let x = ...` と同じ意味です
-（整形しても書いた形のまま保持されます）。同名への再代入は既存の束縛を置き換えます。
-
-型注釈は `let` 形式でのみ書けます（例: `let steps: int = 20`）。注釈があると右辺との
-代入可能性が検査され（CCP0301）、束縛の型は注釈側になります。注釈が無ければ右辺から
-推論します。`graph` / `fn` のパラメータと戻り値は常に型を書きます。
-
-### Q. 変数束縛に `let` は必要ですか？型注釈は付けられますか？
-
 はい、`let` が必須です。束縛はすべて `let x = ...` の形で書きます
 （再束縛も `let` で書きます。裸の `x = ...` は CCP0107 エラーになりますが、
 `comfyc fmt` は `let` を補って整形できます）。同名への再束縛は既存の束縛を置き換えます。
 
-型注釈も `let` 形式で書けます（例: `let steps: int = 20`）。注釈があると右辺との
+型注釈も `let` 形式で書けます（例: `let steps: int = 20;`）。注釈があると右辺との
 代入可能性が検査され（CCP0301）、束縛の型は注釈側になります。注釈が無ければ右辺から
-推論します。`graph` / `fn` のパラメータと戻り値は常に型を書きます。
+推論します。`graph` / `fn` のパラメータは常に型を書き、戻り値型 (`-> T`) は任意です。
 
 ### Q. 同じ変数名への再代入はできますか？
 
-できます。`let` 束縛と再代入は同じ構文で書けます
-（例: `latent` を KSampler の結果で上書きする書き方が可能です）。
+できます。再束縛も `let` で書きます（例: `let latent = n.KSampler(..., latent_image = latent, ...);`
+のように右辺で旧い `latent` を参照してから置き換えます）。
+裸の `latent = ...` は CCP0107 になります。
