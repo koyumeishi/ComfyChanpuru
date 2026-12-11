@@ -789,6 +789,43 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
 }
 
 #[test]
+fn app_member_completion_suggests_fields_and_methods() {
+    // `tint.get().to_str()` のようなチェーンでもエディタがヒントを出すこと:
+    // `.` の後のメンバー補完 (widget メソッド / ノード出力フィールド) と
+    // `.to_str(fmt = ...)` の形式名候補が /api/completion 経由で返る。
+    let mut app = App::spawn();
+    let src = "use comfy.std as n\npub graph g(tint: widget.color = \"#ffffff\") { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\"); let a = tint. }";
+    let offset = src.find("tint.").unwrap() + 5;
+    let body = serde_json::json!({"source": src, "offset": offset}).to_string();
+    let resp = app.post_json("/api/completion", &body);
+    let b = json_body(&resp);
+    assert!(b.contains("\"label\":\"get\""), "get suggestion: {b}");
+    assert!(b.contains("\"label\":\"to_str\""), "to_str suggestion: {b}");
+    assert!(b.contains("\"kind\":\"method\""), "method kind: {b}");
+
+    // `ckpt.` → CheckpointLoaderSimple の出力フィールド
+    let offset2 = src.find("tint.").unwrap();
+    let src2 = src.replace("let a = tint.", "let a = ckpt.");
+    let body2 = serde_json::json!({"source": src2, "offset": offset2 + "ckpt.".len()}).to_string();
+    let resp2 = app.post_json("/api/completion", &body2);
+    let b2 = json_body(&resp2);
+    assert!(b2.contains("\"label\":\"model\""), "model field: {b2}");
+    assert!(b2.contains("\"label\":\"clip\""), "clip field: {b2}");
+    assert!(b2.contains("\"label\":\"vae\""), "vae field: {b2}");
+
+    // `tint.get().to_str(fmt = ` → 形式名候補
+    let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = ";
+    let body3 = serde_json::json!({"source": src3, "offset": src3.len()}).to_string();
+    let resp3 = app.post_json("/api/completion", &body3);
+    let b3 = json_body(&resp3);
+    assert!(b3.contains("\"label\":\"hex\""), "hex format: {b3}");
+    assert!(b3.contains("\"label\":\"0x\""), "0x format: {b3}");
+    assert!(b3.contains("\"label\":\"hsva\""), "hsva format: {b3}");
+
+    app.stop();
+}
+
+#[test]
 fn app_input_files_endpoint_lists_server_images() {
     let mut app = App::spawn();
     let comfy = spawn_mock_comfyui();

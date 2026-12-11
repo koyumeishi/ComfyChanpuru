@@ -34,7 +34,8 @@ pub graph classical_upscale() -> Image {
   生成アプリ側でフォームを自動生成できます
 - **一方向コンパイル** — `.chanpuru` → `prompt.json` の一方向に特化しています。
   既存 workflow の移行は LLM 等に `.chanpuru` を書かせる想定で、逆変換は持ちません
-- **LSP** — 診断・補完・hover・signature help・定義ジャンプ・整形
+- **LSP** — 診断・補完（`.get()` / `.to_str(fmt = ...)` 等のメンバーも提案）・
+  hover・signature help・定義ジャンプ・整形
 - **実サーバ検証済み** — 実 ComfyUI（CPU）で古典的処理グラフの実行と
   workflow.json 形状一致、WebSocket 進捗表示まで確認しています
 
@@ -211,8 +212,13 @@ debug-map: graph classical_upscale (3 steps)
 cargo run -p comfyc-lsp
 ```
 
-対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名）、
-hover、signature help、定義ジャンプ、document symbols、formatting。
+対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名・
+メンバ）、hover、signature help、定義ジャンプ、document symbols、formatting。
+メンバ補完はレシーバの型から候補を出し、チェーンにも効きます。たとえば
+`tint.` と打てば `get` / `to_str`、`tint.get().` と打てば `to_str`、
+`ckpt.`（CheckpointLoaderSimple の結果）と打てば `model` / `clip` / `vae` が
+出て、`to_str(fmt = "` の後は形式名（`hex` / `0x` / `rgb` …）を選べます
+（詳細は [docs/design/01-language.md](docs/design/01-language.md) §5.10）。
 
 ### Web UI エディタ（comfyc-web）
 
@@ -307,8 +313,12 @@ bundle.json からパラメータフォームで生成するページは
 （提供元モジュール `python_module` の階層）/ **Flat** の3モードを
 切り替えられ、ツリーは開閉できて件数を表示します。
 入力中は LSP と同じ補完ロジック（`comfyc-lsp` の `features`）を
-`/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名の
-候補をポップアップ表示します（`n.` の後、`(` の後、Ctrl+Space）。
+`/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名に加えて
+**メンバ**（`.` の後のフィールド／メソッド）もポップアップ表示します
+（`n.` の後、変数や呼び出しの後の `.`、`(` の後、Ctrl+Space）。
+`ckpt.` なら出力の `model` / `clip` / `vae`、`tint.` なら `get` / `to_str`、
+`tint.get().` なら `to_str` が出て、メソッドを選ぶと `(` が続きます。
+`.to_str(fmt = "` の後は形式名の候補も出ます
 ツールバーの **Samples** から同梱サンプル
 （[examples/](examples/)）を読み込むこともできます。
 

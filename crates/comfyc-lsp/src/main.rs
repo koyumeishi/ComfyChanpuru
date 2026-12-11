@@ -53,7 +53,14 @@ impl LanguageServer for Backend {
                 )),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 completion_provider: Some(CompletionOptions {
-                    trigger_characters: Some(vec![".".to_owned(), "\"".to_owned()]),
+                    // `.` でメンバー候補、(`=`/`,`/`(` で引数名・形式名などの文脈候補。
+                    trigger_characters: Some(vec![
+                        ".".to_owned(),
+                        "\"".to_owned(),
+                        "(".to_owned(),
+                        ",".to_owned(),
+                        "=".to_owned(),
+                    ]),
                     ..Default::default()
                 }),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),

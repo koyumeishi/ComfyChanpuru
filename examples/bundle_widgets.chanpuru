@@ -10,6 +10,8 @@ use comfy.std as n
 // `.get()` で取り出せます (どちらも同じ値です)。
 // 色の出力形式は `.to_str(fmt = ...)` で chanpuru 側が決めます
 // ("hex" / "hex_alpha" / "0x" / "0x_alpha" / "rgb" / "rgba" / "hsv" / "hsva")。
+// エディタでは `.` を打つと候補が出ます:
+// `tint.` → get / to_str、`tint.get().` → to_str、`ckpt.` → model / clip / vae。
 
 pub graph bundle_widgets(
     prompt: str = "a cat sitting on a roof",

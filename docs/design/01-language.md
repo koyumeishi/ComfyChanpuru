@@ -433,6 +433,27 @@ let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
 - 0 での除算・剰余、整数オーバーフロー、非有限 (inf / NaN) になる
   浮動小数演算は CCP0316 (定数評価の失敗) として報告される。
 
+### 5.10 メンバーアクセスとメソッド
+
+`.` の後に書ける名前はレシーバの型で決まる。エディタ (LSP / Web) は
+`.` を打った時点で推論したレシーバ型から候補を提案し、メソッド名・
+`fmt` 引数・形式値には hover と signature help も付く
+(`tint.get().to_str(fmt = "0x")` のようなチェーンでも、各段の型を追う)。
+
+| レシーバ | `.` の後に書けるもの |
+|---|---|
+| 複数出力ノードの戻り値（レコード） | フィールド（`output_name` 小文字化）。例: `ckpt.model` / `ckpt.clip` / `ckpt.vae` |
+| レコード型の値（パラメータ・`let` 注釈・`fn` 戻り値） | フィールド名。例: `pt.x` |
+| `widget.*` 型の値 | `.get()` のみ。内側の型をそのまま返す恒等メソッド（§5.4） |
+| `widget.color` の値 / 色値（`color` 型） | `.to_str(fmt = ...)`。`widget.color` では `.get()` も可で、`tint.get().to_str(...)` と連鎖できる |
+
+- `.to_str()` の引数は `fmt` のみで、値は定数文字列
+  (`hex` / `hex_alpha` / `0x` / `0x_alpha` / `rgb` / `rgba` / `hsv` / `hsva`、
+  未指定は `hex`)。形式の決め方は [`08-generate-widgets.md`](08-generate-widgets.md) §6。
+- フィールド参照は大小文字を区別しない（`ckpt.Clip` でも解決する）。
+- 単一出力ノードの値やプリミティブ型等にメンバーは無く、
+  フィールドアクセスは CCP0313 になる。
+
 ---
 
 ## 6. 決定事項 (2026-12-09 ユーザー判断)

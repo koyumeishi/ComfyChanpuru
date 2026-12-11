@@ -211,6 +211,28 @@ n.KSampler(model = m, seed = 42, steps = 20)
 n.KSampler(seed = 42, model = m, steps = 20)
 ```
 
+### Q. `.` の後に何が書けるか分かりません。補完でヒントは出ますか？
+
+出ます。Web エディタ／LSP で変数や呼び出しの後に `.` を打つ（または
+Ctrl+Space）と、レシーバの型に応じたメンバーが候補に出ます。
+メソッドを選ぶと `(` が続きます。
+
+- `ckpt.`（`CheckpointLoaderSimple` の結果）→ `model` / `clip` / `vae`
+  （出力フィールド。ノード呼び出し直後の `n.CheckpointLoaderSimple(...).` でも同じ）
+- `tint.`（`widget.color` パラメータ）→ `get` / `to_str`
+- `tint.get().` → `to_str` のみ（`.get()` の戻り値は色値）
+- `outline.`（`widget.checkbox<bool>` 等の他の `widget.*`）→ `get` のみ
+- レコード型のパラメータ／`fn` 戻り値 → そのフィールド名
+
+`.to_str(` の後は引数名 `fmt`、`.to_str(fmt = "` の後は形式名
+（`hex` / `hex_alpha` / `0x` / `0x_alpha` / `rgb` / `rgba` / `hsv` / `hsva`）が
+候補に出ます。`.get` / `.to_str` / `fmt` / 形式値にホバーしても説明が出て、
+LSP では `(` の後に signature help も表示されます（仕様は
+[`design/01-language.md`](design/01-language.md) §5.10）。
+
+なお単一出力ノードの値（`IMAGE` 等のソケット値そのもの）や `int` 等の
+プリミティブにはメンバーが無いため、候補は出ず、書けば CCP0313 になります。
+
 ## graph / fn / 出力について
 
 ### Q. `graph` と `fn` の違いは何ですか？

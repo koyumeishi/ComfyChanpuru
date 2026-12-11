@@ -242,7 +242,7 @@ ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ
 | 機能 | 実装 | 優先度 |
 |---|---|---|
 | diagnostics (parse/type/range/combo) | typeck | P0 |
-| completion (ノード名、引数名、列挙値) | schema + resolve | P0 |
+| completion (ノード名、引数名、列挙値、メンバ) | schema + resolve | P0 |
 | hover (ノード説明、引数の説明、型) | schema (`description`, `tooltip`) | P0 |
 | signature help (引数一覧、required マーク) | schema | P0 |
 | go-to-definition (変数、use、ノード定義) | resolve | P0 |
@@ -273,6 +273,13 @@ ComfyUI 側でも実行されないため、デバッグ時間の浪費を防ぐ
 1. 未指定の `required` 引数を先に、`optional` を後に。
 2. 既に指定済みの引数は出さない。
 3. 各引数の型とデフォルトをラベルに表示。
+
+変数・呼び出しの後の `.` の位置 (`ckpt.|`、`tint.|`、`tint.get().|`) では:
+1. レシーバの型を推論し、ノード出力レコードのフィールド、レコード型の
+   フィールド、`widget.*` の `.get()`、色の `.to_str(fmt = ...)` 等の
+   メンバー候補を出す (チェーン連鎖にも対応)。
+2. `.to_str(|)` では `fmt` 引数名、`.to_str(fmt = "|")` では形式名
+   (`hex` / `0x` / ...) を出す。hover / signature help でも同じ情報を示す。
 
 ### 6.2 サーバとの連携
 

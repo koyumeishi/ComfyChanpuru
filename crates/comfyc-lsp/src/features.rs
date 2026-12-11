@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use comfyc_schema::{ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef};
 use comfyc_syntax::ast::*;
+use comfyc_typeck::{ty_from_type_expr, Ty, WidgetKind};
 use comfyc_syntax::cst::{parse_cst, SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
 use tower_lsp_server::ls_types::*;
@@ -222,7 +223,22 @@ pub fn completion_items(
     let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
-    let at = token_at(&root, offset);
+    let at = token_at(&root, offset).or_else(|| {
+        // カーソルが空白の後 (例: `fmt = ` の末尾) でトークンに当たらない場合は
+        // 直前の非空白文字の位置で取り直す (祖先関係はそのトークンのものを使う)。
+        let mut p = offset;
+        while p > 0 {
+            match source[..p].chars().last() {
+                Some(c) if c.is_whitespace() => p -= c.len_utf8(),
+                _ => break,
+            }
+        }
+        if p < offset && p > 0 {
+            token_at(&root, p)
+        } else {
+            None
+        }
+    });
 
     // 前方単語と直前の文字
     let (prefix, word_start) = current_word(source, offset);
@@ -232,9 +248,12 @@ pub fn completion_items(
         None
     };
 
-    // 1. 文字列トークン内: 列挙値 (enum widget) の候補
+    // 1. 文字列トークン内: 列挙値 (enum widget) / `.to_str(fmt = "...")` の形式名
     if let Some((tok, path)) = &at {
         if matches!(tok.kind(), SyntaxKind::Str | SyntaxKind::FStr) {
+            if is_to_str_fmt_arg(path) {
+                return color_format_items(&prefix);
+            }
             if let Some(items) = enum_value_items(path, schema) {
                 return items;
             }
@@ -260,8 +279,12 @@ pub fn completion_items(
             }
             return Vec::new();
         }
-        // レコード変数のフィールドは型情報なしには出せないため空を返す
-        return Vec::new();
+        // それ以外はレシーバのメンバー (ノード出力レコードのフィールド /
+        // widget の `.get()` / 色の `.to_str()` 等) を型推論から提案する。
+        // `tint.get().to_str()` のようなチェーンにも効くよう、`.` の直前の
+        // 式全体をレシーバとして評価する (member_items 参照)。
+        let dot_pos = word_start - 1;
+        return member_items(source, dot_pos, &prefix, schema);
     }
 
     // 3. ARG_LIST 内: 引数名 / 列挙値 / 変数
@@ -316,6 +339,41 @@ pub fn completion_items(
                             }
                             return variable_items(source, offset, &prefix);
                         }
+                    }
+                }
+            }
+            // `.to_str(...)` / `.get()`: 唯一の引数 `fmt` と色形式名を提案する。
+            // (`.get()` は引数を取らない。値位置の変数候補も出さない。)
+            if let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) {
+                if let Some((_, fname)) = callee_field_parts(call) {
+                    if fname == "to_str" {
+                        if after_open_or_comma || on_name_token {
+                            let fmt_used = sig_children(arg_list).iter().any(|e| {
+                                if let NodeOrToken::Node(n) = e {
+                                    if n.kind() == SyntaxKind::Arg {
+                                        let (_, ae) = node_range(n);
+                                        let is_current = arg_node
+                                            .is_some_and(|a| node_range(a) == node_range(n));
+                                        return !is_current
+                                            && ae <= offset
+                                            && arg_name(n).is_some_and(|(nm, _)| nm == "fmt");
+                                    }
+                                }
+                                false
+                            });
+                            return if fmt_used {
+                                Vec::new()
+                            } else {
+                                vec![to_str_fmt_item()]
+                            };
+                        }
+                        if current_name.as_deref() == Some("fmt") {
+                            return color_format_items(&prefix);
+                        }
+                        return Vec::new();
+                    }
+                    if fname == "get" {
+                        return Vec::new();
                     }
                 }
             }
@@ -456,7 +514,25 @@ fn math_builtin_items(prefix: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
+/// ノード配下の IDENT トークンを出現順に再帰収集する。
+/// チェーン (`tint.get().to_str` のような入れ子の Field/Call) でも
+/// 先頭と末尾を取り出せるようにするためのもの。
+fn collect_ident_tokens(node: &SyntaxNode, out: &mut Vec<(String, (usize, usize))>) {
+    for el in node.children_with_tokens() {
+        match el {
+            NodeOrToken::Token(t) => {
+                if t.kind() == SyntaxKind::Ident {
+                    out.push((t.text().to_owned(), token_range(&t)));
+                }
+            }
+            NodeOrToken::Node(n) => collect_ident_tokens(&n, out),
+        }
+    }
+}
+
 /// CALL_EXPR の callee が `alias.Field` 形なら (alias, field) を返す。
+/// チェーン呼び出し (`tint.get().to_str(...)`) では先頭の識別子と
+/// 最後のフィールド名 (`to_str`) を返す。
 fn callee_field_parts(call: &SyntaxNode) -> Option<(String, String)> {
     let elems = sig_children(call);
     let callee = elems.first()?;
@@ -466,20 +542,605 @@ fn callee_field_parts(call: &SyntaxNode) -> Option<(String, String)> {
     if n.kind() != SyntaxKind::FieldExpr {
         return None;
     }
-    let idents: Vec<String> = sig_children(n)
-        .iter()
-        .filter_map(|e| match e {
-            NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
-                Some(t.text().to_owned())
-            }
-            _ => None,
-        })
-        .collect();
+    let mut idents = Vec::new();
+    collect_ident_tokens(n, &mut idents);
     if idents.len() >= 2 {
-        let field = idents.last()?.clone();
-        Some((idents[0].clone(), field))
+        let field = idents.last()?.0.clone();
+        Some((idents[0].0.clone(), field))
     } else {
         None
+    }
+}
+
+// ---- メンバー補完 (`.` の後のフィールド / メソッド) ----
+
+/// 色形式名 → 出力例 (`.to_str(fmt = ...)` の候補表示用)。
+fn color_format_example(fmt: &str) -> &'static str {
+    match fmt {
+        "hex" => "\"#rrggbb\"",
+        "hex_alpha" => "\"#rrggbbaa\"",
+        "0x" => "\"0xrrggbb\"",
+        "0x_alpha" => "\"0xrrggbbaa\"",
+        "rgb" => "\"rgb(r, g, b)\"",
+        "rgba" => "\"rgba(r, g, b, a)\"",
+        "hsv" => "\"hsv(h, s%, v%)\"",
+        "hsva" => "\"hsva(h, s%, v%, a)\"",
+        _ => "",
+    }
+}
+
+fn color_format_doc() -> String {
+    let mut s = String::from("Color output format (constant string; default `\"hex\"`):\n");
+    for fmt in comfyc_graph::COLOR_FORMATS {
+        s.push_str(&format!("- `{fmt}` → `{}`\n", color_format_example(fmt)));
+    }
+    s.trim_end().to_owned()
+}
+
+fn color_format_items(prefix: &str) -> Vec<CompletionItem> {
+    comfyc_graph::COLOR_FORMATS
+        .iter()
+        .filter(|f| f.starts_with(prefix))
+        .map(|f| CompletionItem {
+            label: (*f).to_owned(),
+            kind: Some(CompletionItemKind::ENUM_MEMBER),
+            detail: Some(color_format_example(f).to_owned()),
+            documentation: markdown_doc(&format!(
+                "`{f}` → {}\n\n{}",
+                color_format_example(f),
+                color_format_doc()
+            )),
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn to_str_fmt_item() -> CompletionItem {
+    CompletionItem {
+        label: "fmt".to_owned(),
+        kind: Some(CompletionItemKind::PROPERTY),
+        detail: Some("str · optional".to_owned()),
+        documentation: markdown_doc(&format!(
+            "The only argument of `.to_str()` — the color output format.\n\n{}",
+            color_format_doc()
+        )),
+        ..Default::default()
+    }
+}
+
+fn get_method_doc(kind: WidgetKind, inner: &Ty) -> String {
+    let mut doc = format!(
+        "Returns the inner `{inner}` value of this `widget.{}` value. \
+         `.get()` is the identity — the value can also be used directly, \
+         but calling `.get()` makes the widget origin explicit at the use site.",
+        kind.as_str()
+    );
+    if kind == WidgetKind::Color {
+        doc.push_str(
+            "\n\nFor colors, chain `.to_str(fmt = \"...\")` to choose the \
+             output format, e.g. `tint.get().to_str(fmt = \"0x\")`.",
+        );
+    }
+    doc
+}
+
+fn get_method_item(kind: WidgetKind, inner: &Ty) -> CompletionItem {
+    let doc = get_method_doc(kind, inner);
+    CompletionItem {
+        label: "get".to_owned(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!("get() -> {inner}")),
+        documentation: markdown_doc(&doc),
+        ..Default::default()
+    }
+}
+
+fn to_str_method_doc() -> String {
+    format!(
+        "Converts a color value to `str` (no implicit conversion exists).\n\n{}",
+        color_format_doc()
+    )
+}
+
+fn to_str_method_item() -> CompletionItem {
+    CompletionItem {
+        label: "to_str".to_owned(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some("to_str(fmt = \"hex\") -> str".to_owned()),
+        documentation: markdown_doc(&to_str_method_doc()),
+        ..Default::default()
+    }
+}
+
+/// `path` が `.to_str(fmt = ...)` の `fmt` 引数内かどうか。
+fn is_to_str_fmt_arg(path: &[SyntaxNode]) -> bool {
+    let Some(arg) = ancestor_of_kind(path, SyntaxKind::Arg) else {
+        return false;
+    };
+    let Some((name, _)) = arg_name(arg) else {
+        return false;
+    };
+    if name != "fmt" {
+        return false;
+    }
+    let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) else {
+        return false;
+    };
+    callee_field_parts(call).is_some_and(|(_, f)| f == "to_str")
+}
+
+/// 型からメンバーの候補を作る (レコードのフィールド / widget のメソッド / 色のメソッド)。
+fn members_of_ty(ty: &Ty, prefix: &str) -> Vec<CompletionItem> {
+    let lower = prefix.to_lowercase();
+    let mut items = Vec::new();
+    match ty {
+        Ty::Widget { kind, inner } => {
+            items.push(get_method_item(*kind, inner));
+            if *kind == WidgetKind::Color {
+                items.push(to_str_method_item());
+            }
+        }
+        Ty::Color => items.push(to_str_method_item()),
+        Ty::Record(fields) => {
+            for (name, fty) in fields {
+                items.push(CompletionItem {
+                    label: name.clone(),
+                    kind: Some(CompletionItemKind::FIELD),
+                    detail: Some(fty.to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        _ => {}
+    }
+    items
+        .into_iter()
+        .filter(|i| i.label.to_lowercase().starts_with(&lower))
+        .collect()
+}
+
+/// `.` の直前の式 (レシーバ) の型を推論する。
+///
+/// まず AST から「span の末尾が `.` の位置に一致する式」を探す (let 値や
+/// 引数値の中ではパーサ回復後もレシーバが残る)。見つからない場合
+/// (ブロック末尾式の `tint.` のように回復で消える位置) はテキストを
+/// 後方走査してレシーバを取り出し、単独式としてパースし直す。
+fn receiver_ty_at(source: &str, dot_pos: usize, schema: Option<&SchemaSet>) -> Option<Ty> {
+    let (file, _diags) = comfyc_syntax::parse_source(source);
+    let decl = file.items.iter().find_map(|i| match i {
+        Item::Decl(d) if d.span.start <= dot_pos && dot_pos <= d.span.end => Some(d),
+        _ => None,
+    })?;
+    let bindings = bindings_upto(source, &file, dot_pos);
+    let aliases = aliases_of(&file);
+    let expr = find_expr_ending_at_in_block(&decl.body, dot_pos).or_else(|| {
+        let (s, e) = receiver_text_span(source, dot_pos)?;
+        parse_expr_text(&source[s..e])
+    })?;
+    infer_typed(&expr, &bindings, &file, schema, &aliases, 0, &mut Vec::new())
+}
+
+fn member_items(
+    source: &str,
+    dot_pos: usize,
+    prefix: &str,
+    schema: Option<&SchemaSet>,
+) -> Vec<CompletionItem> {
+    let Some(ty) = receiver_ty_at(source, dot_pos, schema) else {
+        return Vec::new();
+    };
+    members_of_ty(&ty, prefix)
+}
+
+fn find_expr_ending_at_in_block(block: &Block, end: usize) -> Option<Expr> {
+    for stmt in &block.stmts {
+        let hit = match &stmt.kind {
+            StmtKind::Let { value, .. } => find_expr_ending_at(value, end),
+            StmtKind::Expr(e) => find_expr_ending_at(e, end),
+            StmtKind::For { iter, body, .. } => find_expr_ending_at(iter, end)
+                .or_else(|| find_expr_ending_at_in_block(body, end)),
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => find_expr_ending_at(cond, end)
+                .or_else(|| find_expr_ending_at_in_block(then_block, end))
+                .or_else(|| {
+                    else_block
+                        .as_ref()
+                        .and_then(|b| find_expr_ending_at_in_block(b, end))
+                }),
+        };
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    block
+        .trailing
+        .as_ref()
+        .and_then(|t| find_expr_ending_at(t, end))
+}
+
+fn find_expr_ending_at(expr: &Expr, end: usize) -> Option<Expr> {
+    let child_hit = match &expr.kind {
+        ExprKind::Field { base, .. } => find_expr_ending_at(base, end),
+        ExprKind::Call { callee, args } => find_expr_ending_at(callee, end).or_else(|| {
+            args.iter().find_map(|a| find_expr_ending_at(&a.value, end))
+        }),
+        ExprKind::List(items) => items.iter().find_map(|e| find_expr_ending_at(e, end)),
+        ExprKind::Range { start, end: e2, .. } => {
+            find_expr_ending_at(start, end).or_else(|| find_expr_ending_at(e2, end))
+        }
+        ExprKind::Unary { expr, .. } => find_expr_ending_at(expr, end),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            find_expr_ending_at(lhs, end).or_else(|| find_expr_ending_at(rhs, end))
+        }
+        _ => None,
+    };
+    if child_hit.is_some() {
+        return child_hit;
+    }
+    if expr.span.end == end {
+        Some(expr.clone())
+    } else {
+        None
+    }
+}
+
+fn char_before(s: &str, pos: usize) -> Option<char> {
+    s[..pos.min(s.len())].chars().last()
+}
+
+fn skip_ws_back(s: &str, mut pos: usize) -> usize {
+    while pos > 0 {
+        let c = match char_before(s, pos) {
+            Some(c) => c,
+            None => break,
+        };
+        if !c.is_whitespace() {
+            break;
+        }
+        pos -= c.len_utf8();
+    }
+    pos
+}
+
+fn is_escaped_at(s: &str, idx: usize) -> bool {
+    let mut n = 0usize;
+    let mut pos = idx;
+    while pos > 0 && s.as_bytes()[pos - 1] == b'\\' {
+        n += 1;
+        pos -= 1;
+    }
+    n % 2 == 1
+}
+
+/// 閉じ括弧の位置から対応する開き括弧を探す (文字列リテラル内は数えない)。
+fn matching_open_paren(s: &str, close_pos: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut pos = close_pos + 1;
+    while pos > 0 {
+        let c = char_before(s, pos)?;
+        let start = pos - c.len_utf8();
+        if in_str {
+            if c == '"' && !is_escaped_at(s, start) {
+                in_str = false;
+            }
+        } else if c == '"' {
+            in_str = true;
+        } else if c == ')' {
+            depth += 1;
+        } else if c == '(' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(start);
+            }
+        }
+        pos = start;
+    }
+    None
+}
+
+/// テキストを後方走査して、`.` の直前の式 (チェーン) の範囲を取り出す。
+/// (例: `tint.get().` → `tint.get()`、`n.Foo(x = 1).` → その呼び出し全体)
+fn receiver_text_span(s: &str, dot_pos: usize) -> Option<(usize, usize)> {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut pos = dot_pos;
+    loop {
+        pos = skip_ws_back(s, pos);
+        if pos == 0 {
+            break;
+        }
+        let c = char_before(s, pos)?;
+        let seg_start = if c == ')' {
+            matching_open_paren(s, pos - 1)?
+        } else if is_word(c) {
+            let mut p = pos;
+            while p > 0 {
+                let pc = char_before(s, p)?;
+                if !is_word(pc) {
+                    break;
+                }
+                p -= pc.len_utf8();
+            }
+            p
+        } else {
+            break;
+        };
+        pos = seg_start;
+        let p2 = skip_ws_back(s, pos);
+        if p2 == 0 {
+            break;
+        }
+        let prev = char_before(s, p2)?;
+        if prev == '.' {
+            pos = p2 - 1;
+            continue;
+        }
+        // 呼び出しの callee 名 (例: `tint.get()` の `get`) を取り込む。
+        if c == ')' && is_word(prev) {
+            pos = p2;
+            continue;
+        }
+        break;
+    }
+    if pos < dot_pos {
+        Some((pos, dot_pos))
+    } else {
+        None
+    }
+}
+
+/// 式テキストを単独でパースして AST 式を取り出す (レシーバ評価用)。
+fn parse_expr_text(text: &str) -> Option<Expr> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let wrapped = format!("pub graph __member_probe__() {{ let __r = {text} }}");
+    let (file, _diags) = comfyc_syntax::parse_source(&wrapped);
+    for item in &file.items {
+        if let Item::Decl(d) = item {
+            for stmt in &d.body.stmts {
+                if let StmtKind::Let { value, .. } = &stmt.kind {
+                    if matches!(&value.kind, ExprKind::Ident(n) if n.is_empty() || n == ".") {
+                        return None;
+                    }
+                    return Some(value.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn socket_ty_like(name: &str) -> Ty {
+    // comfyc-typeck の socket_ty と同じ規則 (プリミティブ出力の写像)。
+    match name {
+        "*" => Ty::Any,
+        "INT" => Ty::Int,
+        "FLOAT" => Ty::Float,
+        "STRING" => Ty::Str,
+        "BOOLEAN" => Ty::Bool,
+        other => Ty::Socket(other.to_uppercase()),
+    }
+}
+
+fn node_call_ty(class: &str, schema: &SchemaSet) -> Option<Ty> {
+    let ns = schema.get(class)?;
+    Some(match ns.outputs.len() {
+        0 => Ty::Unit,
+        1 => socket_ty_like(&ns.outputs[0]),
+        _ => Ty::Record(
+            ns.output_names
+                .iter()
+                .zip(ns.outputs.iter())
+                .map(|(n, t)| (n.to_lowercase(), socket_ty_like(t)))
+                .collect(),
+        ),
+    })
+}
+
+fn alias_path_of(file: &File, alias: &str) -> Option<String> {
+    for item in &file.items {
+        if let Item::Use(u) = item {
+            let a = u
+                .alias
+                .clone()
+                .or_else(|| u.path.last().cloned())
+                .unwrap_or_default();
+            if a == alias {
+                return Some(u.path.join("."));
+            }
+        }
+    }
+    None
+}
+
+/// 補完/hover/signature 用の浅い型推論 (`Ty` を返す版)。
+/// 型検査そのものは typeck の領分で、ここは「候補を出すために十分な精度」でよい。
+fn infer_typed(
+    expr: &Expr,
+    bindings: &[BindingInfo],
+    file: &File,
+    schema: Option<&SchemaSet>,
+    aliases: &HashSet<String>,
+    depth: usize,
+    seen: &mut Vec<usize>,
+) -> Option<Ty> {
+    if depth > 8 {
+        return None;
+    }
+    match &expr.kind {
+        ExprKind::Int(_) => Some(Ty::Int),
+        ExprKind::Float(_) => Some(Ty::Float),
+        ExprKind::Str(_) | ExprKind::FString(_) => Some(Ty::Str),
+        ExprKind::Bool(_) => Some(Ty::Bool),
+        ExprKind::Ident(name) => {
+            let Some(b) = bindings.iter().rev().find(|b| &b.name == name) else {
+                // 束縛が無い `random` は seed リテラル (typeck と同じ規則)。
+                return if name == "random" {
+                    Some(Ty::Seed)
+                } else {
+                    None
+                };
+            };
+            if seen.contains(&b.span.start) {
+                return None;
+            }
+            if let Some(te) = &b.ty {
+                return Some(ty_from_type_expr(te));
+            }
+            seen.push(b.span.start);
+            let out = match b.kind {
+                BindingKind::Let => b.init.as_ref().and_then(|init| {
+                    infer_typed(init, bindings, file, schema, aliases, depth + 1, seen)
+                }),
+                BindingKind::For => match b.iter.as_ref() {
+                    Some(iter) => match infer_typed(
+                        iter, bindings, file, schema, aliases, depth + 1, seen,
+                    ) {
+                        Some(Ty::List(elem)) => Some(*elem),
+                        _ => None,
+                    },
+                    None => None,
+                },
+                BindingKind::Param => None,
+            };
+            seen.pop();
+            out
+        }
+        ExprKind::Field { base, name, .. } => {
+            if let ExprKind::Ident(a) = &base.kind {
+                if aliases.contains(a) {
+                    return None; // 名前空間パスは値ではない
+                }
+            }
+            let bt = infer_typed(base, bindings, file, schema, aliases, depth + 1, seen)?;
+            match bt.unraw().clone() {
+                Ty::Record(fields) => fields
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                    .map(|(_, t)| t.clone()),
+                _ => None,
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            match &callee.kind {
+                ExprKind::Field { base, name, .. } => {
+                    if name == "get" {
+                        return match infer_typed(
+                            base, bindings, file, schema, aliases, depth + 1, seen,
+                        )? {
+                            Ty::Widget { inner, .. } => Some((*inner).clone()),
+                            _ => None,
+                        };
+                    }
+                    if name == "to_str" {
+                        return match infer_typed(
+                            base, bindings, file, schema, aliases, depth + 1, seen,
+                        )? {
+                            Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. } => {
+                                Some(Ty::Str)
+                            }
+                            _ => None,
+                        };
+                    }
+                    if let ExprKind::Ident(alias) = &base.kind {
+                        if aliases.contains(alias) {
+                            if alias_path_of(file, alias).as_deref()
+                                == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
+                            {
+                                // math 関数の戻り値 (int | float の近似)
+                                let any_float = args.iter().any(|a| {
+                                    matches!(
+                                        infer_typed(
+                                            &a.value,
+                                            bindings,
+                                            file,
+                                            schema,
+                                            aliases,
+                                            depth + 1,
+                                            &mut Vec::new(),
+                                        ),
+                                        Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+                                    )
+                                });
+                                return Some(if any_float { Ty::Float } else { Ty::Int });
+                            }
+                            let schema = schema?;
+                            return node_call_ty(name, schema);
+                        }
+                    }
+                    None
+                }
+                ExprKind::Ident(fname) => {
+                    if fname == "fixed" || fname == "increment" {
+                        return Some(Ty::Seed);
+                    }
+                    if let Some(decl) = file.items.iter().find_map(|i| match i {
+                        Item::Decl(d) if &d.name == fname => Some(d),
+                        _ => None,
+                    }) {
+                        if let Some(ret) = &decl.ret_ty {
+                            return Some(ty_from_type_expr(ret));
+                        }
+                        return None;
+                    }
+                    let schema = schema?;
+                    node_call_ty(fname, schema)
+                }
+                _ => None,
+            }
+        }
+        ExprKind::List(items) => {
+            let elem = items.first().and_then(|e| {
+                infer_typed(e, bindings, file, schema, aliases, depth + 1, seen)
+            });
+            Some(Ty::List(Box::new(elem.unwrap_or(Ty::Unknown))))
+        }
+        ExprKind::Range { start, .. } => {
+            let is_float = matches!(
+                infer_typed(start, bindings, file, schema, aliases, depth + 1, seen),
+                Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+            );
+            Some(Ty::List(Box::new(if is_float { Ty::Float } else { Ty::Int })))
+        }
+        ExprKind::Unary { op, expr } => match op {
+            UnOp::Not => Some(Ty::Bool),
+            UnOp::Neg => infer_typed(expr, bindings, file, schema, aliases, depth + 1, seen),
+        },
+        ExprKind::Binary { op, lhs, rhs } => match op {
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::And
+            | BinOp::Or => Some(Ty::Bool),
+            _ => {
+                let floatish = |e: &Expr| {
+                    matches!(
+                        infer_typed(
+                            e,
+                            bindings,
+                            file,
+                            schema,
+                            aliases,
+                            depth + 1,
+                            &mut Vec::new()
+                        ),
+                        Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+                    )
+                };
+                Some(if floatish(rhs) || floatish(lhs) {
+                    Ty::Float
+                } else {
+                    Ty::Int
+                })
+            }
+        },
     }
 }
 
@@ -757,12 +1418,17 @@ pub fn signature_help(
     offset: usize,
     schema: Option<&SchemaSet>,
 ) -> Option<SignatureHelp> {
-    let schema = schema?;
     let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
     let (_tok, path) = token_at(&root, offset)?;
     let arg_list = ancestor_of_kind(&path, SyntaxKind::ArgList)?;
+    // メソッド (`.get()` / `.to_str()`)・math 関数・ユーザー fn を先に見る
+    // (スキーマなしでもヒントが出る)。
+    if let Some(help) = method_or_fn_signature_help(source, offset, &path, arg_list, schema) {
+        return Some(help);
+    }
+    let schema = schema?;
     let class = ancestor_of_kind(&path, SyntaxKind::CallExpr).and_then(callee_class)?;
     let ns = schema.get(&class)?;
 
@@ -865,6 +1531,218 @@ pub fn signature_help(
     })
 }
 
+fn make_signature_help(
+    label: String,
+    documentation: Option<String>,
+    parameters: Vec<ParameterInformation>,
+    active: Option<u32>,
+) -> SignatureHelp {
+    SignatureHelp {
+        signatures: vec![SignatureInformation {
+            label,
+            documentation: documentation.and_then(|d| markdown_doc(&d)),
+            parameters: Some(parameters),
+            active_parameter: active,
+        }],
+        active_signature: Some(0),
+        active_parameter: active,
+    }
+}
+
+/// 現在の引数のインデックス: 名前付き引数の位置 > 完了した引数の個数。
+fn active_param_index(
+    path: &[SyntaxNode],
+    arg_list: &SyntaxNode,
+    offset: usize,
+    names: &[String],
+) -> Option<u32> {
+    let current = ancestor_of_kind(path, SyntaxKind::Arg)
+        .and_then(|a| arg_name(a))
+        .map(|(n, _)| n)
+        .or_else(|| {
+            last_arg_before(arg_list, offset)
+                .and_then(|a| arg_name(&a).map(|(n, _)| n))
+        });
+    if let Some(name) = current {
+        if let Some(pos) = names.iter().position(|n| n == &name) {
+            return Some(pos as u32);
+        }
+    }
+    let done = sig_children(arg_list)
+        .iter()
+        .filter(|e| match e {
+            NodeOrToken::Node(n) if n.kind() == SyntaxKind::Arg => node_range(n).1 <= offset,
+            _ => false,
+        })
+        .count();
+    if names.is_empty() {
+        None
+    } else {
+        Some((done.min(names.len() - 1)) as u32)
+    }
+}
+
+/// `.get()` / `.to_str()` / math 関数 / ユーザー fn 呼び出しの signature help。
+/// ノード呼び出しは呼び出し側 (スキーマ分岐) が処理する。
+fn method_or_fn_signature_help(
+    source: &str,
+    offset: usize,
+    path: &[SyntaxNode],
+    arg_list: &SyntaxNode,
+    schema: Option<&SchemaSet>,
+) -> Option<SignatureHelp> {
+    let call = ancestor_of_kind(path, SyntaxKind::CallExpr)?;
+    let elems = sig_children(call);
+    let callee = elems.first()?;
+    match callee {
+        NodeOrToken::Node(n) if n.kind() == SyntaxKind::FieldExpr => {
+            let mut idents: Vec<(String, (usize, usize))> = Vec::new();
+            collect_ident_tokens(n, &mut idents);
+            if idents.len() < 2 {
+                return None;
+            }
+            let (fname, (fname_start, _)) = idents.last()?;
+            let (alias, _) = &idents[0];
+            // math ライブラリ関数
+            if alias_path_of_source(source, alias).as_deref()
+                == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
+            {
+                if let Some(b) = comfyc_graph::math_builtin(fname) {
+                    let names: Vec<String> = if b.unary {
+                        vec!["a".to_owned()]
+                    } else {
+                        vec!["a".to_owned(), "b".to_owned()]
+                    };
+                    let active = active_param_index(path, arg_list, offset, &names);
+                    let params = names
+                        .iter()
+                        .map(|nm| ParameterInformation {
+                            label: ParameterLabel::Simple(nm.clone()),
+                            documentation: markdown_doc("int | float"),
+                        })
+                        .collect();
+                    return Some(make_signature_help(
+                        format!("math.{fname}({}) -> int | float", names.join(", ")),
+                        Some(format!(
+                            "ComfyChanpuru math library (`{}`). Constant operands fold at \
+                             compile time; runtime operands lower to a \
+                             `ComfyMathExpression` node.",
+                            b.expression
+                        )),
+                        params,
+                        active,
+                    ));
+                }
+                return None;
+            }
+            if fname != "get" && fname != "to_str" {
+                return None;
+            }
+            // レシーバ式を取り出して型を見る (例: `tint.get` → `tint`、
+            // `tint.get().to_str` → `tint.get()`)。
+            let (callee_start, _) = node_range(n);
+            let receiver_text = source
+                .get(callee_start..*fname_start)?
+                .trim_end()
+                .trim_end_matches('.');
+            let receiver = parse_expr_text(receiver_text)?;
+            let (file, _diags) = comfyc_syntax::parse_source(source);
+            let bindings = bindings_upto(source, &file, offset);
+            let aliases = aliases_of(&file);
+            let base_ty = infer_typed(
+                &receiver,
+                &bindings,
+                &file,
+                schema,
+                &aliases,
+                0,
+                &mut Vec::new(),
+            )?;
+            if fname == "get" {
+                if let Ty::Widget { kind, inner } = &base_ty {
+                    return Some(make_signature_help(
+                        format!("get() -> {inner}"),
+                        Some(get_method_doc(*kind, inner)),
+                        Vec::new(),
+                        None,
+                    ));
+                }
+                return None;
+            }
+            // to_str
+            if matches!(
+                &base_ty,
+                Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. }
+            ) {
+                return Some(make_signature_help(
+                    "to_str(fmt: str) -> str".to_owned(),
+                    Some(to_str_method_doc()),
+                    vec![ParameterInformation {
+                        label: ParameterLabel::Simple("fmt".to_owned()),
+                        documentation: markdown_doc(&color_format_doc()),
+                    }],
+                    Some(0),
+                ));
+            }
+            None
+        }
+        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
+            let fname = t.text();
+            let (file, _diags) = comfyc_syntax::parse_source(source);
+            let decl = file.items.iter().find_map(|i| match i {
+                Item::Decl(d) if d.name == fname => Some(d),
+                _ => None,
+            })?;
+            let names: Vec<String> = decl.params.iter().map(|p| p.name.clone()).collect();
+            let active = active_param_index(path, arg_list, offset, &names);
+            let parameters: Vec<ParameterInformation> = decl
+                .params
+                .iter()
+                .map(|p| {
+                    let mut doc = format!("`{}: {}`", p.name, fmt_type(&p.ty));
+                    if let Some(def) = &p.default {
+                        if let Some(slice) = source.get(def.span.start..def.span.end) {
+                            doc.push_str(&format!(
+                                " = {}",
+                                slice.split_whitespace().collect::<Vec<_>>().join(" ")
+                            ));
+                        }
+                    }
+                    ParameterInformation {
+                        label: ParameterLabel::Simple(p.name.clone()),
+                        documentation: markdown_doc(&doc),
+                    }
+                })
+                .collect();
+            let kind_word = match decl.kind {
+                DeclKind::Graph => "pub graph",
+                DeclKind::Fn => "fn",
+            };
+            let label_params: Vec<String> = decl
+                .params
+                .iter()
+                .map(|p| format!("{}: {}", p.name, fmt_type(&p.ty)))
+                .collect();
+            let ret = match &decl.ret_ty {
+                Some(rt) => format!(" -> {}", fmt_type(rt)),
+                None => String::new(),
+            };
+            Some(make_signature_help(
+                format!("{kind_word} {fname}({}){ret}", label_params.join(", ")),
+                Some(decl_signature_hover(source, decl)),
+                parameters,
+                active,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn alias_path_of_source(source: &str, alias: &str) -> Option<String> {
+    let (file, _diags) = comfyc_syntax::parse_source(source);
+    alias_path_of(&file, alias)
+}
+
 // ---- hover ----
 
 pub fn hover_at(
@@ -959,6 +1837,74 @@ pub fn hover_at(
             range: Some(range),
         })
     };
+
+    // 4a. `.to_str(fmt = ...)` の `fmt` 引数名と形式値の文字列
+    if is_to_str_fmt_arg(&path) {
+        let on_fmt_name = ancestor_of_kind(&path, SyntaxKind::Arg)
+            .and_then(|a| arg_name(a))
+            .is_some_and(|(_, (s, e))| s == ts && e == te);
+        if on_fmt_name {
+            return mk_hover(format!(
+                "### `to_str(fmt = ...)`\n\nThe only argument of `.to_str()` — the color output format (constant string; omitted means `\"hex\"`).\n\n{}",
+                color_format_doc()
+            ));
+        }
+        if matches!(tok.kind(), SyntaxKind::Str | SyntaxKind::FStr) {
+            let value = tok.text().trim_matches('"');
+            if comfyc_graph::COLOR_FORMATS.contains(&value) {
+                return mk_hover(format!(
+                    "### `\"{value}\"`\n\nColor format `{value}` → `{}`\n\n{}",
+                    color_format_example(value),
+                    color_format_doc()
+                ));
+            }
+            return mk_hover(format!(
+                "### color format\n\n{}\n\nUnknown format `{value}` — completion (`fmt = \"` の後) lists the accepted names.",
+                color_format_doc()
+            ));
+        }
+    }
+
+    // 4b. メソッド名 `.get()` / `.to_str()`
+    if tok_text == "get" || tok_text == "to_str" {
+        for item in &file.items {
+            let Item::Decl(d) = item else { continue };
+            if let Some((base, field)) = find_field_in_block(&d.body, ts, te) {
+                if field != tok_text {
+                    continue;
+                }
+                let bindings = bindings_upto(source, &file, ts);
+                let aliases = aliases_of(&file);
+                let Some(base_ty) = infer_typed(
+                    &base,
+                    &bindings,
+                    &file,
+                    schema,
+                    &aliases,
+                    0,
+                    &mut Vec::new(),
+                ) else {
+                    continue;
+                };
+                if tok_text == "get" {
+                    if let Ty::Widget { kind, inner } = &base_ty {
+                        return mk_hover(format!(
+                            "### `get()`\n\n`{base_ty}` → `{inner}`\n\n{}",
+                            get_method_doc(*kind, inner)
+                        ));
+                    }
+                } else if matches!(
+                    &base_ty,
+                    Ty::Color | Ty::Widget { kind: WidgetKind::Color, .. }
+                ) {
+                    return mk_hover(format!(
+                        "### `to_str(fmt = ...)`\n\n`{base_ty}` → `str`\n\n{}",
+                        to_str_method_doc()
+                    ));
+                }
+            }
+        }
+    }
 
     // 4. 宣言名 (graph/fn) と helper 呼び出し
     for item in &file.items {
@@ -2022,6 +2968,178 @@ mod tests {
         assert!(labels.contains(&"model"), "{labels:?}");
         assert!(labels.contains(&"seed"), "{labels:?}");
         assert!(labels.contains(&"steps"), "{labels:?}");
+    }
+
+    #[test]
+    fn completes_node_output_fields_after_dot() {
+        let schema = test_schema();
+        // let 変数経由 (`ckpt.` → model / clip / vae)
+        let src = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt. }";
+        let offset = src.find("ckpt. }").unwrap() + "ckpt.".len();
+        let items = completion_items(src, offset, Some(&schema));
+        let got = labels(&items);
+        assert!(got.contains(&"model"), "{got:?}");
+        assert!(got.contains(&"clip"), "{got:?}");
+        assert!(got.contains(&"vae"), "{got:?}");
+        let model = items.iter().find(|i| i.label == "model").unwrap();
+        assert_eq!(model.detail.as_deref(), Some("MODEL"), "{model:?}");
+        // 絞り込み: `ckpt.cl` → clip のみ
+        let src2 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt.cl }";
+        let offset2 = src2.find("ckpt.cl").unwrap() + "ckpt.cl".len();
+        let items2 = completion_items(src2, offset2, Some(&schema));
+        assert_eq!(labels(&items2), vec!["clip"], "{:?}", labels(&items2));
+        // ノード呼び出し直後 (`n.CheckpointLoaderSimple(...).`)
+        let src3 = "use comfy.std as n\npub graph g() { let c = n.CheckpointLoaderSimple(ckpt_name = \"m\"). }";
+        let offset3 = src3.find("\").").unwrap() + 3;
+        let items3 = completion_items(src3, offset3, Some(&schema));
+        let got3 = labels(&items3);
+        assert!(got3.contains(&"clip"), "{got3:?}");
+        // ブロック末尾式 (`ckpt.` の回復で AST から消える位置) でもテキスト走査で拾う
+        let src4 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); ckpt. }";
+        let offset4 = src4.rfind("ckpt.").unwrap() + "ckpt.".len();
+        let items4 = completion_items(src4, offset4, Some(&schema));
+        assert!(labels(&items4).contains(&"vae"), "{:?}", labels(&items4));
+    }
+
+    #[test]
+    fn completes_record_typed_param_fields() {
+        let src = "fn h(pt: {x: int, y: float}) -> int { let v = pt. }";
+        let offset = src.find("pt.").unwrap() + 3;
+        let items = completion_items(src, offset, None);
+        let got = labels(&items);
+        assert!(got.contains(&"x"), "{got:?}");
+        assert!(got.contains(&"y"), "{got:?}");
+        // fn の戻り値がレコードの場合も呼び出し直後で拾える
+        let src2 = "fn make() -> {x: int, y: int} { 1 }\npub graph g() { let p = make(). }";
+        let offset2 = src2.find("make().").unwrap() + "make().".len();
+        let items2 = completion_items(src2, offset2, None);
+        let got2 = labels(&items2);
+        assert!(got2.contains(&"x"), "{got2:?}");
+        assert!(got2.contains(&"y"), "{got2:?}");
+    }
+
+    #[test]
+    fn completes_widget_and_color_methods() {
+        let schema = test_schema();
+        // widget.color 変数: get + to_str
+        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint. }";
+        let offset = src.find("tint.").unwrap() + 5;
+        let items = completion_items(src, offset, Some(&schema));
+        let got = labels(&items);
+        assert!(got.contains(&"get"), "{got:?}");
+        assert!(got.contains(&"to_str"), "{got:?}");
+        let to_str = items.iter().find(|i| i.label == "to_str").unwrap();
+        assert!(
+            to_str.detail.as_deref().unwrap_or("").contains("-> str"),
+            "{to_str:?}"
+        );
+        // widget.checkbox<bool>: get のみ (to_str は出ない)
+        let src2 = "pub graph g(outline: widget.checkbox<bool> = true) { let x = outline. }";
+        let offset2 = src2.find("outline.").unwrap() + 8;
+        let items2 = completion_items(src2, offset2, Some(&schema));
+        let got2 = labels(&items2);
+        assert!(got2.contains(&"get"), "{got2:?}");
+        assert!(!got2.contains(&"to_str"), "{got2:?}");
+        // チェーン: `tint.get().` → to_str のみ
+        let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get(). }";
+        let offset3 = src3.find("get().").unwrap() + "get().".len();
+        let items3 = completion_items(src3, offset3, Some(&schema));
+        let got3 = labels(&items3);
+        assert!(got3.contains(&"to_str"), "{got3:?}");
+        assert!(!got3.contains(&"get"), "{got3:?}");
+        // `tint.get()` を let で受けた色値にも to_str が出る
+        let src4 = "pub graph g(tint: widget.color = \"#ffffff\") { let c = tint.get(); let x = c. }";
+        let offset4 = src4.rfind("c.").unwrap() + 2;
+        let items4 = completion_items(src4, offset4, Some(&schema));
+        assert!(labels(&items4).contains(&"to_str"), "{:?}", labels(&items4));
+        // メンバーが無い型 (int) の後には何も出ない
+        let src5 = "pub graph g(width: int = 512) { let x = width. }";
+        let offset5 = src5.find("width.").unwrap() + 6;
+        let items5 = completion_items(src5, offset5, Some(&schema));
+        assert!(items5.is_empty(), "{:?}", labels(&items5));
+    }
+
+    #[test]
+    fn completes_to_str_fmt_argument_and_formats() {
+        let schema = test_schema();
+        // `to_str(` の直後: fmt 引数名
+        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(";
+        let items = completion_items(src, src.len(), Some(&schema));
+        assert!(labels(&items).contains(&"fmt"), "{:?}", labels(&items));
+        // `fmt = ` の後: 形式名すべて
+        let src2 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(fmt = ";
+        let items2 = completion_items(src2, src2.len(), Some(&schema));
+        let got2 = labels(&items2);
+        for f in ["hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva"] {
+            assert!(got2.contains(&f), "{f} not in {got2:?}");
+        }
+        // 文字列の中: プレフィックスで絞る (`"0` → 0x 系のみ)
+        let src3 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.to_str(fmt = \"0\") }";
+        let offset3 = src3.find("fmt = \"0").unwrap() + "fmt = \"0".len();
+        let items3 = completion_items(src3, offset3, Some(&schema));
+        assert_eq!(labels(&items3), vec!["0x", "0x_alpha"], "{:?}", labels(&items3));
+        // チェーン経由 (`tint.get().to_str(`) でも fmt が出る
+        let src5 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = ";
+        let items5 = completion_items(src5, src5.len(), Some(&schema));
+        let got5 = labels(&items5);
+        assert!(got5.contains(&"hex"), "{got5:?}");
+        assert!(got5.contains(&"0x"), "{got5:?}");
+        // `.get(` の中身: 候補なし (引数不可)
+        let src4 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get(";
+        let items4 = completion_items(src4, src4.len(), Some(&schema));
+        assert!(items4.is_empty(), "{:?}", labels(&items4));
+    }
+
+    #[test]
+    fn hover_shows_method_and_fmt_docs() {
+        let schema = test_schema();
+        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = \"0x\") }";
+        // `.get` のメソッド名
+        let off_get = src.find(".get()").unwrap() + 1;
+        let text_get = hover_text(src, off_get, Some(&schema));
+        assert!(text_get.contains("get()"), "{text_get}");
+        assert!(text_get.contains("to_str"), "{text_get}");
+        // `.to_str` のメソッド名
+        let off_to_str = src.find(".to_str").unwrap() + 1;
+        let text_ts = hover_text(src, off_to_str, Some(&schema));
+        assert!(text_ts.contains("to_str(fmt"), "{text_ts}");
+        assert!(text_ts.contains("0x_alpha"), "{text_ts}");
+        // `fmt` 引数名
+        let off_fmt = src.find("fmt =").unwrap() + 1;
+        let text_fmt = hover_text(src, off_fmt, Some(&schema));
+        assert!(text_fmt.contains("only argument"), "{text_fmt}");
+        // 形式値の文字列 `"0x"`
+        let off_val = src.find("\"0x\"").unwrap() + 1;
+        let text_val = hover_text(src, off_val, Some(&schema));
+        assert!(text_val.contains("0xrrggbb"), "{text_val}");
+    }
+
+    #[test]
+    fn signature_help_shows_methods_math_and_user_fn() {
+        let schema = test_schema();
+        // to_str (チェーン経由・スキーマ無しでも出る)
+        let src = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get().to_str(fmt = \"0x\") }";
+        let offset = src.find("\"0x\"").unwrap() + 1;
+        let help = signature_help(src, offset, None).expect("to_str signature");
+        assert!(help.signatures[0].label.contains("to_str(fmt: str) -> str"), "{help:?}");
+        assert_eq!(help.active_parameter, Some(0));
+        // get
+        let src2 = "pub graph g(tint: widget.color = \"#ffffff\") { let x = tint.get() }";
+        let offset2 = src2.find("get()").unwrap() + 5;
+        let help2 = signature_help(src2, offset2, Some(&schema)).expect("get signature");
+        assert!(help2.signatures[0].label.contains("get() -> color"), "{help2:?}");
+        // math 関数: 2 番目の引数で active = 1
+        let src3 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
+        let offset3 = src3.rfind(", }").unwrap() + 1;
+        let help3 = signature_help(src3, offset3, Some(&schema)).expect("math signature");
+        assert!(help3.signatures[0].label.contains("math.add"), "{help3:?}");
+        assert_eq!(help3.active_parameter, Some(1));
+        // ユーザー fn
+        let src4 = "fn helper(x: int, y: int) -> int { x }\npub graph g() { let z = helper(x = 1, }";
+        let offset4 = src4.rfind(", }").unwrap() + 1;
+        let help4 = signature_help(src4, offset4, Some(&schema)).expect("fn signature");
+        assert!(help4.signatures[0].label.contains("fn helper(x: int, y: int)"), "{help4:?}");
+        assert_eq!(help4.active_parameter, Some(1));
     }
 
     #[test]

@@ -171,6 +171,12 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
   （`.to_str()` なしで文字列 widget へ渡すと型不一致になる）。
 - 形式名は定数文字列でなければならない。対応形式は
   `hex` / `hex_alpha` / `0x` / `0x_alpha` / `rgb` / `rgba` / `hsv` / `hsva`。
+- エディタのヒント: LSP / Web エディタはレシーバの型からメンバーを提案する
+  (`tint.` → `get` / `to_str`、`tint.get().` → `to_str`、他の `widget.*` は
+  `get` のみ)。`.to_str(` の後は `fmt` 引数名、`fmt = "` の後は形式名が
+  候補に出て、メソッド名・`fmt`・形式値には hover と signature help が付く
+  (実装は `comfyc-lsp` の `features`、言語仕様は
+  [`01-language.md`](01-language.md) §5.10)。
 - lowering は形式を使用箇所（`InputValue::Param.format`）とパラメータ宣言
   （`Param.format`）に記録する。同一パラメータを異なる形式で使う場合は
   CCP0317（曖昧な宣言を許さない）。

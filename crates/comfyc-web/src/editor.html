@@ -1243,7 +1243,7 @@ function acceptComp(i) {
   const { start, end } = currentWordRange();
   let text = it.label;
   if (it.kind === 'property') text += ' = ';
-  else if (it.kind === 'class' || it.kind === 'function') text += '(';
+  else if (it.kind === 'class' || it.kind === 'function' || it.kind === 'method') text += '(';
   compSuppress = true;
   closeComp();
   sourceEl.setRangeText(text, start, end, 'end');
