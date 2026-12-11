@@ -1162,8 +1162,10 @@ function syncListHidden(name) {
   const main = $('param-' + name);
   if (main) main.value = JSON.stringify(listItemsOf(name));
 }
-function renderListItems(p, arr) {
-  const holder = $('param-' + p.name + '-items');
+function renderListItems(p, arr, holderEl) {
+  // 生成途中の editor はまだ DOM 未接続のため、holderEl が渡された場合はそちらを使う
+  // (getElementById では detached な要素を引けない)。
+  const holder = holderEl || $('param-' + p.name + '-items');
   if (!holder) return;
   holder.innerHTML = '';
   const kind = listElementKind(p);
@@ -1271,7 +1273,7 @@ function buildListEditor(p) {
   add.dataset.listAdd = p.name;
   add.textContent = '+ Add element';
   wrap.appendChild(add);
-  renderListItems(p, Array.isArray(p.default) ? p.default : []);
+  renderListItems(p, Array.isArray(p.default) ? p.default : [], holder);
   return wrap;
 }
 
