@@ -1,0 +1,31 @@
+use comfy.std as n;
+use prompt_ops as p;
+
+// `--lib-path` で共有ライブラリを使うエントリの例。
+// `prompt_ops` は examples/shared_lib/ にあるため、そのままでは解決できず
+// CCP0204 になります。コンパイル時に次を付けてください:
+//
+//   --lib-path examples/shared_lib
+//
+// (環境変数 $COMFYC_LIB_PATH に同ディレクトリを入れておくことでも解決します。)
+pub graph libpath_app() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = p.quality_prompt(base = "a cat sitting on a roof"), clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 7.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "libpath_app");
+    image
+}

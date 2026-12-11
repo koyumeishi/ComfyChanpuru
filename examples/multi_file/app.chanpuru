@@ -1,0 +1,23 @@
+use comfy.std as n;
+use image_ops as ops;
+use pipeline as pipe;
+
+// 複数ファイルのエントリ。グラフ本体はここにだけ書き、画像処理の実体は
+// 共有ライブラリ (image_ops / pipeline) から再利用します。
+//
+// コンパイル:
+//   cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru \
+//     --schema docs/research/fixtures/object_info.json --workflow --bundle
+//
+// 依存モジュールの探索順 (仕様 §11):
+//   1. 取り込み元ファイルと同じディレクトリ (image_ops.chanpuru はここ)
+//   2. エントリファイルと同じディレクトリ
+//   3. --lib-path / $COMFYC_LIB_PATH で指定したディレクトリ
+pub graph multi_file_app(path: DynamicEnum = "cfl_test.png", factor: float = 2.0) -> Image {
+    // pipeline (ライブラリ) 経由: upscale_file が image_ops を使う推移依存。
+    let up = pipe.upscale_file(path = path, factor = factor);
+    // image_ops (ライブラリ) を直接使う。
+    let up = ops.scale_by(img = up, factor = 1.25);
+    n.SaveImage(images = up, filename_prefix = "multi_file");
+    up
+}

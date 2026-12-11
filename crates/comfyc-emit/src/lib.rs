@@ -60,24 +60,36 @@ pub const SOURCE_FORMAT: &str = "comfyc-source/1";
 /// bundle の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
 pub const COMFYC_VERSION: &str = "0.1.0";
 
+/// 複数ファイルプロジェクトの依存モジュール1件分の同梱情報。
+/// `path` はエントリからの相対パス (`/` 区切り)。復元時に同じ配置で書き戻す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddedModule<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+}
+
 /// コンパイル前ソース (`.chanpuru` 全文) の同梱情報。
 ///
 /// `filename` はベース名だけが埋め込まれる (絶対パスを共有ファイルに漏らさない)。
 /// 空白のみの `text` は同梱しない扱いにする (呼び出し側で `Option` に落とす)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 複数ファイルプロジェクトでは `modules` に依存モジュールの全文を載せる
+/// (`text` はエントリファイルの全文として互換に保つ)。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceEmbed<'a> {
-    /// `.chanpuru` の全文。
+    /// `.chanpuru` の全文 (エントリファイル)。
     pub text: &'a str,
     /// 元ファイル名 (パスを含んでもよい。埋め込み時はベース名に落とす)。
     pub filename: &'a str,
     /// コンパイル対象の graph 宣言名。
     pub graph: &'a str,
+    /// 依存モジュール (空なら単一ファイルプロジェクト)。
+    pub modules: &'a [EmbeddedModule<'a>],
 }
 
 impl<'a> SourceEmbed<'a> {
     /// 同梱オブジェクト (`comfyc-source/1`) を組み立てる。
     pub fn to_json(&self, schema_fingerprint: &str) -> Value {
-        json!({
+        let mut obj = json!({
             "format": SOURCE_FORMAT,
             "filename": source_basename(self.filename),
             "graph": self.graph,
@@ -86,7 +98,19 @@ impl<'a> SourceEmbed<'a> {
             "source_sha256": source_sha256(self.text),
             "source_bytes": self.text.len(),
             "text": self.text,
-        })
+        });
+        if !self.modules.is_empty() {
+            obj["modules"] = json!(self
+                .modules
+                .iter()
+                .map(|m| json!({
+                    "path": m.path,
+                    "text": m.text,
+                    "source_sha256": source_sha256(m.text),
+                }))
+                .collect::<Vec<_>>());
+        }
+        obj
     }
 
     fn is_active(&self) -> bool {
@@ -1731,6 +1755,7 @@ pub graph txt2img() {
             text: SAMPLE_SOURCE,
             filename: "examples/txt2img.chanpuru",
             graph: "txt2img",
+            modules: &[],
         }
     }
 
@@ -1795,7 +1820,7 @@ pub graph txt2img() {
                 .all(|n| n["type"] != "Note")
         );
         // 空ソースも同梱しない。
-        let empty = SourceEmbed { text: "  \n", filename: "x.chanpuru", graph: "g" };
+        let empty = SourceEmbed { text: "  \n", filename: "x.chanpuru", graph: "g", modules: &[] };
         let workflow = to_workflow_json_with_source(&workflow_graph(), &schema, Some(empty))
             .expect("emit");
         assert_eq!(workflow["extra"], json!({}));

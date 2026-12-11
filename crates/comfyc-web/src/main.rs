@@ -1177,10 +1177,11 @@ fn compile_source(
         text: source,
         filename: &embed_filename,
         graph: &decl_name,
+        modules: &[],
     };
 
     let workflow = if want_workflow {
-        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed)).map_err(|e| {
+        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone())).map_err(|e| {
             vec![comfyc_syntax::Diagnostic::error(
                 "CCP0502",
                 comfyc_syntax::Span::new(0, 0),

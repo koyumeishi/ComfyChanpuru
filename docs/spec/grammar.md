@@ -112,6 +112,9 @@ Primary    := IntLit | FloatLit | StrLit | FStrLit | RawStrLit | BoolLit | Ident
 Name       := Ident      (* フィールド位置ではキーワード綴りも可 *)
 ```
 
+`use` のパスの解釈 (`comfy.*` は組み込み名前空間、それ以外はユーザー モジュール)
+は [language.md](language.md) §11 が定める。`pub use` (re-export) の構文は無い。
+
 存在しない構文: インデックス `a[0]`、タプル式・レコード式、ブロック式・ラムダ、
 代入式 (`a.b = 1`、`x = 1` の束縛は §5 と language §4 を参照)、
 開いた範囲式 `..3`、パイプ演算子 `|>`、複数型引数 `Foo<A, B>`。

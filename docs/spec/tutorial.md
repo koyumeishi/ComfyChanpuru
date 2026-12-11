@@ -276,6 +276,58 @@ cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/resea
 | CCP0317 | `@ui` ヒントと型・既定値の不一致 |
 | CCP0401 | 出力ノードが無い graph |
 
+## 11. 複数ファイルと共有ライブラリ
+
+宣言をファイルに分けて再利用できます。`pub` を付けた宣言だけが
+他のファイルから呼べます (仕様 §11)。
+
+```chanpuru
+// image_ops.chanpuru (ライブラリ)
+use comfy.std as n;
+
+fn scale_nearest(img: Image, factor: float) -> Image {   // private (このファイルだけ)
+    n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
+}
+
+pub fn scale_by(img: Image, factor: float) -> Image {     // 公開 API
+    scale_nearest(img = img, factor = factor)
+}
+```
+
+```chanpuru
+// app.chanpuru (エントリ)
+use comfy.std as n;
+use image_ops as ops;        // 兄弟ファイル image_ops.chanpuru を取り込む
+
+pub graph app(factor: float = 2.0) -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    let up = ops.scale_by(img = img.image, factor = factor);
+    n.SaveImage(images = up, filename_prefix = "scaled");
+    up
+}
+```
+
+```powershell
+cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
+  --schema docs/research/fixtures/object_info.json --workflow --bundle
+```
+
+- 呼び出しは修飾形のみです (`ops.scale_by(...)`、引数は名前付き)。
+  `pub` でない宣言を他ファイルから呼ぶと CCP0205、モジュールが見つからないと CCP0204 です。
+- ライブラリ同士の依存 (推移) も同じ `use` で書けます。
+  [examples/multi_file/](../../examples/multi_file/) の
+  `app` → `pipeline` → `image_ops` がその例です。
+- 別ディレクトリに置いた共有ライブラリは `--lib-path <dir>` (または環境変数
+  `$COMFYC_LIB_PATH`) で探索パスへ加えます:
+  [examples/multi_file/libpath_app.chanpuru](../../examples/multi_file/libpath_app.chanpuru) と
+  [examples/shared_lib/](../../examples/shared_lib/) を参照してください。
+- ライブラリ内の `pub graph` は、エントリからヘルパとして呼ぶことも、
+  そのファイルを `--graph <name>` で直接コンパイルすることもできます。
+- `--workflow` / `--bundle` には依存モジュールも同梱され、
+  `comfyc extract` でファイルツリーごと復元できます。
+- Web エディタ / LSP の単一バッファではモジュールを読めません (CCP0204)。
+  複数ファイルのプロジェクトは CLI で編集・コンパイルしてください。
+
 次は [examples/](../../examples/) の他の例 (`bundle_params`、`bundle_images`) を読むと、
 パラメータ公開と画像リストの扱いが分かります。言語の詳細は
 [文法](grammar.md) と [言語仕様](language.md) が規範です。

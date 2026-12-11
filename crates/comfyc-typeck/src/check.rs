@@ -1914,6 +1914,28 @@ impl<'a> Checker<'a> {
                     {
                         return self.check_math_call(class, args, whole.span, env);
                     }
+                    // `comfy.*` でない名前空間はユーザー モジュール。単一ファイル
+                    // モード (LSP / Web の単一バッファ) では読み込めないため、
+                    // ファイルベースのコンパイルを案内する (仕様 §11)。
+                    // CLI の複数ファイルコンパイルではモジュール解決時に
+                    // 書き換え済みのため、この分岐には来ない。
+                    if let Some(path) = self.aliases.get(alias) {
+                        if path.as_str() != "comfy" && !path.starts_with("comfy.") {
+                            self.diag(
+                                "CCP0204",
+                                callee.span,
+                                format!(
+                                    "module `{path}` cannot be loaded in single-file mode: \
+                                     compile from files with `comfyc check` / `comfyc compile` \
+                                     (multi-file projects are loaded from disk)"
+                                ),
+                            );
+                            for a in args {
+                                self.check_expr(&a.value, env);
+                            }
+                            return Typed::unknown();
+                        }
+                    }
                     return self.check_node_call(class, args, whole.span, env);
                 }
                 self.check_expr(callee, env);
@@ -3559,6 +3581,15 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     #[test]
     fn valid_txt2img_is_clean() {
         assert_clean(VALID);
+    }
+
+    #[test]
+    fn user_module_import_in_single_file_mode_is_ccp0204() {
+        // `comfy.*` でない名前空間はユーザー モジュール (仕様 §11)。
+        // 単一ファイル検査 (LSP / Web) では読み込めず、案内付きで落とす。
+        // ファイルベースのコンパイル (comfyc-project) では解決済みに書き換わる。
+        let src = "use comfy.std as n;\nuse mylib.ops as ops;\npub graph g() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"test.png\"))\n}\n";
+        assert_has(src, "CCP0204");
     }
 
     #[test]

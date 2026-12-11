@@ -1122,6 +1122,24 @@ impl<'a> Builder<'a> {
                         {
                             return self.eval_math_call(class, args, whole.span, env, attrs);
                         }
+                        // ユーザー モジュールはファイルベースのコンパイルでのみ
+                        // 解決される (単一ファイル低下では CCP0204)。
+                        if let Some(path) = self.aliases.get(alias) {
+                            if path.as_str() != "comfy" && !path.starts_with("comfy.") {
+                                self.diag(
+                                    "CCP0204",
+                                    callee.span,
+                                    format!(
+                                        "module `{path}` cannot be loaded in single-file mode: \
+                                         compile from files with `comfyc check` / `comfyc compile`"
+                                    ),
+                                );
+                                for a in args {
+                                    self.eval_expr(&a.value, env, None);
+                                }
+                                return Value::Unit;
+                            }
+                        }
                         return self.emit_node_call(class, args, whole.span, env, attrs);
                     }
                 }

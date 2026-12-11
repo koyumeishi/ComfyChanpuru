@@ -1,0 +1,24 @@
+use comfy.std as n;
+use image_ops as ops;
+
+// ライブラリ (パイプライン): 別のライブラリ `image_ops` の `pub fn` を
+// 組み合わせて高レベルな処理を提供します。ライブラリ同士の依存も
+// 兄弟ファイルへの `use` だけで表現できます (image_ops.chanpuru を参照)。
+//
+// 配布時の注意: 依存側のファイル (image_ops.chanpuru) も一緒に配るか、
+// 利用者側で `--lib-path` に含めてもらう必要があります (仕様 §11)。
+// 他ライブラリの `pub fn` を再公開したい場合は、このようにラッパーの
+// `pub fn` を書く形になります (自動の re-export はありません)。
+pub fn upscale_file(path: DynamicEnum, factor: float) -> Image {
+    let img = ops.load_scaled(path = path, factor = factor);
+    ops.scale_by(img = img, factor = 1.5)
+}
+
+// ライブラリに置いた `pub graph`。エントリ (app.chanpuru) からヘルパとして
+// 呼ぶこともできますし、このファイルを直接コンパイルして単体で使うことも
+// できます (`comfyc compile pipeline.chanpuru --graph file_thumbnail`)。
+pub graph file_thumbnail(path: DynamicEnum, factor: float = 0.5) -> Image {
+    let img = ops.load_scaled(path = path, factor = factor);
+    n.SaveImage(images = img, filename_prefix = "thumbnail");
+    img
+}

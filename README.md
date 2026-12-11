@@ -30,6 +30,12 @@ pub graph classical_upscale() -> Image {
 - **テキストの diff** — JSON ではなく `.chanpuru` ソースでワークフローを管理できます
 - **関数とループ** — `fn` ヘルパとコンパイル時 `for` / `if` 展開で、
   コピペの重複を排除できます
+- **複数ファイルと共有ライブラリ** — `pub fn` / `pub graph` を別ファイルから
+  モジュールとして再利用できます（`use image_ops as ops; ops.scale_by(...)`）。
+  共有ライブラリは `.chanpuru` ファイル群のまま配布し、利用側は
+  `--lib-path` / `$COMFYC_LIB_PATH` で探索パスへ加えます
+  （[examples/multi_file/](examples/multi_file/)、
+  [examples/shared_lib/](examples/shared_lib/)）
 - **パラメータ公開** — グラフ引数を `param` として宣言すると bundle に記録され、
   生成アプリ側でフォームを自動生成できます
 - **一方向コンパイル** — `.chanpuru` → `prompt.json` の一方向に特化しています。
@@ -160,6 +166,51 @@ cargo run -p comfyc-cli -- extract examples/classical_upscale.bundle.json --out 
 ```
 
 出力先は `--out`、無ければ同梱メタのファイル名です（既存ファイルは `--force` 無しでは上書きしません）。
+複数ファイルプロジェクトでは依存モジュールも元の相対配置で書き戻されます。
+
+### 複数ファイルと共有ライブラリ
+
+宣言をファイルに分けて再利用できます。`pub` を付けた宣言だけが
+他ファイルから呼べ、モジュールとして取り込みます
+（言語仕様 [docs/spec/language.md](docs/spec/language.md) §11）。
+
+```chanpuru
+// examples/multi_file/image_ops.chanpuru (ライブラリ)
+use comfy.std as n;
+
+pub fn scale_by(img: Image, factor: float) -> Image {
+    n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
+}
+```
+
+```chanpuru
+// examples/multi_file/app.chanpuru (エントリ)
+use comfy.std as n;
+use image_ops as ops;
+
+pub graph app(factor: float = 2.0) -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    let up = ops.scale_by(img = img.image, factor = factor);
+    n.SaveImage(images = up, filename_prefix = "scaled");
+    up
+}
+```
+
+```powershell
+cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
+  --schema docs/research/fixtures/object_info.json --workflow --bundle
+```
+
+- モジュール探索順: 取り込み元と同じディレクトリ → エントリと同じディレクトリ →
+  `--lib-path` / `$COMFYC_LIB_PATH`。見つからないモジュールは CCP0204、
+  `pub` でない宣言へのアクセスは CCP0205 です
+- 別ディレクトリの共有ライブラリを使う場合は `--lib-path` を付けます
+  （例: [examples/multi_file/libpath_app.chanpuru](examples/multi_file/libpath_app.chanpuru)
+  × [examples/shared_lib/](examples/shared_lib/)）
+- ライブラリ同士の依存（推移読み込み）、ライブラリ内 `pub graph` の
+  直接コンパイル（`--graph <name>`）にも対応します
+- Web エディタ / LSP は単一バッファのためモジュールを読めません（CCP0204）。
+  複数ファイルは CLI で扱ってください（`comfyc fmt` はファイル単位）
 
 ### サーバで実行する
 
@@ -374,7 +425,8 @@ bundle.json からパラメータフォームで生成するページは
 
 ## 言語の概要
 
-- 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種
+- 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種。
+  `pub` は「他ファイル（モジュール）から再利用できる公開宣言」の意味も持ちます（§11）
 - 呼び出しは名前空間 `n`（`use comfy.std as n;`）越しのノードクラスで、
   引数はすべてキーワード引数（位置引数は組込み関数だけ。誤接続の早期検出のため）
 - 文は `;` で終わる（`let` 文・式文・`use`）。末尾式だけが `;` を取らない
@@ -404,6 +456,7 @@ bundle.json からパラメータフォームで生成するページは
 | `comfyc-lsp` | LSP サーバ |
 | `comfyc-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
 | `comfyc-web` | Web UI（ComfyChanpuru エディタ＋実行 `/`、bundle 生成フォーム `/generate`） |
+| `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性・共有ライブラリ） |
 
 ## 開発
 

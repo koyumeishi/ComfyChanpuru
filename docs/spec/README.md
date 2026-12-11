@@ -53,6 +53,9 @@ ComfyChanpuru は、ComfyUI のノードグラフ (型付きデータフロー D
 
 ## 4. 処理系の構成
 
+複数ファイルのプロジェクトは `comfyc-project` が依存モジュール
+（`use` のユーザー パス）を読み込んで合成してから型検査へ渡す（language §11）。
+
 ```
 ソース (*.chanpuru)
   │ 字句解析 (lexer)

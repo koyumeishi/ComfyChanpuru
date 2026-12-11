@@ -12,6 +12,7 @@ comfyc-client = { path = "../comfyc-client" }
 comfyc-emit = { path = "../comfyc-emit" }
 comfyc-fmt = { path = "../comfyc-fmt" }
 comfyc-graph = { path = "../comfyc-graph" }
+comfyc-project = { path = "../comfyc-project" }
 comfyc-schema = { path = "../comfyc-schema" }
 comfyc-syntax = { path = "../comfyc-syntax" }
 comfyc-typeck = { path = "../comfyc-typeck" }

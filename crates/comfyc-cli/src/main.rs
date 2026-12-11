@@ -37,6 +37,10 @@ enum Command {
         /// (省略時は `$COMFYC_OBJECT_INFO` か `./comfyui.object_info.json`)
         #[arg(long = "schema")]
         schema: Option<PathBuf>,
+        /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ
+        /// (複数指定可。環境変数 `$COMFYC_LIB_PATH` も使う。仕様 §11)
+        #[arg(long = "lib-path")]
+        lib_path: Vec<PathBuf>,
     },
     /// `.chanpuru` をコンパイルして prompt.json (と任意で workflow.json) を出す
     Compile {
@@ -65,6 +69,10 @@ enum Command {
         /// (既定: 同梱する。prompt.json には入らない。03 §3.3/§4)
         #[arg(long = "no-embed-source")]
         no_embed_source: bool,
+        /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ
+        /// (複数指定可。環境変数 `$COMFYC_LIB_PATH` も使う。仕様 §11)
+        #[arg(long = "lib-path")]
+        lib_path: Vec<PathBuf>,
     },
     /// workflow.json / bundle.json に同梱された `.chanpuru` ソースを取り出す
     Extract {
@@ -97,6 +105,10 @@ enum Command {
         /// 完了待ちタイムアウト (秒、既定 600)
         #[arg(long = "timeout")]
         timeout: Option<u64>,
+        /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ
+        /// (複数指定可。環境変数 `$COMFYC_LIB_PATH` も使う。仕様 §11)
+        #[arg(long = "lib-path")]
+        lib_path: Vec<PathBuf>,
     },
     /// `.chanpuru` ファイルを整形する (その場で書き換える)
     Fmt {
@@ -129,9 +141,11 @@ enum NodesCommand {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Check { file, schema } => {
-            ExitCode::from(run_check(&file, schema.as_deref()))
-        }
+        Command::Check {
+            file,
+            schema,
+            lib_path,
+        } => ExitCode::from(run_check(&file, schema.as_deref(), &lib_path)),
         Command::Compile {
             file,
             schema,
@@ -141,6 +155,7 @@ fn main() -> ExitCode {
             debug_map,
             graph,
             no_embed_source,
+            lib_path,
         } => ExitCode::from(run_compile(
             &file,
             schema.as_deref(),
@@ -150,20 +165,28 @@ fn main() -> ExitCode {
             debug_map,
             graph.as_deref(),
             no_embed_source,
+            &lib_path,
         )),
         Command::Extract { file, out, force } => {
             ExitCode::from(run_extract(&file, out.as_deref(), force))
         }
-        Command::Run { file, server, schema, out_dir, graph, timeout } => {
-            ExitCode::from(run_run(
-                &file,
-                &server,
-                schema.as_deref(),
-                out_dir.as_deref(),
-                graph.as_deref(),
-                timeout,
-            ))
-        }
+        Command::Run {
+            file,
+            server,
+            schema,
+            out_dir,
+            graph,
+            timeout,
+            lib_path,
+        } => ExitCode::from(run_run(
+            &file,
+            &server,
+            schema.as_deref(),
+            out_dir.as_deref(),
+            graph.as_deref(),
+            timeout,
+            &lib_path,
+        )),
         Command::Fmt { file, check } => ExitCode::from(run_fmt(&file, check)),
         Command::Nodes { command } => ExitCode::from(match command {
             NodesCommand::Sync { server, out } => {
@@ -173,30 +196,127 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_check(file: &Path, schema_arg: Option<&Path>) -> u8 {
+/// `--lib-path` 引数と環境変数 `$COMFYC_LIB_PATH` をまとめた探索ルート。
+fn effective_lib_paths(args: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = args.to_vec();
+    if let Ok(env) = std::env::var("COMFYC_LIB_PATH") {
+        if !env.trim().is_empty() {
+            for p in std::env::split_paths(&env) {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// プロジェクト読み込み (`comfyc-project`)。エントリの読み込み失敗は終了コード 2。
+fn load_cli_project(
+    file: &Path,
+    lib_paths: &[PathBuf],
+) -> Result<comfyc_project::Project, u8> {
+    match comfyc_project::load_project(file, &effective_lib_paths(lib_paths)) {
+        Ok(p) => Ok(p),
+        Err(e) => {
+            eprintln!("error: {e}");
+            Err(2)
+        }
+    }
+}
+
+/// ファイル帰属つき診断 (パース + モジュール解決) をファイルごとに描画する。
+fn render_project_diags(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_project::FileDiagnostic],
+) -> (u32, u32) {
+    let mut errors = 0u32;
+    let mut warnings = 0u32;
+    for (i, f) in project.files.iter().enumerate() {
+        let group: Vec<comfyc_syntax::Diagnostic> = diags
+            .iter()
+            .filter(|d| d.file_index == i)
+            .map(|d| d.diag.clone())
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let group = prepare_diags(group);
+        let (e, w) = render_diags(&f.path, &f.text, &group);
+        errors += e;
+        warnings += w;
+    }
+    (errors, warnings)
+}
+
+/// 合成 File 基準の診断 (Span シフト済み) を元のファイルへ戻して描画する。
+fn render_shifted_diags(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_syntax::Diagnostic],
+) -> (u32, u32) {
+    let mut grouped: Vec<Vec<comfyc_syntax::Diagnostic>> =
+        vec![Vec::new(); project.files.len()];
+    for d in diags {
+        let (idx, local) = project.locate(d.span);
+        let mut c = d.clone();
+        c.span = local;
+        grouped[idx].push(c);
+    }
+    let mut errors = 0u32;
+    let mut warnings = 0u32;
+    for (i, f) in project.files.iter().enumerate() {
+        if grouped[i].is_empty() {
+            continue;
+        }
+        let group = prepare_diags(std::mem::take(&mut grouped[i]));
+        let (e, w) = render_diags(&f.path, &f.text, &group);
+        errors += e;
+        warnings += w;
+    }
+    (errors, warnings)
+}
+
+fn run_check(file: &Path, schema_arg: Option<&Path>, lib_path: &[PathBuf]) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let source = match read_source(file) {
-        Ok(s) => s,
+    let project = match load_cli_project(file, lib_path) {
+        Ok(p) => p,
         Err(code) => return code,
     };
-    let (ast, parse_diags) = comfyc_syntax::parse_source(&source);
-    let mut diags = parse_diags;
-    diags.extend(comfyc_typeck::check_file(&ast, &schema));
-    let diags = prepare_diags(diags);
-    if diags.is_empty() {
+    if !project.diagnostics.is_empty() {
+        let (errors, warnings) = render_project_diags(&project, &project.diagnostics);
+        eprintln!("comfyc check: {errors} error(s), {warnings} warning(s)");
+        if errors > 0 {
+            return 1;
+        }
+    }
+    let type_diags = prepare_diags(comfyc_typeck::check_file(&project.merged, &schema));
+    if type_diags.is_empty() {
         println!("{}: ok", file.display());
         return 0;
     }
-    let (errors, warnings) = render_diags(file, &source, &diags);
+    let (errors, warnings) = render_shifted_diags(&project, &type_diags);
     eprintln!("comfyc check: {errors} error(s), {warnings} warning(s)");
     if errors > 0 {
         1
     } else {
         0
     }
+}
+
+/// プロジェクト読み込み → 型検査 → lowering の結果一式。
+struct BuiltGraph {
+    graph: comfyc_graph::Graph,
+    /// 選択した graph 宣言の元の名前 (bundle meta 用)。
+    decl_name: String,
+    /// debug-map 用のソース呼び出し列。
+    bindings: Vec<SourceCall>,
+    /// エントリファイルの全文 (workflow/bundle 同梱用)。
+    source_text: String,
+    /// 依存モジュール (エントリからの相対パス, 全文) の列 (同梱用)。
+    modules: Vec<(String, String)>,
 }
 
 /// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名、ソース全文を返す。
@@ -208,49 +328,43 @@ fn build_graph(
     file: &Path,
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
-) -> Result<(comfyc_graph::Graph, String, Vec<SourceCall>, String), u8> {
-    let source = read_source(file)?;
+    lib_paths: &[PathBuf],
+) -> Result<BuiltGraph, u8> {
+    let project = load_cli_project(file, lib_paths)?;
 
-    let (ast, parse_diags) = comfyc_syntax::parse_source(&source);
-    let parse_diags = prepare_diags(parse_diags);
-    let parse_errors = count_errors(&parse_diags);
-    if !parse_diags.is_empty() {
-        let (errors, warnings) = render_diags(file, &source, &parse_diags);
+    if !project.diagnostics.is_empty() {
+        let (errors, warnings) = render_project_diags(&project, &project.diagnostics);
         eprintln!("comfyc compile: {errors} error(s), {warnings} warning(s)");
     }
-    if parse_errors > 0 {
+    if project.has_errors() {
         return Err(1);
     }
 
-    let type_diags = prepare_diags(comfyc_typeck::check_file(&ast, schema));
+    let type_diags = prepare_diags(comfyc_typeck::check_file(&project.merged, schema));
     let type_errors = count_errors(&type_diags);
     if !type_diags.is_empty() {
-        let (errors, warnings) = render_diags(file, &source, &type_diags);
+        let (errors, warnings) = render_shifted_diags(&project, &type_diags);
         eprintln!("comfyc compile: {errors} error(s), {warnings} warning(s)");
     }
     if type_errors > 0 {
         return Err(1);
     }
 
-    // graph 名の解決 (bundle の meta 用)
-    let decl_name = ast
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            comfyc_syntax::ast::Item::Decl(d)
-                if d.kind == comfyc_syntax::ast::DeclKind::Graph =>
-            {
-                Some(d.name.clone())
-            }
-            _ => None,
-        })
-        .find(|n| graph_name.map(|g| g == n).unwrap_or(true))
+    // graph 名の解決 (ファイル順 = エントリ優先。--graph 指定時は名前で引く)。
+    let chosen = project.find_graph(graph_name);
+    let decl_name = chosen
+        .as_ref()
+        .map(|(_, n)| n.clone())
         .unwrap_or_else(|| "workflow".to_owned());
+    let merged_name = chosen
+        .as_ref()
+        .and_then(|(i, n)| project.merged_decl_name(*i, n));
 
-    let (graph, lower_diags) = comfyc_graph::lower::lower_file(&ast, schema, graph_name);
+    let (graph, lower_diags) =
+        comfyc_graph::lower::lower_file(&project.merged, schema, merged_name.as_deref());
     let lower_diags = prepare_diags(lower_diags);
     if !lower_diags.is_empty() {
-        render_diags(file, &source, &lower_diags);
+        render_shifted_diags(&project, &lower_diags);
     }
     let Some(graph) = graph else {
         return Err(1);
@@ -260,16 +374,67 @@ fn build_graph(
     }
     // debug-map 用: 選択した graph 宣言のソース呼び出し列 (評価順の近似)
     let mut bindings: Vec<SourceCall> = Vec::new();
-    if let Some(decl) = ast.items.iter().filter_map(|i| match i {
-        comfyc_syntax::ast::Item::Decl(d) if d.kind == comfyc_syntax::ast::DeclKind::Graph => {
-            Some(d)
+    if let Some((file_idx, orig_name)) = &chosen {
+        if let Some(decl) = project.files[*file_idx]
+            .ast
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                comfyc_syntax::ast::Item::Decl(d)
+                    if d.kind == comfyc_syntax::ast::DeclKind::Graph && &d.name == orig_name =>
+                {
+                    Some(d)
+                }
+                _ => None,
+            })
+            .next()
+        {
+            collect_calls_in_block(&decl.body, &mut bindings);
         }
-        _ => None,
-    }).find(|d| graph_name.map(|g| g == d.name).unwrap_or(true))
-    {
-        collect_calls_in_block(&decl.body, &mut bindings);
     }
-    Ok((graph, decl_name, bindings, source))
+    let entry_dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let modules: Vec<(String, String)> = project
+        .files
+        .iter()
+        .skip(1)
+        .map(|f| (relative_module_path(&entry_dir, &f.path), f.text.clone()))
+        .collect();
+    Ok(BuiltGraph {
+        graph,
+        decl_name,
+        bindings,
+        source_text: project.entry().text.clone(),
+        modules,
+    })
+}
+
+/// エントリからの相対パス (`/` 区切り)。範囲外はベース名へ落とす
+/// (同梱ファイルに絶対パスや `..` を漏らさない)。
+fn relative_module_path(entry_dir: &Path, module_path: &Path) -> String {
+    if let Ok(rel) = module_path.strip_prefix(entry_dir) {
+        let mut parts: Vec<String> = Vec::new();
+        let mut ok = true;
+        for c in rel.components() {
+            match c {
+                std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok && !parts.is_empty() {
+            return parts.join("/");
+        }
+    }
+    module_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "module.chanpuru".to_owned())
 }
 
 fn collect_calls_in_block(block: &comfyc_syntax::ast::Block, out: &mut Vec<SourceCall>) {
@@ -514,32 +679,45 @@ fn run_compile(
     debug_map: bool,
     graph_name: Option<&str>,
     no_embed_source: bool,
+    lib_paths: &[PathBuf],
 ) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, decl_name, bindings, source_text) =
-        match build_graph(file, &schema, graph_name) {
-            Ok(v) => v,
-            Err(code) => return code,
-        };
+    let built = match build_graph(file, &schema, graph_name, lib_paths) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let BuiltGraph {
+        graph,
+        decl_name,
+        bindings,
+        source_text,
+        modules,
+    } = &built;
     // ソース同梱 (既定): workflow/bundle にだけ入れる。prompt.json には入れない。
+    // 複数ファイルプロジェクトでは依存モジュールも相対パス付きで同梱する。
     let source_filename = file
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "workflow.chanpuru".to_owned());
+    let module_embeds: Vec<comfyc_emit::EmbeddedModule<'_>> = modules
+        .iter()
+        .map(|(p, t)| comfyc_emit::EmbeddedModule { path: p, text: t })
+        .collect();
     let embed = if no_embed_source {
         None
     } else {
         Some(comfyc_emit::SourceEmbed {
-            text: &source_text,
+            text: source_text,
             filename: &source_filename,
-            graph: &decl_name,
+            graph: decl_name,
+            modules: &module_embeds,
         })
     };
 
-    let prompt = match comfyc_emit::to_prompt_json_with_schema(&graph, Some(&schema)) {
+    let prompt = match comfyc_emit::to_prompt_json_with_schema(graph, Some(&schema)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: emit failed: {e}");
@@ -571,7 +749,7 @@ fn run_compile(
     println!("{}", prompt_path.display());
 
     if workflow {
-        match comfyc_emit::to_workflow_json_with_source(&graph, &schema, embed) {
+        match comfyc_emit::to_workflow_json_with_source(graph, &schema, embed.clone()) {
             Ok(v) => {
                 let workflow_path = out_dir.join(format!("{stem}.workflow.json"));
                 if let Err(code) = write_json(&workflow_path, &v) {
@@ -587,7 +765,7 @@ fn run_compile(
     }
 
     if debug_map {
-        let map = debug_map_json(&graph, &bindings, &decl_name, &schema);
+        let map = debug_map_json(graph, bindings, decl_name, &schema);
         let map_path = out_dir.join(format!("{stem}.debug-map.json"));
         if let Err(code) = write_json(&map_path, &map) {
             return code;
@@ -597,7 +775,7 @@ fn run_compile(
     }
 
     if bundle {
-        match comfyc_emit::to_bundle_json_with_source(&graph, &schema, &decl_name, embed) {
+        match comfyc_emit::to_bundle_json_with_source(graph, &schema, decl_name, embed) {
             Ok(v) => {
                 let bundle_path = out_dir.join(format!("{stem}.bundle.json"));
                 if let Err(code) = write_json(&bundle_path, &v) {
@@ -684,6 +862,43 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
             }
         }
     };
+    // 複数ファイルプロジェクト: 依存モジュールも相対配置で書き戻す。
+    // パスは埋め込み側の `..` / 絶対パスをそのまま信じず Normal 成分だけ採用する。
+    let out_dir = out_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut module_outputs: Vec<(PathBuf, String)> = Vec::new();
+    if let Some(modules) = embed.get("modules").and_then(serde_json::Value::as_array) {
+        for m in modules {
+            let (Some(rel), Some(mtext)) = (
+                m.get("path").and_then(serde_json::Value::as_str),
+                m.get("text").and_then(serde_json::Value::as_str),
+            ) else {
+                continue;
+            };
+            if let Some(expected) = m.get("source_sha256").and_then(serde_json::Value::as_str) {
+                let actual = comfyc_emit::source_sha256(mtext);
+                if actual != expected {
+                    eprintln!(
+                        "warning: embedded module `{rel}` sha256 mismatch (meta: {expected}, text: {actual})"
+                    );
+                }
+            }
+            let mut dest = out_dir.clone();
+            let mut sanitized = false;
+            for c in Path::new(rel).components() {
+                if let std::path::Component::Normal(s) = c {
+                    dest.push(s);
+                    sanitized = true;
+                }
+            }
+            if sanitized {
+                module_outputs.push((dest, mtext.to_owned()));
+            }
+        }
+    }
     if out_path.exists() && !force {
         eprintln!(
             "error: {} already exists (use --force to overwrite)",
@@ -691,11 +906,39 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
         );
         return 2;
     }
+    for (dest, _) in &module_outputs {
+        if dest.exists() && !force {
+            eprintln!(
+                "error: {} already exists (use --force to overwrite)",
+                dest.display()
+            );
+            return 2;
+        }
+    }
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            eprintln!("error: cannot create {}: {e}", parent.display());
+            return 2;
+        }
+    }
     if let Err(e) = std::fs::write(&out_path, source_text) {
         eprintln!("error: cannot write {}: {e}", out_path.display());
         return 2;
     }
     println!("{}", out_path.display());
+    for (dest, mtext) in &module_outputs {
+        if let Some(parent) = dest.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("error: cannot create {}: {e}", parent.display());
+                return 2;
+            }
+        }
+        if let Err(e) = std::fs::write(dest, mtext) {
+            eprintln!("error: cannot write {}: {e}", dest.display());
+            return 2;
+        }
+        println!("{}", dest.display());
+    }
     0
 }
 
@@ -706,17 +949,18 @@ fn run_run(
     out_dir_arg: Option<&Path>,
     graph_name: Option<&str>,
     timeout_secs: Option<u64>,
+    lib_paths: &[PathBuf],
 ) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let (graph, _decl_name, _bindings, _source_text) =
-        match build_graph(file, &schema, graph_name) {
+    let built = match build_graph(file, &schema, graph_name, lib_paths) {
         Ok(v) => v,
         Err(code) => return code,
     };
-    let prompt = match comfyc_emit::to_prompt_json_with_schema(&graph, Some(&schema)) {
+    let graph = &built.graph;
+    let prompt = match comfyc_emit::to_prompt_json_with_schema(graph, Some(&schema)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: emit failed: {e}");

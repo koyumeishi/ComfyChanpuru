@@ -11,6 +11,7 @@ members = [
     "crates/comfyc-lsp",
     "crates/comfyc-client",
     "crates/comfyc-web",
+    "crates/comfyc-project",
 ]
 
 [workspace.package]
@@ -36,3 +37,16 @@ rowan = "0.17"
 tiny_http = "0.12"
 # ComfyUI WS (/ws) 進捗受信 (同期クライアント)
 tungstenite = "0.28"
+
+[profile.dev]
+# Keep workspace rebuilds cheap, but avoid completely unoptimized hot paths
+# (GPUI rendering in particular).
+opt-level = 1
+
+# Third-party dependencies are not edited during normal work and sit on the
+# runtime hot path (HTTP/TLS, JSON, image, gpui-kit). Optimize them fully so
+# debug builds reflect real GUI performance.
+[profile.dev.package."*"]
+opt-level = 3
+#debug = "line-tables-only"
+debug=false

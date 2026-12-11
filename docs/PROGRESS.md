@@ -1,6 +1,6 @@
 # ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-11（generate 画面の改善と bool トグル分岐を追加。旧称ComfyFlow / `.cfl` / `cfl`）
+> 最終更新: 2026-12-12（複数ファイル / 共有ライブラリを追加。旧称ComfyFlow / `.cfl` / `cfl`）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
@@ -36,6 +36,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `comfyc-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
 | `comfyc-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
 | `comfyc-web` | Web UI（ComfyChanpuru エディタ＋ComfyUI 実行 `/`、bundle 生成フォーム `/generate`） |
+| `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性） |
 
 フィクスチャ:
 
@@ -49,7 +50,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、163 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、216 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 
@@ -451,6 +452,36 @@ widget の仕様からコントロールを選ぶようにした（設計:
   バリアントを選んでパッチし、generate ではトグル param がスイッチ表示になる。
   既定値なしは CCP0314（案内付き）、トグルは最大4つ。サンプル
   `examples/bundle_toggle.chanpuru` を追加。
+
+## 複数ファイルと共有ライブラリ（2026-12-12 追加）
+
+`pub` 宣言を「定義の流用」として実用化した。従来 `pub` は構文上だけ存在し、
+複数ファイルや共有ライブラリの仕組みが無かった。
+
+- **モジュール**: `use` パスが `comfy.*` でなければユーザー モジュールとして
+  `.chanpuru` ファイルへ解決される（探索順: 取り込み元 → エントリ →
+  `--lib-path` / `$COMFYC_LIB_PATH`。`<path>.chanpuru` と `<path>/mod.chanpuru`）。
+  呼び出しは `ops.scale_by(...)` の修飾形のみ。
+- **可視性**: 他モジュールから呼べるのは `pub fn` / `pub graph` のみ。
+  private へのアクセスは CCP0205、モジュール未発見は CCP0204
+  （いずれも元のファイルへ帰属して表示される）。
+- **実装** (`comfyc-project` crate): 全モジュールを読み込んで1つの合成 File へ
+  マージする（依存宣言のリネーム・修飾呼び出しの書き換え・Span シフト）。
+  型検査・低下・ノード id 生成は従来 API のままで、id はエントリの graph 名基準。
+  CLI の `check` / `compile` / `run` が `--lib-path`（繰り返し可）に対応し、
+  診断はファイルごとに描画される。推移依存・循環読み込み・
+  ライブラリ内 `pub graph` の `--graph` 直接コンパイルにも対応。
+- **同梱と復元**: workflow/bundle の `comfyc-source/1` に依存モジュールも
+  相対パス付きで同梱し、`comfyc extract` がツリーごと書き戻す
+  （復元後にそのまま再コンパイル可能）。`extract` の出力先親ディレクトリも自動作成するようになった。
+- **サンプル**: `examples/multi_file/`（app → pipeline → image_ops の推移依存と
+  libpath_app）＋ `examples/shared_lib/prompt_ops.chanpuru`（配布用ライブラリ）。
+  コンパイル可否は統合テストで担保する。
+- **制限**: LSP / Web エディタは単一バッファのためモジュールを読めない（CCP0204 で案内）。
+  `comfyc fmt` はファイル単位。re-export (`pub use`) は無く、ラッパー `pub fn` で代替する。
+
+仕様は [`spec/language.md`](spec/language.md) §11、入門は
+[`spec/tutorial.md`](spec/tutorial.md) §11、Q&A は [`FAQ.md`](FAQ.md) を参照。
 
 ## 次の作業順序（提案）
 

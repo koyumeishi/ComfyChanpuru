@@ -177,6 +177,12 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 - `filename` はベース名のみ (絶対パスを共有ファイルへ漏らさない)。
 - `source_sha256` は全文 (`text`) の完全性確認用。GUI 編集で `Note` 側が
   ずれていれば復元時に警告する (時刻等の非決定的メタは入れない)。
+- 複数ファイルプロジェクト (spec §11) では、依存モジュールも
+  `modules: [{path, text, source_sha256}]` として同梱する。`path` は
+  エントリからの相対パス (`/` 区切り) で、`text` はエントリ全文として互換に保つ
+  (単一ファイルのときは `modules` を出さない)。`Note` ノードにはエントリ全文のみ。
+  復元 (`comfyc extract`) はエントリと各モジュールを相対配置で書き戻す
+  (パスは `..` / 絶対成分を採用せず、既存ファイルは `--force` 無しに上書きしない)。
 - 復元は `comfyc extract <workflow.json>`。探索優先順位は
   bundle `source` → `extra.comfyc.source` → `properties.comfyc_source` 付き
   `Note` → `pub graph` を含む `Note` が1件だけの場合 (GUI 保存で `extra` が

@@ -1,0 +1,33 @@
+use comfy.std as n;
+
+// 共有ライブラリ: 画像変換ユーティリティ。
+//
+// このファイルが「ライブラリ」になるのは、配布しようとする側が
+// `pub` を付けた宣言だけです:
+// - `pub fn` は他のファイルから `ops.scale_by(...)` のように再利用できます。
+// - `pub` の無い `fn` はこのファイル内専用です。他ファイルから呼ぶと CCP0205。
+//
+// 使い方 (app.chanpuru): `use image_ops as ops;` と書いて修飾呼び出しします。
+// ライブラリ内専用の下請け (private)。同じファイルからの裸呼び出しでは使えます。
+fn scale_nearest(img: Image, factor: float) -> Image {
+    n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
+}
+
+// 公開 API: 画像を factor 倍に拡大する。
+pub fn scale_by(img: Image, factor: float) -> Image {
+    scale_nearest(img = img, factor = factor)
+}
+
+// 公開 API: ファイルを読んで拡大まで済ませる。
+// DynamicEnum はファイル名のようなサーバ依存の列挙接続に使う型です (§8)。
+pub fn load_scaled(path: DynamicEnum, factor: float) -> Image {
+    let img = n.LoadImage(image = path);
+    scale_nearest(img = img.image, factor = factor)
+}
+
+// 公開 API: 2段拡大。private な scale_nearest を2回通すだけですが、
+// 呼び出し側は実装の詳細を知らなくて済みます。
+pub fn scale_twice(img: Image, factor: float) -> Image {
+    let once = scale_nearest(img = img, factor = factor);
+    scale_nearest(img = once, factor = factor)
+}

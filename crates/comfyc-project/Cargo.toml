@@ -1,0 +1,7 @@
+[package]
+name = "comfyc-project"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+comfyc-syntax = { path = "../comfyc-syntax" }

@@ -329,6 +329,39 @@ bundle では enum パラメータになり、`/generate` ではプルダウン�
 コンパイル後にサーバへ入れた画像も選べます。文字列の入力欄でファイルパスを
 直接書きたい場合は、widget が STRING 型のノードへ `str` 引数を渡す形になります。
 
+### Q. 宣言を複数ファイルに分けて再利用できますか？（共有ライブラリ）
+
+はい。`pub fn` / `pub graph` が他ファイルから再利用できる公開宣言です
+（仕様 §11、具体例は [examples/multi_file/](../examples/multi_file/)）。
+
+```chanpuru
+// image_ops.chanpuru
+pub fn scale_by(img: Image, factor: float) -> Image { ... }
+
+// app.chanpuru
+use image_ops as ops;
+let up = ops.scale_by(img = img, factor = 2.0);
+```
+
+- 取り込みは `use` のパスで書きます。兄弟ファイルが既定で見つかり、
+  別ディレクトリの共有ライブラリは `--lib-path <dir>`
+  （または `$COMFYC_LIB_PATH`）で探索パスへ加えます
+  （[examples/shared_lib/](../examples/shared_lib/) が配布ライブラリの例）。
+- `pub` の無い宣言は自分のファイルからしか呼べません（CCP0205）。
+  モジュールが見つからない場合は CCP0204 です。
+- Web エディタ / LSP は単一バッファのため複数ファイルを読めません（CCP0204）。
+  その場合は CLI（`comfyc check|compile|run --lib-path ...`）を使ってください。
+  `comfyc fmt` はファイル単位です。
+
+### Q. ライブラリを配るにはどうしますか？
+
+`.chanpuru` ファイル群をそのまま渡し、利用側で `--lib-path` を指定してもらうか、
+プロジェクト内へコピーして相対モジュールとして取り込んでもらう形です
+（ビルド成果物はありません）。依存ライブラリがある場合は推移で読み込まれるため、
+依存先も一緒に配る（または探索パスへ入れてもらう）必要があります。
+他ライブラリの `pub fn` を自分の公開 API として再公開する構文（re-export）は無く、
+ラッパーの `pub fn` を書きます（[examples/multi_file/pipeline.chanpuru](../examples/multi_file/pipeline.chanpuru)）。
+
 ## 動的入力（AUTOGROW / DYNAMICCOMBO / socketless）
 
 ### Q. `GLSLShader` の `images` / `floats` はどう書きますか？

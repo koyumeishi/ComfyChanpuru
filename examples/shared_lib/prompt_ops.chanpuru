@@ -1,0 +1,21 @@
+// 共有ライブラリ (配布用): プロンプト文字列の組み立て。
+//
+// このファイルは examples/multi_file/ の中にはありません。
+// 使う側は `--lib-path examples/shared_lib` (または環境変数
+// `$COMFYC_LIB_PATH`) を付けてコンパイルします:
+//
+//   cargo run -p comfyc-cli -- compile examples/multi_file/libpath_app.chanpuru \
+//     --schema docs/research/fixtures/object_info.json \
+//     --lib-path examples/shared_lib
+//
+// ライブラリ自体は `.chanpuru` ファイルのまま配布します (ビルド成果物は
+// 不要で、利用側のコンパイルで一緒に型検査・インライン展開されます)。
+// 純粋な定数ヘルパ: 定数引数で呼ぶとコンパイル時に文字列へ折り込まれます。
+pub fn with_suffix(base: str, suffix: str) -> str {
+    base + ", " + suffix
+}
+
+// 公開 API: ベース文に画質キーワードを足す。
+pub fn quality_prompt(base: str) -> str {
+    with_suffix(base = base, suffix = "high quality, detailed")
+}

@@ -186,6 +186,7 @@ dependencies = [
  "comfyc-emit",
  "comfyc-fmt",
  "comfyc-graph",
+ "comfyc-project",
  "comfyc-schema",
  "comfyc-syntax",
  "comfyc-typeck",
@@ -244,6 +245,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower-lsp-server",
+]
+
+[[package]]
+name = "comfyc-project"
+version = "0.0.1"
+dependencies = [
+ "comfyc-syntax",
 ]
 
 [[package]]
