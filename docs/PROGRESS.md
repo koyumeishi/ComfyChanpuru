@@ -50,7 +50,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、216 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、219 テスト）。
 
 ## Round 29 の成果と一方向化（その後）
 
@@ -482,6 +482,23 @@ widget の仕様からコントロールを選ぶようにした（設計:
 
 仕様は [`spec/language.md`](spec/language.md) §11、入門は
 [`spec/tutorial.md`](spec/tutorial.md) §11、Q&A は [`FAQ.md`](FAQ.md) を参照。
+
+## Web / LSP のプロジェクト対応（2026-12-12 追加）
+
+単一バッファだった Web エディタと LSP でも複数ファイルプロジェクトを読めるようにした。
+
+- **Web**: プロジェクトディレクトリを起動時 `--project-dir` /
+  `$COMFYC_PROJECT_DIR`、実行時 `POST /api/project` または Editor の
+  **Project** 入力で決めると、編集バッファをそのディレクトリのエントリとして
+  依存モジュールを読み込んで検査・コンパイル・実行できる（`comfyc-project` の
+  `load_project_from_source` を使用）。探索パスは `--lib-path` /
+  `$COMFYC_LIB_PATH` / `libPaths` で追加可。診断は依存ファイル側にも
+  ファイル名つき（`external: true`）で返り、バッファの行には付けない。
+  workflow/bundle への依存モジュール同梱も CLI と同形式。
+- **LSP**: ドキュメントの実パスをエントリとして解決し、診断を各ファイルの
+  URI へ公開する（依存が外れたら空診断で消去）。探索ルートはドキュメントの
+  ディレクトリ・ワークスペースルート・`$COMFYC_LIB_PATH`。
+  補完・hover・定義ジャンプは単一ファイル解析のまま。
 
 ## 次の作業順序（提案）
 

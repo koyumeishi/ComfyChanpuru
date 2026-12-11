@@ -985,3 +985,98 @@ pub graph g(prompt: str) {
 
     app.stop();
 }
+
+#[test]
+fn editor_project_dir_enables_multifile_check_and_compile() {
+    // プロジェクトディレクトリ内のライブラリを、編集バッファのエントリから
+    // モジュールとして解決できること (仕様 §11、Web 対応)。
+    let mut app = App::spawn();
+
+    // Editor HTML に Project 入力があること。
+    let resp = app.get("/");
+    assert!(resp.contains("200"), "editor html: {resp}");
+    assert!(json_body(&resp).contains("id=\"projectDir\""), "project input in editor html");
+
+    // ディスク上に共有ライブラリを用意する。
+    let proj = unique_data_dir().join("proj");
+    std::fs::create_dir_all(&proj).expect("create project dir");
+    std::fs::write(
+        proj.join("image_ops.chanpuru"),
+        "use comfy.std as n;\n\npub fn scale_by(img: Image, factor: float) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = factor)\n}\n",
+    )
+    .expect("write library");
+    let proj_str = proj.to_string_lossy().into_owned();
+
+    // バッファ (エントリ) のソース。ライブラリを use している。
+    let entry = "use comfy.std as n;\nuse image_ops as ops;\n\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"cfl_test.png\");\n    let up = ops.scale_by(img = img.image, factor = 2.0);\n    n.SaveImage(images = up, filename_prefix = \"web_multi\");\n    up\n}\n";
+
+    // プロジェクト未指定では CCP0204 (モジュールを読めない案内) になる。
+    let body = serde_json::json!({ "source": entry }).to_string();
+    let resp = app.post_json("/api/check", &body);
+    assert!(resp.contains("200"), "check response: {resp}");
+    assert!(json_body(&resp).contains("CCP0204"), "no project dir: {resp}");
+
+    // GET /api/project で既定 (未設定) が読める。
+    let resp = app.get("/api/project");
+    assert!(resp.contains("200"), "get project: {resp}");
+    assert!(json_body(&resp).contains("\"projectDir\":null"), "{resp}");
+
+    // 不存在ディレクトリは弾かれる。
+    let body = serde_json::json!({ "projectDir": proj.join("nope") }).to_string();
+    let resp = app.post_json("/api/project", &body);
+    assert!(resp.contains("400"), "bad dir rejected: {resp}");
+
+    // プロジェクトディレクトリを設定する。
+    let body = serde_json::json!({ "projectDir": proj_str }).to_string();
+    let resp = app.post_json("/api/project", &body);
+    assert!(resp.contains("200"), "set project: {resp}");
+    let set_resp: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("project json");
+    assert_eq!(set_resp["projectDir"], proj_str.as_str(), "{set_resp}");
+
+    // check: モジュール解決されて診断ゼロになる。
+    let body = serde_json::json!({ "source": entry }).to_string();
+    let resp = app.post_json("/api/check", &body);
+    assert!(resp.contains("200"), "check with project: {resp}");
+    let checked: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("check json");
+    assert_eq!(checked["errors"], 0, "{checked}");
+    assert_eq!(checked["hasProject"], true, "{checked}");
+
+    // compile: ライブラリのノードが入り、依存モジュールが同梱される。
+    let body = serde_json::json!({ "source": entry, "workflow": true, "bundle": true }).to_string();
+    let resp = app.post_json("/api/compile", &body);
+    assert!(resp.contains("200"), "compile with project: {resp}");
+    let compiled: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("compile json");
+    let prompt_text = compiled["prompt"].to_string();
+    assert!(prompt_text.contains("ImageScaleBy"), "prompt: {prompt_text}");
+    assert!(prompt_text.contains("app/ImageScaleBy"), "node ids from entry graph: {prompt_text}");
+    let modules = compiled["bundle"]["source"]["modules"]
+        .as_array()
+        .expect("bundle source.modules");
+    assert_eq!(modules.len(), 1, "{compiled}");
+    assert_eq!(modules[0]["path"], "image_ops.chanpuru");
+
+    // ライブラリ内エラーは external 診断としてファイル名つきで返る。
+    std::fs::write(
+        proj.join("bad_ops.chanpuru"),
+        "use comfy.std as n;\n\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
+    )
+    .expect("write bad library");
+    let entry_bad = entry.replace("image_ops as ops", "bad_ops as ops").replace("ops.scale_by(img = img.image, factor = 2.0)", "ops.broken(img = img.image)");
+    let body = serde_json::json!({ "source": entry_bad }).to_string();
+    let resp = app.post_json("/api/check", &body);
+    assert!(resp.contains("200"), "check bad lib: {resp}");
+    let checked: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("check json");
+    let diags = checked["diagnostics"].as_array().expect("diagnostics");
+    let ext: Vec<&serde_json::Value> = diags.iter().filter(|d| d["external"] == true).collect();
+    assert!(!ext.is_empty(), "external diag expected: {checked}");
+    assert!(
+        ext.iter().any(|d| d["file"].as_str().is_some_and(|f| f.contains("bad_ops.chanpuru"))),
+        "diagnostic must point at the library file: {ext:?}"
+    );
+
+    app.stop();
+    let _ = std::fs::remove_dir_all(&proj);
+}

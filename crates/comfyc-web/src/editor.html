@@ -156,6 +156,8 @@
     <div class="sep"></div>
     <label for="server">ComfyUI:</label>
     <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+    <label for="projectDir" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and `use`d .chanpuru modules are loaded from disk (spec §11). Empty = server default (--project-dir)">Project:</label>
+    <input type="text" id="projectDir" placeholder="(multi-file project dir on server)" spellcheck="false">
     <button id="syncBtn" title="Fetch /object_info from the server and use it as the node schema">Sync nodes</button>
     <label class="filelab" for="schemaFile">Schema file</label>
     <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">
@@ -262,6 +264,7 @@ function saveLocal() {
   try {
     localStorage.setItem('comfyc-editor-source', sourceEl.value);
     localStorage.setItem('comfyc-editor-server', $('server').value);
+    localStorage.setItem('comfyc-editor-project', $('projectDir').value);
   } catch (e) {}
 }
 function restoreLocal() {
@@ -270,13 +273,21 @@ function restoreLocal() {
     if (s !== null) sourceEl.value = s;
     const srv = localStorage.getItem('comfyc-editor-server');
     if (srv) $('server').value = srv;
+    const prj = localStorage.getItem('comfyc-editor-project');
+    if (prj) $('projectDir').value = prj;
   } catch (e) {}
+}
+// 複数ファイルプロジェクト用: 空ならサーバ側の既定 (--project-dir) を使う。
+function projectFields() {
+  const v = $('projectDir').value.trim();
+  return v ? { projectDir: v } : {};
 }
 
 // ---------- gutter / cursor ----------
 function diagByLine() {
   const first = new Map();
   for (const d of currentDiags) {
+    if (d.external) continue; // 依存ファイルの診断はバッファの行に付けない
     if (!first.has(d.line)) first.set(d.line, d.severity);
   }
   return first;
@@ -648,19 +659,28 @@ function renderDiags(diags) {
     const code = document.createElement('span');
     code.className = 'code'; code.textContent = d.code + ' ';
     const pos = document.createElement('span');
-    pos.className = 'pos'; pos.textContent = d.line + ':' + d.column + ' ';
+    pos.className = 'pos';
+    if (d.external && d.file) {
+      const base = d.file.replace(/\\/g, '/').split('/').pop();
+      pos.textContent = base + ':' + d.line + ':' + d.column + ' ';
+      div.title = d.file;
+    } else {
+      pos.textContent = d.line + ':' + d.column + ' ';
+      div.title = 'click to jump';
+    }
     const msg = document.createElement('span'); msg.textContent = d.message;
     div.appendChild(code); div.appendChild(pos); div.appendChild(msg);
-    div.title = 'click to jump';
-    div.addEventListener('click', () => {
-      if (typeof d.start === 'number') jumpToByteRange(d.start, d.end);
-      else jumpTo(d.line, d.column);
-    });
+    if (!d.external) {
+      div.addEventListener('click', () => {
+        if (typeof d.start === 'number') jumpToByteRange(d.start, d.end);
+        else jumpTo(d.line, d.column);
+      });
+    }
     list.appendChild(div);
   }
   // 波下線用範囲 (バイトオフセット → UTF-16)。編集すると無効化される (input 側で clear)
   hlDiagRanges = currentDiags
-    .filter(d => typeof d.start === 'number' && d.end > d.start)
+    .filter(d => !d.external && typeof d.start === 'number' && d.end > d.start)
     .map(d => ({
       start: byteToUtf16(sourceEl.value, d.start),
       end: byteToUtf16(sourceEl.value, d.end),
@@ -685,7 +705,7 @@ async function postJson(url, body) {
 async function check() {
   const sent = sourceEl.value;
   try {
-    const { data } = await postJson('/api/check', { source: sent });
+    const { data } = await postJson('/api/check', { source: sent, ...projectFields() });
     if (sourceEl.value !== sent) { scheduleCheck(); return; } // 応答中に編集されたら捨てる
     if (data && data.diagnostics) renderDiags(data.diagnostics);
   } catch (e) { /* server unreachable: keep last diagnostics */ }
@@ -724,7 +744,7 @@ document.querySelectorAll('.outtab').forEach(b => {
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
 async function compile(showOutput) {
   const { ok, data } = await postJson('/api/compile', {
-    source: sourceEl.value, workflow: true, bundle: true,
+    source: sourceEl.value, workflow: true, bundle: true, ...projectFields(),
   });
   if (data && data.diagnostics) renderDiags(data.diagnostics);
   if (!ok) {
@@ -771,7 +791,7 @@ async function run() {
     if (!compiled) throw new Error('compile failed — see Diagnostics tab');
     showTab('result');
     const { ok, data } = await postJson('/api/run', {
-      source: sourceEl.value, server, timeoutSecs: 600,
+      source: sourceEl.value, server, timeoutSecs: 600, ...projectFields(),
     });
     if (data && data.diagnostics) renderDiags(data.diagnostics);
     if (!ok || !data || !data.jobId) {
@@ -1853,6 +1873,15 @@ $('schemaFile').addEventListener('change', async (e) => {
 applyHlEnabled();
 setLibDetailOpen(libDetailOpen);
 restoreLocal();
+$('projectDir').addEventListener('change', () => { saveLocal(); scheduleCheck(); });
+// サーバ側の既定プロジェクトディレクトリ (--project-dir) を入力欄へ反映する
+// (ローカル保存値がある場合はそちらを優先し、上書きしない)。
+fetch('/api/project').then(r => r.json()).then(data => {
+  if (data && data.projectDir && !$('projectDir').value) {
+    $('projectDir').value = data.projectDir;
+    scheduleCheck();
+  }
+}).catch(() => {});
 if (!sourceEl.value) sourceEl.value = SAMPLE;
 updateGutter();
 updateCursor();

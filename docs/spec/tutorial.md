@@ -325,8 +325,10 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   そのファイルを `--graph <name>` で直接コンパイルすることもできます。
 - `--workflow` / `--bundle` には依存モジュールも同梱され、
   `comfyc extract` でファイルツリーごと復元できます。
-- Web エディタ / LSP の単一バッファではモジュールを読めません (CCP0204)。
-  複数ファイルのプロジェクトは CLI で編集・コンパイルしてください。
+- Web エディタでもプロジェクトディレクトリを決めればモジュールを読めます
+  (Editor の **Project** 入力にサーバ上のディレクトリパスを書くか、起動時に
+  `--project-dir <dir>` を渡します)。LSP は開いたファイルの場所から自動で解決します。
+  どちらも未指定の場合は CCP0204 で案内されます。
 
 次は [examples/](../../examples/) の他の例 (`bundle_params`、`bundle_images`) を読むと、
 パラメータ公開と画像リストの扱いが分かります。言語の詳細は

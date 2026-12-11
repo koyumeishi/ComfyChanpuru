@@ -238,6 +238,7 @@ version = "0.0.1"
 dependencies = [
  "comfyc-fmt",
  "comfyc-graph",
+ "comfyc-project",
  "comfyc-schema",
  "comfyc-syntax",
  "comfyc-typeck",
@@ -292,6 +293,7 @@ dependencies = [
  "comfyc-fmt",
  "comfyc-graph",
  "comfyc-lsp",
+ "comfyc-project",
  "comfyc-schema",
  "comfyc-syntax",
  "comfyc-typeck",

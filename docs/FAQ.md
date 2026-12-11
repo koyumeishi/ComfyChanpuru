@@ -349,8 +349,11 @@ let up = ops.scale_by(img = img, factor = 2.0);
   （[examples/shared_lib/](../examples/shared_lib/) が配布ライブラリの例）。
 - `pub` の無い宣言は自分のファイルからしか呼べません（CCP0205）。
   モジュールが見つからない場合は CCP0204 です。
-- Web エディタ / LSP は単一バッファのため複数ファイルを読めません（CCP0204）。
-  その場合は CLI（`comfyc check|compile|run --lib-path ...`）を使ってください。
+- Web エディタではプロジェクトディレクトリを決めると読めます（Editor の
+  **Project** 入力、起動時 `--project-dir` / `$COMFYC_PROJECT_DIR`、または
+  `POST /api/project`）。LSP は開いたファイルの実パスから解決します。
+  どちらも未指定なら CCP0204 で案内されます。CLI の
+  `comfyc check|compile|run --lib-path ...` も従来どおり使えます。
   `comfyc fmt` はファイル単位です。
 
 ### Q. ライブラリを配るにはどうしますか？

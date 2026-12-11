@@ -129,3 +129,114 @@ fn lsp_initialize_and_diagnostics_smoke() {
     client.send(r#"{"jsonrpc":"2.0","method":"exit"}"#);
     client.wait_exit();
 }
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn file_uri(path: &std::path::Path) -> String {
+    format!("file:///{}", path.display().to_string().replace('\\', "/"))
+}
+
+fn did_open(uri: &str, text: &str, version: i32) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"{}\",\"languageId\":\"comfychanpuru\",\"version\":{},\"text\":\"{}\"}}}}}}",
+        json_escape(uri),
+        version,
+        json_escape(text)
+    )
+}
+
+#[test]
+fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
+    // プロジェクトディレクトリにライブラリを置き、エントリのバッファから
+    // モジュール解決して検査できること (仕様 §11)。依存ファイルの診断は
+    // そのファイルの URI へ公開される。
+    let dir = std::env::temp_dir().join(format!(
+        "comfyc-lsp-multifile-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp project dir");
+    // private な secret と pub な ok を持つライブラリ。
+    std::fs::write(
+        dir.join("ops_lib.chanpuru"),
+        "pub fn ok() -> int {\n    42\n}\nfn secret() -> int {\n    1\n}\n",
+    )
+    .expect("write library");
+    // パースエラーのあるライブラリ。
+    std::fs::write(dir.join("broken_lib.chanpuru"), "pub fn broken( {\n").expect("write broken library");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_comfyc-lsp"))
+        .env_remove("COMFYC_OBJECT_INFO")
+        .env_remove("CFL_OBJECT_INFO")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn comfyc-lsp");
+    let stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let mut client = LspClient {
+        stdin,
+        rx: spawn_reader(BufReader::new(stdout)),
+        child,
+    };
+
+    let root_uri = file_uri(&dir);
+    client.send(&format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"processId\":null,\"capabilities\":{{}},\"workspaceFolders\":[{{\"uri\":\"{}\",\"name\":\"proj\"}}]}}}}",
+        json_escape(&root_uri)
+    ));
+    let init_resp = recv_until(&client.rx, "\"id\":1");
+    assert!(init_resp.contains("capabilities"), "init response: {init_resp}");
+    client.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+
+    // 1) private 宣言への他ファイルからのアクセスは CCP0205 としてエントリへ出る
+    //    (単一ファイル経路の CCP0204 ではなく、モジュール解決された証拠)。
+    let entry1 = dir.join("app1.chanpuru");
+    let text1 = "use ops_lib as lib;\npub graph app() -> int {\n    lib.secret()\n}\n";
+    let _ = std::fs::write(&entry1, text1);
+    client.send(&did_open(&file_uri(&entry1), text1, 1));
+    let diag = recv_until(&client.rx, "CCP0205");
+    assert!(diag.contains("publishDiagnostics"), "{diag}");
+    assert!(diag.contains("app1.chanpuru"), "entry uri diagnostics: {diag}");
+
+    // 2) pub な ok のみ呼ぶエントリは診断なし (空の publishDiagnostics が来る)。
+    let entry2 = dir.join("app2.chanpuru");
+    let text2 = "use ops_lib as lib;\npub graph app() -> int {\n    lib.ok()\n}\n";
+    let _ = std::fs::write(&entry2, text2);
+    client.send(&did_open(&file_uri(&entry2), text2, 1));
+    let diag = recv_until(&client.rx, "app2.chanpuru");
+    assert!(diag.contains("publishDiagnostics"), "{diag}");
+    assert!(!diag.contains("CCP020"), "no module diagnostics expected: {diag}");
+
+    // 3) ライブラリ側のパースエラーはライブラリファイルの URI へ公開される。
+    let entry3 = dir.join("app3.chanpuru");
+    let text3 = "use broken_lib as lib;\npub graph app() -> int {\n    lib.broken()\n}\n";
+    let _ = std::fs::write(&entry3, text3);
+    client.send(&did_open(&file_uri(&entry3), text3, 1));
+    let diag = recv_until(&client.rx, "broken_lib.chanpuru");
+    assert!(diag.contains("publishDiagnostics"), "{diag}");
+    assert!(diag.contains("CCP01"), "parse diagnostic code expected: {diag}");
+
+    client.send(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#);
+    let _shutdown_resp = recv_until(&client.rx, "\"id\":2");
+    client.send(r#"{"jsonrpc":"2.0","method":"exit"}"#);
+    client.wait_exit();
+    let _ = std::fs::remove_dir_all(&dir);
+}

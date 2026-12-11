@@ -450,7 +450,16 @@ let b = lib.clamp(x = 1.0);                       // CCP0205 (private)
 - `--workflow` / `--bundle` のソース同梱は依存モジュールも含む
   (相対パス + 全文)。`comfyc extract` はエントリとモジュールを元の配置で
   書き戻す ([03-json-format.md](../design/03-json-format.md) §3.3)。
-- 単一バッファの処理系 (LSP / Web エディタ) はファイルシステムからモジュールを
-  読み込まないため、ユーザー モジュールを参照するソースは CCP0204 になる。
-  複数ファイルのプロジェクトは CLI (`comfyc check|compile|run`) で扱う。
-  `comfyc fmt` はファイル単位 (各モジュールを個別に整形する)。
+- IDE / Web からの利用:
+  - **LSP**: ドキュメントの実ファイルパスをエントリとして依存モジュールを解決し、
+    診断を各ファイルの URI へ公開する。探索ルートはドキュメントのディレクトリ・
+    ワークスペースルート・`$COMFYC_LIB_PATH`。補完・hover・定義ジャンプは
+    単一ファイル解析のまま (モジュール越しの定義ジャンプは未対応)。
+  - **Web エディタ**: プロジェクトディレクトリが決まっている場合に限り、編集バッファを
+    そのディレクトリのエントリ (`<dir>/<graph名>.chanpuru` 相当) として解決する。
+    ディレクトリは起動時 `--project-dir` / `$COMFYC_PROJECT_DIR`、実行時
+    `POST /api/project` または Editor の Project 入力で指定できる
+    (未指定でモジュールを参照すると CCP0204)。診断は依存ファイル側にも
+    ファイル名つきで返る。探索パスの追加は `--lib-path` / `$COMFYC_LIB_PATH` /
+    `POST /api/project` の `libPaths`。
+  - `comfyc fmt` はファイル単位 (各モジュールを個別に整形する)。

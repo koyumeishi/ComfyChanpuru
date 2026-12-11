@@ -209,8 +209,10 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   × [examples/shared_lib/](examples/shared_lib/)）
 - ライブラリ同士の依存（推移読み込み）、ライブラリ内 `pub graph` の
   直接コンパイル（`--graph <name>`）にも対応します
-- Web エディタ / LSP は単一バッファのためモジュールを読めません（CCP0204）。
-  複数ファイルは CLI で扱ってください（`comfyc fmt` はファイル単位）
+- Web エディタはプロジェクトディレクトリを決めればモジュールを読めます
+  （Editor の **Project** 入力、起動時 `--project-dir` / `$COMFYC_PROJECT_DIR`、
+  または `POST /api/project`）。LSP は開いたファイルの場所から自動解決します。
+  未指定の場合は CCP0204 で案内されます（`comfyc fmt` はファイル単位）
 
 ### サーバで実行する
 
@@ -284,6 +286,11 @@ cargo run -p comfyc-web -- --schema docs/research/fixtures/object_info.json
 ```
 
 - 左ペインで編集（`.chanpuru` の開く/保存＝Ctrl+S、編集内容は localStorage に自動保存）
+- **複数ファイルプロジェクト** — ヘッダの **Project** 入力にサーバ上の
+  プロジェクトディレクトリを指定すると、編集バッファをそのエントリとして
+  依存モジュール（`use` のユーザー・パス）を読み込んで検査・コンパイル・実行できます。
+  依存ファイル側の診断はファイル名つきで診断一覧に表示されます
+  （起動時 `--project-dir` / `$COMFYC_PROJECT_DIR` でも指定可。仕様 §11）
 - 編集するたびにサーバ側で型検査し、診断をコード・行列つきで表示
   （クリックで該当行へジャンプ、行番号ガターにもエラー/警告を表示）
 - **シンタックスハイライト** — 透明テキストの textarea に重ねた overlay で

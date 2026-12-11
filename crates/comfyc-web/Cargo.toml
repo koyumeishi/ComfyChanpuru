@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 comfyc-client = { path = "../comfyc-client" }
 comfyc-lsp = { path = "../comfyc-lsp" }
+comfyc-project = { path = "../comfyc-project" }
 comfyc-emit = { path = "../comfyc-emit" }
 comfyc-fmt = { path = "../comfyc-fmt" }
 comfyc-graph = { path = "../comfyc-graph" }

@@ -171,6 +171,25 @@ pub fn load_project(entry: &Path, lib_paths: &[PathBuf]) -> Result<Project, Load
         path: entry.to_path_buf(),
         error: e.to_string(),
     })?;
+    Ok(load_project_inner(entry.to_path_buf(), entry_text, lib_paths))
+}
+
+/// エントリのテキストをメモリから読み込む版 (LSP / Web エディタ用)。
+///
+/// `entry_path` は仮想パスであり、依存モジュールの探索ルート
+/// (取り込み元ディレクトリ) と診断表示に使われる。実在するファイルの
+/// パスを渡せば、バッファ未保存の編集を含めても同一ファイル判定 (正規化) が効く。
+/// 依存モジュールは `entry_path` のディレクトリ周辺の実ファイルから読まれる。
+pub fn load_project_from_source(
+    entry_path: PathBuf,
+    entry_text: String,
+    lib_paths: &[PathBuf],
+) -> Project {
+    load_project_inner(entry_path, entry_text, lib_paths)
+}
+
+fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[PathBuf]) -> Project {
+    let entry = &entry_path;
     let entry_dir = entry
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -477,12 +496,12 @@ pub fn load_project(entry: &Path, lib_paths: &[PathBuf]) -> Result<Project, Load
         }
     }
 
-    Ok(Project {
+    Project {
         files,
         merged: File { items: merged_items },
         diagnostics,
         renames,
-    })
+    }
 }
 
 fn canonical_or_self(p: &Path) -> PathBuf {
@@ -981,6 +1000,22 @@ pub fn scale_by(img: Image, factor: float) -> Image {
         let helpers: Vec<&String> = names.iter().filter(|n| n.contains("helper")).collect();
         assert_eq!(helpers.len(), 2, "{names:?}");
         assert_ne!(helpers[0], helpers[1]);
+    }
+
+    #[test]
+    fn load_from_source_resolves_disk_siblings() {
+        // LSP / Web 用: エントリはバッファ中のテキスト。仮想パスは実在しない名前でもよいが、
+        // 依存モジュールはそのディレクトリの実ファイルから読まれる。
+        let dir = test_dir("from-source");
+        write(&dir, "image_ops.chanpuru", IMAGE_OPS);
+        let entry_text = "use comfy.std as n;\nuse image_ops as ops;\npub graph app() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"x.png\"), factor = 2.0)\n}\n".to_string();
+        let project =
+            load_project_from_source(dir.join("virtual_main.chanpuru"), entry_text.clone(), &[]);
+        assert_eq!(project.files.len(), 2, "diags: {:?}", project.diagnostics);
+        assert!(project.diagnostics.is_empty(), "diags: {:?}", project.diagnostics);
+        assert_eq!(project.entry().text, entry_text);
+        assert_eq!(project.entry().path, dir.join("virtual_main.chanpuru"));
+        assert_eq!(project.files[1].module, "image_ops");
     }
 
     #[test]

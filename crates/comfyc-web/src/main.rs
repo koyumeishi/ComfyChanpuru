@@ -11,6 +11,11 @@
 //! 投入はジョブとして別スレッドで実行し、`GET /api/jobs/<id>` で進捗を引く。
 //!
 //! 起動: `comfyc-web [--host 127.0.0.1] [--port 8765] [--schema <object_info.json>] [--data-dir <dir>]`
+//! 複数ファイルプロジェクト (モジュール) は `--project-dir <dir>` /
+//! `$COMFYC_PROJECT_DIR` (起動時) または Editor の Project 入力・`POST /api/project`
+//! でディレクトリを決めると、編集バッファをそのディレクトリのエントリとして
+//! 依存モジュールを読み込んで検査・コンパイルできる (仕様 §11)。探索パスは
+//! `--lib-path` (繰り返し可) / `$COMFYC_LIB_PATH` でも追加できる。
 //! スキーマ探索順: `--schema` → `$COMFYC_OBJECT_INFO` → `./comfyui.object_info.json`
 //! → `./docs/research/fixtures/object_info.json`。起動後に
 //! `POST /api/nodes/sync` (サーバから `/object_info` 取得) や
@@ -46,6 +51,20 @@ struct Args {
     /// 省略時は `$COMFYC_WEB_DATA_DIR`、無ければ `./.comfyc-web`。
     #[arg(long = "data-dir")]
     data_dir: Option<PathBuf>,
+    /// 複数ファイルプロジェクトのディレクトリ。Editor のバッファを
+    /// このディレクトリのエントリとして依存モジュールを解決する。
+    /// 省略時は `$COMFYC_PROJECT_DIR`。起動後に `POST /api/project` でも変更可。
+    #[arg(long = "project-dir")]
+    project_dir: Option<PathBuf>,
+    /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ (複数指定可)
+    #[arg(long = "lib-path")]
+    lib_path: Vec<PathBuf>,
+}
+
+/// 複数ファイルプロジェクトの設定 (実行時に変更可能)。
+struct ProjectSettings {
+    dir: Option<PathBuf>,
+    lib_paths: Vec<PathBuf>,
 }
 
 /// アプリ共有状態。
@@ -59,6 +78,8 @@ struct State {
     store_path: PathBuf,
     /// editor → generate の bundle 引き継ぎ (1回だけ読めるメモリ上の受け渡し)。
     handoffs: Arc<Mutex<HashMap<String, Handoff>>>,
+    /// 複数ファイルプロジェクトの設定 (ディレクトリとライブラリ探索パス)。
+    project: Arc<Mutex<ProjectSettings>>,
 }
 
 #[derive(Default)]
@@ -90,6 +111,22 @@ fn main() {
     let data_dir = resolve_data_dir(args.data_dir.as_deref());
     let store_path = data_dir.join("generate-store.json");
     let store = load_store(&store_path);
+    let project_dir = args.project_dir.clone().or_else(|| {
+        std::env::var("COMFYC_PROJECT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+    });
+    let mut lib_paths = args.lib_path.clone();
+    if let Ok(env) = std::env::var("COMFYC_LIB_PATH") {
+        if !env.trim().is_empty() {
+            for p in std::env::split_paths(&env) {
+                if !lib_paths.contains(&p) {
+                    lib_paths.push(p);
+                }
+            }
+        }
+    }
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
         schema_path,
@@ -98,6 +135,10 @@ fn main() {
         store: Arc::new(Mutex::new(store)),
         store_path,
         handoffs: Arc::new(Mutex::new(HashMap::new())),
+        project: Arc::new(Mutex::new(ProjectSettings {
+            dir: project_dir,
+            lib_paths,
+        })),
     });
     let server = Server::http((args.host.as_str(), args.port)).expect("bind comfyc-web server");
     // 起動ログは stdout へベストエフォートで出す (パイプ切断時に落とさない)
@@ -123,6 +164,17 @@ fn main() {
                     out,
                     "  schema: none (use Sync nodes in the editor, or pass --schema)"
                 );
+            }
+        }
+        {
+            let settings = state.project.lock().unwrap();
+            if let Some(dir) = &settings.dir {
+                let _ = writeln!(out, "  project dir: {} (multi-file modules)", dir.display());
+            }
+            if !settings.lib_paths.is_empty() {
+                let joined: Vec<String> =
+                    settings.lib_paths.iter().map(|p| p.display().to_string()).collect();
+                let _ = writeln!(out, "  lib paths: {}", joined.join(", "));
             }
         }
         {
@@ -590,6 +642,8 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/nodes/sync") => handle_nodes_sync(request, state),
         (Method::Post, "/api/schema") => handle_schema_upload(request, state),
         (Method::Get, "/api/schema") => handle_schema_info(request, state),
+        (Method::Get, "/api/project") => handle_get_project(request, state),
+        (Method::Post, "/api/project") => handle_set_project(request, state),
         (Method::Get, "/api/generate/bundles") => handle_bundles_list(request, state),
         (Method::Post, "/api/generate/bundles") => handle_bundle_save(request, state),
         (Method::Get, "/api/generate/input-files") => handle_input_files(request, &query),
@@ -1102,6 +1156,324 @@ fn diags_to_json(diags: &[comfyc_syntax::Diagnostic], source: &str) -> Vec<Value
     diags.iter().map(|d| diag_json(d, source)).collect()
 }
 
+// ---------------------------------------------------------------------------
+// 複数ファイルプロジェクト (Web): 編集バッファをエントリとして仮想ファイル化し、
+// 依存モジュールをディスクから読み込む (仕様 §11)
+// ---------------------------------------------------------------------------
+
+/// 診断1件 (ファイル帰属つき)。`file` が None の診断は編集バッファ (エントリ) を指し、
+/// Some の診断は依存モジュールファイルの診断 (行列はそのファイル基準)。
+struct WebDiag {
+    code: String,
+    message: String,
+    is_error: bool,
+    file: Option<String>,
+    text: String,
+    span: comfyc_syntax::Span,
+}
+
+impl WebDiag {
+    fn buffer(d: &comfyc_syntax::Diagnostic, source: &str) -> Self {
+        WebDiag {
+            code: d.code.clone(),
+            message: d.message.clone(),
+            is_error: d.severity == comfyc_syntax::Severity::Error,
+            file: None,
+            text: source.to_owned(),
+            span: d.span,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let d = comfyc_syntax::Diagnostic {
+            code: self.code.clone(),
+            span: self.span,
+            message: self.message.clone(),
+            severity: if self.is_error {
+                comfyc_syntax::Severity::Error
+            } else {
+                comfyc_syntax::Severity::Warning
+            },
+        };
+        let mut v = diag_json(&d, &self.text);
+        match &self.file {
+            Some(f) => {
+                v["file"] = json!(f);
+                v["external"] = json!(true);
+            }
+            None => {
+                v["external"] = json!(false);
+            }
+        }
+        v
+    }
+}
+
+fn web_diags_to_json(diags: &[WebDiag]) -> Vec<Value> {
+    diags.iter().map(|d| d.to_json()).collect()
+}
+
+/// 重複を取り除き (ファイル, 位置, コード) 順に並べる。
+fn dedup_web_diags(mut diags: Vec<WebDiag>) -> Vec<WebDiag> {
+    let mut seen: HashSet<(Option<String>, String, usize, usize, String)> = HashSet::new();
+    diags.retain(|d| {
+        seen.insert((
+            d.file.clone(),
+            d.code.clone(),
+            d.span.start,
+            d.span.end,
+            d.message.clone(),
+        ))
+    });
+    diags.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then(a.span.start.cmp(&b.span.start))
+            .then(a.code.cmp(&b.code))
+    });
+    diags
+}
+
+fn buffer_diags(diags: &[comfyc_syntax::Diagnostic], source: &str) -> Vec<WebDiag> {
+    diags.iter().map(|d| WebDiag::buffer(d, source)).collect()
+}
+
+/// プロジェクトのパース+ローダ診断 (元ファイル基準の Span) を WebDiag 化する。
+fn project_file_diags(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_project::FileDiagnostic],
+) -> Vec<WebDiag> {
+    diags
+        .iter()
+        .map(|fd| {
+            let f = &project.files[fd.file_index];
+            WebDiag {
+                code: fd.diag.code.clone(),
+                message: fd.diag.message.clone(),
+                is_error: fd.diag.severity == comfyc_syntax::Severity::Error,
+                file: (fd.file_index > 0).then(|| f.path.display().to_string()),
+                text: f.text.clone(),
+                span: fd.diag.span,
+            }
+        })
+        .collect()
+}
+
+/// 合成 File 基準の診断を元のファイルへ戻して WebDiag 化する。
+fn project_shifted_diags(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_syntax::Diagnostic],
+) -> Vec<WebDiag> {
+    diags
+        .iter()
+        .map(|d| {
+            let (idx, local) = project.locate(d.span);
+            let f = &project.files[idx];
+            WebDiag {
+                code: d.code.clone(),
+                message: d.message.clone(),
+                is_error: d.severity == comfyc_syntax::Severity::Error,
+                file: (idx > 0).then(|| f.path.display().to_string()),
+                text: f.text.clone(),
+                span: local,
+            }
+        })
+        .collect()
+}
+
+/// ユーザー モジュール (`comfy.*` でない use) を含むか。
+fn has_user_modules(ast: &comfyc_syntax::ast::File) -> bool {
+    ast.items.iter().any(|i| {
+        matches!(i, comfyc_syntax::ast::Item::Use(u) if !comfyc_project::is_builtin_namespace(&u.path))
+    })
+}
+
+/// 1リクエスト分のプロジェクト文脈 (リクエストの指定をサーバ設定より優先する)。
+struct ProjectContext {
+    dir: Option<PathBuf>,
+    lib_paths: Vec<PathBuf>,
+    filename: Option<String>,
+}
+
+impl ProjectContext {
+    fn from_request(parsed: &Value, state: &State) -> Self {
+        let settings = state.project.lock().unwrap();
+        let dir = parsed
+            .get("projectDir")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| settings.dir.clone());
+        let mut lib_paths = settings.lib_paths.clone();
+        if let Some(arr) = parsed.get("libPaths").and_then(Value::as_array) {
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    let p = PathBuf::from(s);
+                    if !lib_paths.contains(&p) {
+                        lib_paths.push(p);
+                    }
+                }
+            }
+        }
+        let filename = parsed
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(sanitize_entry_filename);
+        ProjectContext { dir, lib_paths, filename }
+    }
+}
+
+/// エントリの仮想ファイル名をベース名に落とす (パストラバーサル防止)。
+fn sanitize_entry_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if base.is_empty() {
+        "main.chanpuru".to_owned()
+    } else if base.ends_with(".chanpuru") {
+        base.to_owned()
+    } else {
+        format!("{base}.chanpuru")
+    }
+}
+
+/// 編集バッファの仮想エントリパス (プロジェクトディレクトリ + ファイル名)。
+fn virtual_entry_path(
+    dir: &std::path::Path,
+    ctx: &ProjectContext,
+    entry_ast: &comfyc_syntax::ast::File,
+) -> PathBuf {
+    let name = ctx.filename.clone().unwrap_or_else(|| {
+        let g = entry_ast
+            .items
+            .iter()
+            .find_map(|i| match i {
+                comfyc_syntax::ast::Item::Decl(d)
+                    if d.kind == comfyc_syntax::ast::DeclKind::Graph =>
+                {
+                    Some(d.name.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "main".to_owned());
+        format!("{g}.chanpuru")
+    });
+    dir.join(name)
+}
+
+/// エントリからの相対パス (`/` 区切り)。範囲外はベース名へ落とす (CLI と同規則)。
+fn relative_module_path(entry_dir: &std::path::Path, module_path: &std::path::Path) -> String {
+    if let Ok(rel) = module_path.strip_prefix(entry_dir) {
+        let mut parts: Vec<String> = Vec::new();
+        let mut ok = true;
+        for c in rel.components() {
+            match c {
+                std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok && !parts.is_empty() {
+            return parts.join("/");
+        }
+    }
+    module_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "module.chanpuru".to_owned())
+}
+
+fn emit_web_diag(message: String, source: &str) -> WebDiag {
+    WebDiag::buffer(
+        &comfyc_syntax::Diagnostic::error("CCP0502", comfyc_syntax::Span::new(0, 0), message),
+        source,
+    )
+}
+
+fn handle_get_project(request: Request, state: &State) {
+    let settings = state.project.lock().unwrap();
+    respond_json(
+        request,
+        200,
+        json!({
+            "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
+            "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+    );
+}
+
+fn handle_set_project(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let mut settings = state.project.lock().unwrap();
+    if let Some(v) = parsed.get("projectDir") {
+        if v.is_null() {
+            settings.dir = None;
+        } else if let Some(s) = v.as_str() {
+            let t = s.trim();
+            if t.is_empty() {
+                settings.dir = None;
+            } else {
+                let p = PathBuf::from(t);
+                if !p.is_dir() {
+                    respond_json(
+                        request,
+                        400,
+                        json!({"error": format!("projectDir is not a directory: {t}")}),
+                    );
+                    return;
+                }
+                settings.dir = Some(p);
+            }
+        } else {
+            respond_json(
+                request,
+                400,
+                json!({"error": "projectDir must be a string or null"}),
+            );
+            return;
+        }
+    }
+    if let Some(arr) = parsed.get("libPaths").and_then(Value::as_array) {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for v in arr {
+            let Some(s) = v.as_str() else {
+                respond_json(
+                    request,
+                    400,
+                    json!({"error": "libPaths entries must be strings"}),
+                );
+                return;
+            };
+            let p = PathBuf::from(s);
+            if !p.is_dir() {
+                respond_json(
+                    request,
+                    400,
+                    json!({"error": format!("libPath is not a directory: {s}")}),
+                );
+                return;
+            }
+            out.push(p);
+        }
+        settings.lib_paths = out;
+    }
+    respond_json(
+        request,
+        200,
+        json!({
+            "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
+            "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+    );
+}
+
 fn has_errors(diags: &[comfyc_syntax::Diagnostic]) -> bool {
     diags
         .iter()
@@ -1117,25 +1489,147 @@ struct CompileOk {
     workflow: Option<Value>,
     bundle: Option<Value>,
     graph_name: String,
-    warnings: Vec<comfyc_syntax::Diagnostic>,
+    warnings: Vec<WebDiag>,
 }
 
+/// コンパイル入口: ユーザー モジュールを含みプロジェクトディレクトリが決まっていれば
+/// 複数ファイルとして読み込み (compile_project)、それ以外は単一ファイル経路
+/// (compile_source_single。モジュール参照時は型検査側が CCP0204 で案内する)。
 fn compile_source(
     source: &str,
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
     want_bundle: bool,
-) -> Result<CompileOk, Vec<comfyc_syntax::Diagnostic>> {
+    ctx: &ProjectContext,
+) -> Result<CompileOk, Vec<WebDiag>> {
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
     let parse_diags = prepare_diags(parse_diags);
     if has_errors(&parse_diags) {
-        return Err(parse_diags);
+        return Err(buffer_diags(&parse_diags, source));
+    }
+    if has_user_modules(&ast) {
+        if let Some(dir) = &ctx.dir {
+            return compile_project(
+                source,
+                &ast,
+                schema,
+                graph_name,
+                want_workflow,
+                want_bundle,
+                ctx,
+                dir,
+            );
+        }
+    }
+    compile_source_single(source, schema, graph_name, want_workflow, want_bundle)
+}
+
+/// 編集バッファをエントリとして依存モジュールを読み込みコンパイルする。
+#[allow(clippy::too_many_arguments)]
+fn compile_project(
+    source: &str,
+    entry_ast: &comfyc_syntax::ast::File,
+    schema: &comfyc_schema::SchemaSet,
+    graph_name: Option<&str>,
+    want_workflow: bool,
+    want_bundle: bool,
+    ctx: &ProjectContext,
+    dir: &std::path::Path,
+) -> Result<CompileOk, Vec<WebDiag>> {
+    let virtual_entry = virtual_entry_path(dir, ctx, entry_ast);
+    let entry_name = virtual_entry
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "main.chanpuru".to_owned());
+    let project =
+        comfyc_project::load_project_from_source(virtual_entry, source.to_owned(), &ctx.lib_paths);
+    if project.has_errors() {
+        return Err(dedup_web_diags(project_file_diags(&project, &project.diagnostics)));
+    }
+    let chosen = project.find_graph(graph_name);
+    let decl_name = chosen
+        .as_ref()
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| "workflow".to_owned());
+    let merged_name = chosen
+        .as_ref()
+        .and_then(|(i, n)| project.merged_decl_name(*i, n));
+    let type_diags = prepare_diags(comfyc_typeck::check_file(&project.merged, schema));
+    if has_errors(&type_diags) {
+        return Err(project_shifted_diags(&project, &type_diags));
+    }
+    let (graph, lower_diags) =
+        comfyc_graph::lower::lower_file(&project.merged, schema, merged_name.as_deref());
+    let lower_diags = prepare_diags(lower_diags);
+    let lower_web = project_shifted_diags(&project, &lower_diags);
+    let Some(graph) = graph else {
+        return Err(lower_web);
+    };
+    if has_errors(&lower_diags) {
+        return Err(lower_web);
+    }
+    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
+        .map_err(|e| vec![emit_web_diag(format!("emit failed: {e}"), source)])?;
+
+    // 依存モジュールも CLI と同じ形式で同梱する (相対パス + 全文)。
+    let module_owns: Vec<(String, String)> = project
+        .files
+        .iter()
+        .skip(1)
+        .map(|f| (relative_module_path(dir, &f.path), f.text.clone()))
+        .collect();
+    let module_embeds: Vec<comfyc_emit::EmbeddedModule<'_>> = module_owns
+        .iter()
+        .map(|(p, t)| comfyc_emit::EmbeddedModule { path: p, text: t })
+        .collect();
+    let embed = comfyc_emit::SourceEmbed {
+        text: source,
+        filename: &entry_name,
+        graph: &decl_name,
+        modules: &module_embeds,
+    };
+    let workflow = if want_workflow {
+        Some(
+            comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone()))
+                .map_err(|e| vec![emit_web_diag(format!("workflow emit failed: {e}"), source)])?,
+        )
+    } else {
+        None
+    };
+    let bundle = if want_bundle {
+        Some(
+            comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
+                .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?,
+        )
+    } else {
+        None
+    };
+    Ok(CompileOk {
+        prompt,
+        workflow,
+        bundle,
+        graph_name: decl_name,
+        warnings: lower_web,
+    })
+}
+
+fn compile_source_single(
+    source: &str,
+    schema: &comfyc_schema::SchemaSet,
+    graph_name: Option<&str>,
+    want_workflow: bool,
+    want_bundle: bool,
+) -> Result<CompileOk, Vec<WebDiag>> {
+    let (ast, parse_diags) = comfyc_syntax::parse_source(source);
+    let parse_diags = prepare_diags(parse_diags);
+    if has_errors(&parse_diags) {
+        return Err(buffer_diags(&parse_diags, source));
     }
 
     let type_diags = prepare_diags(comfyc_typeck::check_file(&ast, schema));
     if has_errors(&type_diags) {
-        return Err(type_diags);
+        return Err(buffer_diags(&type_diags, source));
     }
 
     // graph 名の解決 (bundle の meta 用) — CLI と同じ規則
@@ -1156,19 +1650,14 @@ fn compile_source(
     let (graph, lower_diags) = comfyc_graph::lower::lower_file(&ast, schema, graph_name);
     let lower_diags = prepare_diags(lower_diags);
     let Some(graph) = graph else {
-        return Err(lower_diags);
+        return Err(buffer_diags(&lower_diags, source));
     };
     if has_errors(&lower_diags) {
-        return Err(lower_diags);
+        return Err(buffer_diags(&lower_diags, source));
     }
 
-    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema)).map_err(|e| {
-        vec![comfyc_syntax::Diagnostic::error(
-            "CCP0502",
-            comfyc_syntax::Span::new(0, 0),
-            format!("emit failed: {e}"),
-        )]
-    })?;
+    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
+        .map_err(|e| vec![emit_web_diag(format!("emit failed: {e}"), source)])?;
 
     // エディタのソース全文を workflow/bundle に同梱する (CLI と同じ既定動作)。
     // ファイル名はエディタに無いため graph 名から導出する。
@@ -1181,25 +1670,15 @@ fn compile_source(
     };
 
     let workflow = if want_workflow {
-        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone())).map_err(|e| {
-            vec![comfyc_syntax::Diagnostic::error(
-                "CCP0502",
-                comfyc_syntax::Span::new(0, 0),
-                format!("workflow emit failed: {e}"),
-            )]
-        })?)
+        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone()))
+            .map_err(|e| vec![emit_web_diag(format!("workflow emit failed: {e}"), source)])?)
     } else {
         None
     };
 
     let bundle = if want_bundle {
-        Some(comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed)).map_err(|e| {
-            vec![comfyc_syntax::Diagnostic::error(
-                "CCP0502",
-                comfyc_syntax::Span::new(0, 0),
-                format!("bundle emit failed: {e}"),
-            )]
-        })?)
+        Some(comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
+            .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?)
     } else {
         None
     };
@@ -1209,7 +1688,7 @@ fn compile_source(
         workflow,
         bundle,
         graph_name: decl_name,
-        warnings: lower_diags,
+        warnings: buffer_diags(&lower_diags, source),
     })
 }
 
@@ -1231,25 +1710,39 @@ fn handle_check(mut request: Request, state: &State) {
     };
     let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
-    let mut diags = parse_diags;
     let schema = current_schema(state);
-    if let Some(schema) = &schema {
-        diags.extend(comfyc_typeck::check_file(&ast, schema));
+    let ctx = ProjectContext::from_request(&parsed, state);
+    let mut diags = buffer_diags(&prepare_diags(parse_diags), source);
+    if has_user_modules(&ast) && ctx.dir.is_some() {
+        // 複数ファイル: バッファをエントリとして依存モジュール込みで検査する。
+        let dir = ctx.dir.clone().expect("checked above");
+        let virtual_entry = virtual_entry_path(&dir, &ctx, &ast);
+        let project =
+            comfyc_project::load_project_from_source(virtual_entry, source.to_owned(), &ctx.lib_paths);
+        diags.extend(project_file_diags(&project, &project.diagnostics));
+        if !project.has_errors() {
+            if let Some(schema) = &schema {
+                let td = prepare_diags(comfyc_typeck::check_file(&project.merged, schema));
+                diags.extend(project_shifted_diags(&project, &td));
+            }
+        }
+    } else if let Some(schema) = &schema {
+        let td = prepare_diags(comfyc_typeck::check_file(&ast, schema));
+        diags.extend(buffer_diags(&td, source));
     }
-    let diags = prepare_diags(diags);
-    let errors = diags
-        .iter()
-        .filter(|d| matches!(d.severity, comfyc_syntax::Severity::Error))
-        .count();
+    let diags = dedup_web_diags(diags);
+    let errors = diags.iter().filter(|d| d.is_error).count();
     respond_json(
         request,
         200,
         json!({
-            "diagnostics": diags_to_json(&diags, source),
+            "diagnostics": web_diags_to_json(&diags),
             "errors": errors,
             "warnings": diags.len() - errors,
             "hasSchema": schema.is_some(),
             "classCount": schema.as_ref().map(|s| s.len()).unwrap_or(0),
+            "projectDir": ctx.dir.as_ref().map(|p| p.display().to_string()),
+            "hasProject": ctx.dir.is_some(),
         }),
     );
 }
@@ -1279,12 +1772,13 @@ fn handle_compile(mut request: Request, state: &State) {
         return;
     };
 
-    match compile_source(source, &schema, graph_name, want_workflow, want_bundle) {
+    let ctx = ProjectContext::from_request(&parsed, state);
+    match compile_source(source, &schema, graph_name, want_workflow, want_bundle, &ctx) {
         Ok(ok) => {
             let mut body = json!({
                 "prompt": ok.prompt,
                 "graphName": ok.graph_name,
-                "diagnostics": diags_to_json(&ok.warnings, source),
+                "diagnostics": web_diags_to_json(&ok.warnings),
             });
             if let Some(w) = ok.workflow {
                 body["workflow"] = w;
@@ -1300,7 +1794,7 @@ fn handle_compile(mut request: Request, state: &State) {
                 400,
                 json!({
                     "error": "compile failed",
-                    "diagnostics": diags_to_json(&diags, source),
+                    "diagnostics": web_diags_to_json(&diags),
                 }),
             );
         }
@@ -2053,20 +2547,22 @@ fn handle_run(mut request: Request, state: &State) {
         return;
     };
 
-    let compiled = match compile_source(&source, &schema, graph_name.as_deref(), false, false) {
-        Ok(ok) => ok,
-        Err(diags) => {
-            respond_json(
-                request,
-                400,
-                json!({
-                    "error": "compile failed",
-                    "diagnostics": diags_to_json(&diags, &source),
-                }),
-            );
-            return;
-        }
-    };
+    let ctx = ProjectContext::from_request(&parsed, state);
+    let compiled =
+        match compile_source(&source, &schema, graph_name.as_deref(), false, false, &ctx) {
+            Ok(ok) => ok,
+            Err(diags) => {
+                respond_json(
+                    request,
+                    400,
+                    json!({
+                        "error": "compile failed",
+                        "diagnostics": web_diags_to_json(&diags),
+                    }),
+                );
+                return;
+            }
+        };
 
     let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
     let job_id = spawn_run_job(state, server, compiled.prompt, timeout_secs, meta);
