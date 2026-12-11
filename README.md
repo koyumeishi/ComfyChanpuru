@@ -326,15 +326,15 @@ bundle.json からパラメータフォームで生成するページは
 
    | 宣言した型（`pub graph` 引数） | bundle の種別 | `/generate` のフォーム |
    |---|---|---|
-   | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。メディアファイル名らしきもの（名前・既定値・使用先ノード/入力名から判定し、カスタムノードのファイル入力も対象）は、サーバの入力フォルダから選ぶプルダウン＋アップロード＋プレビュー（画像/動画/音声）に切り替わります |
+   | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `widget.image` 等で宣言します |
    | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](examples/img2img.chanpuru)） |
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が bundle にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
    | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
    | 列挙型（名前付き enum） | `enum` | プルダウン |
-   | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、3〜4要素の数値リストは RGB(A) 色としてカラーピッカー＋HSV スライダ、色文字列のリストは color chart（スウォッチ列）になります（具体例: [examples/bundle_widgets.chanpuru](examples/bundle_widgets.chanpuru)） |
-   | `str`（COLOR widget へ渡す場合） | `str`（`widget:"color"`） | テキスト＋カラーピッカー＋HSV スライダ（`#rrggbb`） |
-   | `widget.checkbox<bool>` / `widget.color` / `widget.image` / `widget.color_chart` / `widget.slider<T>` / `widget.number<T>` / `widget.list<T>` 等（明示 widget 型） | 内側の型（種別は descriptor の `widget`） | 宣言した種別のコントロール（推定なし）。値としては内側の型のまま使え、`.get()` でも取り出せます（具体例: [examples/bundle_widgets.chanpuru](examples/bundle_widgets.chanpuru)、設計: [docs/design/08-generate-widgets.md](docs/design/08-generate-widgets.md) §6） |
+   | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックスになります（色リストは `widget.color_chart`、画像リストは `widget.image_list` と明示します） |
+   | `widget.color`（明示 widget 型） | `color`（`format` は `.to_str(fmt = ...)` 由来） | テキスト＋カラーピッカー。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
+   | `widget.checkbox<bool>` / `widget.image` / `widget.color_chart` / `widget.slider<T>` / `widget.number<T>` / `widget.list<T>` / `widget.image_list` 等（明示 widget 型） | 内側の型（種別は descriptor の `widget`） | 宣言した種別のコントロール（推定なし）。値としては内側の型のまま使え、`.get()` でも取り出せます（具体例: [examples/bundle_widgets.chanpuru](examples/bundle_widgets.chanpuru)、設計: [docs/design/08-generate-widgets.md](docs/design/08-generate-widgets.md) §6） |
    | `IMAGE` / `MODEL` 等のソケット型、レコード、タプル | — | 宣言できません（CCP0315） |
 3. **ノードの widget 入力へ渡されること**。bundle には宣言パラメータ全件が
    `params` として載りますが、実際にフォーム値が効くのは

@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use comfyc_graph::{
-    eval_binary_const, eval_math_const, eval_unary_const, math_builtin, ConstEvalError,
-    ConstValue, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+    eval_binary_const, eval_math_const, eval_unary_const, format_color_value, math_builtin,
+    ConstEvalError, ConstValue, COLOR_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
 };
 use comfyc_schema::{
     ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef,
@@ -293,8 +293,13 @@ impl<'a> Checker<'a> {
             env.bind_current(&p.name, Typed::new(ty.clone()));
             if let Some(def) = &p.default {
                 let typed = self.check_expr(def, &mut env);
+                // widget.color の既定値は色文字列リテラルで書く (値自体は str)。
+                let assign_ty = match &ty {
+                    Ty::Widget { kind: WidgetKind::Color, .. } => Ty::Str,
+                    other => other.clone(),
+                };
                 self.check_assignable(
-                    &ty,
+                    &assign_ty,
                     &typed,
                     def.span,
                     "CCP0302",
@@ -357,16 +362,22 @@ impl<'a> Checker<'a> {
         }
         let expected = match kind {
             WidgetKind::Checkbox => "bool",
-            WidgetKind::Color | WidgetKind::Text => "str",
+            WidgetKind::Color => "color",
+            WidgetKind::Text => "str",
             WidgetKind::ColorChart => "list<str>",
             WidgetKind::Image | WidgetKind::Audio | WidgetKind::Video | WidgetKind::File
             | WidgetKind::Select => "DynamicEnum",
             WidgetKind::Slider | WidgetKind::Number => "int or float",
             WidgetKind::List => "list<T>",
+            WidgetKind::ImageList
+            | WidgetKind::AudioList
+            | WidgetKind::VideoList
+            | WidgetKind::FileList => "list<DynamicEnum>",
         };
         let ok = match kind {
             WidgetKind::Checkbox => matches!(inner, Ty::Bool),
-            WidgetKind::Color | WidgetKind::Text => matches!(inner, Ty::Str),
+            WidgetKind::Color => matches!(inner, Ty::Color),
+            WidgetKind::Text => matches!(inner, Ty::Str),
             WidgetKind::ColorChart => {
                 matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Str))
             }
@@ -380,6 +391,12 @@ impl<'a> Checker<'a> {
                 Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
             ),
             WidgetKind::List => matches!(inner, Ty::List(_)),
+            WidgetKind::ImageList
+            | WidgetKind::AudioList
+            | WidgetKind::VideoList
+            | WidgetKind::FileList => {
+                matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Str))
+            }
         };
         if !ok {
             self.diag(
@@ -1026,6 +1043,76 @@ impl<'a> Checker<'a> {
                 Typed::unknown()
             }
             ExprKind::Field { base, name: class, .. } => {
+                // 色値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
+                // 唯一の変換点。形式名は定数文字列でなければならない。
+                if class == "to_str" {
+                    let bt = self.check_expr(base, env);
+                    let is_color = matches!(bt.ty, Ty::Color)
+                        || matches!(&bt.ty, Ty::Widget { kind: WidgetKind::Color, .. });
+                    if !is_color {
+                        self.diag(
+                            "CCP0313",
+                            callee.span,
+                            format!(
+                                "`{}` has no method `to_str` (only color values do)",
+                                bt.ty
+                            ),
+                        );
+                        for a in args {
+                            self.check_expr(&a.value, env);
+                        }
+                        return Typed::unknown();
+                    }
+                    let mut fmt: &str = "hex";
+                    for a in args {
+                        match a.name.as_deref() {
+                            Some("fmt") => {
+                                let at = self.check_expr(&a.value, env);
+                                match &at.konst {
+                                    Some(ConstValue::Str(s))
+                                        if COLOR_FORMATS.contains(&s.as_str()) =>
+                                    {
+                                        fmt = match s.as_str() {
+                                            "hex" => "hex",
+                                            "hex_alpha" => "hex_alpha",
+                                            "0x" => "0x",
+                                            "0x_alpha" => "0x_alpha",
+                                            "rgb" => "rgb",
+                                            "rgba" => "rgba",
+                                            "hsv" => "hsv",
+                                            _ => "hsva",
+                                        };
+                                    }
+                                    _ => self.diag(
+                                        "CCP0317",
+                                        a.value.span,
+                                        format!(
+                                            "color format must be a constant one of {}",
+                                            COLOR_FORMATS.join(", ")
+                                        ),
+                                    ),
+                                }
+                            }
+                            Some(other) => self.diag(
+                                "CCP0317",
+                                a.value.span,
+                                format!("`to_str` has no argument `{other}` (only `fmt`)"),
+                            ),
+                            None => self.diag(
+                                "CCP0317",
+                                a.value.span,
+                                "`to_str` arguments must be named (`fmt = \"0x\"`)".to_owned(),
+                            ),
+                        }
+                    }
+                    let konst = match &bt.konst {
+                        Some(ConstValue::Str(s)) => {
+                            format_color_value(s, fmt).map(ConstValue::Str)
+                        }
+                        _ => None,
+                    };
+                    return Typed { ty: Ty::Str, konst };
+                }
                 // 明示 widget 型の `.get()` は透過ラッパーを外す恒等呼び出し
                 // (値そのままでも使えるが、widget であることを使用箇所で示せる)。
                 if class == "get" {
@@ -1540,6 +1627,26 @@ impl<'a> Checker<'a> {
                     // widget 型の `.get()` は恒等 (基部の評価結果そのまま)。
                     if fname == "get" {
                         return self.eval_pure(base, env, depth);
+                    }
+                    // 色値の `.to_str(fmt = ...)` は定数なら折り込む。
+                    if fname == "to_str" {
+                        return match self.eval_pure(base, env, depth) {
+                            PureEval::Value(ConstValue::Str(s)) => {
+                                let fmt = args
+                                    .iter()
+                                    .find(|a| a.name.as_deref() == Some("fmt"))
+                                    .and_then(|a| match self.eval_pure(&a.value, env, depth) {
+                                        PureEval::Value(ConstValue::Str(f)) => Some(f),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| "hex".to_owned());
+                                match format_color_value(&s, &fmt) {
+                                    Some(out) => PureEval::Value(ConstValue::Str(out)),
+                                    None => PureEval::Blocked,
+                                }
+                            }
+                            other => other,
+                        };
                     }
                     if let ExprKind::Ident(alias) = &base.kind {
                         if self.aliases.get(alias).map(String::as_str)
@@ -3087,6 +3194,29 @@ pub graph g(ckpt: DynamicEnum = "not-in-list.safetensors", sampler: DynamicEnum 
             "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\", pal: widget.color_chart = [\"#ff0000\", \"rgb(0, 0, 255)\"], flag: widget.checkbox<bool> = true) -> Image {",
         );
         assert_clean(&src);
+        // 色値は `.to_str(fmt = ...)` で文字列化してから渡す (直接渡しは型不一致)。
+        let src = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+            )
+            .replace("text = prompt", "text = tint.get().to_str(fmt = \"0x\")");
+        assert_clean(&src);
+        let direct = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+            )
+            .replace("text = prompt", "text = tint");
+        assert_has(&direct, "CCP0302");
+        // 未知の形式名は CCP0317。
+        let bad_fmt = VALID
+            .replace(
+                WIDGET_SIG,
+                "pub graph txt2img(prompt: str, seed: seed = random, tint: widget.color = \"#ff0000\") -> Image {",
+            )
+            .replace("text = prompt", "text = tint.to_str(fmt = \"banana\")");
+        assert_has(&bad_fmt, "CCP0317");
     }
 
     #[test]

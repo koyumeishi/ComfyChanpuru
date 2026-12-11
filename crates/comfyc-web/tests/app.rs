@@ -205,14 +205,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sweepParamEnum",
         "sweepParamList",
         "sliderFor",
-        "buildColorTools",
         "colorInput",
+        "colorPickerFor",
         // descriptor の widget 明示 (08-generate-widgets.md): color chart /
         // list bool checkbox / bool-enum の on/off ラベル
         "element_widget",
         "listColorSwatch",
         "colorListFor",
-        "hsvSlider",
         "uploadImageFileToParam",
         "useAsInputForEntry",
         "/api/generate/upload-image",
@@ -253,7 +252,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "refreshAllFileCandidates",
         "mediaKindOfParam",
         "mediaKindOfFilename",
-        "mediaKindOfUsage",
     ] {
         assert!(
             generate.contains(needle),

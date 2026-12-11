@@ -267,6 +267,131 @@ fn const_f64(v: &ConstValue) -> Option<f64> {
     }
 }
 
+/// 色文字列を (r, g, b, a) の各 0..=255 に分解する。
+/// 対応形式: `#rgb` / `#rrggbb` / `#rrggbbaa`、`0xrrggbb` / `0xrrggbbaa`、
+/// `rgb(r, g, b)` / `rgba(r, g, b, a)` (成分は 0..255 の整数か 0..1 の小数)。
+/// alpha 指定が無ければ 255。
+pub fn parse_color_str(s: &str) -> Option<(u8, u8, u8, u8)> {
+    let v = s.trim();
+    let hex_part = v.strip_prefix('#').or_else(|| v.strip_prefix("0x"));
+    if let Some(hex) = hex_part {
+        let h = |i: usize, n: usize| u8::from_str_radix(&hex[i..i + n], 16).ok();
+        return match hex.len() {
+            3 => Some((h(0, 1)? * 17, h(1, 1)? * 17, h(2, 1)? * 17, 255)),
+            6 => Some((h(0, 2)?, h(2, 2)?, h(4, 2)?, 255)),
+            8 => Some((h(0, 2)?, h(2, 2)?, h(4, 2)?, h(6, 2)?)),
+            _ => None,
+        };
+    }
+    let inner = v
+        .strip_prefix("rgba(")
+        .or_else(|| v.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let mut nums = Vec::with_capacity(4);
+    for part in &parts {
+        nums.push(part.parse::<f64>().ok()?);
+    }
+    let conv = |x: f64| -> Option<u8> {
+        if x.is_finite() && x >= 0.0 && x <= 255.0 {
+            Some(x.round() as u8)
+        } else {
+            None
+        }
+    };
+    let r = conv(nums[0])?;
+    let g = conv(nums[1])?;
+    let b = conv(nums[2])?;
+    let a = if nums.len() == 4 {
+        let av = nums[3];
+        if av.is_finite() && av >= 0.0 && av <= 1.0 {
+            (av * 255.0).round() as u8
+        } else {
+            conv(av)?
+        }
+    } else {
+        255
+    };
+    Some((r, g, b, a))
+}
+
+/// `format_color_value` が受理する形式名。
+pub const COLOR_FORMATS: &[&str] = &[
+    "hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva",
+];
+
+/// 色文字列を指定形式で書き直す (`.to_str(fmt = ...)` の実体)。
+/// 入力は正規化済みの hex 文字列でなくてもよく、`parse_color_str` が読める
+/// 形式なら変換できる。未知の形式名は None。
+pub fn format_color_value(s: &str, fmt: &str) -> Option<String> {
+    let (r, g, b, a) = parse_color_str(s)?;
+    let h2 = |x: u8| format!("{x:02x}");
+    match fmt {
+        "hex" => Some(format!("#{}{}{}", h2(r), h2(g), h2(b))),
+        "hex_alpha" => Some(format!("#{}{}{}{}", h2(r), h2(g), h2(b), h2(a))),
+        "0x" => Some(format!("0x{}{}{}", h2(r), h2(g), h2(b))),
+        "0x_alpha" => Some(format!("0x{}{}{}{}", h2(r), h2(g), h2(b), h2(a))),
+        "rgb" => Some(format!("rgb({r}, {g}, {b})")),
+        "rgba" => Some(format!("rgba({r}, {g}, {b}, {})", fmt_alpha(a))),
+        "hsv" | "hsva" => {
+            let (h, sv, v) = rgb_to_hsv(r, g, b);
+            if fmt == "hsv" {
+                Some(format!("hsv({h}, {sv}%, {v}%)"))
+            } else {
+                Some(format!("hsva({h}, {sv}%, {v}%, {})", fmt_alpha(a)))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// alpha の 0..255 → 0..1 表記 (末尾の不要な 0 を落とす)。
+fn fmt_alpha(a: u8) -> String {
+    if a == 255 {
+        return "1".to_owned();
+    }
+    if a == 0 {
+        return "0".to_owned();
+    }
+    let mut s = format!("{:.3}", a as f64 / 255.0);
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    s
+}
+
+fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+    let (r, g, b) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let mut h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h *= 60.0;
+    if h < 0.0 {
+        h += 360.0;
+    }
+    let round = |x: f64| (x * 10.0).round() / 10.0;
+    (
+        round(h),
+        round(if max == 0.0 { 0.0 } else { d / max * 100.0 }),
+        round(max * 100.0),
+    )
+}
+
 /// 入力値の種類。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InputValue {
@@ -275,7 +400,13 @@ pub enum InputValue {
     /// 別ノードの出力へのリンク (slot は出力インデックス)。
     Link { node: NodeId, slot: u32 },
     /// アプリ側パラメータの穴 (bundle.json で差し替えられる)。
-    Param { index: u32 },
+    /// `format` は color param の `.to_str(fmt = ...)` による出力形式指定
+    /// (emit / apply_params が正規化済み hex から変換する)。通常は None。
+    Param {
+        index: u32,
+        #[serde(default)]
+        format: Option<String>,
+    },
     /// 省略 (JSON に出さない。サーバ側デフォルトが使われる)。
     Defaulted,
 }
@@ -324,10 +455,14 @@ pub struct Param {
     #[serde(default)]
     pub element_ty: Option<String>,
     /// 明示 widget 型の種別 (`widget.checkbox<bool>` → `Some("checkbox")`)。
-    /// 宣言があれば generate のコントロールはこれを最優先し、推定はしない
-    /// (08-generate-widgets.md §6)。明示が無い場合は None (従来の推定にフォールバック)。
+    /// generate のコントロールはこの宣言だけで決まる (推定はしない。
+    /// 08-generate-widgets.md §6)。明示が無い場合は None。
     #[serde(default)]
     pub widget: Option<String>,
+    /// color param の出力形式 (`.to_str(fmt = ...)` の指定。未指定は hex)。
+    /// 複数の使用箇所で指定が食い違う場合は lowering が診断を出す。
+    #[serde(default)]
+    pub format: Option<String>,
 }
 
 /// グラフ全体。

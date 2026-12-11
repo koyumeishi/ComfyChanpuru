@@ -109,9 +109,6 @@
   .colorRow { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; flex-wrap: wrap; }
   input[type=color].colorInput { width: 54px; height: 34px; padding: 2px; flex: none; cursor: pointer; }
   input[type=color].listColorSwatch { width: 38px; height: 30px; padding: 2px; flex: none; cursor: pointer; align-self: center; }
-  .hsvRow { display: grid; grid-template-columns: 86px 1fr 46px; gap: .3rem .5rem; align-items: center; margin-top: .4rem; font-size: .75rem; color: #b9bec7; }
-  .hsvRow input[type=range] { width: 100%; accent-color: #4f7cff; padding: 0; background: transparent; border: 0; }
-  .hsvRow .hsvVal { font-family: ui-monospace, Consolas, monospace; text-align: right; color: #cdd3dd; }
   .fileTools { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
   .fileUpBtn { margin: 0; padding: .3rem .7rem; background: #2b303c; color: #e8eaed; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; font-size: .8rem; display: inline-block; }
   .fileUpBtn:hover { background: #363d4d; }
@@ -400,7 +397,6 @@ let detailCache = {};
 let flatImages = [];
 let lightboxIdx = 0;
 let persistTimer = null;
-let colorControls = {};
 let lastFileParamName = null;
 let generating = false;
 let batchRunning = false;
@@ -473,54 +469,9 @@ function parseColorString(s) {
   if (CSS_COLOR_NAMES[v]) { const c = CSS_COLOR_NAMES[v]; return { r: c[0], g: c[1], b: c[2] }; }
   return null;
 }
-function rgbToHsv(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let h = 0;
-  if (d > 0) {
-    if (max === r) h = ((g - b) / d) % 6;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60; if (h < 0) h += 360;
-  }
-  return { h: Math.round(h), s: max === 0 ? 0 : Math.round(d / max * 100), v: Math.round(max * 100) };
-}
-function hsvToRgb(h, s, v) {
-  s /= 100; v /= 100;
-  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
-  let rgb;
-  if (h < 60) rgb = [c, x, 0]; else if (h < 120) rgb = [x, c, 0];
-  else if (h < 180) rgb = [0, c, x]; else if (h < 240) rgb = [0, x, c];
-  else if (h < 300) rgb = [x, 0, c]; else rgb = [c, 0, x];
-  return { r: Math.round((rgb[0] + m) * 255), g: Math.round((rgb[1] + m) * 255), b: Math.round((rgb[2] + m) * 255) };
-}
 function hexOf(r, g, b) {
   const h2 = (x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0');
   return '#' + h2(r) + h2(g) + h2(b);
-}
-// 色コントロールを持つ param か (形式を保持して書き戻す)
-function colorInfoFor(p) {
-  const t = paramTypeOf(p);
-  if (t.kind === 'list') {
-    const def = p.default;
-    if (Array.isArray(def) && (def.length === 3 || def.length === 4) && def.every(x => typeof x === 'number')) {
-      const is255 = def.some(x => x > 1);
-      return { format: is255 ? 'rgb_int255' : 'rgb_float', hasAlpha: def.length === 4 };
-    }
-    return null;
-  }
-  if (t.kind !== 'str') return null;
-  // descriptor が color widget と明示していれば名前・既定値に依らず色 UI を出す
-  // (08-generate-widgets.md §2)。旧 bundle では従来 heuristic にフォールバック。
-  if (t.widget === 'color') return { format: t.format || 'hex', hasAlpha: false };
-  const usage = firstUsage(p);
-  const colorish = /color|colour|tint|hex/i.test(p.name || '') || (usage && /color|colour|tint|hex/i.test(usage.input || ''));
-  if (typeof p.default === 'string' && parseColorString(p.default)) {
-    const hasAlpha = /^rgba/i.test(p.default.trim()) || /^#[0-9a-f]{8}$/i.test(p.default.trim());
-    return { format: p.default.trim().startsWith('#') ? 'hex' : 'rgb_str', hasAlpha };
-  }
-  if (colorish) return { format: 'hex', hasAlpha: false };
-  return null;
 }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -830,45 +781,9 @@ function mediaKindOfFilename(name) {
   }
   return null;
 }
-function mediaKindOfUsage(cls, input) {
-  const c = String(cls || '');
-  const i = String(input || '').toLowerCase();
-  if (/LoadAudio|AudioLoader|Load.*Sound/i.test(c) || i === 'audio' || i.startsWith('audio_') || i.endsWith('_audio')) return 'audio';
-  if (/LoadVideo|VHS_.*Video|VideoLoader/i.test(c) || i === 'video' || i.startsWith('video_') || i.endsWith('_video')) return 'video';
-  if (/LoadImage/.test(c) || i === 'image' || i.startsWith('image_') || i.endsWith('_image')) return 'image';
-  return null;
-}
-function usageMediaKind(p) {
-  for (const path of paramPathsList(p)) {
-    if (Array.isArray(path) && path.length >= 3) {
-      const node = bundle && bundle.graph && bundle.graph[path[0]];
-      const k = mediaKindOfUsage((node && node.class_type) || '', path[2]);
-      if (k) return k;
-    }
-  }
-  return null;
-}
+// メディア種別は descriptor の media 指定だけで決まる (推定はしない)。
 function mediaKindOfParam(p) {
-  // descriptor の media 指定を最優先する (08-generate-widgets.md §2)
-  const declared = paramTypeOf(p).media;
-  if (declared) return declared;
-  const fromUsage = usageMediaKind(p);
-  if (fromUsage) return fromUsage;
-  const t = paramTypeOf(p);
-  const dflt = Array.isArray(p.default) ? p.default.find(v => typeof v === 'string') : p.default;
-  const dk = mediaKindOfFilename(dflt);
-  if (dk) return dk;
-  if (t.kind === 'enum' && Array.isArray(t.options)) {
-    for (const o of t.options) {
-      const k = mediaKindOfFilename(String(o));
-      if (k) return k;
-    }
-  }
-  const n = (p.name || '').toLowerCase();
-  if (/(audio|sound|music|song|voice)/.test(n)) return 'audio';
-  if (/(video|movie)/.test(n)) return 'video';
-  if (/(image|img|photo|picture)/.test(n)) return 'image';
-  return 'file';
+  return paramTypeOf(p).media || 'file';
 }
 function fileMatchesMediaKind(file, kind) {
   if (!file) return false;
@@ -880,33 +795,14 @@ function fileMatchesMediaKind(file, kind) {
   }
   return !!byExt || /^(image|audio|video)\//.test(type);
 }
-// enum / str パラメータがファイルを受け取るか (名前・既定値・使用先ノードから判定する)。
+// ファイルパラメータかは descriptor の明示指定だけで決まる (推定はしない)。
 function isFileParam(p) {
-  if (paramTypeOf(p).widget === 'file') return true;
-  if (usageMediaKind(p)) return true;
-  const n = (p.name || '').toLowerCase();
-  if (/(^|_)(image|img|input_image|image_path|audio|video|media|filename|file|path|upload|sound|movie)(_|$)/.test(n)) return true;
-  if (typeof p.default === 'string' && mediaKindOfFilename(p.default)) return true;
-  const t = paramTypeOf(p);
-  if (t.kind === 'enum' && optionsLookLikeMedia(t.options)) return true;
-  return false;
+  return paramTypeOf(p).widget === 'file';
 }
-function optionsLookLikeMedia(opts) {
-  return !!opts && opts.length > 0 && opts.every(o => mediaKindOfFilename(String(o)));
-}
-// list<str> のメディアファイル一覧パラメータか (複数入力ファイル用)。
-// 要素ごとのファイル選択 / アップロード / プレビューを付ける。
+// list のメディアファイル一覧パラメータか (要素ごとのファイル選択等)。
 function isFileListParam(p) {
   const t = paramTypeOf(p);
-  if (t.kind !== 'list') return false;
-  if (t.element_widget === 'file') return true;
-  if (listElementKind(p) !== 'str') return false;
-  if (usageMediaKind(p)) return true;
-  const n = (p.name || '').toLowerCase();
-  if (/(image|img|photo|picture|audio|video|media|file|sound|movie)/.test(n)) return true;
-  if (Array.isArray(p.default)
-      && p.default.some(v => typeof v === 'string' && mediaKindOfFilename(v))) return true;
-  return false;
+  return t.kind === 'list' && t.element_widget === 'file';
 }
 // サーバの入力ファイル一覧 (種別ごとにキャッシュする)。
 let inputFilesCache = {};
@@ -1056,14 +952,13 @@ function refreshAllFileCandidates() {
 function buildForm(restoreValues) {
   const form = $('params');
   form.innerHTML = '';
-  colorControls = {};
   for (const p of bundle.params || []) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
     if (!hasPaths(p)) wrap.classList.add('unused');
     const t = paramTypeOf(p);
     const isFileList = isFileListParam(p);
-    const isFile = isFileParam(p) || !!t.upload || isFileList;
+    const isFile = isFileParam(p) || isFileList;
     if (isFile) wrap.classList.add('fileDropZone');
     const label = document.createElement('label');
     label.textContent = p.name;
@@ -1092,7 +987,7 @@ function buildForm(restoreValues) {
         input.appendChild(o);
       }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-      if (isFile || optionsLookLikeMedia(t.options)) input.dataset.fileParam = '1';
+      if (isFile) input.dataset.fileParam = '1';
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
@@ -1102,6 +997,10 @@ function buildForm(restoreValues) {
       else { input = document.createElement('input'); input.type = 'text'; }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       if (!t.multiline && isFile) input.dataset.fileParam = '1';
+    } else if (t.kind === 'color') {
+      input = document.createElement('input');
+      input.type = 'text';
+      input.value = (p.default !== null && p.default !== undefined) ? String(p.default) : '#000000';
     } else if (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed') {
       input = document.createElement('input');
       input.type = 'number';
@@ -1166,8 +1065,19 @@ function buildForm(restoreValues) {
       hint.textContent = (t.on || 'true') + ' / ' + (t.off || 'false');
       wrap.appendChild(hint);
     }
-    const cinfo = colorInfoFor(p);
-    if (cinfo) wrap.appendChild(buildColorTools(p, cinfo));
+    if (t.kind === 'color') {
+      const row = document.createElement('div');
+      row.className = 'colorRow';
+      const picker = document.createElement('input');
+      picker.type = 'color';
+      picker.className = 'colorInput';
+      picker.dataset.colorPickerFor = p.name;
+      picker.title = 'Pick a color (output format is decided by .to_str(fmt = ...) in the graph)';
+      const parsed = parseColorString(input.value);
+      picker.value = parsed ? hexOf(parsed.r, parsed.g, parsed.b) : '#000000';
+      row.appendChild(picker);
+      wrap.appendChild(row);
+    }
     if (t.kind === 'enum' && !isFile) {
       const row = document.createElement('div');
       row.className = 'fileTools';
@@ -1365,93 +1275,6 @@ function buildListEditor(p) {
   return wrap;
 }
 
-// ---------- color tools (native picker + HSV sliders) ----------
-function buildColorTools(p, info) {
-  const wrap = document.createElement('div');
-  wrap.className = 'colorRow';
-  const color = document.createElement('input');
-  color.type = 'color';
-  color.className = 'colorInput';
-  color.id = 'param-' + p.name + '-color';
-  color.dataset.colorFor = p.name;
-  color.title = 'Pick a color';
-  wrap.appendChild(color);
-  const tools = document.createElement('div');
-  tools.style.flex = '1';
-  tools.style.minWidth = '190px';
-  const grid = document.createElement('div');
-  grid.className = 'hsvRow';
-  const sliders = {};
-  const keys = info.hasAlpha ? ['h', 's', 'v', 'a'] : ['h', 's', 'v'];
-  for (const key of keys) {
-    const lab = document.createElement('span');
-    lab.textContent = { h: 'Hue', s: 'Saturation', v: 'Value', a: 'Alpha' }[key];
-    const sl = document.createElement('input');
-    sl.type = 'range';
-    sl.className = 'hsvSlider';
-    sl.dataset.hsvFor = p.name; sl.dataset.hsvKey = key;
-    sl.min = '0'; sl.max = key === 'h' ? '360' : '100'; sl.step = '1';
-    const val = document.createElement('span');
-    val.className = 'hsvVal';
-    val.id = 'param-' + p.name + '-hsv-' + key + 'Val';
-    sliders[key] = { sl, val };
-    grid.appendChild(lab); grid.appendChild(sl); grid.appendChild(val);
-  }
-  tools.appendChild(grid);
-  wrap.appendChild(tools);
-
-  function currentRgb() {
-    if (paramTypeOf(p).kind === 'list') {
-      const items = listItemsOf(p.name);
-      if (items.length >= 3 && items.slice(0, 3).every(x => typeof x === 'number')) {
-        const conv = (x) => info.format === 'rgb_int255' ? x : x * 255;
-        const out = { r: conv(items[0]), g: conv(items[1]), b: conv(items[2]) };
-        if (items.length > 3 && typeof items[3] === 'number') {
-          out.a = info.format === 'rgb_int255' ? items[3] / 255 : items[3];
-        }
-        return out;
-      }
-      return null;
-    }
-    const el = $('param-' + p.name);
-    return el ? parseColorString(el.value) : null;
-  }
-  function applyRgb(rgb) {
-    const r = Math.round(Math.max(0, Math.min(255, rgb.r)));
-    const g = Math.round(Math.max(0, Math.min(255, rgb.g)));
-    const b = Math.round(Math.max(0, Math.min(255, rgb.b)));
-    const a = (rgb.a === undefined || rgb.a === null) ? 1 : Math.max(0, Math.min(1, rgb.a));
-    color.value = hexOf(r, g, b);
-    const hsv = rgbToHsv(r, g, b);
-    sliders.h.sl.value = String(hsv.h); sliders.h.val.textContent = hsv.h + '°';
-    sliders.s.sl.value = String(hsv.s); sliders.s.val.textContent = hsv.s + '%';
-    sliders.v.sl.value = String(hsv.v); sliders.v.val.textContent = hsv.v + '%';
-    if (sliders.a) {
-      const av = Math.round(a * 100);
-      sliders.a.sl.value = String(av); sliders.a.val.textContent = av + '%';
-    }
-    if (paramTypeOf(p).kind === 'list') {
-      const comp = info.format === 'rgb_int255'
-        ? [r, g, b]
-        : [Math.round(r / 255 * 1000) / 1000, Math.round(g / 255 * 1000) / 1000, Math.round(b / 255 * 1000) / 1000];
-      if (info.hasAlpha) comp.push(info.format === 'rgb_int255' ? Math.round(a * 255) : Math.round(a * 1000) / 1000);
-      setListItemsValues(p.name, comp);
-    } else {
-      const el = $('param-' + p.name);
-      if (el) {
-        el.value = info.format === 'rgb_str'
-          ? (info.hasAlpha ? 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')' : 'rgb(' + r + ', ' + g + ', ' + b + ')')
-          : hexOf(r, g, b);
-      }
-    }
-  }
-  colorControls[p.name] = {
-    applyRgb,
-    refresh() { const rgb = currentRgb(); if (rgb) applyRgb(rgb); },
-  };
-  requestAnimationFrame(() => { if (colorControls[p.name]) colorControls[p.name].refresh(); });
-  return wrap;
-}
 
 // ---------- file param tools ----------
 function acceptForMediaKind(kind) {
@@ -1686,7 +1509,11 @@ function syncParamControl(p) {
     if (sl && el.value !== '') sl.value = el.value;
   }
   if (kind === 'list') syncListItemsFromHidden(p);
-  if (colorControls[p.name]) colorControls[p.name].refresh();
+  if (kind === 'color') {
+    const picker = document.querySelector('[data-color-picker-for="' + p.name + '"]');
+    const parsed = picker ? parseColorString(el.value) : null;
+    if (picker && parsed) picker.value = hexOf(parsed.r, parsed.g, parsed.b);
+  }
   if (el.dataset.fileParam) updateFileThumb(p.name);
 }
 function applyValues(values) {
@@ -1792,21 +1619,14 @@ $('params').addEventListener('input', (e) => {
     if (sl && t.value !== '') sl.value = t.value;
     t.classList.remove('invalid');
   }
-  if (ds.colorFor && colorControls[ds.colorFor]) {
-    const rgb = parseColorString(t.value);
-    if (rgb) colorControls[ds.colorFor].applyRgb(rgb);
-  }
-  if (t.classList && t.classList.contains('hsvSlider') && ds.hsvFor && colorControls[ds.hsvFor]) {
-    const get = (k) => {
-      const s = document.querySelector('.hsvSlider[data-hsv-for="' + ds.hsvFor + '"][data-hsv-key="' + k + '"]');
-      return s ? parseFloat(s.value) : null;
-    };
-    const h = get('h'), s = get('s'), v = get('v'), a = get('a');
-    if (h !== null && s !== null && v !== null) {
-      const rgb = hsvToRgb(h, s, v);
-      if (a !== null) rgb.a = a / 100;
-      colorControls[ds.hsvFor].applyRgb(rgb);
-    }
+  if (ds.colorPickerFor) {
+    const main = $('param-' + ds.colorPickerFor);
+    if (main) main.value = t.value;
+  } else if (ds.kind === 'color') {
+    const picker = document.querySelector(
+      '[data-color-picker-for="' + (t.id || '').slice('param-'.length) + '"]');
+    const parsed = picker ? parseColorString(t.value) : null;
+    if (picker && parsed) picker.value = hexOf(parsed.r, parsed.g, parsed.b);
   }
   if (t.classList && t.classList.contains('listElem') && ds.listFor) {
     syncListHidden(ds.listFor);
@@ -1818,7 +1638,6 @@ $('params').addEventListener('input', (e) => {
       const parsed = parseColorString(t.value);
       if (sw && parsed) sw.value = hexOf(parsed.r, parsed.g, parsed.b);
     }
-    if (colorControls[ds.listFor]) colorControls[ds.listFor].refresh();
   }
   if (ds.colorListFor) {
     const idx = parseInt(ds.listIndex || '0', 10);
@@ -1827,9 +1646,6 @@ $('params').addEventListener('input', (e) => {
       els[idx].value = t.value;
       syncListHidden(ds.colorListFor);
     }
-  }
-  if (ds.kind === 'str' && colorControls[(t.id || '').slice('param-'.length)]) {
-    colorControls[(t.id || '').slice('param-'.length)].refresh();
   }
   if (ds.fileParam) updateFileThumb((t.id || '').slice('param-'.length));
   scheduleStoreValues();

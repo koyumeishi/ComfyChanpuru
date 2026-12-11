@@ -427,6 +427,27 @@ pub fn apply_params(
                 value_holder = if *b { json!(on) } else { json!(off) };
                 &value_holder
             }
+            Value::String(s)
+                if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("color") =>
+            {
+                // color param の出力形式は descriptor の format が決める
+                // (`.to_str(fmt = ...)` の指定。widget 側の自動変換ではない)。
+                let fmt = ty
+                    .and_then(|t| t.get("format"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("hex");
+                match comfyc_graph::format_color_value(s, fmt) {
+                    Some(out) => {
+                        value_holder = json!(out);
+                        &value_holder
+                    }
+                    None => {
+                        return Err(format!(
+                            "invalid color value `{s}` for format `{fmt}`"
+                        ))
+                    }
+                }
+            }
             Value::Array(_) if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("list") => {
                 value_holder = json!({ "__value__": raw_value.clone() });
                 &value_holder
@@ -850,6 +871,36 @@ mod tests {
             serde_json::from_value(json!({"palette": {"__value__": [1, 2]}})).unwrap();
         let prompt2 = apply_params(&bundle, &values2).expect("apply");
         assert_eq!(prompt2["n2"]["inputs"]["items"], json!({ "__value__": [1, 2] }));
+    }
+
+    #[test]
+    fn apply_params_converts_color_format_from_descriptor() {
+        // `.to_str(fmt = ...)` の指定は descriptor の format に記録され、
+        // apply_params が正規化 hex をその形式へ変換する (推定ではない)。
+        let bundle = json!({
+            "graph": {
+                "n1": {"class_type": "TextNode", "inputs": {"color": "0xff0000"}},
+                "n2": {"class_type": "TextNode", "inputs": {"color": "#ff0000"}}
+            },
+            "params": [
+                {"name": "tint0x", "json_path": ["n1", "inputs", "color"],
+                 "json_paths": [["n1", "inputs", "color"]],
+                 "type": {"kind": "color", "widget": "color", "format": "0x"}},
+                {"name": "tintHsv", "json_path": ["n2", "inputs", "color"],
+                 "json_paths": [["n2", "inputs", "color"]],
+                 "type": {"kind": "color", "widget": "color", "format": "hsv"}}
+            ]
+        });
+        let values: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"tint0x": "#00ff00", "tintHsv": "rgb(255, 0, 0)"}))
+                .unwrap();
+        let prompt = apply_params(&bundle, &values).expect("apply");
+        assert_eq!(prompt["n1"]["inputs"]["color"], "0x00ff00");
+        assert_eq!(prompt["n2"]["inputs"]["color"], "hsv(0, 100%, 100%)");
+        // 解釈できない色値はエラーにする
+        let bad: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"tint0x": "banana"})).unwrap();
+        assert!(apply_params(&bundle, &bad).is_err());
     }
 
     #[test]

@@ -14,7 +14,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use comfyc_graph::{topological_order, ConstValue, CycleError, Graph, InputValue, Param};
+use comfyc_graph::{
+    format_color_value, topological_order, ConstValue, CycleError, Graph, InputValue, Param,
+};
 use comfyc_schema::{
     ConstValue as SchemaConst, InputKind, InputSpec, NodeSchema, SchemaSet, TypeRef,
     WidgetSpec,
@@ -213,11 +215,23 @@ pub fn to_prompt_json_with_schema(
                 InputValue::Link { node: target, slot } => {
                     inputs.insert(name.clone(), json!([target, slot]));
                 }
-                InputValue::Param { index } => {
+                InputValue::Param { index, format } => {
                     if let Some(default) = graph.param_default(*index) {
+                        // color param の使用箇所の `.to_str(fmt = ...)` は既定値を
+                        // その形式へ変換する (widget 側の自動変換ではない)。
+                        let converted;
+                        let v = match (format, default) {
+                            (Some(f), ConstValue::Str(s)) => {
+                                converted = format_color_value(s, f)
+                                    .map(ConstValue::Str)
+                                    .unwrap_or_else(|| default.clone());
+                                &converted
+                            }
+                            _ => default,
+                        };
                         inputs.insert(
                             name.clone(),
-                            const_for_prompt(default, bool_map(name).as_ref()),
+                            const_for_prompt(v, bool_map(name).as_ref()),
                         );
                     }
                 }
@@ -385,7 +399,7 @@ pub fn to_workflow_json_with_source(
             let value = match node.inputs.get(name) {
                 Some(InputValue::Const(v)) => graph_const_to_widget(v, spec),
                 Some(InputValue::Link { .. }) => schema_default_or_zero(ty, spec),
-                Some(InputValue::Param { index }) => match graph.param_default(*index) {
+                Some(InputValue::Param { index, .. }) => match graph.param_default(*index) {
                     Some(v) => graph_const_to_widget(v, spec),
                     None => schema_default_or_zero(ty, spec),
                 },
@@ -629,7 +643,7 @@ pub fn to_bundle_json_with_source(
     let mut param_specs: HashMap<u32, Vec<(&str, &InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
         for (input_name, value) in &node.inputs {
-            if let InputValue::Param { index } = value {
+            if let InputValue::Param { index, .. } = value {
                 usages
                     .entry(*index)
                     .or_default()
@@ -744,6 +758,7 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
                 "multiline": widgets.iter().any(|w| w.multiline),
             }),
             "bool" => json!({ "kind": "bool" }),
+            "color" => json!({ "kind": "color" }),
             "list" => {
                 let mut d = json!({ "kind": "list" });
                 if let Some(elem) = &param.element_ty {
@@ -808,9 +823,8 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         }
     }
 
-    // widget の明示 (08-generate-widgets.md §2): UI は名前 heuristic ではなく
-    // この指定を優先する。kind は後方互換のためそのまま残す。
-    let media = detect_media(param, specs, &widgets);
+    // widget の決定 (08-generate-widgets.md §6): 名前・既定値・使用先からの
+    // 推定はしない。宣言型 (kind) から決定的に写すだけにする。
     if kind == "bool" {
         desc["widget"] = json!("checkbox");
         // on/off は全使用先が同一 bool-enum のときだけ載せる
@@ -826,24 +840,13 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         }
     } else if kind == "list" {
         desc["widget"] = json!("list");
-        if let Some(m) = media {
-            desc["element_widget"] = json!("file");
-            desc["media"] = json!(m);
-        } else if list_default_is_colors(param) {
-            desc["element_widget"] = json!("color");
-        }
-    } else if kind == "str" && widgets.iter().any(|w| w.color) {
+    } else if kind == "color" {
         desc["widget"] = json!("color");
-        desc["format"] = json!("hex");
-    } else if matches!(kind, "str" | "enum") {
-        if let Some(m) = media {
-            desc["widget"] = json!("file");
-            desc["media"] = json!(m);
-        } else if kind == "enum" {
-            desc["widget"] = json!("select");
-        } else {
-            desc["widget"] = json!("text");
-        }
+        desc["format"] = json!(param.format.as_deref().unwrap_or("hex"));
+    } else if kind == "enum" {
+        desc["widget"] = json!("select");
+    } else if kind == "str" {
+        desc["widget"] = json!("text");
     } else if matches!(kind, "int" | "float") {
         desc["widget"] = json!(
             if desc.get("min").is_some() && desc.get("max").is_some() {
@@ -856,10 +859,9 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         desc["widget"] = json!("seed");
     }
 
-    // 明示 widget.* 型 (param.widget) があれば推定結果を上書きする。
-    // これにより宣言だけでコントロールが決定的に決まる (08 §6)。
+    // 明示 widget.* 型 (param.widget) があれば宣言型からの写像を上書きする。
     if let Some(w) = param.widget.as_deref() {
-        apply_explicit_widget(&mut desc, w, &widgets);
+        apply_explicit_widget(&mut desc, w, &widgets, param.format.as_deref());
     }
 
     if let Some(tooltip) = widgets
@@ -869,9 +871,6 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
     {
         desc["tooltip"] = json!(tooltip);
     }
-    if widgets.iter().any(|w| w.upload) {
-        desc["upload"] = json!(true);
-    }
     if widgets.iter().any(|w| w.control_after_generate) {
         desc["control_after_generate"] = json!(true);
     }
@@ -879,9 +878,14 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
 }
 
 /// 明示 widget 型 (`widget.checkbox<bool>` 等) の種別を descriptor に反映する。
-/// 推定 (名前・既定値・使用先からの heuristic) より優先され、宣言がそのまま
-/// コントロール種別を決める。種別名は lower の `param_widget_kind` が正規化済み。
-fn apply_explicit_widget(desc: &mut Value, widget: &str, widgets: &[&WidgetSpec]) {
+/// 宣言がそのままコントロール種別を決める (推定はどこにも無い)。
+/// 種別名は lower の `param_widget_kind` が正規化済み。
+fn apply_explicit_widget(
+    desc: &mut Value,
+    widget: &str,
+    widgets: &[&WidgetSpec],
+    color_format: Option<&str>,
+) {
     let remove_media = |desc: &mut Value| {
         if let Some(obj) = desc.as_object_mut() {
             obj.remove("media");
@@ -901,12 +905,17 @@ fn apply_explicit_widget(desc: &mut Value, widget: &str, widgets: &[&WidgetSpec]
         }
         "color" => {
             desc["widget"] = json!("color");
-            desc["format"] = json!("hex");
+            desc["format"] = json!(color_format.unwrap_or("hex"));
             remove_media(desc);
         }
         "image" | "audio" | "video" | "file" => {
             desc["widget"] = json!("file");
             desc["media"] = json!(widget);
+        }
+        "image_list" | "audio_list" | "video_list" | "file_list" => {
+            desc["widget"] = json!("list");
+            desc["element_widget"] = json!("file");
+            desc["media"] = json!(widget.strip_suffix("_list").unwrap_or(widget));
         }
         "color_chart" => {
             desc["widget"] = json!("list");
@@ -926,136 +935,6 @@ fn apply_explicit_widget(desc: &mut Value, widget: &str, widgets: &[&WidgetSpec]
         "list" => desc["widget"] = json!("list"),
         _ => {}
     }
-}
-
-/// メディア種別の推定 (generate の従来 heuristic をコンパイラ側へ移したもの)。
-/// 使用先クラス・入力名 → 既定値の拡張子 → COMBO 選択肢の拡張子 → upload →
-/// パラメータ名の順で判定し、種別を返せなければ None。
-fn detect_media(
-    param: &Param,
-    specs: &[(&str, &InputSpec)],
-    widgets: &[&WidgetSpec],
-) -> Option<&'static str> {
-    for (class, spec) in specs {
-        if let Some(m) = media_kind_of_usage(class, &spec.name) {
-            return Some(m);
-        }
-    }
-    let default_str = match &param.default {
-        Some(ConstValue::Str(s)) => Some(s.as_str()),
-        Some(ConstValue::List(items)) => items.iter().find_map(|v| match v {
-            ConstValue::Str(s) => Some(s.as_str()),
-            _ => None,
-        }),
-        _ => None,
-    };
-    if let Some(m) = default_str.and_then(media_kind_of_filename) {
-        return Some(m);
-    }
-    for (_, spec) in specs {
-        if let InputKind::Widget {
-            ty: TypeRef::Enum { options },
-            ..
-        } = &spec.kind
-        {
-            if !options.is_empty() {
-                let kinds: Vec<Option<&str>> = options
-                    .iter()
-                    .filter_map(|o| match o {
-                        SchemaConst::Str(s) => Some(media_kind_of_filename(s)),
-                        _ => None,
-                    })
-                    .collect();
-                if kinds.len() == options.len() {
-                    if let Some(Some(m)) = kinds.iter().find(|k| k.is_some()) {
-                        return Some(m);
-                    }
-                }
-            }
-        }
-    }
-    if widgets.iter().any(|w| w.upload) {
-        return Some("file");
-    }
-    let n = param.name.to_ascii_lowercase();
-    if ["audio", "sound", "music", "song", "voice"].iter().any(|t| n.contains(t)) {
-        return Some("audio");
-    }
-    if ["video", "movie"].iter().any(|t| n.contains(t)) {
-        return Some("video");
-    }
-    if ["image", "img", "photo", "picture"].iter().any(|t| n.contains(t)) {
-        return Some("image");
-    }
-    None
-}
-
-/// クラス名・入力名からメディア種別を推定する (JS の `mediaKindOfUsage` と同規則)。
-fn media_kind_of_usage(class: &str, input: &str) -> Option<&'static str> {
-    let c = class.to_ascii_lowercase();
-    let i = input.to_ascii_lowercase();
-    let input_audio = i == "audio" || i.starts_with("audio_") || i.ends_with("_audio");
-    let input_video = i == "video" || i.starts_with("video_") || i.ends_with("_video");
-    let input_image = i == "image" || i.starts_with("image_") || i.ends_with("_image");
-    if c.contains("loadaudio")
-        || c.contains("audioloader")
-        || (c.contains("load") && c.contains("sound"))
-        || input_audio
-    {
-        return Some("audio");
-    }
-    if c.contains("loadvideo")
-        || c.contains("videoloader")
-        || (c.contains("vhs_") && c.contains("video"))
-        || input_video
-    {
-        return Some("video");
-    }
-    if c.contains("loadimage") || input_image {
-        return Some("image");
-    }
-    None
-}
-
-/// ファイル名の拡張子からメディア種別を推定する (JS の `MEDIA_EXTS` と同表)。
-fn media_kind_of_filename(name: &str) -> Option<&'static str> {
-    let base = name.rsplit('/').next().unwrap_or(name);
-    let ext = base.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" => Some("image"),
-        "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" => Some("audio"),
-        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" => Some("video"),
-        _ => None,
-    }
-}
-
-/// list param の既定値が「全て色文字列」か (color chart 判定)。
-/// 空リストは色リストとはみなさない。
-fn list_default_is_colors(param: &Param) -> bool {
-    match &param.default {
-        Some(ConstValue::List(items)) if !items.is_empty() => items.iter().all(|v| {
-            matches!(v, ConstValue::Str(s) if is_color_string(s))
-        }),
-        _ => false,
-    }
-}
-
-/// 色文字列か (`#rgb` / `#rrggbb` / `#rrggbbaa` / `rgb(...)` / CSS 色名)。
-fn is_color_string(s: &str) -> bool {
-    let v = s.trim().to_ascii_lowercase();
-    if let Some(hex) = v.strip_prefix('#') {
-        return matches!(hex.len(), 3 | 6 | 8)
-            && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    }
-    if v.starts_with("rgb(") || v.starts_with("rgba(") {
-        return true;
-    }
-    const CSS_NAMES: &[&str] = &[
-        "black", "white", "red", "green", "lime", "blue", "yellow", "cyan", "aqua",
-        "magenta", "fuchsia", "orange", "purple", "pink", "gray", "grey", "silver",
-        "brown", "navy", "teal", "maroon", "olive",
-    ];
-    CSS_NAMES.contains(&v.as_str())
 }
 
 /// f64 の範囲値を JSON 数値にする。int 型では整数として出す。
@@ -1227,6 +1106,7 @@ mod tests {
                 max_exclusive: false,
                 element_ty: None,
                 widget: None,
+                format: None,
             }],
             outputs: vec!["txt2img/ksampler#0".into()],
         }
@@ -1274,7 +1154,7 @@ mod tests {
     fn param_uses_declared_default() {
         let graph = Graph {
             nodes: vec![Node::new("n", "SomeNode")
-                .with_input("text", InputValue::Param { index: 0 })],
+                .with_input("text", InputValue::Param { index: 0, format: None })],
             params: vec![Param {
                 index: 0,
                 name: "prompt".into(),
@@ -1285,6 +1165,7 @@ mod tests {
                 max_exclusive: false,
                 element_ty: None,
                 widget: None,
+                format: None,
             }],
             outputs: vec!["n".into()],
         };
@@ -1522,13 +1403,14 @@ mod tests {
             max_exclusive: false,
             element_ty: None,
                 widget: None,
+                format: None,
         });
         let ksampler = graph
             .nodes
             .iter_mut()
             .find(|n| n.class == "KSampler")
             .expect("KSampler node");
-        ksampler.inputs.insert("seed".into(), InputValue::Param { index: 1 });
+        ksampler.inputs.insert("seed".into(), InputValue::Param { index: 1, format: None });
         // 列挙型 widget に刺さる param (sampler) を追加する
         graph.params.push(Param {
             index: 2,
@@ -1540,10 +1422,11 @@ mod tests {
             max_exclusive: false,
             element_ty: None,
                 widget: None,
+                format: None,
         });
         ksampler
             .inputs
-            .insert("sampler_name".into(), InputValue::Param { index: 2 });
+            .insert("sampler_name".into(), InputValue::Param { index: 2, format: None });
         // SaveImage を出力に登録する (CheckpointLoaderSimple の出力ではない)
         graph.outputs = vec!["save".into()];
         graph.nodes.push(
@@ -1606,7 +1489,7 @@ mod tests {
             .iter_mut()
             .find(|n| n.class == "CLIPTextEncode")
             .expect("pos node");
-        pos.inputs.insert("text".into(), InputValue::Param { index: 0 });
+        pos.inputs.insert("text".into(), InputValue::Param { index: 0, format: None });
         graph.params.push(Param {
             index: 1,
             name: "sampler".into(),
@@ -1617,6 +1500,7 @@ mod tests {
             max_exclusive: false,
             element_ty: None,
                 widget: None,
+                format: None,
         });
         let ksampler = graph
             .nodes
@@ -1625,7 +1509,7 @@ mod tests {
             .expect("KSampler node");
         ksampler
             .inputs
-            .insert("sampler_name".into(), InputValue::Param { index: 1 });
+            .insert("sampler_name".into(), InputValue::Param { index: 1, format: None });
 
         let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
         let params = bundle["params"].as_array().expect("params");
@@ -1654,6 +1538,7 @@ mod tests {
             max_exclusive: false,
             element_ty: None,
                 widget: None,
+                format: None,
         });
         // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
         graph.params.push(Param {
@@ -1666,14 +1551,15 @@ mod tests {
             max_exclusive: true,
             element_ty: None,
                 widget: None,
+                format: None,
         });
         let ksampler = graph
             .nodes
             .iter_mut()
             .find(|n| n.class == "KSampler")
             .expect("KSampler node");
-        ksampler.inputs.insert("steps".into(), InputValue::Param { index: 1 });
-        ksampler.inputs.insert("cfg".into(), InputValue::Param { index: 2 });
+        ksampler.inputs.insert("steps".into(), InputValue::Param { index: 1, format: None });
+        ksampler.inputs.insert("cfg".into(), InputValue::Param { index: 2, format: None });
 
         let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
         let params = bundle["params"].as_array().expect("params");
@@ -1915,6 +1801,7 @@ mod tests {
             max_exclusive: false,
             element_ty: None,
                 widget: None,
+                format: None,
         }
     }
 
@@ -1924,21 +1811,32 @@ mod tests {
         let graph = Graph {
             nodes: vec![
                 Node::new("g/enum", "BoolEnumNode")
-                    .with_input("enable_preview", InputValue::Param { index: 0 }),
+                    .with_input("enable_preview", InputValue::Param { index: 0, format: None }),
                 Node::new("g/flag", "BoolEnumNode")
-                    .with_input("flag", InputValue::Param { index: 1 }),
+                    .with_input("flag", InputValue::Param { index: 1, format: None }),
                 Node::new("g/color", "ColorNode")
-                    .with_input("background", InputValue::Param { index: 2 }),
+                    .with_input("background", InputValue::Param { index: 2, format: None }),
                 Node::new("g/img", "LoadImage")
-                    .with_input("image", InputValue::Param { index: 3 }),
+                    .with_input("image", InputValue::Param { index: 3, format: None }),
                 Node::new("g/list", "ListNode")
-                    .with_input("items", InputValue::Param { index: 4 }),
+                    .with_input("items", InputValue::Param { index: 4, format: None }),
+                Node::new("g/img2", "LoadImage")
+                    .with_input("image", InputValue::Param { index: 5, format: None }),
             ],
             params: vec![
                 widget_param(0, "preview", "bool", Some(C::Bool(false))),
                 widget_param(1, "flag", "bool", Some(C::Bool(true))),
-                widget_param(2, "bg", "str", Some(C::Str("#112233".into()))),
-                widget_param(3, "src", "dynamicenum", Some(C::Str("a.png".into()))),
+                {
+                    // widget.color は型名 "color" + widget 種別で宣言する (推定なし)
+                    let mut p = widget_param(2, "bg", "color", Some(C::Str("#112233".into())));
+                    p.widget = Some("color".into());
+                    p
+                },
+                {
+                    let mut p = widget_param(3, "src", "dynamicenum", Some(C::Str("a.png".into())));
+                    p.widget = Some("image".into());
+                    p
+                },
                 {
                     let mut p = widget_param(
                         4,
@@ -1950,8 +1848,11 @@ mod tests {
                         ])),
                     );
                     p.element_ty = Some("str".into());
+                    p.widget = Some("color_chart".into());
                     p
                 },
+                // 明示なしの DynamicEnum は画像 widget でも select (推定しない)
+                widget_param(5, "plain", "dynamicenum", Some(C::Str("a.png".into()))),
             ],
             outputs: vec!["g/enum".into()],
         };
@@ -1994,6 +1895,10 @@ mod tests {
             bundle["graph"]["g/list"]["inputs"]["items"],
             json!({ "__value__": ["#ff0000", "#00ff00"] })
         );
+        // 明示なしは画像 widget でも select (種別からの推定はしない)
+        let plain = by_name("plain");
+        assert_eq!(plain["type"]["widget"], "select");
+        assert!(plain["type"].get("media").is_none(), "plain type: {plain}");
     }
 
     #[test]
@@ -2001,7 +1906,7 @@ mod tests {
         let schema = widget_fixture_schema();
         let graph = Graph {
             nodes: vec![Node::new("g/enum", "BoolEnumNode")
-                .with_input("enable_preview", InputValue::Param { index: 0 })],
+                .with_input("enable_preview", InputValue::Param { index: 0, format: None })],
             params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
             outputs: vec!["g/enum".into()],
         };
@@ -2018,9 +1923,9 @@ mod tests {
         let graph = Graph {
             nodes: vec![
                 Node::new("g/enum", "BoolEnumNode")
-                    .with_input("enable_preview", InputValue::Param { index: 0 }),
+                    .with_input("enable_preview", InputValue::Param { index: 0, format: None }),
                 Node::new("g/color", "ColorNode")
-                    .with_input("background", InputValue::Param { index: 1 }),
+                    .with_input("background", InputValue::Param { index: 1, format: None }),
             ],
             params: vec![
                 widget_param(0, "preview", "bool", Some(C::Bool(false))),
@@ -2052,11 +1957,11 @@ mod tests {
             nodes: vec![
                 // COLOR でない通常の STRING widget への接続でも明示が勝つ
                 Node::new("g/list", "ListNode")
-                    .with_input("items", InputValue::Param { index: 0 }),
+                    .with_input("items", InputValue::Param { index: 0, format: None }),
                 Node::new("g/num", "ListNode")
-                    .with_input("items", InputValue::Param { index: 1 }),
+                    .with_input("items", InputValue::Param { index: 1, format: None }),
                 Node::new("g/pal", "ListNode")
-                    .with_input("items", InputValue::Param { index: 2 }),
+                    .with_input("items", InputValue::Param { index: 2, format: None }),
             ],
             params: vec![bg, count, pal],
             outputs: vec!["g/list".into()],

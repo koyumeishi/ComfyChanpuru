@@ -348,6 +348,20 @@ widget の仕様からコントロールを選ぶようにした（設計:
 - lowering が種別を `Param.widget` に記録し、emit は推定より優先して
   descriptor を決める。推定は明示の無いパラメータと旧 bundle のフォールバック。
 
+## 推定の撤廃と色形式の chanpuru 側決定（2026-12-11 追加）
+
+未リリースのため後方互換性は持たず、名前・既定値・使用先からの推定を全て撤去した。
+
+- emit のメディア/色推定（detect_media 等）と schema の COLOR 保持を削除。
+  descriptor は明示 widget 型か宣言型からの写像だけで決まる。
+- generate 側の heuristic（名前・拡張子・既定値パース）と HSV 自動変換ツール
+  （HSV/RGB 形式の自動書き戻し）を削除。色ピッカーは正規化 hex を編集するだけ。
+- 色値型 `widget.color` を導入し、出力形式は `.to_str(fmt = ...)` で使用箇所が
+  決める（hex / hex_alpha / 0x / 0x_alpha / rgb / rgba / hsv / hsva）。
+  lowering が形式を記録し、emit と `apply_params` が変換する。
+  同一パラメータの形式が食い違う場合は CCP0317。
+- ファイルリストは `widget.image_list` 等の明示種別で宣言する。
+
 ## 次の作業順序（提案）
 
 1. DYNAMICCOMBO のサブ入力表現を言語に取り込むか判断する。

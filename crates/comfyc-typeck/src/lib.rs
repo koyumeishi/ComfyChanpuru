@@ -59,6 +59,9 @@ pub enum Ty {
     /// 型互換性は `inner` と同一 (`unraw()` で外れる)。値としてはそのまま使え、
     /// `.get()` も恒等として受理する。
     Widget { kind: WidgetKind, inner: Box<Ty> },
+    /// 色値 (`widget.color` の内側)。文字列への変換は `.to_str(fmt = ...)` で
+    /// 明示的に行う (widget 側で形式を推定・自動変換はしない)。
+    Color,
 }
 
 /// 明示 widget 型の種別 (`widget.` の後の部分)。
@@ -76,6 +79,10 @@ pub enum WidgetKind {
     Number,
     Text,
     List,
+    ImageList,
+    AudioList,
+    VideoList,
+    FileList,
 }
 
 impl WidgetKind {
@@ -94,6 +101,10 @@ impl WidgetKind {
             WidgetKind::Number => "number",
             WidgetKind::Text => "text",
             WidgetKind::List => "list",
+            WidgetKind::ImageList => "image_list",
+            WidgetKind::AudioList => "audio_list",
+            WidgetKind::VideoList => "video_list",
+            WidgetKind::FileList => "file_list",
         }
     }
 
@@ -101,7 +112,8 @@ impl WidgetKind {
     pub fn default_inner(&self) -> Ty {
         match self {
             WidgetKind::Checkbox => Ty::Bool,
-            WidgetKind::Color | WidgetKind::Text => Ty::Str,
+            WidgetKind::Color => Ty::Color,
+            WidgetKind::Text => Ty::Str,
             WidgetKind::ColorChart => Ty::List(Box::new(Ty::Str)),
             WidgetKind::Image
             | WidgetKind::Audio
@@ -109,6 +121,10 @@ impl WidgetKind {
             | WidgetKind::File
             | WidgetKind::Select => Ty::DynamicEnum,
             WidgetKind::List => Ty::List(Box::new(Ty::Unknown)),
+            WidgetKind::ImageList
+            | WidgetKind::AudioList
+            | WidgetKind::VideoList
+            | WidgetKind::FileList => Ty::List(Box::new(Ty::DynamicEnum)),
             WidgetKind::Slider | WidgetKind::Number => Ty::Float,
         }
     }
@@ -136,6 +152,10 @@ pub fn widget_kind_of(name: &str) -> Option<WidgetKind> {
         "number" => Some(WidgetKind::Number),
         "text" => Some(WidgetKind::Text),
         "list" => Some(WidgetKind::List),
+        "image_list" => Some(WidgetKind::ImageList),
+        "audio_list" => Some(WidgetKind::AudioList),
+        "video_list" => Some(WidgetKind::VideoList),
+        "file_list" => Some(WidgetKind::FileList),
         _ => None,
     }
 }
@@ -216,6 +236,7 @@ impl fmt::Display for Ty {
             Ty::Raw(inner) => write!(f, "Unchecked<{inner}>"),
             Ty::DynamicEnum => write!(f, "DynamicEnum"),
             Ty::Widget { kind, inner } => write!(f, "widget.{}<{inner}>", kind.as_str()),
+            Ty::Color => write!(f, "color"),
         }
     }
 }
@@ -245,11 +266,20 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
         TypeKind::Generic { base, arg } => {
             let inner = ty_from_type_expr(arg);
             if let Some(kind) = widget_kind_of(base) {
-                // list / color_chart は引数が要素型で、内側は list 型になる。
+                // list 系は引数が要素型で、内側は list 型になる。
+                // widget.color<color> の引数は色値型として扱う (`color` は単独では
+                // ソケット型 COLOR を指すため、ここだけの解釈にする)。
                 let inner = match kind {
-                    WidgetKind::List | WidgetKind::ColorChart => {
-                        Ty::List(Box::new(inner))
-                    }
+                    WidgetKind::List
+                    | WidgetKind::ColorChart
+                    | WidgetKind::ImageList
+                    | WidgetKind::AudioList
+                    | WidgetKind::VideoList
+                    | WidgetKind::FileList => Ty::List(Box::new(inner)),
+                    WidgetKind::Color => match &arg.kind {
+                        TypeKind::Name(n) if n.eq_ignore_ascii_case("color") => Ty::Color,
+                        _ => inner,
+                    },
                     _ => inner,
                 };
                 return Ty::Widget { kind, inner: Box::new(inner) };

@@ -386,11 +386,12 @@ fn debug_map_json(
                     "from_step": step_of.get(src.as_str()),
                     "slot": slot,
                 }),
-                InputValue::Param { index } => serde_json::json!({
+                InputValue::Param { index, format } => serde_json::json!({
                     "kind": "param",
                     "index": index,
                     "name": params_by_index.get(index).map(|p| p.name.as_str()),
                     "default": graph.param_default(*index).map(const_preview),
+                    "format": format,
                 }),
                 InputValue::Defaulted => serde_json::json!({ "kind": "defaulted" }),
             };

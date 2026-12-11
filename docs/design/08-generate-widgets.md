@@ -1,7 +1,7 @@
 # 08. generate 用 input widget 設計
 
-> ステータス: 実装済み（bundle descriptor への `widget` 明示化 + generate の
-> checkbox / list / image / color / color chart 対応）。
+> ステータス: 実装済み（明示 widget 型による決定的指定 + generate の
+> checkbox / list / image / color / color chart 対応。推定は撤去済み）。
 > 前提資料: [`03-json-format.md`](03-json-format.md) §4 (bundle)、
 > [`02-architecture.md`](02-architecture.md) §7.2 (param が UI 生成の唯一の情報源)。
 
@@ -30,40 +30,39 @@
    「generate 専用の複合ウィジェット」を足すと順序がずれ、GUI で開いたときに
    全 widget の値が後ろ倒しに割り当てられて壊れる（§4）。
 
-## 2. 方針: descriptor に `widget` を明示する
+## 2. 方針: 宣言だけで決める（推定はしない）
 
-推定は情報を持つ側（コンパイラ）で行い、JS は表示だけをする。bundle param の
-`type` 記述子に additive なフィールドを追加する（旧 bundle・旧 JS とも互換）:
+名前・既定値・使用先クラス名などからの推定は撤去した。コントロール種別は
+(a) 明示 widget 型（§6）が最優先、(b) 無ければ宣言型（kind）からの写像だけで
+決まる。bundle param の `type` 記述子はそれをそのまま伝える:
 
 | フィールド | 意味 |
 |---|---|
-| `widget` | `"checkbox"` / `"color"` / `"file"` / `"select"` / `"slider"` / `"number"` / `"text"` / `"seed"` |
-| `on` / `off` | bool-enum の on/off 文字列（全使用箇所で同一のときだけ） |
-| `format` | color の値形式 (`"hex"` / `"rgb_str"` / `"rgb_float"` / `"rgb_int255"`) |
+| `kind` | 宣言型の種別 (`bool` / `color` / `str` / `int` / `float` / `seed` / `enum` / `list`) |
+| `widget` | コントロール種別 (`checkbox` / `color` / `file` / `select` / `slider` / `number` / `text` / `seed` / `list`) |
+| `on` / `off` | bool-enum の on/off 文字列（全使用箇所で同一のときだけ。値の符号化のために必要） |
+| `format` | color の出力形式（`.to_str(fmt = ...)` の指定。未指定は `"hex"`） |
 | `media` | file の種別 (`"image"` / `"audio"` / `"video"` / `"file"`) |
 | `element_widget` | list 要素の widget (`"color"` / `"file"`)。要素種別は既存の `element_kind` |
 
-判定は**使用先 widget の仕様**から行う（`comfyc-schema` の正規化結果）。
-ただし言語側で `widget.*` 型を明示した場合はそちらが最優先される
-（§6。推定は明示の無いパラメータだけのフォールバック）:
+宣言型からの写像（明示 widget 型が無い場合）:
 
-- **checkbox**: param が `bool`（宣言型 bool、または bool-enum 吸収済み
-  widget への接続）。`bool_map` が全使用箇所で同一なら `on`/`off` を載せる。
-- **color**: 使用先のいずれかが COLOR widget（`socketless` の `"COLOR"` 型。
-  既定値 `#rrggbb` の hex 文字列）。schema が `WidgetSpec.color` として保持する。
-- **file / media**: 使用先が upload widget、メディア系クラス
-  （`LoadImage` / `LoadAudio` / `LoadVideo` 等）・入力名、または COMBO 選択肢が
-  全てメディア拡張子、のいずれか。判定は JS の従来 heuristic を Rust 側へ移した
-  もの（クラス名・入力名・拡張子）。
-- **list / color chart**: `list<T>` は既存の list 編集器。要素の
-  `element_widget` として、要素が全て色文字列（hex / `rgb()` / CSS 名）なら
-  `"color"`（色見本＝color chart: 要素ごとにスウォッチ入力）、ファイル名なら
-  `"file"`。要素が bool なら要素ごとに checkbox を出す。
-- **select / slider / number / text**: enum / 範囲付き数値 / 数値 / 文字列の
-  既存 UI への明示名付け（振る舞いは従来通り）。
+- `bool` → checkbox（`bool_map` が全使用箇所で同一なら `on`/`off` を載せる）
+- `enum` → select / `str` → text / `seed` → seed
+- `int` / `float` → 範囲（min/max）があれば slider、無ければ number
+- `list<T>` → list 編集器（`list<bool>` は要素ごとに checkbox）
 
-JS は `widget` / `media` / `element_widget` があればそれを最優先し、無ければ
-従来 heuristic にフォールバックする（過去の bundle ライブラリ互換）。
+明示 widget 型による上書き:
+
+- **checkbox**: `widget.checkbox`（on/off の符号化は宣言型の場合と同じ規則）
+- **color**: `widget.color`（色ピッカー。出力形式は §6 の `.to_str()`）
+- **file / media**: `widget.image` / `widget.audio` / `widget.video` /
+  `widget.file`、リスト版は `widget.image_list` 等
+- **color chart**: `widget.color_chart`（要素ごとにスウォッチ入力）
+- **slider / number / select / text / list**: 宣言型からの写像の明示版
+
+JS は descriptor の `widget` / `media` / `element_widget` だけを見て表示する
+（フォールバック推定は無い）。
 
 ## 3. ウィジェット対応表
 
@@ -71,15 +70,16 @@ JS は `widget` / `media` / `element_widget` があればそれを最優先し�
 |---|---|---|---|---|---|
 | `bool` → BOOLEAN widget | `bool` | `checkbox` | checkbox | `true` / `false` | `true` / `false` |
 | `bool` → bool-enum widget | `bool` | `checkbox` + `on`/`off` | checkbox（ラベルに on/off 語） | `"enable"` 等の文字列 | 同じ文字列 |
-| `str` → COLOR widget | `str` | `color` | テキスト + ネイティブ色 + HSV | `"#rrggbb"` | `"#rrggbb"` |
+| `widget.color`（`.to_str()` なしでは接続不可） | `color` + `format` | `color` | テキスト + ネイティブ色ピッカー | `.to_str(fmt)` の形式（既定 hex） | 正規化済み hex（フロントエンドの COLOR widget 形式） |
 | `str` → multiline STRING | `str` + `multiline` | `text` | textarea | 文字列 | 文字列 |
-| `DynamicEnum` → COMBO | `enum` | `select`（メディアなら `file`） | プルダウン / ファイル選択+upload+プレビュー | 選択文字列 | 選択文字列 |
+| `DynamicEnum` → COMBO | `enum` | `select` | プルダウン | 選択文字列 | 選択文字列 |
+| `widget.image` 等 → COMBO / STRING | `enum` / `str` + `media` | `file` | ファイル選択+upload+プレビュー | ファイル名 | ファイル名 |
 | `int` / `float`（範囲あり） | `int` / `float` | `slider` | slider + 数値欄 | 数値 | 数値 |
 | `int` / `float` / `seed` | `int` / `float` / `seed` | `number` / `seed` | 数値欄（+ 🎲 / randomize） | 数値 | 数値（+ `"randomize"` は control_after_generate 時） |
 | `list<T>` → list widget | `list` | `list` | 要素ごとの編集器 | `{"__value__": [...]}` | 素の配列 `[...]` |
-| `list<str>`（色要素） | `list` + `element_widget:"color"` | `list` | color chart（スウォッチ列） | `{"__value__": ["#…", …]}` | 素の配列 |
-| `list<bool>` | `list` + `element_kind:"bool"` | `list` | 要素ごとの checkbox | `{"__value__": [true, …]}` | 素の配列 |
-| `list<str>`（ファイル要素） | `list` + `element_widget:"file"` | `list` | 要素ごとのファイル選択/upload/プレビュー | `{"__value__": ["a.png", …]}` | 素の配列 |
+| `widget.color_chart` | `list` + `element_widget:"color"` | `list` | color chart（スウォッチ列） | `{"__value__": ["#…", …]}` | 素の配列 |
+| `list<bool>` / `widget.list<bool>` | `list` + `element_kind:"bool"` | `list` | 要素ごとの checkbox | `{"__value__": [true, …]}` | 素の配列 |
+| `widget.image_list` 等 | `list` + `element_widget:"file"` + `media` | `list` | 要素ごとのファイル選択/upload/プレビュー | `{"__value__": ["a.png", …]}` | 素の配列 |
 
 prompt への変換責任:
 
@@ -89,8 +89,8 @@ prompt への変換責任:
   `__value__` で包む。
 - **generate 実行時** (`comfyc-client::apply_params`): descriptor の
   `on`/`off` があれば bool 値を文字列へ変換し、`kind:"list"` の配列値は
-  `{"__value__": [...]}` で包む（既に包まれていれば二重に包まない）。
-  これにより旧 bundle（ライブラリ保存済み）でも list / checkbox が正しくなる。
+  `{"__value__": [...]}` で包み（既に包まれていれば二重に包まない）、
+  `kind:"color"` の値は descriptor の `format` へ変換する。
 
 ## 4. workflow.json 互換性の問題点と対策
 
@@ -114,12 +114,13 @@ prompt への変換責任:
    AUTOGROW 入力へは渡せずリテラルでのみ書ける（言語仕様。list 編集器の
    対象は list 値 widget のみ）。この制約は descriptor でも変えない。
 
-## 5. 互換性
+## 5. 互換性について
 
-- descriptor の新規フィールドは additive。旧 bundle は heuristic フォールバック、
-  新 bundle は旧 JS でも `kind` から従来表示になる。
-- `apply_params` の変換（on/off・`__value__`）は descriptor の新旧どちらでも
-  効くよう、`kind:"list"` と `on`/`off` の有無で判定する。
+本プロジェクトは未リリースの開発段階であり、後方互換性のための
+フォールバック（旧 bundle 向け heuristic、旧 JS 向けの冗長フィールド等）は
+持たない。descriptor のフィールドは現行仕様のみを書き、値は宣言から
+決定的に導かれる。
+
 - 同一 param が BOOLEAN widget と bool-enum widget の両方に使われる場合、
   prompt 上の値形式が両立しない（bool か文字列か）。その場合は `on`/`off` を
   載せず bool のままにする（曖昧な変換をしない）。workflow 側は使用箇所ごとに
@@ -128,8 +129,8 @@ prompt への変換責任:
 ## 6. 明示 widget 型（決定的指定）
 
 推定は名前・既定値・使用先に依存するため、同じ宣言でも表示が変わりうる。
-そこで言語側に明示 widget 型を用意し、**宣言がコントロールをそのまま決める**
-形を正規の経路とする（推定はプレーンな型のパラメータに対する互換フォールバック）:
+そこで言語側に明示 widget 型を用意し、**宣言がコントロールをそのまま決める**。
+プレーンな型のパラメータも §2 の写像（宣言型のみに依存）で決まり、推定は無い:
 
 ```chanpuru
 pub graph g(
@@ -145,27 +146,47 @@ pub graph g(
 - 書式: `widget.<種別>`（省略形。内側の型は種別から決まる）と
   `widget.<種別><型>` の両対応。種別は `checkbox` / `color` / `color_chart` /
   `image` / `audio` / `video` / `file` / `select` / `slider` / `number` /
-  `text` / `list`。
+  `text` / `list` / `image_list` / `audio_list` / `video_list` / `file_list`。
 - widget 型の値は内側の型としてそのまま使え（透過ラッパー）、使用箇所で
   明示したい場合は `.get()` で取り出せる。どちらも同じ値であり、`.get()` は
   恒等（引数不可）。
 - 検証（CCP0317）: 種別と内側の型の組み合わせ（例 `widget.checkbox<str>`）、
   `slider`/`number`/`list` の型引数省略、既定値が種別に合わない場合
   （色でない文字列、拡張子の不一致など）をコンパイル時に弾く。
-- descriptor では `param.widget`（種別名）として記録され、emit は推定より
-  優先して `widget` / `media` / `element_widget` / `format` を決める。
-  明示が無いパラメータについては §2 の推定がそのまま使われる（旧 bundle も
-  従来 heuristic で表示できる）。
-- 残る推定: `widget.list<T>` の要素がファイルかどうかは使用先の仕様から
-  決まる（要素側にも `widget.file` のような複合指定は無い）。ここは宣言の
-  範囲外として明記する。
+- descriptor では `Param.widget`（種別名）として記録され、emit は宣言型からの
+  写像（§2）を種別指定で上書きして `widget` / `media` / `element_widget` /
+  `format` を決める。生成側の JS に推定フォールバックは無い。
+
+### 色の出力形式は chanpuru 側で決める
+
+色には `#ffffff` / `0xffffff` / `hsv(...)` など複数の文字列形式がある。
+widget 側で形式を推定・自動変換はせず、**使用箇所で `.to_str(fmt = ...)` を
+呼んで形式を宣言する**（未指定は `"hex"`）:
+
+```chanpuru
+let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
+```
+
+- `widget.color` の値は色値型であり、文字列への暗黙変換は無い
+  （`.to_str()` なしで文字列 widget へ渡すと型不一致になる）。
+- 形式名は定数文字列でなければならない。対応形式は
+  `hex` / `hex_alpha` / `0x` / `0x_alpha` / `rgb` / `rgba` / `hsv` / `hsva`。
+- lowering は形式を使用箇所（`InputValue::Param.format`）とパラメータ宣言
+  （`Param.format`）に記録する。同一パラメータを異なる形式で使う場合は
+  CCP0317（曖昧な宣言を許さない）。
+- generate の色ピッカーは正規化済み hex を編集するだけであり、変換は
+  emit（bundle 既定値）と `apply_params`（実行時値）が descriptor の
+  `format` に従って行う（宣言由来の決定的変換）。
+- workflow.json の `widgets_values` にはフロントエンドの COLOR widget が
+  期待する正規化済み hex を出す（`.to_str` の形式は prompt 専用）。
 
 ## 7. 実装箇所
 
 | クレート / ファイル | 内容 |
 |---|---|
-| `comfyc-schema` | `WidgetSpec.color`（COLOR widget の保持） |
-| `comfyc-emit` | descriptor の `widget` / `on` / `off` / `media` / `element_widget`、schema 付き prompt emit |
-| `comfyc-client` | `apply_params` の on/off 変換と `__value__` ラップ |
-| `comfyc-web` (`generate.html`) | descriptor 優先の判定、color chart スウォッチ、list bool checkbox、bool ラベル |
+| `comfyc-graph` | 色のパース/整形、明示 widget 型の lowering（`.get()` / `.to_str()`） |
+| `comfyc-typeck` | `Ty::Widget` / `Ty::Color`、CCP0317 検証、`.to_str()` の型検査 |
+| `comfyc-emit` | descriptor の `widget` / `on` / `off` / `media` / `element_widget` / `format`、schema 付き prompt emit |
+| `comfyc-client` | `apply_params` の on/off 変換・`__value__` ラップ・color 形式変換 |
+| `comfyc-web` (`generate.html`) | descriptor 通りの表示、color chart スウォッチ、list bool checkbox、bool ラベル、色ピッカー |
 | `comfyc-cli` / `comfyc-web` (`main.rs`) | schema 付き prompt emit の利用 |

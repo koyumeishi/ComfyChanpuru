@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+comfyc-graph = { path = "../comfyc-graph" }
 serde_json.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true

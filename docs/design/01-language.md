@@ -308,9 +308,11 @@ if color_grade {
   `widget.checkbox<bool>` / `widget.color` / `widget.color_chart` /
   `widget.image` / `widget.audio` / `widget.video` / `widget.file` /
   `widget.select` / `widget.slider<float>` / `widget.number<int>` /
-  `widget.text` / `widget.list<T>`。
+  `widget.text` / `widget.list<T>` / `widget.image_list` 等。
   値としては内側の型そのものとして使え、`.get()` で取り出すこともできる
   (どちらも同じ値)。種別と内側の型・既定値が合わない組み合わせは CCP0317。
+- 色値 (`widget.color`) は文字列への暗黙変換を持たない。出力形式は
+  `.to_str(fmt = "hex" | "0x" | "rgb" | "hsv" | ...)` で使用箇所ごとに決める。
 
 ### 5.5 Bypass / Mute の表現
 

@@ -212,6 +212,8 @@ enum Value {
     Handles(Vec<Value>),
     /// graph の param (index は Param.index)
     Param(u32),
+    /// color param (`widget.color`)。`format` は `.to_str(fmt = ...)` の指定。
+    ColorParam { index: u32, format: Option<String> },
     /// seed 型 param、または int param を seed として使う場合
     SeedParam(u32),
     Seed(SeedKind),
@@ -368,6 +370,7 @@ impl<'a> Builder<'a> {
             };
             let (declared_min, declared_max, max_exclusive) =
                 param_declared_range(&p.ty);
+            let widget_kind = param_widget_kind(&p.ty);
             self.params.push(Param {
                 index,
                 name: p.name.clone(),
@@ -377,12 +380,15 @@ impl<'a> Builder<'a> {
                 max: declared_max,
                 max_exclusive,
                 element_ty: param_element_ty(&p.ty),
-                widget: param_widget_kind(&p.ty),
+                widget: widget_kind.clone(),
+                format: None,
             });
             env.bind_current(
                 &p.name,
                 if is_seed {
                     Value::SeedParam(index)
+                } else if widget_kind.as_deref() == Some("color") {
+                    Value::ColorParam { index, format: None }
                 } else {
                     Value::Param(index)
                 },
@@ -789,13 +795,58 @@ impl<'a> Builder<'a> {
                     let bound_ident = matches!(&base.kind, ExprKind::Ident(n) if env.lookup(n).is_some());
                     if bound_ident || !matches!(&base.kind, ExprKind::Ident(_)) {
                         let v = self.eval_expr(base, env, None);
-                        if matches!(v, Value::Param(_) | Value::SeedParam(_) | Value::Const(_)) {
+                        if matches!(
+                            v,
+                            Value::Param(_)
+                                | Value::ColorParam { .. }
+                                | Value::SeedParam(_)
+                                | Value::Const(_)
+                        ) {
                             for a in args {
                                 self.eval_expr(&a.value, env, None);
                             }
                             return v;
                         }
                     }
+                }
+                // color 値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
+                // 唯一の変換点 (widget 側で自動変換はしない。08 §6)。
+                if class == "to_str" {
+                    let base_val = self.eval_expr(base, env, None);
+                    let fmt = self.color_fmt_arg(args, env, whole.span);
+                    return match base_val {
+                        Value::Const(ConstValue::Str(s)) => {
+                            match crate::format_color_value(&s, &fmt) {
+                                Some(out) => Value::Const(ConstValue::Str(out)),
+                                None => {
+                                    self.diag(
+                                        "CCP0317",
+                                        whole.span,
+                                        format!("invalid color value or format `{fmt}`"),
+                                    );
+                                    Value::Const(ConstValue::Str(String::new()))
+                                }
+                            }
+                        }
+                        Value::ColorParam { index, .. } => {
+                            self.record_color_format(index, &fmt, whole.span);
+                            Value::ColorParam { index, format: Some(fmt) }
+                        }
+                        Value::Param(index)
+                            if self.params.get(index as usize).is_some_and(|p| p.ty == "color") =>
+                        {
+                            self.record_color_format(index, &fmt, whole.span);
+                            Value::ColorParam { index, format: Some(fmt) }
+                        }
+                        _ => {
+                            self.diag(
+                                "CCP0313",
+                                callee.span,
+                                "only color values have a `to_str` method".to_owned(),
+                            );
+                            Value::Unit
+                        }
+                    };
                 }
                 if let ExprKind::Ident(alias) = &base.kind {
                     if env.lookup(alias).is_none() {
@@ -820,6 +871,77 @@ impl<'a> Builder<'a> {
                     self.eval_expr(&a.value, env, None);
                 }
                 Value::Unit
+            }
+        }
+    }
+
+    /// `.to_str(fmt = "...")` の fmt 引数を定数文字列として取り出す。
+    /// 省略時は "hex"。位置引数・未知の引数名・非定数は CCP0317。
+    fn color_fmt_arg(&mut self, args: &[Arg], env: &mut Env, span: Span) -> String {
+        let mut fmt = "hex".to_owned();
+        for a in args {
+            match a.name.as_deref() {
+                Some("fmt") => match self.eval_expr(&a.value, env, None) {
+                    Value::Const(ConstValue::Str(s)) => fmt = s,
+                    _ => self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        "`to_str(fmt = ...)` requires a constant string format".to_owned(),
+                    ),
+                },
+                Some(other) => {
+                    self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        format!("`to_str` has no argument `{other}` (only `fmt`)"),
+                    );
+                }
+                None => {
+                    self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        "`to_str` arguments must be named (`fmt = \"0x\"`)".to_owned(),
+                    );
+                }
+            }
+        }
+        let _ = span;
+        fmt
+    }
+
+    /// color param の出力形式を記録する。複数の使用箇所で食い違う場合は CCP0317。
+    fn record_color_format(&mut self, index: u32, fmt: &str, span: Span) {
+        if !crate::COLOR_FORMATS.contains(&fmt) {
+            self.diag(
+                "CCP0317",
+                span,
+                format!(
+                    "unknown color format `{fmt}` (expected one of {})",
+                    crate::COLOR_FORMATS.join(", ")
+                ),
+            );
+            return;
+        }
+        let conflict = match self.params.get(index as usize) {
+            Some(p) => match &p.format {
+                Some(existing) if existing != fmt => Some((p.name.clone(), existing.clone())),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some((name, existing)) = conflict {
+            self.diag(
+                "CCP0317",
+                span,
+                format!(
+                    "color parameter `{name}` used with conflicting formats `{existing}` and `{fmt}`"
+                ),
+            );
+            return;
+        }
+        if let Some(p) = self.params.get_mut(index as usize) {
+            if p.format.is_none() {
+                p.format = Some(fmt.to_owned());
             }
         }
     }
@@ -1008,6 +1130,7 @@ impl<'a> Builder<'a> {
                     None
                 }
             }
+            Value::ColorParam { .. } => Some("color"),
             Value::SeedParam(_) => Some("seed"),
             Value::Seed(_) => Some("int"),
             Value::Handle { node, slot } => {
@@ -1257,7 +1380,11 @@ fn input_value_for(value: &Value, spec_kind: Option<&InputKind>) -> InputValue {
             slot: *slot,
         },
         Value::Record(_) | Value::Unit | Value::Handles(_) => InputValue::Defaulted,
-        Value::Param(i) | Value::SeedParam(i) => InputValue::Param { index: *i },
+        Value::Param(i) => InputValue::Param { index: *i, format: None },
+        Value::ColorParam { index, format } => {
+            InputValue::Param { index: *index, format: format.clone() }
+        }
+        Value::SeedParam(i) => InputValue::Param { index: *i, format: None },
         Value::Seed(SeedKind::Random) => InputValue::Defaulted,
         Value::Seed(SeedKind::Fixed(n)) => InputValue::Const(ConstValue::Int(*n)),
         Value::Seed(SeedKind::Increment { from }) => {
@@ -1352,6 +1479,10 @@ fn widget_kind_of(name: &str) -> Option<&'static str> {
         "number" => Some("number"),
         "text" => Some("text"),
         "list" => Some("list"),
+        "image_list" => Some("image_list"),
+        "audio_list" => Some("audio_list"),
+        "video_list" => Some("video_list"),
+        "file_list" => Some("file_list"),
         _ => None,
     }
 }
@@ -1369,8 +1500,10 @@ fn param_widget_kind(ty: &TypeExpr) -> Option<String> {
 fn widget_default_ty(kind: &str) -> &'static str {
     match kind {
         "checkbox" => "bool",
-        "color" | "text" => "str",
-        "color_chart" | "list" => "list",
+        "color" => "color",
+        "text" => "str",
+        "color_chart" | "list" | "image_list" | "audio_list" | "video_list"
+        | "file_list" => "list",
         "image" | "audio" | "video" | "file" | "select" => "dynamicenum",
         "slider" | "number" => "float",
         _ => "str",
@@ -1391,7 +1524,10 @@ fn param_ty_string(ty: &TypeExpr) -> String {
         }
         // 明示 widget 型も内側で代表する (list 系は "list" のまま)。
         TypeKind::Generic { base, arg } => match widget_kind_of(base) {
-            Some("list") | Some("color_chart") => "list".to_owned(),
+            Some("list") | Some("color_chart") | Some("image_list")
+            | Some("audio_list") | Some("video_list") | Some("file_list") => {
+                "list".to_owned()
+            }
             Some(_) => param_ty_string(arg),
             None => base.clone(),
         },
@@ -1455,10 +1591,12 @@ fn element_ty_name(ty: &TypeExpr) -> Option<String> {
 /// 明示 widget 型 (`widget.list<T>` / `widget.color_chart`) も対象にする。
 fn param_element_ty(ty: &TypeExpr) -> Option<String> {
     if let TypeKind::Name(n) = &ty.kind {
-        if widget_kind_of(n) == Some("color_chart") {
-            return Some("str".to_owned());
-        }
-        return None;
+        return match widget_kind_of(n) {
+            Some("color_chart") => Some("str".to_owned()),
+            Some("image_list") | Some("audio_list") | Some("video_list")
+            | Some("file_list") => Some("dynamicenum".to_owned()),
+            _ => None,
+        };
     }
     let TypeKind::Generic { base, arg } = &ty.kind else {
         return None;
@@ -1466,6 +1604,10 @@ fn param_element_ty(ty: &TypeExpr) -> Option<String> {
     match widget_kind_of(base) {
         Some("list") => return element_ty_name(arg),
         Some("color_chart") => return element_ty_name(arg).or_else(|| Some("str".to_owned())),
+        Some("image_list") | Some("audio_list") | Some("video_list")
+        | Some("file_list") => {
+            return element_ty_name(arg).or_else(|| Some("dynamicenum".to_owned()))
+        }
         _ => {}
     }
     if !base.eq_ignore_ascii_case("list") {
@@ -1638,7 +1780,7 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
         // seed param は index 1
         assert_eq!(
             sampler.inputs["seed"],
-            InputValue::Param { index: 1 }
+            InputValue::Param { index: 1, format: None }
         );
         assert_eq!(sampler.inputs["steps"], InputValue::Const(ConstValue::Int(20)));
         match &sampler.inputs["model"] {
@@ -1892,7 +2034,7 @@ pub graph g(width: int = 512) -> Image {
             math_node.inputs["expression"],
             InputValue::Const(ConstValue::Str("a + b".into()))
         );
-        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0, format: None });
         assert_eq!(
             math_node.inputs["values.b"],
             InputValue::Const(ConstValue::Int(768))
@@ -1917,7 +2059,7 @@ pub graph g(width: int = 512) -> Image {
         let (graph, diags) = lower(&src);
         assert!(diags.is_empty(), "{diags:?}");
         let math_node = node(&graph, "ComfyMathExpression");
-        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0, format: None });
         assert_eq!(
             math_node.inputs["values.b"],
             InputValue::Const(ConstValue::Int(768))
@@ -1939,7 +2081,7 @@ pub graph g(width: int = 512) -> Image {
             .iter()
             .find(|n| n.inputs["expression"] == InputValue::Const(ConstValue::Str("a * b".into())))
             .expect("mul node");
-        assert_eq!(first.inputs["values.a"], InputValue::Param { index: 0 });
+        assert_eq!(first.inputs["values.a"], InputValue::Param { index: 0, format: None });
         assert_eq!(first.inputs["values.b"], InputValue::Const(ConstValue::Int(2)));
         // 単項 `-` の実行時演算もノード化される。
         let src_neg = MATH_RUNTIME_SRC.replace(
@@ -2038,9 +2180,10 @@ pub graph g(width: int = 512) -> Image {
         let src = TXT2IMG
             .replace(
                 "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, flag: widget.checkbox<bool> = true, pal: widget.color_chart = [\"#ff0000\"]) -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, steps_w: widget.slider<int<1..=50>> = 20, flag: widget.checkbox<bool> = true, pal: widget.color_chart = [\"#ff0000\"], tint: widget.color = \"#ff0000\") -> Image {",
             )
-            .replace("steps = 20", "steps = steps_w.get()");
+            .replace("steps = 20", "steps = steps_w.get()")
+            .replace("text = prompt", "text = tint.get().to_str(fmt = \"0x\")");
         let (graph, _diags) = lower(&src);
         let by_name = |n: &str| {
             graph
@@ -2067,7 +2210,21 @@ pub graph g(width: int = 512) -> Image {
         let sampler = node(&graph, "KSampler");
         assert_eq!(
             sampler.inputs["steps"],
-            InputValue::Param { index: steps_w.index }
+            InputValue::Param { index: steps_w.index, format: None }
+        );
+        // color param は型名 "color" + widget 種別で記録され、
+        // `.to_str(fmt = "0x")` の形式が Param と使用箇所の両方に残る。
+        let tint = by_name("tint");
+        assert_eq!(tint.ty, "color");
+        assert_eq!(tint.widget.as_deref(), Some("color"));
+        assert_eq!(tint.format.as_deref(), Some("0x"));
+        let pos = nodes_of(&graph, "CLIPTextEncode")[0];
+        assert_eq!(
+            pos.inputs["text"],
+            InputValue::Param {
+                index: tint.index,
+                format: Some("0x".to_owned()),
+            }
         );
     }
 }

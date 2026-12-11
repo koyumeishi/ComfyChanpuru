@@ -1,14 +1,15 @@
 use comfy.std as n
 
 // generate 用 input widget の例です (docs/design/08-generate-widgets.md §6)。
-// コントロール種別は名前や既定値からの推定ではなく、パラメータ宣言の
-// 明示 widget 型から決定的に決まります:
-//   tint: widget.color               → 色コントロール (picker + HSV)
+// コントロール種別はパラメータ宣言の明示 widget 型から決まります (推定なし):
+//   tint: widget.color               → 色ピッカー
 //   outline: widget.checkbox<bool>   → checkbox
 //   add_noise: widget.checkbox       → checkbox (prompt では "enable"/"disable")
 //
 // widget 型の値はそのまま使えますが、使用箇所で明示したい場合は
 // `.get()` で取り出せます (どちらも同じ値です)。
+// 色の出力形式は `.to_str(fmt = ...)` で chanpuru 側が決めます
+// ("hex" / "hex_alpha" / "0x" / "0x_alpha" / "rgb" / "rgba" / "hsv" / "hsva")。
 
 pub graph bundle_widgets(
     prompt: str = "a cat sitting on a roof",
@@ -31,7 +32,7 @@ pub graph bundle_widgets(
     let image = n.VAEDecode(samples = sampled, vae = ckpt.vae)
     let overlay = n.TextOverlay(
         images = image, text = caption, font_size = 5.0,
-        color = tint.get(), position = "top", align = "left", outline = outline.get(),
+        color = tint.get().to_str(), position = "top", align = "left", outline = outline.get(),
     )
     n.SaveImage(images = overlay, filename_prefix = "bundle_widgets")
     overlay
