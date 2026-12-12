@@ -33,36 +33,46 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 | Header / Toolbar | プロジェクト情報と主要操作 | 常時 |
 | Activity Bar + Left Sidebar | Explorer / API Reference | API Reference を表示（切替・折畳み可） |
 | Main Editor | DSL 編集（最大領域） | 常時 |
-| Right Inspector | Recipe Preview | 非表示（Build Recipe 後に開く） |
-| Bottom Panel | Problems / Debug Console / Artifacts / Results | 非表示（高さドラッグ可） |
+| Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可） |
 | Status Bar | DSL / LSP / Backend 状態、カーソル位置 | 常時 |
 
 ## 操作の意味
 
 | 操作 | 意味 |
 |---|---|
-| **Build Recipe**（Primary） | DSL → `recipe.json` を生成し Recipe Preview を開く |
-| **Debug Run**（Secondary） | DSL をコンパイルして `prompt.json` を ComfyUI API へ POST し動作確認 |
+| **Build & Open in Generate**（Primary） | 最新ソースから `recipe.json` をビルドし Generate mode で開く（Editor の作業フローはこれ1本） |
+| **Run**（Secondary） | DSL をコンパイルして `prompt.json` を ComfyUI API へ POST し `.chanpuru` の動作確認をする |
 | **Copy Workflow** | `workflow.json` を Clipboard へコピー |
 | **Open in ComfyUI** | `workflow.json` をコピーしてから ComfyUI Web app を開く（貼り付けはユーザー側） |
-| **Preview in Generate** | 最新ソースから Recipe をビルドし Generate mode で開く |
 | Format / Check | 編集補助（LSP 診断は Problems パネルへ） |
+
+公開される入力フォームの確認は Generate mode 自体で行うため、Editor 内に
+Recipe Preview（右 Inspector）は置かない。`recipe.json` の中身は Artifacts で確認できる。
 
 ## Backend の配置
 
 Backend URL / Sync Nodes / Schema File / Project Directory は Settings
 ダイアログ（歯車アイコン）へ集約する。Status Bar には接続状態だけを表示する
-（`DSL · LSP Ready · Backend Connected`）。接続状態は Sync 成功・Debug Run
-成功で「Connected」、失敗で「Unavailable」と表示する。
+（`DSL · LSP Ready · Backend Connected`）。接続状態は 5 秒間隔の死活確認
+（`GET /api/backend` → ComfyUI の `/system_stats`）で更新され、サーバ停止時には
+速やかに「Backend Unavailable」へ切り替わる。comfyc-web 自体への通信エラーも
+Problems パネルに表示される（握りつぶさない）。
 
-## Recipe Preview（右 Inspector）
+## Recipe の description（doc comment）
 
-Build Recipe 後、Generate mode で公開される入力を確認できる。
+`pub graph` の直前にある連続したコメント行は、生成される Recipe の
+`meta.description` になり、Generate mode の画面に説明として表示されます。
+doc comment として `///` を推奨します（Rust の慣習に合わせたもの）。
+互換のため `//` で始まるコメント行も同じように拾われます。
 
-- Recipe 名・説明・ソースファイル名、公開パラメータ数、ノード数
-- **Exposed Parameters**: 名前・型（kind/widget）・既定値・範囲・選択肢・toggle
-- **Internal Parameters**: DSL 内で固定される値の概要（ノード数 / 出力数）
-- 編集が入ると古いプレビューである旨のバナーと `Build Recipe *` 表示で知らせる
+```chanpuru
+/// テキストから画像を生成します。
+pub graph txt2img(prompt: str = "...") -> Image { ... }
+```
+
+生成フローは「Build & Open in Generate」で完結します。公開パラメータ
+（Exposed Parameters）は Generate mode のフォームそのもので、DSL 内で
+固定される値（Internal Parameters）はフォームには現れません。
 
 ## Visual Design System
 
@@ -74,9 +84,9 @@ Primary Text `#DCE3ED`。角丸は 4–6px、UI フォントは Inter 系、
 ## 実装フェーズ対応
 
 - **Phase 1**（情報設計とレイアウト）: 中央 Editor 主役化、右 Output 廃止 →
-  Bottom Panel、Build Recipe を Primary / Debug Run を Secondary に整理、
-  Backend 設定を Settings へ移動。
-- **Phase 2**（Recipe 中心の開発体験）: Recipe Preview、Generate プレビュー
-  導線、Artifacts 内での生成物切替（recipe / prompt / workflow）。
+  Bottom Panel、Backend 設定を Settings へ移動。
+- **Phase 2**（Recipe 中心の開発体験）: 「Build & Open in Generate」を主導線に
+  一本化（フィードバックにより右 Inspector の Recipe Preview は置かない）、
+  Artifacts 内での生成物切替（recipe / prompt / workflow）。
 - **Phase 3**（IDE 体験）: LSP Hover/Completion/Diagnostics は従来どおり
   エディタ内＋Problems、サイドバー / パネルのリサイズと状態保存。

@@ -396,8 +396,9 @@ recipes/
 
 - 探索ルートは `--recipe-dir`（繰り返し可）/ `$COMFYC_RECIPE_DIR`、既定はカレント
   ディレクトリの `./recipes` です。同梱サンプルは [recipes/image-basic/](recipes/image-basic/) です
-- `pub graph` の直前にある連続コメント行（`//` / `///`）は recipe の
-  `meta.description` になり、generate 画面に説明として表示されます
+- `pub graph` の直前にある連続コメント行は recipe の `meta.description` になり、
+  generate 画面に説明として表示されます（doc comment として `///` 推奨。
+  Rust の慣習に合わせたもので、`//` でも互換として拾われます）
 - 生成例は `examples/<recipe名>-<label>.<画像拡張子>` と同じベース名の
   `<recipe名>-<label>.values.json` のペアで表します。画像なしの values だけでも
   「名前つきプリセット」として表示され、クリックで入力値に適用されます

@@ -30,6 +30,40 @@ pub(crate) fn handle_schema_info(request: Request, state: &State) {
     }
 }
 
+/// `GET /api/backend?server=<urlencoded>` — ComfyUI バックエンドの死活確認。
+/// エディタのステータスバーが定期的に叩き、接続が切れたら即座に表示へ反映する
+/// (サーバ停止後に "Connected" のまま固まる問題の対策)。応答は常に 200 で
+/// `{connected, error}` を返す。
+pub(crate) fn handle_backend_status(request: Request, query: &str) {
+    let server = query
+        .split('&')
+        .find_map(|kv| kv.split_once('='))
+        .filter(|(k, _)| *k == "server")
+        .map(|(_, v)| percent_decode(v).trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+    if server.is_empty() {
+        respond_json(
+            request,
+            200,
+            json!({"connected": false, "error": "missing `server`"}),
+        );
+        return;
+    }
+    let url = format!("{server}/system_stats");
+    match ureq::get(&url).timeout(Duration::from_secs(3)).call() {
+        Ok(_) => respond_json(request, 200, json!({"connected": true, "error": null})),
+        // HTTP ステータスエラー応答があるサーバは「到達可能」として扱う。
+        Err(ureq::Error::Status(_, _)) => {
+            respond_json(request, 200, json!({"connected": true, "error": null}))
+        }
+        Err(e) => respond_json(
+            request,
+            200,
+            json!({"connected": false, "error": format!("{e}")}),
+        ),
+    }
+}
+
 pub(crate) fn handle_schema_upload(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,

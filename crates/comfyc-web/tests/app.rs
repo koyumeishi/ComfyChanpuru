@@ -161,14 +161,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("/api/run"),
         "editor must post runs to /api/run"
     );
-    // editor → generate の引き継ぎボタン (handoff API を叩く)
+    // 主ボタン (Build & Open in Generate) が handoff API を叩く
     assert!(
-        editor.contains("id=\"sendGenBtn\""),
-        "editor must have a Send-to-Generate button: {editor}"
+        editor.contains("id=\"compileBtn\""),
+        "editor must have the primary Build & Open button: {editor}"
     );
-    // Send to Generate / Run は常に最新ソースを自動コンパイルしてから送る/実行する
-    // (編集済みの古い recipe を送らない。Run は compile(false) でタブを奪わない)。
-    for needle in ["await compile(false)", "const data = await compile();"] {
+    // Build & Open in Generate / Run は常に最新ソースを自動コンパイルしてから
+    // 送る/実行する (編集済みの古い recipe を送らない)。
+    for needle in ["await compile(false)", "sendToGenerate"] {
         assert!(
             editor.contains(needle),
             "editor must auto-compile before run/send ({needle}): {editor}"
@@ -216,37 +216,45 @@ fn app_serves_editor_generate_and_patch_endpoint() {
             "editor node detail must be closable ({needle}): {editor}"
         );
     }
-    // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・Recipe 主・
-    // Bottom Panel・Backend は Settings へ。Build Recipe が Primary、
-    // Debug Run は Secondary。
+    // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・主導線は
+    // Build & Open in Generate・Run は Secondary・Bottom Panel・Backend は
+    // Settings。接続死活は定期ポーリングで Status Bar に反映する。
     for needle in [
-        "Build Recipe",
-        "Debug Run",
+        "Build &amp; Open in Generate",
         "id=\"bottomPanel\"",
         "data-panel=\"problems\"",
         "data-panel=\"console\"",
         "data-panel=\"artifacts\"",
         "data-panel=\"results\"",
-        "id=\"inspector\"",
-        "id=\"recipePreview\"",
-        "renderRecipePreview",
         "id=\"settingsModal\"",
         "id=\"settingsBtn\"",
         "API Reference",
-        "Preview in Generate",
         "Copy Workflow",
         "copyWorkflowBtn",
         "#171A21",
         "setBottomPanelOpen",
-        "Exposed Parameters",
+        "pollBackend",
+        "/api/backend",
+        "id=\"vimCursor\"",
+        "updateVimCursor",
     ] {
         assert!(
             editor.contains(needle),
             "editor (IDE layout) must contain {needle}: {editor}"
         );
     }
-    // 旧構成の残存禁止: 右側 Output 常設パネルと Node Library という位置づけ。
-    for absent in ["id=\"sidePane\"", ">Node Library<"] {
+    // 旧構成の残存禁止: 右側 Output 常設パネル、Node Library という位置づけ、
+    // Recipe Preview Inspector、Preview in Generate、Debug 前面の命名。
+    for absent in [
+        "id=\"sidePane\"",
+        ">Node Library<",
+        "id=\"inspector\"",
+        "id=\"sendGenBtn\"",
+        "id=\"activityGenerate\"",
+        "renderRecipePreview",
+        "Preview in Generate",
+        "Debug Run",
+    ] {
         assert!(
             !editor.contains(absent),
             "editor must not contain legacy {absent}: {editor}"
@@ -387,6 +395,20 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     // `/api/schema` はフィクスチャで起動済み
     let schema = app.get("/api/schema");
     assert!(schema.contains("\"loaded\":true"), "schema info: {schema}");
+
+    // `/api/backend` 死活確認: server 未指定・到達不能でも 200 + connected:false
+    let resp = app.get("/api/backend");
+    assert!(resp.contains("200"), "backend (no server): {resp}");
+    assert!(
+        json_body(&resp).contains("\"connected\":false"),
+        "backend without server must be disconnected: {resp}"
+    );
+    let resp = app.get("/api/backend?server=http%3A%2F%2F127.0.0.1%3A59999");
+    assert!(resp.contains("200"), "backend (unreachable): {resp}");
+    assert!(
+        json_body(&resp).contains("\"connected\":false"),
+        "unreachable backend must be disconnected: {resp}"
+    );
 
     // `/api/patch` (既存互換)
     let body = r#"{"recipe":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;

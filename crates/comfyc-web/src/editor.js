@@ -24,9 +24,46 @@ let running = false;
 let currentFileName = 'workflow.chanpuru';
 
 // ---------- status bar / debug console / file name ----------
-function setLspReady() {
+function setLspStatus(state) {
   const el = $('stLsp');
-  if (el) { el.textContent = 'LSP Ready'; el.classList.add('ok'); }
+  if (!el) return;
+  el.classList.remove('ok', 'bad');
+  if (state === 'ready') { el.textContent = 'LSP Ready'; el.classList.add('ok'); }
+  else if (state === 'down') { el.textContent = 'LSP Unreachable'; el.classList.add('bad'); }
+  else { el.textContent = 'LSP —'; }
+}
+function setLspReady() { setLspStatus('ready'); }
+// Backend (ComfyUI) の死活を定期確認する。サーバ停止後に Connected 表示が
+// 固まらないよう、5 秒ごとに /api/backend を叩いて状態を更新する。
+let backendPollTimer = null;
+async function pollBackend() {
+  const server = ($('server').value || '').replace(/\/+$/, '');
+  if (!server) { setBackendStatus('unknown'); return; }
+  try {
+    const resp = await fetch('/api/backend?server=' + encodeURIComponent(server));
+    const data = await resp.json();
+    setBackendStatus(data && data.connected ? 'ok' : 'bad');
+  } catch (e) {
+    // comfyc-web 自体に届かない = LSP も使えない状態
+    setBackendStatus('bad');
+    setLspStatus('down');
+  }
+}
+function startBackendPolling() {
+  if (backendPollTimer) return;
+  pollBackend();
+  backendPollTimer = setInterval(pollBackend, 5000);
+}
+// 通信エラーを Problems に1件表示して気付けるようにする (従来は握りつぶしていた)。
+function reportNetError(e) {
+  setLspStatus('down');
+  renderDiags([{
+    code: 'NET001',
+    message: 'comfyc-web server unreachable: ' + e.message,
+    severity: 'error', line: 1, column: 1,
+  }]);
+  logConsole('通信エラー: comfyc-web に接続できません (' + e.message + ')', 'logErr');
+  showTab('problems');
 }
 function setBackendStatus(state) {
   const el = $('stBackend');
@@ -111,6 +148,7 @@ function syncHlTransform() {
 function syncScroll() {
   gutterEl.scrollTop = sourceEl.scrollTop; gutterEl.scrollLeft = 0;
   syncHlTransform();
+  updateVimCursor();
 }
 window.addEventListener('resize', syncScroll);
 function updateCursor() {
@@ -119,6 +157,7 @@ function updateCursor() {
   const line = upto.split('\n').length;
   const col = pos - upto.lastIndexOf('\n');
   $('cursorPos').textContent = 'Ln ' + line + ', Col ' + col;
+  updateVimCursor();
   scheduleHighlight();
 }
 function jumpToUtf16Range(start, end) {
@@ -499,13 +538,19 @@ async function postJson(url, body) {
   return { ok: resp.ok, status: resp.status, data };
 }
 
+let checkNetErrorShown = false;
 async function check() {
   const sent = sourceEl.value;
   try {
     const { data } = await postJson('/api/check', { source: sent, ...projectFields() });
     if (sourceEl.value !== sent) { scheduleCheck(); return; } // 応答中に編集されたら捨てる
-    if (data && data.diagnostics) { renderDiags(data.diagnostics); setLspReady(); }
-  } catch (e) { /* server unreachable: keep last diagnostics */ }
+    if (data && data.diagnostics) { renderDiags(data.diagnostics); setLspReady(); checkNetErrorShown = false; }
+  } catch (e) {
+    // サーバに届かない間は「LSP Ready」のまま固めない。Problems への表示は
+    // 入力のたびに繰り返さないよう初回だけ出す。
+    setLspStatus('down');
+    if (!checkNetErrorShown) { checkNetErrorShown = true; reportNetError(e); }
+  }
 }
 function scheduleCheck() {
   clearTimeout(checkTimer);
@@ -541,7 +586,7 @@ function fmtSize(v) {
 }
 function renderOutput() {
   const v = outputs[currentOut];
-  $('outView').textContent = v ? JSON.stringify(v, null, 2) : '(no ' + currentOut + ' output — Build Recipe / Debug Run first)';
+  $('outView').textContent = v ? JSON.stringify(v, null, 2) : '(no ' + currentOut + ' output — Build / Run first)';
   $('artifactTitle').textContent = currentOut + '.json';
   document.querySelectorAll('.artifactItem').forEach(b => {
     b.classList.toggle('active', b.dataset.out === currentOut);
@@ -559,27 +604,31 @@ document.querySelectorAll('.expArtifact').forEach(b => {
   b.addEventListener('click', () => { currentOut = b.dataset.art; renderOutput(); showTab('artifacts'); });
 });
 
-function markRecipeStale() {
-  const b = $('rpStaleBanner');
-  if (b) b.classList.remove('hidden');
-}
 function setBuildStale(stale) {
   const cb = $('compileBtn');
   cb.classList.toggle('stale', stale);
   const bl = cb.querySelector('.buildLabel');
-  if (bl) bl.textContent = stale ? 'Build Recipe *' : 'Build Recipe';
+  if (bl) bl.textContent = stale ? 'Build & Open in Generate *' : 'Build & Open in Generate';
   cb.title = stale
-    ? 'Source changed since the last build — click to rebuild the Recipe'
-    : 'Build Recipe: generate the Recipe used by Generate mode from the DSL';
+    ? 'Source changed since the last build — click to rebuild and open in Generate mode'
+    : 'Build Recipe from the DSL and open it in Generate mode (always builds the latest source first)';
 }
 
 // コンパイルは安いので、Run / Send to Generate の前にも必ず最新ソースで行う
 // (古い outputs.recipe を送ってしまう事故を防ぐ)。
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
 async function compile(showOutput) {
-  const { ok, data } = await postJson('/api/compile', {
-    source: sourceEl.value, workflow: true, recipe: true, ...projectFields(),
-  });
+  let ok = false, data = null;
+  try {
+    ({ ok, data } = await postJson('/api/compile', {
+      source: sourceEl.value, workflow: true, recipe: true, ...projectFields(),
+    }));
+  } catch (e) {
+    reportNetError(e);
+    return null;
+  }
+  setLspReady();
+  checkNetErrorShown = false;
   if (data && data.diagnostics) renderDiags(data.diagnostics);
   if (!ok) {
     showTab('problems');
@@ -588,28 +637,9 @@ async function compile(showOutput) {
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
   outputStale = false;
   setBuildStale(false);
-  if (data.recipe) renderRecipePreview(data.recipe);
   renderOutput();
   if (showOutput !== false) showTab('artifacts');
   return data;
-}
-
-// Build Recipe (primary action): compile, then show what Generate mode users
-// will get in the Recipe Preview inspector.
-async function buildRecipe() {
-  logConsole('Build Recipe: compiling DSL → recipe.json …');
-  const data = await compile(false);
-  if (!data) {
-    logConsole('Build Recipe failed — see the Problems panel.', 'logErr');
-    return;
-  }
-  currentOut = 'recipe';
-  renderOutput();
-  if (data.recipe) renderRecipePreview(data.recipe);
-  setInspectorOpen(true);
-  const name = (data.recipe && data.recipe.meta && data.recipe.meta.name) || data.graphName || '';
-  const nParams = data.recipe && Array.isArray(data.recipe.params) ? data.recipe.params.length : 0;
-  logConsole('Recipe built: ' + name + ' (exposed params: ' + nParams + ')', 'logOk');
 }
 
 function downloadText(filename, text) {
@@ -642,7 +672,7 @@ async function run() {
     const compiled = await compile(false);
     if (!compiled) throw new Error('compile failed — see Problems panel');
     showTab('results');
-    logConsole('Debug Run: prompt.json → ' + server + ' …');
+    logConsole('Run: prompt.json → ' + server + ' …');
     const { ok, data } = await postJson('/api/run', {
       source: sourceEl.value, server, timeoutSecs: 600, ...projectFields(),
     });
@@ -669,7 +699,7 @@ async function run() {
       if (job.status === 'succeeded') {
         setProgress(100, 'done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
         setBackendStatus('ok');
-        logConsole('Debug Run done' + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
+        logConsole('Run done' + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
         for (const img of job.images || []) {
           const el = document.createElement('img');
           el.src = img.url;
@@ -684,14 +714,14 @@ async function run() {
       }
       // failed
       setProgress(0, 'failed');
-      logConsole('Debug Run failed: ' + (job.error || 'execution failed'), 'logErr');
+      logConsole('Run failed: ' + (job.error || 'execution failed'), 'logErr');
       $('runError').textContent = job.error || 'execution failed';
       if (job.entry) $('runError').textContent += '\n' + JSON.stringify(job.entry, null, 2);
       break;
     }
   } catch (e) {
     setProgress(0, 'error');
-    logConsole('Debug Run error: ' + e.message, 'logErr');
+    logConsole('Run error: ' + e.message, 'logErr');
     $('runError').textContent = e.message;
   } finally {
     running = false;
@@ -723,7 +753,6 @@ try { libDetailOpen = localStorage.getItem('comfyc-lib-detail') === 'open'; } ca
 let libMode = 'category';
 try { libMode = localStorage.getItem('comfyc-lib-mode') || 'category'; } catch (e) {}
 let libExpanded = new Set();
-let libSeeded = false;
 
 async function loadLibrary() {
   try {
@@ -733,7 +762,7 @@ async function loadLibrary() {
   } catch (e) {
     libNodes = [];
   }
-  libSeeded = false;
+  // 初期状態は全て折畳み。ユーザーが自分で掘っていく (検索時は自動展開)。
   libExpanded = new Set();
   renderLib();
 }
@@ -879,11 +908,6 @@ function renderLib() {
     return;
   }
   const tree = buildLibTree(query);
-  if (!libSeeded && !query) {
-    // 初期表示: 第1階層だけ開く
-    for (const g of tree.children) libExpanded.add(g.key);
-    libSeeded = true;
-  }
   if (!tree.count) {
     const div = document.createElement('div');
     div.className = 'libMore';
@@ -916,7 +940,6 @@ document.querySelectorAll('.libModes button').forEach(b => {
     libMode = b.dataset.libmode;
     try { localStorage.setItem('comfyc-lib-mode', libMode); } catch (err) {}
     libExpanded = new Set();
-    libSeeded = false;
     renderLib();
   });
 });
@@ -1153,7 +1176,8 @@ async function requestCompletion() {
       offset: byteOffsetOfCursor(),
     });
     if (!ok || !data || !data.items || !data.items.length) { closeComp(); return; }
-    compItems = data.items.slice(0, 30);
+    // 件数で切り捨てない (n. 等の候補はポップアップをスクロールして辿れる)。
+    compItems = data.items;
     compIdx = 0;
     renderComp();
   } catch (e) { closeComp(); }
@@ -1337,10 +1361,9 @@ sourceEl.addEventListener('input', () => {
   scheduleHighlight();
   scheduleCheck();
   if (outputs.prompt && !outputStale) {
-    // ビルド後に編集されたら Build Recipe を目立たせて再ビルドを促す
+    // ビルド後に編集されたら主ボタンを目立たせて再ビルドを促す
     outputStale = true;
     setBuildStale(true);
-    markRecipeStale();
   }
   if (compSuppress) { compSuppress = false; }
   else if (completionWanted()) scheduleCompletion();
@@ -1362,6 +1385,28 @@ let vimRegisterLinewise = false;
 function vimBadge() {
   const el = $('vimMode');
   if (el) el.textContent = vimEnabled ? (vimMode === 'normal' ? 'NORMAL' : 'INSERT') : '';
+  $('editorWrap').classList.toggle('vim-normal', vimEnabled && vimMode === 'normal');
+  updateVimCursor();
+}
+// Vim normal mode のブロックカーソル (ネイティブの I 型キャレットは CSS で隠す)。
+// 位置は補完ポップアップと同じ実測方式 (行テキストの canvas 計測 - スクロール)。
+function updateVimCursor() {
+  const el = $('vimCursor');
+  if (!el) return;
+  const show = vimEnabled && vimMode === 'normal';
+  el.classList.toggle('hidden', !show);
+  if (!show) return;
+  const pos = sourceEl.selectionStart || 0;
+  const upto = sourceEl.value.slice(0, pos);
+  const lineIdx = upto.split('\n').length - 1;
+  const colText = upto.slice(upto.lastIndexOf('\n') + 1);
+  const lineText = sourceEl.value.split('\n')[lineIdx] || '';
+  const ch = lineText[colText.length] || ' ';
+  const w = Math.max(8, measureTextWidth(ch));
+  el.style.left = (8 + measureTextWidth(colText) - sourceEl.scrollLeft) + 'px';
+  el.style.top = (8 + lineIdx * 19 - sourceEl.scrollTop) + 'px';
+  el.style.width = w + 'px';
+  el.style.height = '19px';
 }
 function setVimEnabled(on) {
   vimEnabled = on;
@@ -1639,7 +1684,13 @@ $('openFile').addEventListener('change', async (e) => {
 $('downloadBtn').addEventListener('click', () => downloadText(currentFileName, sourceEl.value));
 
 $('formatBtn').addEventListener('click', async () => {
-  const { ok, data } = await postJson('/api/format', { source: sourceEl.value });
+  let ok = false, data = null;
+  try {
+    ({ ok, data } = await postJson('/api/format', { source: sourceEl.value }));
+  } catch (e) {
+    reportNetError(e);
+    return;
+  }
   if (data && data.diagnostics) renderDiags(data.diagnostics);
   if (ok && data && typeof data.source === 'string') {
     sourceEl.value = data.source;
@@ -1651,9 +1702,9 @@ $('formatBtn').addEventListener('click', async () => {
   }
 });
 $('checkBtn').addEventListener('click', async () => { await check(); showTab('problems'); });
-$('compileBtn').addEventListener('click', buildRecipe);
+$('compileBtn').addEventListener('click', sendToGenerate);
 $('runBtn').addEventListener('click', run);
-$('server').addEventListener('change', () => { saveLocal(); setBackendStatus('unknown'); });
+$('server').addEventListener('change', () => { saveLocal(); pollBackend(); });
 
 // コピー成功/失敗をボタン自体に一時表示する (無言で終わらないようにする)。
 function flashCopyButton(btn, ok) {
@@ -1697,35 +1748,42 @@ $('downloadOutBtn').addEventListener('click', () => {
   if (v) downloadText(names[currentOut] || 'output.json', JSON.stringify(v, null, 2) + '\n');
 });
 
-// editor → generate へのリダイレクト: 常に最新ソースをコンパイルしてから
-// サーバ側の handoff に預け、Generate ページ (別タブ) で受け取る。
+// Build & Open in Generate (primary action): 常に最新ソースから Recipe を
+// ビルドしてからサーバ側の handoff に預け、Generate ページ (別タブ) で開く。
 // (編集後にコンパイルし直していない古い recipe を送らないため「変わってない」を防ぐ。)
-// Preview in Generate Mode: 常に最新ソースから Recipe をビルドしてから
-// サーバ側の handoff に預け、Generate ページ (別タブ) で受け取る。
 async function sendToGenerate() {
   const server = $('server').value.replace(/\/+$/, '');
-  const btn = $('sendGenBtn');
+  const btn = $('compileBtn');
   btn.disabled = true;
-  const data = await compile();
+  logConsole('Build Recipe: DSL → recipe.json …');
+  const data = await compile(false);
   if (!data || !data.recipe) { btn.disabled = false; return; } // compile() が Problems を開いて理由を表示済み
+  currentOut = 'recipe';
+  renderOutput();
+  const meta = data.recipe.meta || {};
+  const name = meta.name || data.graphName || '';
+  const nParams = Array.isArray(data.recipe.params) ? data.recipe.params.length : 0;
+  logConsole('Recipe built: ' + name + ' (exposed params: ' + nParams + ')', 'logOk');
+  if (meta.description) {
+    // pub graph 直上の /// コメント (互換で // も可) が description になる。
+    logConsole('description: ' + meta.description.split('\n')[0] + ' …', '');
+  }
   const b = data.recipe;
   try {
     const { ok, data } = await postJson('/api/generate/handoff', { recipe: b, server });
     if (!ok || !data || !data.url) {
       throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
     }
-    logConsole('Recipe を Generate mode でプレビューします。', 'logOk');
+    logConsole('Recipe を Generate mode で開きます。', 'logOk');
     window.open(data.url, '_blank');
   } catch (e) {
     showTab('artifacts');
     $('outView').textContent = 'failed to send recipe to Generate: ' + e.message;
-    logConsole('Generate プレビューへの送信に失敗しました: ' + e.message, 'logErr');
+    logConsole('Generate への送信に失敗しました: ' + e.message, 'logErr');
   } finally {
     btn.disabled = false;
   }
 }
-$('sendGenBtn').addEventListener('click', sendToGenerate);
-$('previewGenBtn').addEventListener('click', sendToGenerate);
 
 // ---------- workflow export (Copy Workflow / Open in ComfyUI) ----------
 // ComfyUI フロントエンドには workflow を自動で読み込ませる手段が無いため、
@@ -1778,7 +1836,15 @@ $('openComfyBtn').addEventListener('click', async () => {
 $('syncBtn').addEventListener('click', async () => {
   const server = $('server').value.replace(/\/+$/, '');
   $('schemaInfo').textContent = 'schema: syncing from ' + server + '…';
-  const { ok, data } = await postJson('/api/nodes/sync', { server });
+  let ok = false, data = null;
+  try {
+    ({ ok, data } = await postJson('/api/nodes/sync', { server }));
+  } catch (e) {
+    setBackendStatus('bad');
+    logConsole('スキーマ同期に失敗しました: ' + e.message, 'logErr');
+    $('schemaInfo').textContent = 'schema: sync failed — ' + e.message;
+    return;
+  }
   if (ok && data && data.loaded) {
     setBackendStatus('ok');
     logConsole('ノードスキーマを同期しました: ' + data.classes + ' classes', 'logOk');
@@ -1803,7 +1869,7 @@ $('schemaFile').addEventListener('change', async (e) => {
   }
 });
 
-// ---------- layout: sidebar views / inspector / settings / resizers ----------
+// ---------- layout: sidebar views / settings / resizers ----------
 let sidebarView = 'api';
 try { sidebarView = localStorage.getItem('comfyc-editor-view') || 'api'; } catch (e) {}
 let sidebarOpen = true;
@@ -1828,19 +1894,6 @@ function setSidebarView(v) {
 $('viewExplorerBtn').addEventListener('click', () => setSidebarView('explorer'));
 $('viewApiBtn').addEventListener('click', () => setSidebarView('api'));
 
-// Recipe Preview (right inspector)
-let inspectorOpen = false;
-function setInspectorOpen(open) {
-  inspectorOpen = open;
-  $('inspector').classList.toggle('hidden', !open);
-  $('recipeBtn').classList.toggle('toggled', open);
-  try { localStorage.setItem('comfyc-editor-inspector', open ? 'open' : 'closed'); } catch (e) {}
-}
-$('recipeBtn').addEventListener('click', () => setInspectorOpen(!inspectorOpen));
-$('inspectorClose').addEventListener('click', () => setInspectorOpen(false));
-$('viewArtifactsBtn').addEventListener('click', () => {
-  currentOut = 'recipe'; renderOutput(); showTab('artifacts');
-});
 
 // Settings (backend URL / project dir / schema live here, not in the toolbar)
 function setSettingsOpen(open) {
@@ -1891,89 +1944,6 @@ function restoreLayoutSizes() {
   } catch (e) {}
 }
 
-// ---------- Recipe Preview ----------
-// Shows what Generate mode users will get: the recipe meta and the exposed
-// parameters (kind / widget / default / range). Everything else in the DSL
-// stays internal and is not part of the generated form.
-function rpEl(tag, cls, text) {
-  const d = document.createElement(tag);
-  if (cls) d.className = cls;
-  if (text !== undefined) d.textContent = text;
-  return d;
-}
-function paramKindLabel(p) {
-  const t = p.type || {};
-  let s = t.kind || 'value';
-  if (t.widget) s += ' · ' + t.widget;
-  if (p.control === 'randomize') s += ' · randomize';
-  return s;
-}
-function renderRecipePreview(recipe) {
-  const box = $('recipePreview');
-  box.innerHTML = '';
-  const stale = rpEl('div', 'rpStale hidden', 'ソースが編集されています — 現在のプレビューは古い可能性があります。[Build Recipe] で更新してください。');
-  stale.id = 'rpStaleBanner';
-  box.appendChild(stale);
-  if (!recipe) {
-    const e = rpEl('div', 'rpEmpty');
-    const s = rpEl('strong', null, 'Recipe はまだビルドされていません。');
-    e.appendChild(s);
-    e.appendChild(document.createTextNode('[Build Recipe] を実行すると、Generate mode で公開される入力フォームがここに表示されます。'));
-    box.appendChild(e);
-    return;
-  }
-  const meta = recipe.meta || {};
-  box.appendChild(rpEl('h3', 'rpName', meta.name || '(unnamed recipe)'));
-  if (meta.description) box.appendChild(rpEl('p', 'rpDesc', meta.description));
-  const params = Array.isArray(recipe.params) ? recipe.params : [];
-  const nodeCount = recipe.graph && typeof recipe.graph === 'object' ? Object.keys(recipe.graph).length : 0;
-  const chips = rpEl('div', 'rpMeta');
-  if (meta.source_filename) chips.appendChild(rpEl('span', 'rpChip', meta.source_filename));
-  chips.appendChild(rpEl('span', 'rpChip', 'exposed: ' + params.length));
-  chips.appendChild(rpEl('span', 'rpChip', 'nodes: ' + nodeCount));
-  if (Array.isArray(recipe.variants) && recipe.variants.length) {
-    chips.appendChild(rpEl('span', 'rpChip', 'variants: ' + recipe.variants.length));
-  }
-  box.appendChild(chips);
-
-  box.appendChild(rpEl('div', 'rpSection', '公開入力 — Exposed Parameters'));
-  if (!params.length) {
-    box.appendChild(rpEl('p', 'rpInternal', '公開パラメータはありません。Generate mode のフォームには入力項目が表示されません。'));
-  }
-  for (const p of params) {
-    const card = rpEl('div', 'rpParam');
-    if (p.type && p.type.tooltip) card.title = p.type.tooltip;
-    const head = rpEl('div', 'rpParamHead');
-    head.appendChild(rpEl('span', 'rpParamName', p.name || ''));
-    head.appendChild(rpEl('span', 'rpKind', paramKindLabel(p)));
-    if (p.toggle) head.appendChild(rpEl('span', 'rpToggle', 'toggle'));
-    if (p.default !== null && p.default !== undefined) {
-      head.appendChild(rpEl('span', 'rpDefault', '= ' + JSON.stringify(p.default)));
-    }
-    card.appendChild(head);
-    const t = p.type || {};
-    const details = [];
-    if (t.kind !== 'seed' && (t.min !== undefined || t.max !== undefined)) {
-      details.push('range: ' + (t.min !== undefined ? t.min : '…') + ' … ' + (t.max !== undefined ? t.max : '…'));
-    }
-    if (Array.isArray(t.options) && t.options.length) {
-      details.push('options: ' + t.options.slice(0, 6).map(o => JSON.stringify(o)).join(' | ') + (t.options.length > 6 ? ' …' : ''));
-    }
-    if (t.multiline) details.push('multiline');
-    if (details.length) card.appendChild(rpEl('div', 'rpDetail', details.join(' · ')));
-    box.appendChild(card);
-  }
-
-  box.appendChild(rpEl('div', 'rpSection', '内部パラメータ — Internal'));
-  const outCount = Array.isArray(recipe.outputs) ? recipe.outputs.length : 0;
-  box.appendChild(rpEl('p', 'rpInternal',
-    '宣言されたパラメータ以外の値は DSL 内で固定されます。Generate mode のフォームには公開されず、Recipe 利用者は変更できません。'
-    + '（グラフ: ' + nodeCount + ' ノード / ' + outCount + ' 出力）'));
-  if (Array.isArray(recipe.variants) && recipe.variants.length) {
-    box.appendChild(rpEl('p', 'rpInternal',
-      'bool トグルのバリアントが ' + recipe.variants.length + ' 件含まれます。条件は Generate mode 側で切り替わります。'));
-  }
-}
 
 // ---------- init ----------
 applyHlEnabled();
@@ -1981,10 +1951,9 @@ setLibDetailOpen(libDetailOpen);
 restoreLayoutSizes();
 applySidebar();
 try { setBottomPanelOpen(localStorage.getItem('comfyc-editor-panel') === 'open'); } catch (e) { setBottomPanelOpen(false); }
-try { setInspectorOpen(localStorage.getItem('comfyc-editor-inspector') === 'open'); } catch (e) {}
-renderRecipePreview(null);
 renderOutput();
-logConsole('ComfyChanpuru Editor — DSL を編集し、[Build Recipe] で Recipe を生成します。');
+startBackendPolling();
+logConsole('ComfyChanpuru Editor — DSL を編集し、[Build & Open in Generate] で Recipe をビルドして Generate mode で開きます。');
 restoreLocal();
 $('projectDir').addEventListener('change', () => { saveLocal(); scheduleCheck(); });
 // サーバ側の既定プロジェクトディレクトリ (--project-dir) を入力欄へ反映する

@@ -29,17 +29,13 @@ __COMFYC_CSS__
       <span>Check</span>
     </button>
   </div>
-  <button id="runBtn" class="secondaryBtn" title="Debug Run: compile to prompt.json and POST it to the ComfyUI API to verify the workflow (Ctrl+Enter). Daily generation lives in Generate mode.">
+  <button id="runBtn" class="secondaryBtn" title="Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.">
     <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
-    <span>Debug Run</span>
+    <span>Run</span>
   </button>
-  <button id="compileBtn" class="primaryBtn" title="Build Recipe: generate the Recipe used by Generate mode from the DSL">
+  <button id="compileBtn" class="primaryBtn" title="Build Recipe from the DSL and open it in Generate mode (always builds the latest source first)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
-    <span class="buildLabel">Build Recipe</span>
-  </button>
-  <button id="sendGenBtn" class="ghostBtn" title="Preview in Generate Mode: build the Recipe and open it in the end-user Generate page">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-    <span class="hideSm">Preview in Generate</span>
+    <span class="buildLabel">Build &amp; Open in Generate</span>
   </button>
   <button id="settingsBtn" class="iconBtn" title="Settings (backend URL, project directory, schema)" aria-label="Settings">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -54,10 +50,6 @@ __COMFYC_CSS__
     <button id="viewApiBtn" class="actBtn active" title="API Reference (nodes you can call from the DSL)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
     </button>
-    <div class="spacer"></div>
-    <a id="activityGenerate" class="actBtn" href="/generate" title="Open Generate mode (the end-user app)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-    </a>
   </nav>
 
   <aside id="sidebar">
@@ -116,10 +108,6 @@ __COMFYC_CSS__
       <div class="spacer"></div>
       <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
       <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>
-      <button id="recipeBtn" class="ghostBtn small" title="Toggle Recipe Preview (what Generate mode users will see)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
-        <span>Recipe</span>
-      </button>
     </div>
 
     <div id="editorRow">
@@ -128,39 +116,25 @@ __COMFYC_CSS__
         <div id="editorWrap">
           <pre id="hl" class="codefont" aria-hidden="true"><code id="hlCode"></code></pre>
           <textarea id="source" class="codefont" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
+          <div id="vimCursor" class="hidden" aria-hidden="true"></div>
           <div id="hoverPopup" class="hidden"></div>
           <div id="completionPopup" class="hidden"></div>
         </div>
       </section>
-
-      <aside id="inspector" class="hidden" aria-label="Recipe Preview">
-        <div class="inspectorHead">
-          <span>Recipe Preview</span>
-          <button id="inspectorClose" class="iconBtn small" title="Close Recipe Preview">×</button>
-        </div>
-        <div id="recipePreview"></div>
-        <div class="inspectorFoot">
-          <button id="previewGenBtn" class="primaryBtn block" title="Build the Recipe and open it in Generate mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-            <span>Preview in Generate Mode</span>
-          </button>
-          <button id="viewArtifactsBtn" class="ghostBtn block" title="Inspect the generated recipe.json in the Artifacts panel">recipe.json を Artifacts で見る</button>
-        </div>
-      </aside>
     </div>
 
     <section id="bottomPanel" class="hidden" aria-label="Panel">
       <div id="panelResizer" title="Drag to resize the panel"></div>
       <div class="panelTabs">
         <button data-panel="problems" class="active">Problems <span id="diagCount" class="badge"></span></button>
-        <button data-panel="console">Debug Console</button>
+        <button data-panel="console">Console</button>
         <button data-panel="artifacts">Artifacts</button>
         <button data-panel="results">Results</button>
         <span class="spacer"></span>
         <button id="panelCloseBtn" class="iconBtn small" title="Hide panel">⌄</button>
       </div>
       <div class="panelpage" id="tab-problems"><div id="diagList"></div></div>
-      <div class="panelpage hidden" id="tab-console"><pre id="debugConsole" class="out">(Debug Run / Build Recipe のログはここに表示されます)</pre></div>
+      <div class="panelpage hidden" id="tab-console"><pre id="debugConsole" class="out">(Run / Build のログはここに表示されます)</pre></div>
       <div class="panelpage hidden" id="tab-artifacts">
         <div class="artLayout">
           <div id="artifactList">
@@ -175,7 +149,7 @@ __COMFYC_CSS__
               <button id="copyOutBtn">Copy</button>
               <button id="downloadOutBtn">Download</button>
             </div>
-            <pre class="out" id="outView">(Build Recipe / Debug Run 後に生成物がここに表示されます)</pre>
+            <pre class="out" id="outView">(Build / Run 後に生成物がここに表示されます)</pre>
             <div class="artFooter">
               <button id="copyWorkflowBtn" title="Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)">Copy Workflow</button>
               <button id="openComfyBtn" title="Copy workflow.json to the clipboard, then open the ComfyUI web app — paste it there yourself">Open in ComfyUI ↗</button>

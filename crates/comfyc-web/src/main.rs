@@ -395,6 +395,7 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/nodes/sync") => editor_api::handle_nodes_sync(request, state),
         (Method::Post, "/api/schema") => editor_api::handle_schema_upload(request, state),
         (Method::Get, "/api/schema") => editor_api::handle_schema_info(request, state),
+        (Method::Get, "/api/backend") => editor_api::handle_backend_status(request, &query),
         (Method::Get, "/api/project") => compile::handle_get_project(request, state),
         (Method::Post, "/api/project") => compile::handle_set_project(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
