@@ -224,7 +224,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "recipeFile",    // file から開く (従来)
         "recipePaste",   // paste で入力
         "loadPasteBtn",  // paste 読み込みボタン
-        "recipeSelect",  // 保存済み recipe の切り替え
+        "recipeSidebar",  // 左サイドバー (折りたたみ式)
+        "sidebarToggle",  // サイドバー開閉ボタン
+        "savedList",      // 保存済みライブラリ一覧 (サイドバー内)
         "flashCopyButton", // コピー成否のボタン表示
         "paramChooser",     // 画像投入先の選択ダイアログ
         "chooseFileParam",  // 複数候補時の投入先選択

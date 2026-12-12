@@ -184,7 +184,15 @@
   .recipeTopControls button { margin-top: 0; }
   .recipePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
   .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 470px); gap: .45rem; align-items: start; margin-top: .8rem; }
-  @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } .splitHandle { display: none; } }
+  .genLayout { display: flex; gap: .6rem; align-items: flex-start; margin-top: .8rem; }
+  .genLayout .genMain { flex: 1; min-width: 0; margin-top: 0; }
+  #recipeSidebar { width: 280px; flex: none; background: #171a21; border: 1px solid #2c313d; border-radius: 10px; padding: .6rem .7rem; }
+  body.sbFolded #recipeSidebar { display: none; }
+  .sbHead { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: .4rem; }
+  .sbSection { margin: .85rem 0 .3rem; font-size: .8rem; color: #9fb4ff; font-weight: 700; }
+  .savedItem { display: block; width: 100%; text-align: left; margin: .2rem 0; }
+  .savedItem.active { background: #2f5fd0; border-color: #4f7cff; color: #fff; }
+  @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } .splitHandle { display: none; } .genLayout { flex-direction: column; } #recipeSidebar { width: auto; } }
   .splitHandle { cursor: col-resize; touch-action: none; position: relative; min-height: 40px; }
   .splitHandle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: #2b303c; border-radius: 1px; }
   .splitHandle:hover::after, .splitHandle.dragging::after { background: #4f7cff; }
@@ -235,7 +243,9 @@
     body { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; margin: 0 auto; padding: .6rem .8rem .7rem; }
     header.topbar { flex: none; }
     .recipeTopCard { flex: none; }
-    .genMain { flex: 1; min-height: 0; align-items: stretch; margin-top: .6rem; }
+    .genLayout { flex: 1; min-height: 0; align-items: stretch; margin-top: .6rem; }
+    #recipeSidebar { overflow-y: auto; min-height: 0; }
+    .genMain { flex: 1; min-height: 0; align-items: stretch; margin-top: 0; }
     .colMain { overflow-y: auto; min-height: 0; padding-right: .2rem; }
     .colMain .card { margin-top: 0; }
     .colOutput { min-height: 0; display: flex; flex-direction: column; }
@@ -247,6 +257,7 @@
 <body>
 <header class="topbar">
   <div>
+    <button id="sidebarToggle" class="secondary" type="button" title="Toggle recipe sidebar">☰ Recipes</button>
     <h1>ComfyChanpuru — Generate</h1>
     <nav><a href="/">← ComfyChanpuru Editor</a></nav>
   </div>
@@ -264,7 +275,7 @@
         <div id="bannerName">No recipe loaded</div>
         <div class="bannerSub"><span id="bannerSource" class="srcChip">no recipe</span></div>
         <div id="meta"></div>
-        <div id="bannerNote" class="muted">Pick a saved recipe below, open a .recipe.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
+        <div id="bannerNote" class="muted">Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.</div>
       </div>
       <div class="bannerSave">
         <div>
@@ -274,33 +285,29 @@
         <button id="saveRecipeBtn" class="secondary" disabled>Save to library</button>
       </div>
     </div>
-    <div class="recipeTopControls">
-      <div class="recipeTopField">
-        <label>Recipes</label>
-        <div id="recipeTree" class="recipeTree"><div class="muted">Loading recipes…</div></div>
-      </div>
-      <div id="recipeInfo" class="muted"></div>
-      <details id="libraryDetails" class="recipePasteDetails">
-        <summary>Saved library / open a file / paste</summary>
-        <div class="recipeTopField">
-          <label for="recipeSelect">Saved recipes (library)</label>
-          <select id="recipeSelect"><option value="">— select a saved recipe —</option></select>
-        </div>
-        <button id="deleteRecipeBtn" class="secondary" disabled>Delete selected</button>
-        <div class="recipeTopField">
-          <label for="recipeFile">Open a recipe file (.recipe.json)</label>
-          <input type="file" id="recipeFile" accept=".json,application/json">
-        </div>
-        <details class="recipePasteDetails">
-          <summary>Paste recipe JSON (or a prompt JSON)</summary>
-          <label for="recipePaste">Recipe JSON — you can also paste anywhere on this page, or drop a .json file</label>
-          <textarea id="recipePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
-          <button id="loadPasteBtn" class="secondary">Load pasted recipe</button>
-        </details>
-      </details>
-    </div>
   </div>
 </details>
+
+<div class="genLayout">
+  <aside id="recipeSidebar" aria-label="Recipe library">
+    <div class="sbHead"><span>Recipes</span><button id="sidebarFold" class="miniBtn" type="button" title="Fold sidebar">‹</button></div>
+    <div id="recipeTree" class="recipeTree"><div class="muted">Loading recipes…</div></div>
+    <div id="recipeInfo" class="muted"></div>
+    <div class="sbSection">Library</div>
+    <div id="savedList"></div>
+    <button id="deleteRecipeBtn" class="secondary" type="button" disabled>Delete selected</button>
+    <div class="sbSection">Open / paste</div>
+    <div class="recipeTopField">
+      <label for="recipeFile">Recipe file (.recipe.json)</label>
+      <input type="file" id="recipeFile" accept=".json,application/json">
+    </div>
+    <details class="recipePasteDetails">
+      <summary>Paste recipe JSON</summary>
+      <label for="recipePaste">Recipe JSON (or a prompt JSON)</label>
+      <textarea id="recipePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
+      <button id="loadPasteBtn" class="secondary">Load pasted recipe</button>
+    </details>
+  </aside>
 
 <main class="genMain" id="genMain">
   <div class="colMain">
@@ -473,6 +480,7 @@
     </div>
   </div>
 </main>
+</div>
 
 <!-- history -> detail view: 各 input の一覧表示とコピーはここに集約する -->
 <div id="historyDetail" class="histDetailOverlay hidden" role="dialog" aria-modal="true" aria-label="history entry detail">
@@ -518,6 +526,7 @@ let currentLibraryId = null;
 let currentRecipeLabel = '';
 let libraryCache = [];
 let recipesCache = [];
+let selectedSavedId = null;
 let historyEntries = [];
 let detailCache = {};
 let flatImages = [];
@@ -1397,6 +1406,24 @@ function initRecipePanel() {
   if (pref === 'closed') panel.open = false;
 }
 
+// ---------- recipe sidebar (foldable) ----------
+const SIDEBAR_KEY = 'comfyc-generate-sidebar';
+function setSidebarFolded(folded) {
+  document.body.classList.toggle('sbFolded', folded);
+  try { localStorage.setItem(SIDEBAR_KEY, folded ? 'closed' : 'open'); } catch (e) {}
+  const toggle = $('sidebarToggle');
+  if (toggle) toggle.textContent = folded ? '☰ Recipes' : '☰';
+}
+function initSidebar() {
+  let pref = null;
+  try { pref = localStorage.getItem(SIDEBAR_KEY); } catch (e) {}
+  setSidebarFolded(pref === 'closed');
+  $('sidebarToggle').addEventListener('click', () => {
+    setSidebarFolded(!document.body.classList.contains('sbFolded'));
+  });
+  $('sidebarFold').addEventListener('click', () => setSidebarFolded(true));
+}
+
 // ---------- 入力 / 出力ペインの境界ドラッグで幅調整 ----------
 const SPLIT_KEY = 'comfyc-generate-split';
 let storedSplit = null;
@@ -1489,18 +1516,18 @@ function updateBanner(sourceLabel) {
   if (sourceLabel === 'editor') {
     chip.classList.add('src-editor');
     banner.classList.add('fresh');
-    note.textContent = 'Received from the Editor — check the parameters below and Generate, or Save to library to keep it.';
+    note.textContent = 'Received from the Editor.';
   } else if (sourceLabel.startsWith('library')) {
     chip.classList.add('src-library');
     banner.classList.remove('fresh');
-    note.textContent = 'Loaded from your library. Parameter values are remembered for this recipe.';
+    note.textContent = 'Library recipe. Values are remembered.';
   } else if (sourceLabel.startsWith('recipe:')) {
     chip.classList.add('src-recipe');
     banner.classList.remove('fresh');
-    note.textContent = 'Loaded from the recipe tree. Click a generation example below to apply its values, or Save to library to keep an editable copy.';
+    note.textContent = 'Recipe tree. Click an example below to apply its values.';
   } else {
     banner.classList.remove('fresh');
-    note.textContent = 'Loaded from ' + sourceLabel + ' — Save to library to reuse it from the list.';
+    note.textContent = 'Loaded from ' + sourceLabel + '.';
   }
   $('saveRecipeBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
   document.title = displayName + ' — Generate';
@@ -1615,20 +1642,39 @@ async function loadLibrary(selectId) {
     return;
   }
   libraryCache = data.recipes || [];
-  const sel = $('recipeSelect');
-  sel.innerHTML = '';
-  const ph = document.createElement('option');
-  ph.value = ''; ph.textContent = '— select a saved recipe —';
-  sel.appendChild(ph);
-  for (const b of libraryCache) {
-    const opt = document.createElement('option');
-    opt.value = b.id;
-    opt.textContent = b.name + ' (' + (b.paramCount || 0) + ' params' + (b.updatedAt ? ' · ' + fmtDate(b.updatedAt) : '') + ')';
-    opt.title = b.name;
-    sel.appendChild(opt);
+  renderSavedList(selectId);
+}
+
+// 保存済みライブラリをサイドバーに一覧表示する (クリックで読み込み)。
+function renderSavedList(selectId) {
+  const box = $('savedList');
+  if (!box) return;
+  const activeId = selectId || selectedSavedId;
+  box.innerHTML = '';
+  if (!libraryCache.length) {
+    box.innerHTML = '<div class="muted">No saved recipes yet</div>';
+    $('deleteRecipeBtn').disabled = true;
+    return;
   }
-  if (selectId) sel.value = selectId;
-  $('deleteRecipeBtn').disabled = !sel.value;
+  for (const b of libraryCache) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary savedItem' + (b.id === activeId ? ' active' : '');
+    btn.textContent = b.name + ' (' + (b.paramCount || 0) + ')';
+    btn.title = b.name + (b.updatedAt ? ' · ' + fmtDate(b.updatedAt) : '');
+    btn.addEventListener('click', async () => {
+      selectedSavedId = b.id;
+      $('deleteRecipeBtn').disabled = false;
+      renderSavedList(b.id);
+      try {
+        await loadLibraryRecipe(b.id);
+      } catch (err) {
+        status('error: failed to load saved recipe: ' + err.message);
+      }
+    });
+    box.appendChild(btn);
+  }
+  $('deleteRecipeBtn').disabled = !activeId;
 }
 
 async function loadLibraryRecipe(id) {
@@ -1639,20 +1685,10 @@ async function loadLibraryRecipe(id) {
   $('saveName').value = data.name;
   currentRecipeLabel = data.name;
   updateBanner('library: ' + data.name);
-  $('recipeSelect').value = data.id;
+  selectedSavedId = data.id;
+  renderSavedList(data.id);
   $('deleteRecipeBtn').disabled = false;
 }
-
-$('recipeSelect').addEventListener('change', async (e) => {
-  const id = e.target.value;
-  $('deleteRecipeBtn').disabled = !id;
-  if (!id) return;
-  try {
-    await loadLibraryRecipe(id);
-  } catch (err) {
-    status('error: failed to load saved recipe: ' + err.message);
-  }
-});
 
 $('saveRecipeBtn').addEventListener('click', async () => {
   if (!recipe) return;
@@ -1671,6 +1707,7 @@ $('saveRecipeBtn').addEventListener('click', async () => {
     if (!resp.ok) throw new Error(await resp.text());
     const data = await resp.json();
     currentLibraryId = data.id;
+    selectedSavedId = data.id;
     currentRecipeLabel = data.name || currentRecipeLabel;
     await loadLibrary(data.id);
     $('saveRecipeBtn').textContent = 'Update in library';
@@ -1679,7 +1716,7 @@ $('saveRecipeBtn').addEventListener('click', async () => {
     chip.textContent = 'library: ' + currentRecipeLabel;
     chip.className = 'srcChip src-library';
     $('recipeBanner').classList.remove('fresh');
-    $('bannerNote').textContent = 'Saved to your library — it now appears in the list and will be restored next visit.';
+    $('bannerNote').textContent = 'Saved to the sidebar library.';
     $('deleteRecipeBtn').disabled = false;
     storeValues(collectRawValues());
     status('saved to library: ' + (data.name || data.id));
@@ -1691,7 +1728,7 @@ $('saveRecipeBtn').addEventListener('click', async () => {
 });
 
 $('deleteRecipeBtn').addEventListener('click', async () => {
-  const id = $('recipeSelect').value;
+  const id = selectedSavedId || currentLibraryId;
   if (!id) return;
   const entry = libraryCache.find(b => b.id === id);
   if (!confirm('Delete saved recipe "' + (entry ? entry.name : id) + '" from the library?')) return;
@@ -1700,6 +1737,7 @@ $('deleteRecipeBtn').addEventListener('click', async () => {
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
     if (currentLibraryId === id) currentLibraryId = null;
+    selectedSavedId = null;
     await loadLibrary();
     status('deleted saved recipe: ' + (entry ? entry.name : id));
   } catch (err) {
@@ -3922,6 +3960,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- init: handoff (?handoff=) / direct (?recipe=) / last library recipe ----------
 (async function init() {
   initRecipePanel();
+  initSidebar();
   initSplitHandle();
   setHistoryPaneOpen(historyPaneOpen());
   await loadLibrary();

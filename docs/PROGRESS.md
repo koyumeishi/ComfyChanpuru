@@ -519,7 +519,8 @@ widget の仕様からコントロールを選ぶようにした（設計:
 - **Recipe ツリー**: モデル・用途ごとに階層フォルダへ recipe 群＋`README.md`＋
   生成例（`examples/<stem>-<label>.<画像>` + `.values.json`）を置く。
   `comfyc-web --recipe-dir` / `$COMFYC_RECIPE_DIR`（既定 `./recipes`）配下を
-  再帰走査し、`/generate` のツリーから葉を選んで生成例も適用できる。
+  再帰走査し、`/generate` の左サイドバー（折りたたみ式）のツリーから葉を選んで
+  生成例も適用できる。保存済みライブラリも同サイドバーに一覧表示する。
   サンプルは `recipes/image-basic/`
 - **Preset**: recipe ごとの入力値セット（従来どおり。生成例の values も同じ形式）
 

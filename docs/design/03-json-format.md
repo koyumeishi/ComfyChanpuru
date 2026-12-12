@@ -278,7 +278,9 @@ recipe 単体は §4 の JSON ファイルだが、generate の運用単位と�
 - 探索ルートは `comfyc-web --recipe-dir` (繰り返し可) / `$COMFYC_RECIPE_DIR`、
   既定は `./recipes`。配下を再帰走査し、`*.chanpuru` を直下に持つディレクトリが
   Recipe の置き場になる (階層の深さは8まで、`examples` と隠しディレクトリは辿らない)。
-  Recipe の id はルートからの相対パスと stem をつないだもの (例: `image/sdxl/txt2img`)
+  Recipe の id はルートからの相対パスと stem をつないだもの (例: `image/sdxl/txt2img`)。
+  画面では左サイドバーの折りたたみ式ツリーとして表示し、保存済みライブラリも
+  同サイドバーから参照する
 - Web サーバが `GET /api/generate/recipes` で発見・コンパイルし、
   `GET /api/generate/recipes/<id>` で Recipe 本体、
   `GET /api/generate/recipes/<id>/examples/<file>` で生成例を配信する。
