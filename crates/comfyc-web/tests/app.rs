@@ -216,6 +216,42 @@ fn app_serves_editor_generate_and_patch_endpoint() {
             "editor node detail must be closable ({needle}): {editor}"
         );
     }
+    // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・Recipe 主・
+    // Bottom Panel・Backend は Settings へ。Build Recipe が Primary、
+    // Debug Run は Secondary。
+    for needle in [
+        "Build Recipe",
+        "Debug Run",
+        "id=\"bottomPanel\"",
+        "data-panel=\"problems\"",
+        "data-panel=\"console\"",
+        "data-panel=\"artifacts\"",
+        "data-panel=\"results\"",
+        "id=\"inspector\"",
+        "id=\"recipePreview\"",
+        "renderRecipePreview",
+        "id=\"settingsModal\"",
+        "id=\"settingsBtn\"",
+        "API Reference",
+        "Preview in Generate",
+        "Copy Workflow",
+        "copyWorkflowBtn",
+        "#171A21",
+        "setBottomPanelOpen",
+        "Exposed Parameters",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor (IDE layout) must contain {needle}: {editor}"
+        );
+    }
+    // 旧構成の残存禁止: 右側 Output 常設パネルと Node Library という位置づけ。
+    for absent in ["id=\"sidePane\"", ">Node Library<"] {
+        assert!(
+            !editor.contains(absent),
+            "editor must not contain legacy {absent}: {editor}"
+        );
+    }
 
     // `/generate` は recipe 生成ページ (file / paste / library / 履歴ギャラリー)
     let generate = app.get("/generate");

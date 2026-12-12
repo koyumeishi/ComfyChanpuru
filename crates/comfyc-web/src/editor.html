@@ -8,99 +8,241 @@ __COMFYC_CSS__
 </style>
 </head>
 <body>
-<header>
-  <h1>ComfyChanpuru — Editor</h1>
-  <nav><a href="/generate">Generate app (recipe) →</a></nav>
-  <div class="toolbar">
-    <label class="filelab" for="openFile">Open .chanpuru</label>
-    <input type="file" id="openFile" accept=".chanpuru,text/plain" class="hidden">
-    <button id="downloadBtn" title="Ctrl+S">Download .chanpuru</button>
-    <select id="sampleSelect" title="Load a sample file (replaces the editor content)"><option value="">Samples…</option></select>
-    <button id="formatBtn">Format</button>
-    <button id="checkBtn">Check</button>
-    <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
-    <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>
-    <div class="sep"></div>
-    <label for="server">ComfyUI:</label>
-    <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
-    <label for="projectDir" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and `use`d .chanpuru modules are loaded from disk (spec §11). Empty = server default (--project-dir)">Project:</label>
-    <input type="text" id="projectDir" placeholder="(multi-file project dir on server)" spellcheck="false">
-    <button id="syncBtn" title="Fetch /object_info from the server and use it as the node schema">Sync nodes</button>
-    <label class="filelab" for="schemaFile">Schema file</label>
-    <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">
-    <div class="sep"></div>
-    <button id="runBtn" class="primary" title="Compile the current source, then run (Ctrl+Enter)">▶ Run</button>
+<header id="topbar">
+  <div class="brand">
+    <span class="brandMark" aria-hidden="true"></span>
+    <span class="brandName">ComfyChanpuru</span>
   </div>
+  <div class="crumb" title="Current buffer">
+    <span class="muted">Project</span>
+    <span class="crumbSep">/</span>
+    <span id="fileName" class="fileName">workflow.chanpuru</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="toolbarGroup" role="toolbar" aria-label="Edit">
+    <button id="formatBtn" class="ghostBtn" title="Format DSL (re-indent the source)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
+      <span>Format</span>
+    </button>
+    <button id="checkBtn" class="ghostBtn" title="Check: LSP diagnostics, syntax and static problems">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      <span>Check</span>
+    </button>
+  </div>
+  <button id="runBtn" class="secondaryBtn" title="Debug Run: compile to prompt.json and POST it to the ComfyUI API to verify the workflow (Ctrl+Enter). Daily generation lives in Generate mode.">
+    <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
+    <span>Debug Run</span>
+  </button>
+  <button id="compileBtn" class="primaryBtn" title="Build Recipe: generate the Recipe used by Generate mode from the DSL">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
+    <span class="buildLabel">Build Recipe</span>
+  </button>
+  <button id="sendGenBtn" class="ghostBtn" title="Preview in Generate Mode: build the Recipe and open it in the end-user Generate page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    <span class="hideSm">Preview in Generate</span>
+  </button>
+  <button id="settingsBtn" class="iconBtn" title="Settings (backend URL, project directory, schema)" aria-label="Settings">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
 </header>
-<main>
-  <section id="libPane">
-    <div class="libHead">
-      <strong style="font-size:.85rem">Node Library</strong>
-      <input type="text" id="libSearch" placeholder="filter nodes… (e.g. KSampler)" spellcheck="false">
-      <div class="libModes">
-        <button data-libmode="category">Category</button>
-        <button data-libmode="provider">Provider</button>
-        <button data-libmode="flat">Flat</button>
+
+<div id="workspace">
+  <nav id="activityBar" aria-label="Views">
+    <button id="viewExplorerBtn" class="actBtn" title="Explorer (project files & samples)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+    </button>
+    <button id="viewApiBtn" class="actBtn active" title="API Reference (nodes you can call from the DSL)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+    </button>
+    <div class="spacer"></div>
+    <a id="activityGenerate" class="actBtn" href="/generate" title="Open Generate mode (the end-user app)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    </a>
+  </nav>
+
+  <aside id="sidebar">
+    <section id="viewExplorer" class="sideView hidden">
+      <div class="sideHead">Explorer</div>
+      <div class="sideSectionLabel">Project</div>
+      <div class="expFile active" title="The buffer being edited">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span id="expFileName">workflow.chanpuru</span>
       </div>
-    </div>
-    <div id="libList"></div>
-    <div id="libDetail">
-      <div class="libDetailHead">
-        <span id="libDetailTitle">Node details</span>
-        <button id="libDetailClose" title="Close details">×</button>
+      <div class="expActions">
+        <label class="filelab" for="openFile">Open .chanpuru</label>
+        <input type="file" id="openFile" accept=".chanpuru,text/plain" class="hidden">
+        <button id="downloadBtn" title="Download the buffer as .chanpuru (Ctrl+S)">Download</button>
       </div>
-      <div id="libDetailBody"><span class="muted">スキーマ内のノードクラスを検索できます。名前を選ぶと入出力の詳細が表示され、「Insert call」でカーソル位置に呼び出しを挿入します（ダブルクリックでも挿入）。閉じるときは右上の × か、選択中の名前の再クリックで。</span></div>
+      <div class="sideSectionLabel">Samples</div>
+      <select id="sampleSelect" title="Load a sample file (replaces the editor content)"><option value="">Samples…</option></select>
+      <div class="sideSectionLabel">Artifacts</div>
+      <div id="expArtifacts">
+        <button class="expArtifact" data-art="recipe">recipe.json <span class="artSize" id="expSize-recipe">—</span></button>
+        <button class="expArtifact" data-art="prompt">prompt.json <span class="artSize" id="expSize-prompt">—</span></button>
+        <button class="expArtifact" data-art="workflow">workflow.json <span class="artSize" id="expSize-workflow">—</span></button>
+      </div>
+      <p class="sideHint">Project directory and backend settings live in <button id="expSettingsLink" class="linkBtn">Settings</button>.</p>
+    </section>
+
+    <section id="viewApi" class="sideView">
+      <div class="sideHead">API Reference</div>
+      <div class="libHead">
+        <input type="text" id="libSearch" placeholder="Search nodes… (e.g. KSampler)" spellcheck="false">
+        <div class="libModes">
+          <button data-libmode="category">Category</button>
+          <button data-libmode="provider">Provider</button>
+          <button data-libmode="flat">Flat</button>
+        </div>
+      </div>
+      <div id="libList"></div>
+      <div id="libDetail" class="hidden">
+        <div class="libDetailHead">
+          <span id="libDetailTitle">Node details</span>
+          <button id="libDetailClose" title="Close details">×</button>
+        </div>
+        <div id="libDetailBody"><span class="muted">Select a node to see its inputs and outputs.</span></div>
+      </div>
+      <button id="libDetailShow" class="hidden" title="Show node details">▸ Node details</button>
+    </section>
+  </aside>
+  <div id="sidebarResizer" title="Drag to resize the sidebar"></div>
+
+  <section id="centerColumn">
+    <div id="editorTabs">
+      <div class="edtab active" title="Current DSL buffer">
+        <span class="edtabDot" aria-hidden="true"></span>
+        <span id="editorTabName">workflow.chanpuru</span>
+      </div>
+      <div class="spacer"></div>
+      <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
+      <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>
+      <button id="recipeBtn" class="ghostBtn small" title="Toggle Recipe Preview (what Generate mode users will see)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+        <span>Recipe</span>
+      </button>
     </div>
-    <button id="libDetailShow" class="hidden" title="Show node details">▸ Node details</button>
-  </section>
-  <section id="editorPane">
-    <div id="gutter">1</div>
-    <div id="editorWrap">
-      <pre id="hl" class="codefont" aria-hidden="true"><code id="hlCode"></code></pre>
-      <textarea id="source" class="codefont" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
-      <div id="hoverPopup" class="hidden"></div>
-      <div id="completionPopup" class="hidden"></div>
+
+    <div id="editorRow">
+      <section id="editorPane">
+        <div id="gutter">1</div>
+        <div id="editorWrap">
+          <pre id="hl" class="codefont" aria-hidden="true"><code id="hlCode"></code></pre>
+          <textarea id="source" class="codefont" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
+          <div id="hoverPopup" class="hidden"></div>
+          <div id="completionPopup" class="hidden"></div>
+        </div>
+      </section>
+
+      <aside id="inspector" class="hidden" aria-label="Recipe Preview">
+        <div class="inspectorHead">
+          <span>Recipe Preview</span>
+          <button id="inspectorClose" class="iconBtn small" title="Close Recipe Preview">×</button>
+        </div>
+        <div id="recipePreview"></div>
+        <div class="inspectorFoot">
+          <button id="previewGenBtn" class="primaryBtn block" title="Build the Recipe and open it in Generate mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Preview in Generate Mode</span>
+          </button>
+          <button id="viewArtifactsBtn" class="ghostBtn block" title="Inspect the generated recipe.json in the Artifacts panel">recipe.json を Artifacts で見る</button>
+        </div>
+      </aside>
     </div>
-  </section>
-  <div id="mirror" class="codefont" aria-hidden="true"></div>
-  <section id="sidePane">
-    <div class="tabs">
-      <button data-tab="diags" class="active">Diagnostics <span id="diagCount"></span></button>
-      <button data-tab="output">Output</button>
-      <button data-tab="result">Result</button>
-      <span class="spacer"></span>
-      <span class="tabActions">
-        <button id="compileBtn" class="primary" title="Compile source → show Output tab">Compile</button>
-        <button id="sendGenBtn" class="gen" title="Compile the current source, hand the fresh recipe to the Generate page and open it there">Send to Generate ↗</button>
-        <button id="openComfyBtn" title="Open the ComfyUI server (header URL) in a new tab">Open ComfyUI ↗</button>
-      </span>
-    </div>
-    <div class="tabpage" id="tab-diags"><div id="diagList"></div></div>
-    <div class="tabpage hidden" id="tab-output">
-      <div class="outtools">
-        <button data-out="prompt" class="outtab primary">prompt.json</button>
-        <button data-out="workflow" class="outtab">workflow.json</button>
-        <button data-out="recipe" class="outtab">recipe.json</button>
+
+    <section id="bottomPanel" class="hidden" aria-label="Panel">
+      <div id="panelResizer" title="Drag to resize the panel"></div>
+      <div class="panelTabs">
+        <button data-panel="problems" class="active">Problems <span id="diagCount" class="badge"></span></button>
+        <button data-panel="console">Debug Console</button>
+        <button data-panel="artifacts">Artifacts</button>
+        <button data-panel="results">Results</button>
         <span class="spacer"></span>
-        <button id="copyOutBtn">Copy</button>
-        <button id="downloadOutBtn">Download</button>
+        <button id="panelCloseBtn" class="iconBtn small" title="Hide panel">⌄</button>
       </div>
-      <pre class="out" id="outView">(compile to see output)</pre>
-    </div>
-    <div class="tabpage hidden" id="tab-result">
-      <div id="progressWrap"><div id="progressBar"></div></div>
-      <div id="runStatus">not run yet</div>
-      <div id="runError"></div>
-      <div id="gallery"></div>
-    </div>
+      <div class="panelpage" id="tab-problems"><div id="diagList"></div></div>
+      <div class="panelpage hidden" id="tab-console"><pre id="debugConsole" class="out">(Debug Run / Build Recipe のログはここに表示されます)</pre></div>
+      <div class="panelpage hidden" id="tab-artifacts">
+        <div class="artLayout">
+          <div id="artifactList">
+            <button class="artifactItem" data-out="recipe"><span class="artName">recipe.json</span><span class="artSize" id="artSize-recipe">—</span></button>
+            <button class="artifactItem" data-out="prompt"><span class="artName">prompt.json</span><span class="artSize" id="artSize-prompt">—</span></button>
+            <button class="artifactItem" data-out="workflow"><span class="artName">workflow.json</span><span class="artSize" id="artSize-workflow">—</span></button>
+          </div>
+          <div class="artMain">
+            <div class="outtools">
+              <span id="artifactTitle" class="artifactTitle">recipe.json</span>
+              <span class="spacer"></span>
+              <button id="copyOutBtn">Copy</button>
+              <button id="downloadOutBtn">Download</button>
+            </div>
+            <pre class="out" id="outView">(Build Recipe / Debug Run 後に生成物がここに表示されます)</pre>
+            <div class="artFooter">
+              <button id="copyWorkflowBtn" title="Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)">Copy Workflow</button>
+              <button id="openComfyBtn" title="Copy workflow.json to the clipboard, then open the ComfyUI web app — paste it there yourself">Open in ComfyUI ↗</button>
+              <span id="openComfyMsg"></span>
+              <span class="muted artNote">ComfyUI への貼り付けはユーザー側で行います。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="panelpage hidden" id="tab-results">
+        <div id="progressWrap"><div id="progressBar"></div></div>
+        <div id="runStatus">not run yet</div>
+        <div id="runError"></div>
+        <div id="gallery"></div>
+      </div>
+    </section>
   </section>
-</main>
-<footer>
-  <span id="schemaInfo">schema: loading…</span>
-  <span id="diagSummary"></span>
-  <span id="openComfyMsg"></span>
+</div>
+
+<footer id="statusbar">
+  <span class="stItem">DSL</span>
+  <span class="stSep">·</span>
+  <span class="stItem" id="stLsp">LSP —</span>
+  <span class="stSep">·</span>
+  <span class="stItem" id="stBackend">Backend —</span>
+  <span class="stSep">·</span>
+  <span class="stItem muted" id="stSchema">schema: —</span>
+  <button id="diagSummary" class="stLink" title="Open Problems">no diagnostics</button>
   <span class="right"><span id="vimMode"></span> <span id="cursorPos">Ln 1, Col 1</span></span>
 </footer>
+
+<div id="mirror" class="codefont" aria-hidden="true"></div>
+
+<div id="settingsModal" class="hidden" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="settingsCard">
+    <div class="settingsHead">
+      <span>Settings</span>
+      <button id="settingsClose" class="iconBtn small" title="Close settings">×</button>
+    </div>
+    <div class="settingsSection">
+      <div class="settingsLabel">Backend — ComfyUI</div>
+      <div class="settingsRow">
+        <label for="server">ComfyUI URL</label>
+        <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+      </div>
+      <div class="settingsRow">
+        <button id="syncBtn" title="Fetch /object_info from the server and use it as the node schema">Sync nodes</button>
+        <label class="filelab" for="schemaFile">Load schema file…</label>
+        <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">
+      </div>
+      <div id="schemaInfo" class="muted">schema: loading…</div>
+    </div>
+    <div class="settingsSection">
+      <div class="settingsLabel">Project</div>
+      <div class="settingsRow">
+        <label for="projectDir" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and used .chanpuru modules are loaded from disk. Empty = server default (--project-dir)">Project directory</label>
+        <input type="text" id="projectDir" placeholder="(server default)" spellcheck="false">
+      </div>
+      <p class="muted settingsHint">複数ファイルプロジェクト用。空欄ならサーバー側の既定 (<code>--project-dir</code>) を使います。</p>
+    </div>
+    <div class="settingsFoot">
+      <span class="muted">Highlight / Vim の切替はエディタ上部のトグルから。</span>
+      <button id="settingsDone" class="primaryBtn">Done</button>
+    </div>
+  </div>
+</div>
+
 <script>
 __COMFYC_JS__
 </script>
