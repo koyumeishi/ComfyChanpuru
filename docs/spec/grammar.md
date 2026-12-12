@@ -75,7 +75,9 @@ Attr       := "@" Ident [ "(" [ Arg { "," Arg } [ "," ] ] ")" ]
 Arg        := [ Ident { "." Ident } "=" ] Expr
                                        (* 名前付きか位置付きかは呼び出し規則 §language 6 *)
                                        (* 名前位置ではキーワード綴りも可 *)
-                                       (* ドット付き名は DYNAMICCOMBO サブ入力専用 (language §3.2) *)
+                                       (* ドット付き名は DYNAMICCOMBO サブ入力と
+                                          DYNAMICGROUP 行フィールド専用 (language §3.2)。
+                                          セグメントは名前または整数 (行インデックス) 可 *)
 
 Block      := "{" { Stmt } [ Expr ] "}"        (* [Expr] は宣言本体ブロックのみ (§6) *)
 Stmt       := { Attr }

@@ -85,10 +85,11 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 
 ## 既知の制限・残課題
 
-- **DYNAMICCOMBO のサブ入力はドット付き引数名で表現可能。**
-  `size_mode.width = 512` の形で書け、選択中の必須サブ入力の欠落は CCP0508
-  （`@allow(CCP0508)` で抑制可能）、既定値のあるサブ入力は emit 時に補完される。
-  bundle/generate フォームでの条件付きサブ入力編集は未対応。
+- **DYNAMICCOMBO / DYNAMICGROUP のサブ入力はドット付き引数名で表現可能。**
+  `size_mode.width = 512`、`loras.0.strength = 0.8` の形で書け、必須サブ入力の
+  欠落は CCP0508/CCP0511（`@allow` で抑制可能）、既定値のあるサブ入力は emit 時に
+  補完される。bundle ではサブ入力 param に `variant` 条件が付き、生成フォームは
+  親 param の選択肢で表示を切り替える。MATCHTYPE 出力は連携入力の型に追随する。
 - **AUTOGROW の検証は GLSLShader 中心。** フィクスチャ全体で 60 ノード以上に
   AUTOGROW/DYNAMICCOMBO が現れるが、明示的に検証しているのは
   GLSLShader 形式（list 引数）のコンパイルのみ。
@@ -506,8 +507,9 @@ widget の仕様からコントロールを選ぶようにした（設計:
 
 ## 次の作業順序（提案）
 
-1. （完了）DYNAMICCOMBO のサブ入力表現を取り込んだ（ドット付き引数名＋`@allow`）。
-   残りは bundle/generate フォームの条件付きサブ入力と実サーバ実行検証。
+1. （完了）DYNAMICCOMBO/DYNAMICGROUP のサブ入力表現を取り込んだ
+   （ドット付き引数名＋`@allow`＋bundle variant 条件＋MATCHTYPE 型追随）。
+   残りは実サーバでの実行検証のみ。
 2. 実行可能 workflow をさらに収集し、20 本規模でコンパイル＋実行同値を検証する。
 3. M3 仕上げ（salsa 増分・code action）とアプリ永続化へ進む。
 

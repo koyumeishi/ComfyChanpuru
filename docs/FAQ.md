@@ -401,6 +401,23 @@ let out = n.GLSLShader(
 意図的に欠かしたまま compile したい場合は `@allow(CCP0508)` を文の上に付けます
 （サーバで弾かれる可能性があることは自己責任になります）。
 
+### Q. `LoadLoraModel` の `loras` のような行リストはどう書きますか？
+
+`COMFY_DYNAMICGROUP_V3` の入力は、行インデックス付きドット名で書けます
+（サーバ側のキー形式も同じです）。
+
+```chanpuru
+let m = n.LoadLoraModel(
+    model = ckpt.model,
+    loras.0.lora_name = "style.safetensors",
+    loras.0.strength = 0.8,
+    loras.1.lora_name = "detail.safetensors",
+);
+```
+
+`strength` のように既定値のあるフィールドは省略でき、emit 時に補完されます。
+既定値のない必須フィールドが欠けたり行数が範囲外だと CCP0511 になります。
+
 ### Q. `CurveEditor` の curve のようなオブジェクト入力は？
 
 `socketless` ウィジェット（CURVE / COLOR 等）は JS エディタ専用入力で、

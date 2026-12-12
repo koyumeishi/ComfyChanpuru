@@ -99,6 +99,17 @@ pub struct DynamicComboSubInput {
     pub kind: InputKind,
 }
 
+/// `COMFY_DYNAMICGROUP_V3` のテンプレート (LoadLoraModel の `loras` 等)。
+/// 言語では `<group>.<index>.<field>` というドット付き引数名で書き、
+/// サーバのワイヤ形式も同じ形である。フィールドはウィジェットのみ
+/// (forceInput・入れ子不可) で、行ごとに required/optional が決まる。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DynamicGroupTemplate {
+    pub min: u32,
+    pub max: u32,
+    pub fields: Vec<DynamicComboSubInput>,
+}
+
 impl WidgetSpec {
     /// 選択肢キーに対応する選択肢 (DYNAMICCOMBO の場合)。
     pub fn dynamic_choice(&self, key: &str) -> Option<&DynamicComboChoice> {
@@ -159,6 +170,9 @@ pub struct WidgetSpec {
     pub autogrow: Option<AutogrowTemplate>,
     /// `COMFY_DYNAMICCOMBO_V3` の選択肢 (あれば)。言語では Enum として扱う。
     pub dynamic_choices: Option<Vec<DynamicComboChoice>>,
+    /// `COMFY_DYNAMICGROUP_V3` テンプレート (あれば)。`<group>.<index>.<field>` で書く。
+    #[serde(default)]
+    pub dynamic_group: Option<DynamicGroupTemplate>,
 }
 
 impl WidgetSpec {
@@ -265,6 +279,12 @@ pub struct NodeSchema {
     /// `custom_nodes.impact_pack`)。無いエントリは空。
     #[serde(default)]
     pub python_module: String,
+    /// COMFY_MATCHTYPE_V3 出力の型追随: (出力インデックス, 連携する入力名一覧)。
+    /// 出力型は接続された入力の型に従う (例: ImageBlur は IMAGE/MASK をそのまま返す)。
+    /// 同一 template_id を複数入力が共有するノード (ComfySwitchNode 等) では
+    /// 全入力名を保持し、接続型が一意な場合のみ追随させる。
+    #[serde(default)]
+    pub matchtype_outputs: Vec<(usize, Vec<String>)>,
 }
 
 /// 正規化済みスキーマ一式 (キー = クラス名)。
@@ -413,6 +433,49 @@ fn normalize_node(class: &str, entry: &Value) -> Option<NodeSchema> {
     if node.output_names.is_empty() {
         node.output_names = node.outputs.clone();
     }
+
+    // COMFY_MATCHTYPE_V3 のテンプレート連携を記録する:
+    // template_id → 入力名 の対応を作り、output_matchtypes の位置と結ぶ。
+    {
+        let mut template_id_to_input: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        if let Some(groups) = input.as_object() {
+            for group in ["required", "optional"] {
+                if let Some(specs) = groups.get(group).and_then(Value::as_object) {
+                    for (name, spec) in specs {
+                        let is_matchtype = spec
+                            .as_array()
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| t == "COMFY_MATCHTYPE_V3");
+                        if is_matchtype {
+                            if let Some(tid) = spec
+                                .as_array()
+                                .and_then(|a| a.get(1))
+                                .and_then(|o| o.pointer("/template/template_id"))
+                                .and_then(Value::as_str)
+                            {
+                                template_id_to_input
+                                    .entry(tid.to_owned())
+                                    .or_default()
+                                    .push(name.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(mts) = entry.get("output_matchtypes").and_then(Value::as_array) {
+            for (idx, tid) in mts.iter().enumerate() {
+                if let Some(tid) = tid.as_str() {
+                    if let Some(input_names) = template_id_to_input.get(tid) {
+                        node.matchtype_outputs
+                            .push((idx, input_names.clone()));
+                    }
+                }
+            }
+        }
+    }
     Some(node)
 }
 
@@ -541,6 +604,41 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
         spec.dynamic_choices = Some(choices);
         return InputKind::Widget {
             ty: TypeRef::Enum { options },
+            spec,
+        };
+    }
+
+    if ty.starts_with("COMFY_DYNAMICGROUP_") {
+        // 行テンプレート (LoadLoraModel.loras 等)。フィールド仕様を保持し、
+        // 言語では `<group>.<index>.<field>` のドット付き引数名で書く。
+        let mut spec = spec_with(opts);
+        let mut fields = Vec::new();
+        for (required, group) in [(true, "required"), (false, "optional")] {
+            if let Some(obj) = opts
+                .and_then(|o| o.get("template"))
+                .and_then(|t| t.get(group))
+                .and_then(Value::as_object)
+            {
+                for (name, sub_spec) in obj {
+                    fields.push(DynamicComboSubInput {
+                        name: name.clone(),
+                        required,
+                        kind: normalize_spec(sub_spec),
+                    });
+                }
+            }
+        }
+        let min = opts
+            .and_then(|o| o.get("min"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u32;
+        let max = opts
+            .and_then(|o| o.get("max"))
+            .and_then(Value::as_u64)
+            .unwrap_or(20) as u32;
+        spec.dynamic_group = Some(DynamicGroupTemplate { min, max, fields });
+        return InputKind::Widget {
+            ty: TypeRef::Any,
             spec,
         };
     }
@@ -1095,6 +1193,71 @@ mod tests {
                 assert!(!h264.inputs[1].required, "preset is optional");
             }
             other => panic!("codec must be widget, got {other:?}"),
+        }
+    }
+
+    /// COMFY_MATCHTYPE_V3 の出力が output_matchtypes で入力に連携されること。
+    #[test]
+    fn matchtype_output_linkage_is_recorded() {
+        let set = normalize_object_info(&json!({
+            "ImageBlur": {
+                "input": { "required": {
+                    "image": ["COMFY_MATCHTYPE_V3", {"template": {"template_id": "input_type", "allowed_types": "IMAGE,MASK"}}]
+                }},
+                "output": ["COMFY_MATCHTYPE_V3"],
+                "output_name": ["blurred"],
+                "output_matchtypes": ["input_type"]
+            }
+        }));
+        let node = set.get("ImageBlur").expect("ImageBlur");
+        assert_eq!(node.outputs, vec!["*"]);
+        assert_eq!(
+            node.matchtype_outputs,
+            vec![(0, vec!["image".to_owned()])]
+        );
+        match &node.inputs_required[0].kind {
+            InputKind::Socket { ty } => assert_eq!(ty, "IMAGE,MASK"),
+            other => panic!("matchtype input must stay multi-type socket, got {other:?}"),
+        }
+    }
+
+    /// COMFY_DYNAMICGROUP_V3 のテンプレートが保持されること。
+    #[test]
+    fn dynamicgroup_template_is_retained() {
+        let set = normalize_object_info(&json!({
+            "LoadLoraModel": {
+                "input": { "required": {
+                    "model": ["MODEL", {}],
+                    "loras": ["COMFY_DYNAMICGROUP_V3", {"template": {"required": {
+                        "lora_name": ["COMBO", {"options": []}],
+                        "strength": ["FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0}],
+                        "enabled": ["BOOLEAN", {"default": true}]
+                    }}, "min": 1, "max": 20}]
+                }},
+                "output": ["MODEL"],
+                "output_name": ["MODEL"]
+            }
+        }));
+        match &input(&set, "LoadLoraModel", "loras").kind {
+            InputKind::Widget { ty: TypeRef::Any, spec } => {
+                let tpl = spec.dynamic_group.as_ref().expect("dynamic_group template");
+                assert_eq!(tpl.min, 1);
+                assert_eq!(tpl.max, 20);
+                assert_eq!(tpl.fields.len(), 3);
+                let strength = tpl
+                    .fields
+                    .iter()
+                    .find(|f| f.name == "strength")
+                    .expect("strength field");
+                assert!(strength.required);
+                match &strength.kind {
+                    InputKind::Widget { ty: TypeRef::Float, spec: w } => {
+                        assert_eq!(w.default, Some(ConstValue::Float(1.0)));
+                    }
+                    other => panic!("strength must be FLOAT widget, got {other:?}"),
+                }
+            }
+            other => panic!("loras must be Any widget with dynamic_group, got {other:?}"),
         }
     }
 

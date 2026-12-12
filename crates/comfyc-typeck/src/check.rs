@@ -2793,10 +2793,13 @@ impl<'a> Checker<'a> {
             .collect();
 
         let mut seen: HashSet<String> = HashSet::new();
+        // MATCHTYPE 出力の型追随用に、名前付き引数の型を記録する。
+        let mut arg_tys: HashMap<String, Ty> = HashMap::new();
         // DYNAMICCOMBO 親引数とドット付きサブ入力は、キー値が揃ってから
         // 条件付きで検査するため後段に回す。
         let mut dyn_parents: Vec<(String, Span, Typed)> = Vec::new();
         let mut dyn_subs: Vec<DynSubArg> = Vec::new();
+        let mut dyn_group_subs: Vec<DynSubArg> = Vec::new();
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
             let Some(an) = &arg.name else {
@@ -2808,30 +2811,50 @@ impl<'a> Checker<'a> {
                 self.diag("CCP0305", name_span, format!("duplicate argument `{an}`"));
                 continue;
             }
+            arg_tys.insert(an.clone(), typed.ty.clone());
             match spec_map.get(an.as_str()) {
                 Some(spec) => {
                     let spec = *spec;
-                    self.check_arg_against_spec(class, spec, &typed, arg.value.span);
-                    if matches!(&spec.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
+                    if matches!(&spec.kind, InputKind::Widget { spec: w, .. } if w.dynamic_group.is_some())
                     {
-                        dyn_parents.push((an.clone(), name_span, typed.clone()));
+                        // DYNAMICGROUP は単一値では書けない (`<group>.<index>.<field>` 形式)。
+                        self.diag(
+                            "CCP0511",
+                            name_span,
+                            format!(
+                                "`{class}.{an}` is a dynamic group; write its rows as `{an}.0.<field> = ...` instead of a single value"
+                            ),
+                        );
+                    } else {
+                        self.check_arg_against_spec(class, spec, &typed, arg.value.span);
+                        if matches!(&spec.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
+                        {
+                            dyn_parents.push((an.clone(), name_span, typed.clone()));
+                        }
                     }
                 }
                 None => {
-                    // ドット付きサブ入力 (`size_mode.width`): 親が DYNAMICCOMBO の場合のみ受理する。
+                    // ドット付きサブ入力 (`size_mode.width`): 親が DYNAMICCOMBO の場合と、
+                    // DYNAMICGROUP の行フィールド (`loras.0.strength`) の場合のみ受理する。
                     let mut handled = false;
                     if let Some((head, rest)) = an.split_once('.') {
                         if let Some(parent) = spec_map.get(head) {
-                            if matches!(&parent.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
-                            {
-                                dyn_subs.push(DynSubArg {
+                            let is_dyn = matches!(&parent.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some());
+                            let is_group = matches!(&parent.kind, InputKind::Widget { spec: w, .. } if w.dynamic_group.is_some());
+                            if is_dyn || is_group {
+                                let sub = DynSubArg {
                                     parent: head.to_owned(),
                                     rest: rest.to_owned(),
                                     full: an.clone(),
                                     typed: typed.clone(),
                                     name_span,
                                     value_span: arg.value.span,
-                                });
+                                };
+                                if is_group {
+                                    dyn_group_subs.push(sub);
+                                } else {
+                                    dyn_subs.push(sub);
+                                }
                                 handled = true;
                             }
                         }
@@ -2853,6 +2876,23 @@ impl<'a> Checker<'a> {
             self.check_dynamiccombo_parent(class, pspec, pname, *pspan, ptyped, &subs);
         }
 
+        {
+            let mut group_parents: Vec<&str> = Vec::new();
+            for s in &dyn_group_subs {
+                if !group_parents.contains(&s.parent.as_str()) {
+                    group_parents.push(s.parent.as_str());
+                }
+            }
+            for pname in group_parents {
+                let pspec = spec_map[pname];
+                let subs: Vec<&DynSubArg> = dyn_group_subs
+                    .iter()
+                    .filter(|s| s.parent == pname)
+                    .collect();
+                self.check_dynamicgroup_parent(class, pspec, pname, call_span, &subs);
+            }
+        }
+
         for req in &node.inputs_required {
             if !seen.contains(&req.name) {
                 // autogrow は min が 0 のとき未指定でもよい (GLSLShader の floats 等)
@@ -2868,7 +2908,19 @@ impl<'a> Checker<'a> {
                     &req.kind,
                     InputKind::Widget { spec, .. } if spec.socketless && spec.default.is_none()
                 );
-                if !has_default && !autogrow_empty_ok && !socketless_unrepresentable {
+                // DYNAMICGROUP: 行が1つでも書かれていれば充足とし (行数・必須フィールドは
+                // 専用検査で見る)、min=0 なら行なしでもよい。
+                let group_ok = match &req.kind {
+                    InputKind::Widget { spec, .. } => match &spec.dynamic_group {
+                        Some(tpl) => {
+                            tpl.min == 0
+                                || dyn_group_subs.iter().any(|s| s.parent == req.name)
+                        }
+                        None => false,
+                    },
+                    _ => false,
+                };
+                if !has_default && !autogrow_empty_ok && !socketless_unrepresentable && !group_ok {
                     self.diag(
                         "CCP0303",
                         call_span,
@@ -2878,14 +2930,39 @@ impl<'a> Checker<'a> {
             }
         }
 
+        // COMFY_MATCHTYPE_V3 出力は連携入力の接続型に従う。
+        // 複数入力が連携する場合は接続型が一意なときだけ追随し、曖昧なら any。
+        let out_ty = |idx: usize, raw: &str| -> Ty {
+            if let Some((_, input_names)) =
+                node.matchtype_outputs.iter().find(|(i, _)| *i == idx)
+            {
+                let mut found: Option<Ty> = None;
+                for input_name in input_names {
+                    if let Some(t) = arg_tys.get(input_name) {
+                        let t = t.unraw().clone();
+                        if t.is_unknown() || matches!(t, Ty::Any) {
+                            continue;
+                        }
+                        match &found {
+                            None => found = Some(t),
+                            Some(prev) if *prev == t => {}
+                            Some(_) => return Ty::Any,
+                        }
+                    }
+                }
+                return found.unwrap_or(Ty::Any);
+            }
+            socket_ty(raw)
+        };
         match node.outputs.len() {
             0 => Typed::new(Ty::Unit),
-            1 => Typed::new(socket_ty(&node.outputs[0])),
+            1 => Typed::new(out_ty(0, &node.outputs[0])),
             _ => Typed::new(Ty::Record(
                 node.output_names
                     .iter()
                     .zip(node.outputs.iter())
-                    .map(|(n, t)| (n.to_lowercase(), socket_ty(t)))
+                    .enumerate()
+                    .map(|(i, (n, t))| (n.to_lowercase(), out_ty(i, t)))
                     .collect(),
             )),
         }
@@ -2944,6 +3021,106 @@ impl<'a> Checker<'a> {
                 }
                 for s in subs {
                     self.dyn_union_check_entry(class, s, "", choices);
+                }
+            }
+        }
+    }
+
+    /// DYNAMICGROUP の行フィールド (`<group>.<index>.<field>`) の検査。
+    ///
+    /// 形式不正・未知フィールドは CCP0304、行数範囲外・必須フィールド欠落は CCP0511。
+    /// 必須フィールドは既定値があれば省略可能 (emit で補完される。サーバは
+    /// 既定値を注入しないため、既定値なしの必須フィールドは明示が必要)。
+    fn check_dynamicgroup_parent(
+        &mut self,
+        class: &str,
+        parent_spec: &InputSpec,
+        parent_name: &str,
+        call_span: Span,
+        subs: &[&DynSubArg],
+    ) {
+        let tpl = match &parent_spec.kind {
+            InputKind::Widget { spec, .. } => match &spec.dynamic_group {
+                Some(t) => t,
+                None => return,
+            },
+            _ => return,
+        };
+        let mut rows: std::collections::BTreeMap<u32, Vec<&DynSubArg>> =
+            std::collections::BTreeMap::new();
+        for s in subs {
+            let mut segs = s.rest.splitn(2, '.');
+            let idx_s = segs.next().unwrap_or("");
+            let field_name = segs.next();
+            let index_ok = !idx_s.is_empty()
+                && idx_s.chars().all(|c| c.is_ascii_digit())
+                && !(idx_s.len() > 1 && idx_s.starts_with('0'));
+            let resolved = (|| -> Option<(u32, &comfyc_schema::DynamicComboSubInput)> {
+                if !index_ok {
+                    return None;
+                }
+                let idx: u32 = idx_s.parse().ok()?;
+                let fname = field_name?;
+                if fname.contains('.') {
+                    return None;
+                }
+                let field = tpl.fields.iter().find(|f| f.name == fname)?;
+                Some((idx, field))
+            })();
+            let Some((idx, field)) = resolved else {
+                self.diag(
+                    "CCP0304",
+                    s.name_span,
+                    format!("`{class}` has no input `{}`", s.full),
+                );
+                continue;
+            };
+            if idx >= tpl.max {
+                self.diag(
+                    "CCP0511",
+                    s.name_span,
+                    format!(
+                        "`{}`: dynamic group index {idx} exceeds the maximum of {} row(s)",
+                        s.full, tpl.max
+                    ),
+                );
+                continue;
+            }
+            let tmp = InputSpec {
+                name: s.full.clone(),
+                kind: field.kind.clone(),
+            };
+            self.check_arg_against_spec(class, &tmp, &s.typed, s.value_span);
+            rows.entry(idx).or_default().push(s);
+        }
+        if (rows.len() as u32) < tpl.min {
+            self.diag(
+                "CCP0511",
+                call_span,
+                format!(
+                    "`{class}.{parent_name}` dynamic group needs at least {} row(s), got {}",
+                    tpl.min,
+                    rows.len()
+                ),
+            );
+        }
+        for (idx, entries) in &rows {
+            for f in &tpl.fields {
+                if f.required
+                    && !dyn_kind_has_default(&f.kind)
+                    && !dyn_kind_socketless_skip(&f.kind)
+                    && !entries
+                        .iter()
+                        .any(|e| e.rest.rsplit('.').next() == Some(f.name.as_str()))
+                {
+                    self.diag(
+                        "CCP0511",
+                        call_span,
+                        format!(
+                            "`{class}.{parent_name}.{idx}.{}`: required field of dynamic group row {idx} is missing (or suppress with `@allow(CCP0511)`)",
+                            f.name
+                        ),
+                    );
                 }
             }
         }
@@ -3218,11 +3395,20 @@ impl<'a> Checker<'a> {
             return;
         }
         if matches!(expected, Ty::Any) {
-            self.warn(
-                "CCP0601",
-                span,
-                format!("connecting to `*` input `{input_name}` of `{class}` (runtime failure possible)"),
-            );
+            // MATCHTYPE テンプレート由来の `*` (ComfySwitchNode 等) は
+            // 設計上あらゆる型を受けるため警告しない。
+            let is_matchtype_any = self.schema.get(class).is_some_and(|ns| {
+                ns.matchtype_outputs
+                    .iter()
+                    .any(|(_, names)| names.iter().any(|n| n == input_name))
+            });
+            if !is_matchtype_any {
+                self.warn(
+                    "CCP0601",
+                    span,
+                    format!("connecting to `*` input `{input_name}` of `{class}` (runtime failure possible)"),
+                );
+            }
             return;
         }
         // forceInput のプリミティブソケット (INT/FLOAT/STRING/BOOLEAN):
@@ -4239,6 +4425,39 @@ mod tests {
                 "output": ["IMAGE", "MASK"],
                 "output_name": ["IMAGE", "MASK"]
             },
+            "ImageBlur": {
+                "input": { "required": {
+                    "image": ["COMFY_MATCHTYPE_V3", {"template": {"template_id": "input_type", "allowed_types": "IMAGE,MASK"}}],
+                    "blur_radius": ["FLOAT", {"default": 5.0}]
+                }},
+                "output": ["COMFY_MATCHTYPE_V3"],
+                "output_name": ["blurred"],
+                "output_matchtypes": ["input_type"]
+            },
+            "Switchy": {
+                "input": {
+                    "required": { "switch": ["BOOLEAN", {"default": true}] },
+                    "optional": {
+                        "on_true": ["COMFY_MATCHTYPE_V3", {"template": {"template_id": "switch", "allowed_types": "*"}}],
+                        "on_false": ["COMFY_MATCHTYPE_V3", {"template": {"template_id": "switch", "allowed_types": "*"}}]
+                    }
+                },
+                "output": ["COMFY_MATCHTYPE_V3"],
+                "output_name": ["output"],
+                "output_matchtypes": ["switch"]
+            },
+            "LoraLoader": {
+                "input": { "required": {
+                    "model": ["MODEL", {}],
+                    "loras": ["COMFY_DYNAMICGROUP_V3", {"template": {"required": {
+                        "lora_name": ["COMBO", {"options": ["a.safetensors"]}],
+                        "strength": ["FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0}],
+                        "enabled": ["BOOLEAN", {"default": true}]
+                    }}, "min": 1, "max": 20}]
+                }},
+                "output": ["MODEL"],
+                "output_name": ["MODEL"]
+            },
             "Extender": {
                 "input": { "required": {
                     "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
@@ -4435,6 +4654,81 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     fn allow_on_param_is_ccp0209() {
         let src = "use comfy.std as n;\npub graph g(@allow(CCP0508) mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    img.image\n}\n";
         assert_has(src, "CCP0209");
+    }
+
+    #[test]
+    fn matchtype_output_follows_image_input() {
+        let src = dyn_src(
+            "    let out = n.ImageBlur(image = img.image);\n    n.SaveImage(images = out);",
+        );
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn matchtype_output_follows_mask_input() {
+        // MASK を入れると出力も MASK になり、IMAGE 宛ては型エラーになる。
+        let src = dyn_src(
+            "    let out = n.ImageBlur(image = img.mask);\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0302");
+    }
+
+    #[test]
+    fn matchtype_input_rejects_unlisted_type() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let out = n.ImageBlur(image = ckpt.model);\n    out\n}\n";
+        assert_has(src, "CCP0302");
+    }
+
+    #[test]
+    fn matchtype_switch_output_follows_selected_input() {
+        let src = dyn_src(
+            "    let out = n.Switchy(switch = true, on_true = img.image);\n    n.SaveImage(images = out);",
+        );
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn dynamicgroup_rows_clean_and_defaults_fillable() {
+        // strength/enabled は既定値があるため省略可 (emit で補完)。
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.1.lora_name = \"a.safetensors\", loras.1.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    n.SaveImage(images = out);\n    out\n}\n";
+        assert_clean(src);
+    }
+
+    #[test]
+    fn dynamicgroup_missing_required_field_is_ccp0511() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    out\n}\n";
+        assert_has(src, "CCP0511");
+    }
+
+    #[test]
+    fn dynamicgroup_no_rows_is_ccp0303() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model);\n    m\n}\n";
+        // min=1 のため必須扱い (戻り値型の不一致は別途出る可能性があるため CCP0303 の有無だけ見る)
+        assert_has(src, "CCP0303");
+    }
+
+    #[test]
+    fn dynamicgroup_plain_value_is_ccp0511() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras = 1);\n    m\n}\n";
+        assert_has(src, "CCP0511");
+    }
+
+    #[test]
+    fn dynamicgroup_bad_index_and_field_are_ccp0304() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.01.lora_name = \"a.safetensors\", loras.0.bogus = 1);\n    m\n}\n";
+        assert_has(src, "CCP0304");
+    }
+
+    #[test]
+    fn dynamicgroup_index_overflow_is_ccp0511() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.20.lora_name = \"a.safetensors\");\n    m\n}\n";
+        assert_has(src, "CCP0511");
+    }
+
+    #[test]
+    fn dynamicgroup_field_type_mismatch_is_ccp0302() {
+        let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.0.strength = \"x\");\n    m\n}\n";
+        assert_has(src, "CCP0302");
     }
 
     #[test]

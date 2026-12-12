@@ -1098,7 +1098,9 @@ impl Builder {
                         break;
                     }
                     Some(SyntaxKind::Dot)
-                        if self.sig_leaf(i + 1).is_some_and(|l| l.kind.is_name()) =>
+                        if self.sig_leaf(i + 1).is_some_and(|l| {
+                            l.kind.is_name() || l.kind == SyntaxKind::Int
+                        }) =>
                     {
                         i += 2;
                     }

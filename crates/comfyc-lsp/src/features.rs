@@ -178,7 +178,11 @@ fn arg_name(arg: &SyntaxNode) -> Option<(String, (usize, usize))> {
     let mut range: Option<(usize, usize)> = None;
     loop {
         match elems.get(i) {
-            Some(NodeOrToken::Token(tok)) if tok.kind().is_name() => {
+            // 行インデックス (DYNAMICGROUP の `loras.0.strength`) は2セグメント目以降で許可。
+            Some(NodeOrToken::Token(tok))
+                if tok.kind().is_name()
+                    || (tok.kind() == SyntaxKind::Int && !joined.is_empty()) =>
+            {
                 if !joined.is_empty() {
                     joined.push('.');
                 }
@@ -1351,6 +1355,37 @@ fn arg_name_items(arg_list: &SyntaxNode, class: &str, schema: &SchemaSet) -> Vec
                 documentation: tooltip.and_then(|t| markdown_doc(&t)),
                 ..Default::default()
             });
+        }
+        // DYNAMICGROUP の行フィールドもドット名で提案する (`loras.0.strength` 等)。
+        if let InputKind::Widget { spec: w, .. } = &spec.kind {
+            if let Some(tpl) = &w.dynamic_group {
+                for idx in [0u32, 1] {
+                    if idx >= tpl.max {
+                        break;
+                    }
+                    for f in &tpl.fields {
+                        let label = format!("{}.{idx}.{}", spec.name, f.name);
+                        if used.contains(&label) || !pushed.insert(label.clone()) {
+                            continue;
+                        }
+                        let tmp = InputSpec {
+                            name: label.clone(),
+                            kind: f.kind.clone(),
+                        };
+                        let tooltip = match &f.kind {
+                            InputKind::Widget { spec: sw, .. } => sw.tooltip.clone(),
+                            _ => None,
+                        };
+                        items.push(CompletionItem {
+                            label,
+                            kind: Some(CompletionItemKind::PROPERTY),
+                            detail: Some(spec_detail(&tmp, f.required)),
+                            documentation: tooltip.and_then(|t| markdown_doc(&t)),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
         }
         // DYNAMICCOMBO のサブ入力もドット名で提案する (全選択肢の和集合, 入れ子含む)。
         if let InputKind::Widget { spec: w, .. } = &spec.kind {

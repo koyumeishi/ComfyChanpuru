@@ -239,7 +239,9 @@ impl Lowerer {
                     None => break,
                 }
                 if cur.peek_token_kind_at(0) == Some(SyntaxKind::Dot)
-                    && cur.peek_token_kind_at(1).is_some_and(|k| k.is_name())
+                    && cur.peek_token_kind_at(1).is_some_and(|k| {
+                        k.is_name() || k == SyntaxKind::Int
+                    })
                 {
                     cur.eat_token(SyntaxKind::Dot);
                     continue;
@@ -833,7 +835,9 @@ impl<'a> Cur<'a> {
             match self.peek_token_kind_at(i) {
                 Some(SyntaxKind::Eq) => return true,
                 Some(SyntaxKind::Dot)
-                    if self.peek_token_kind_at(i + 1).is_some_and(|k| k.is_name()) =>
+                    if self.peek_token_kind_at(i + 1).is_some_and(|k| {
+                        k.is_name() || k == SyntaxKind::Int
+                    }) =>
                 {
                     i += 2;
                 }
@@ -1124,6 +1128,36 @@ pub graph g() {
         assert!(matches!(
             arg_value(args, "model").kind,
             ExprKind::Field { .. }
+        ));
+    }
+
+    #[test]
+    fn dotted_arg_name_with_index_segment_parses() {
+        // DYNAMICGROUP の行フィールド (`loras.0.lora_name`) の数値セグメント。
+        let src = r#"use comfy.std as n;
+pub graph g() {
+    let out = n.LoadLoraModel(loras.0.lora_name = "a.safetensors", loras.0.strength = 0.8, loras.10.enabled = true);
+    out
+}
+"#;
+        let (file, diags) = crate::parse_source(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let decl = the_decl(&file);
+        let stmt = &decl.body.stmts[0];
+        let args = match &stmt.kind {
+            StmtKind::Let { value, .. } => match &value.kind {
+                ExprKind::Call { args, .. } => args,
+                other => panic!("expected call, got {other:?}"),
+            },
+            other => panic!("expected let, got {other:?}"),
+        };
+        assert!(matches!(
+            arg_value(args, "loras.0.lora_name").kind,
+            ExprKind::Str(ref s) if s == "a.safetensors"
+        ));
+        assert!(matches!(
+            arg_value(args, "loras.10.enabled").kind,
+            ExprKind::Bool(true)
         ));
     }
 

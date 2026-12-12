@@ -2129,6 +2129,18 @@ mod tests {
                 "output": ["FLOAT", "INT", "BOOLEAN"],
                 "output_name": ["FLOAT", "INT", "BOOL"]
             },
+            "LoraLoader": {
+                "input": { "required": {
+                    "model": ["MODEL", {}],
+                    "loras": ["COMFY_DYNAMICGROUP_V3", {"template": {"required": {
+                        "lora_name": ["COMBO", {"options": ["a.safetensors"]}],
+                        "strength": ["FLOAT", {"default": 1.0}],
+                        "enabled": ["BOOLEAN", {"default": true}]
+                    }}, "min": 1, "max": 20}]
+                }},
+                "output": ["MODEL"],
+                "output_name": ["MODEL"]
+            },
             "DynExtender": {
                 "input": { "required": {
                     "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
@@ -2940,5 +2952,49 @@ pub graph g() {
             ext.inputs.get("model.format.crf"),
             Some(InputValue::Const(ConstValue::Int(20)))
         ));
+    }
+
+    #[test]
+    fn dynamicgroup_rows_lower_to_indexed_keys() {
+        let src = r#"use comfy.std as n;
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let m = n.LoraLoader(
+        model = ckpt.model,
+        loras.0.lora_name = "a.safetensors",
+        loras.0.strength = 0.8,
+        loras.1.lora_name = "a.safetensors",
+        loras.1.enabled = false,
+    );
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let sampled = n.KSampler(
+        model = m, positive = pos, negative = pos, latent_image = latent,
+        seed = 42, steps = 20, cfg = 8.0, sampler_name = "euler", scheduler = "normal", denoise = 1.0,
+    );
+    let out = n.VAEDecode(samples = sampled, vae = ckpt.vae);
+    n.SaveImage(images = out);
+    out
+}
+"#;
+        let (graph, diags) = lower(src);
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "lowering must not error: {diags:?}"
+        );
+        let node = node(&graph, "LoraLoader");
+        assert!(matches!(
+            node.inputs.get("loras.0.lora_name"),
+            Some(InputValue::Const(ConstValue::Str(s))) if s == "a.safetensors"
+        ));
+        assert!(matches!(
+            node.inputs.get("loras.0.strength"),
+            Some(InputValue::Const(ConstValue::Float(v))) if *v == 0.8
+        ));
+        assert!(matches!(
+            node.inputs.get("loras.1.enabled"),
+            Some(InputValue::Const(ConstValue::Bool(false)))
+        ));
+        assert!(node.inputs.contains_key("model")); 
     }
 }

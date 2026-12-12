@@ -7,6 +7,12 @@
 > **更新 (同日後刻)**: 推奨方針 (Phase 1 + Phase 2) を実装した。ドット付き kwarg 名
 > (`size_mode.width`)、サブ入力仕様の再帰保持、既定値補完、`@allow(CCPxxxx)` 抑制を
 > 追加。Phase 3 (専用型・新言語表現) は未実施。詳細は §5 の Phase 1/2 参照。
+>
+> **Phase 3 更新**: 現状方式のまま試した結果、レコードリテラル新設は不要と判断し、
+> 残件を最小形で解消した: (1) MATCHTYPE 出力の型追随 (output_matchtypes 連携)、
+> (2) DYNAMICGROUP を `<group>.<index>.<field>` のドット名で表現 (CCP0511)、
+> (3) bundle サブ入力 param への `variant` 条件＋生成フォームの表示切替。
+> 実サーバでの実行検証は未実施。
 > あわせて `COMFY_MATCHTYPE_V3` の最小対応 (入力は許容型リストのソケット、出力は `*`)
 > を入れ、公式 blueprint (GLSLShader / ResizeImageMaskNode) から workflow を
 > 生成する検証テスト (`crates/comfyc-cli/tests/templates.rs`) を追加した。

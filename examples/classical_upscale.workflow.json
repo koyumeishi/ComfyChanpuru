@@ -138,7 +138,7 @@
           "filename": "classical_upscale.chanpuru",
           "graph": "classical_upscale",
           "comfyc_version": "0.1.0",
-          "schema_fingerprint": "sha256:9c47ea59fea82e51f7bafbb317e62475cd9b5da3ea2edcf3afc7256b2c4c77f4",
+          "schema_fingerprint": "sha256:bbe5cff144c9ef7617c01b1c41ab18716943fb06f6e53afd87348af08bcf78ff",
           "source_sha256": "sha256:677f749b324e53630430c29ea63e499bd94266a158facc5b6fafead6ef1d446e",
           "source_bytes": 439
         }
@@ -175,7 +175,7 @@
         "filename": "classical_upscale.chanpuru",
         "graph": "classical_upscale",
         "comfyc_version": "0.1.0",
-        "schema_fingerprint": "sha256:9c47ea59fea82e51f7bafbb317e62475cd9b5da3ea2edcf3afc7256b2c4c77f4",
+        "schema_fingerprint": "sha256:bbe5cff144c9ef7617c01b1c41ab18716943fb06f6e53afd87348af08bcf78ff",
         "source_sha256": "sha256:677f749b324e53630430c29ea63e499bd94266a158facc5b6fafead6ef1d446e",
         "source_bytes": 439,
         "text": "use comfy.std as n;\n\n// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)。\n// 入力は ComfyUI/input/cfl_test.png (16x16 グラデーション)。\npub graph classical_upscale() -> Image {\n    let img = n.LoadImage(image = \"cfl_test.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0);\n    n.SaveImage(images = up, filename_prefix = \"comfyc_upscaled\");\n    up\n}\n"

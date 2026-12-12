@@ -100,6 +100,18 @@ const SCHEMA_JSON: &str = r#"{
     }},
     "output": ["IMAGE"],
     "output_name": ["IMAGE"]
+  },
+  "LoraLoader": {
+    "input": { "required": {
+      "model": ["MODEL", {}],
+      "loras": ["COMFY_DYNAMICGROUP_V3", {"template": {"required": {
+        "lora_name": ["COMBO", {"options": ["a.safetensors"]}],
+        "strength": ["FLOAT", {"default": 1.0}],
+        "enabled": ["BOOLEAN", {"default": true}]
+      }}, "min": 1, "max": 20}]
+    }},
+    "output": ["MODEL"],
+    "output_name": ["MODEL"]
   }
 }"#;
 
@@ -410,6 +422,54 @@ pub graph g() {{
     assert_eq!(ext["inputs"]["model"], "a");
     assert_eq!(ext["inputs"]["model.prompt"], "hi");
     assert!(ext["inputs"].get("model.video").is_none());
+}
+
+#[test]
+fn compile_dynamicgroup_rows_fill_defaults() {
+    let dir = test_dir("dyngroup");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let m = n.LoraLoader(
+        model = ckpt.model,
+        loras.0.lora_name = "a.safetensors",
+        loras.1.lora_name = "a.safetensors",
+        loras.1.strength = 0.5,
+    );
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let sampled = n.KSampler(
+        model = m, positive = pos, negative = pos, latent_image = latent,
+        seed = 42, steps = 20, cfg = 8.0, sampler_name = "euler", scheduler = "normal", denoise = 1.0,
+    );
+    let out = n.VAEDecode(samples = sampled, vae = ckpt.vae);
+    n.SaveImage(images = out);
+    out
+}
+"#;
+    let source = write(&dir, "g.chanpuru", src);
+    let out_dir = dir.join("out");
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap(),
+    )
+    .unwrap();
+    let node = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "LoraLoader")
+        .expect("LoraLoader node");
+    let inputs = &node["inputs"];
+    assert_eq!(inputs["loras.0.lora_name"], "a.safetensors");
+    // 既定値のある必須フィールドは行ごとに補完される
+    assert_eq!(inputs["loras.0.strength"], 1.0);
+    assert_eq!(inputs["loras.0.enabled"], true);
+    assert_eq!(inputs["loras.1.strength"], 0.5);
+    assert_eq!(inputs["loras.1.enabled"], true);
 }
 
 #[test]

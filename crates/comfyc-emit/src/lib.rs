@@ -294,6 +294,9 @@ fn fill_dynamic_defaults(node_schema: &NodeSchema, inputs: &mut Map<String, Valu
             if w.dynamic_choices.is_some() {
                 fill_dyn_level(w, &spec.name.clone(), inputs);
             }
+            if let Some(tpl) = &w.dynamic_group {
+                fill_group_defaults(&spec.name.clone(), tpl, inputs);
+            }
         }
     }
 }
@@ -320,6 +323,36 @@ fn fill_dyn_level(w: &WidgetSpec, prefix: &str, inputs: &mut Map<String, Value>)
             }
             if sw.dynamic_choices.is_some() {
                 fill_dyn_level(sw, &full, inputs);
+            }
+        }
+    }
+}
+
+/// DYNAMICGROUP: 提示された各行について、既定値を持つ必須/任意フィールドの
+/// 欠落を既定値で補完する (サーバはグループの既定値を注入しない)。
+fn fill_group_defaults(
+    prefix: &str,
+    tpl: &comfyc_schema::DynamicGroupTemplate,
+    inputs: &mut Map<String, Value>,
+) {
+    let dotted_prefix = format!("{prefix}.");
+    let mut rows: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    for k in inputs.keys() {
+        if let Some(rest) = k.strip_prefix(&dotted_prefix) {
+            if let Some(idx) = rest.split('.').next() {
+                if let Ok(n) = idx.parse::<u32>() {
+                    rows.insert(n);
+                }
+            }
+        }
+    }
+    for idx in rows {
+        for f in &tpl.fields {
+            if let InputKind::Widget { ty: sty, spec: sw } = &f.kind {
+                let full = format!("{prefix}.{idx}.{}", f.name);
+                if !inputs.contains_key(&full) && sw.default.is_some() {
+                    inputs.insert(full, schema_default_or_zero(sty, sw));
+                }
             }
         }
     }
@@ -412,7 +445,10 @@ pub fn to_workflow_json_with_source(
                         || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
                 })
             });
-            if !autogrow_ok && !dynamiccombo_expanded_ok(&specs, name) {
+            if !autogrow_ok
+                && !dynamiccombo_expanded_ok(&specs, name)
+                && !dynamicgroup_expanded_ok(&specs, name)
+            {
                 return Err(EmitError::UnknownInput {
                     node: node.id.clone(),
                     input: name.clone(),
@@ -490,8 +526,9 @@ pub fn to_workflow_json_with_source(
             }
             if let Some(input) = specs.get(name.as_str()) {
                 if let InputKind::Widget { ty, spec } = &input.kind {
-                    // autogrow は widgets_values に含まれない (リンク展開名で出る)
-                    if spec.autogrow.is_some() {
+                    // autogrow / dynamic group は widgets_values に含まれない
+                    // (行フィールドは展開名で出る)
+                    if spec.autogrow.is_some() || spec.dynamic_group.is_some() {
                         continue;
                     }
                     push_widget(spec, ty, name, &mut widgets);
@@ -505,7 +542,7 @@ pub fn to_workflow_json_with_source(
         {
             if widget_seen.insert(input.name.as_str()) {
                 if let InputKind::Widget { ty, spec } = &input.kind {
-                    if spec.autogrow.is_some() {
+                    if spec.autogrow.is_some() || spec.dynamic_group.is_some() {
                         continue;
                     }
                     push_widget(spec, ty, &input.name, &mut widgets);
@@ -664,7 +701,11 @@ fn spec_for_expanded<'a>(
     let (head, _) = name.split_once('.')?;
     let parent = specs.get(head).copied()?;
     match &parent.kind {
-        InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some() => Some(parent),
+        InputKind::Widget { spec: w, .. }
+            if w.dynamic_choices.is_some() || w.dynamic_group.is_some() =>
+        {
+            Some(parent)
+        }
         _ => None,
     }
 }
@@ -704,6 +745,30 @@ fn dynamiccombo_expanded_ok(
         }
     }
     false
+}
+
+/// ドット名が DYNAMICGROUP の行フィールド (`loras.0.strength`) か。
+fn dynamicgroup_expanded_ok(
+    specs: &std::collections::HashMap<&str, &comfyc_schema::InputSpec>,
+    name: &str,
+) -> bool {
+    let Some((head, rest)) = name.split_once('.') else {
+        return false;
+    };
+    let Some(parent) = specs.get(head) else {
+        return false;
+    };
+    let InputKind::Widget { spec: w, .. } = &parent.kind else {
+        return false;
+    };
+    let Some(tpl) = &w.dynamic_group else {
+        return false;
+    };
+    let segs: Vec<&str> = rest.split('.').collect();
+    segs.len() == 2
+        && !segs[0].is_empty()
+        && segs[0].chars().all(|c| c.is_ascii_digit())
+        && tpl.fields.iter().any(|f| f.name == segs[1])
 }
 
 /// widget 1 スロット分の値をグラフ入力から解決する (欠落時はスキーマ既定値)。
@@ -903,7 +968,8 @@ fn bundle_params(
     toggle_indices: &std::collections::HashSet<u32>,
 ) -> Vec<Value> {
     let mut usages: HashMap<u32, Vec<Value>> = HashMap::new();
-    let mut param_specs: HashMap<u32, Vec<(&str, &InputSpec)>> = HashMap::new();
+    let mut usage_records: HashMap<u32, Vec<(String, String)>> = HashMap::new();
+    let mut param_specs: HashMap<u32, Vec<(&str, InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
         for (input_name, value) in &node.inputs {
             if let InputValue::Param { index, .. } = value {
@@ -911,12 +977,11 @@ fn bundle_params(
                     .entry(*index)
                     .or_default()
                     .push(json!([node.id, "inputs", input_name]));
-                if let Some(spec) = schema.get(&node.class).and_then(|ns| {
-                    ns.inputs_required
-                        .iter()
-                        .chain(ns.inputs_optional.iter())
-                        .find(|s| &s.name == input_name)
-                }) {
+                usage_records
+                    .entry(*index)
+                    .or_default()
+                    .push((node.id.clone(), input_name.clone()));
+                if let Some(spec) = bundle_spec_for(schema, &node.class, input_name) {
                     param_specs
                         .entry(*index)
                         .or_default()
@@ -946,9 +1011,121 @@ fn bundle_params(
             if toggle_indices.contains(&p.index) {
                 entry["toggle"] = json!(true);
             }
+            if let Some(variant) = param_variant_condition(
+                graph,
+                schema,
+                usage_records
+                    .get(&p.index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+            ) {
+                entry["variant"] = variant;
+            }
             entry
         })
         .collect()
+}
+
+/// bundle 用に入力仕様を解決する。ドット名 (`size_mode.width`、
+/// `loras.0.strength`) は DYNAMICCOMBO/DYNAMICGROUP のサブ仕様を返す。
+fn bundle_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
+    let ns = schema.get(class)?;
+    let direct = |name: &str| {
+        ns.inputs_required
+            .iter()
+            .chain(ns.inputs_optional.iter())
+            .find(|s| s.name == name)
+    };
+    if let Some(s) = direct(input_name) {
+        return Some(s.clone());
+    }
+    let (head, rest) = input_name.split_once('.')?;
+    let parent = direct(head)?;
+    let InputKind::Widget { spec: w, .. } = &parent.kind else {
+        return None;
+    };
+    let segs: Vec<&str> = rest.split('.').collect();
+    if let Some(kind) = w.dynamic_sub_kind(&segs) {
+        return Some(InputSpec {
+            name: input_name.to_owned(),
+            kind: kind.clone(),
+        });
+    }
+    if let Some(tpl) = &w.dynamic_group {
+        if segs.len() == 2 {
+            if let Some(f) = tpl.fields.iter().find(|f| f.name == segs[1]) {
+                return Some(InputSpec {
+                    name: input_name.to_owned(),
+                    kind: f.kind.clone(),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// param が DYNAMICCOMBO サブ入力としてのみ使われる場合に、親 param と
+/// 適用される選択肢キーを条件として返す (`{"param": ..., "values": [...]}`)。
+/// 生成フォームはこの条件でフィールドの表示を切り替える。
+/// 全使用箇所が同じ親 param のサブ入力でない場合は条件を付けない (素通し)。
+fn param_variant_condition(
+    graph: &Graph,
+    schema: &SchemaSet,
+    usages: &[(String, String)],
+) -> Option<Value> {
+    if usages.is_empty() {
+        return None;
+    }
+    let mut cond: Option<(String, Vec<String>)> = None;
+    for (node_id, input_name) in usages {
+        let (head, rest) = input_name.split_once('.')?;
+        let node = graph.node(node_id)?;
+        let ns = schema.get(&node.class)?;
+        let parent = ns
+            .inputs_required
+            .iter()
+            .chain(ns.inputs_optional.iter())
+            .find(|s| s.name == head)?;
+        let InputKind::Widget { spec: w, .. } = &parent.kind else {
+            return None;
+        };
+        let choices = w.dynamic_choices.as_ref()?;
+        let first_sub = rest.split('.').next()?;
+        let values: Vec<String> = choices
+            .iter()
+            .filter(|c| c.inputs.iter().any(|s| s.name == first_sub))
+            .map(|c| c.key.clone())
+            .collect();
+        if values.is_empty() {
+            return None;
+        }
+        let pidx = match node.inputs.get(head)? {
+            InputValue::Param { index, .. } => *index,
+            _ => return None,
+        };
+        let pname = graph
+            .params
+            .iter()
+            .find(|p| p.index == pidx)?
+            .name
+            .clone();
+        match &cond {
+            None => cond = Some((pname, values)),
+            Some((cp, cv)) => {
+                if *cp != pname {
+                    return None;
+                }
+                let mut merged = cv.clone();
+                for v in values {
+                    if !merged.contains(&v) {
+                        merged.push(v);
+                    }
+                }
+                cond = Some((pname, merged));
+            }
+        }
+    }
+    cond.map(|(param, values)| json!({"param": param, "values": values}))
 }
 
 /// bundle の `outputs` 配列を1グラフ分作る。
@@ -974,7 +1151,7 @@ fn bundle_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
 /// `min`/`max` (+排他上限フラグ) と `step` を載せ、アプリ側が slider を
 /// 生成できるようにする。`tooltip` / `multiline` / `upload` /
 /// `control_after_generate` はwidget 側の情報をそのまま伝える。
-fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
+fn param_type_descriptor(param: &Param, specs: &[(&str, InputSpec)]) -> Value {
     let ty = param.ty.as_str();
     let widgets: Vec<&WidgetSpec> = specs
         .iter()
@@ -1875,6 +2052,89 @@ mod tests {
         };
         assert_eq!(by_name("prompt")["type"]["kind"], "str");
         assert_eq!(by_name("sampler")["type"]["kind"], "enum");
+    }
+
+    #[test]
+    fn bundle_dynamiccombo_sub_param_gets_variant_condition() {
+        // 親 param (DynamicEnum) で選択肢が決まるサブ入力 param には
+        // `variant` 条件が付き、生成フォームが表示を切り替えられる。
+        let schema = comfyc_schema::normalize_object_info(&json!({
+            "Shader": {
+                "input": { "required": {
+                    "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "from_input", "inputs": {"required": {}}},
+                        {"key": "custom", "inputs": {"required": {
+                            "width": ["INT", {"default": 512, "min": 1, "max": 16384}]
+                        }}}
+                    ]}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            }
+        }));
+        let graph = Graph {
+            nodes: vec![Node::new("g/shader#0", "Shader")
+                .with_input(
+                    "size_mode",
+                    InputValue::Param {
+                        index: 0,
+                        format: None,
+                    },
+                )
+                .with_input(
+                    "size_mode.width",
+                    InputValue::Param {
+                        index: 1,
+                        format: None,
+                    },
+                )],
+            params: vec![
+                Param {
+                    index: 0,
+                    name: "mode".into(),
+                    ty: "DynamicEnum".into(),
+                    default: None,
+                    min: None,
+                    max: None,
+                    max_exclusive: false,
+                    element_ty: None,
+                    widget: None,
+                    format: None,
+                },
+                Param {
+                    index: 1,
+                    name: "w".into(),
+                    ty: "int".into(),
+                    default: Some(C::Int(640)),
+                    min: None,
+                    max: None,
+                    max_exclusive: false,
+                    element_ty: None,
+                    widget: None,
+                    format: None,
+                },
+            ],
+            outputs: vec!["g/shader#0".into()],
+            variants: vec![],
+        };
+        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
+        let params = bundle["params"].as_array().expect("params");
+        let by_name = |name: &str| {
+            params
+                .iter()
+                .find(|p| p["name"] == name)
+                .unwrap_or_else(|| panic!("param {name} must exist: {params:?}"))
+        };
+        let w = by_name("w");
+        assert_eq!(
+            w["variant"],
+            json!({"param": "mode", "values": ["custom"]})
+        );
+        // width の範囲はサブ入力仕様から解決される
+        assert_eq!(w["type"]["min"], json!(1));
+        assert_eq!(w["type"]["max"], json!(16384));
+        // 親 param 自体には条件は付かない
+        assert!(by_name("mode").get("variant").is_none());
     }
 
     #[test]

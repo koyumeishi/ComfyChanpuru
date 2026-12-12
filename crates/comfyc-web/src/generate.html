@@ -1844,6 +1844,7 @@ function buildForm(restoreValues) {
     form.appendChild(wrap);
   }
   if (restoreValues) applyValues(restoreValues);
+  applyVariantVisibility();
   $('promptPreview').hidden = true;
   fillBatchParamSelects();
   loadPresets();
@@ -2241,6 +2242,28 @@ function syncParamControl(p) {
   }
   if (el.dataset.fileParam) updateFileThumb(p.name);
 }
+// DYNAMICCOMBO サブ入力 param (`variant` 付き) の表示を親 param の選択肢で切り替える。
+// 非表示でも値は収集・パッチされる (サーバは非選択のサブキーを無視するため無害)。
+function paramCurrentStringValue(p) {
+  const el = $('param-' + p.name);
+  if (!el) return null;
+  if (el.dataset.kind === 'bool') return el.checked ? 'true' : 'false';
+  return el.value;
+}
+function applyVariantVisibility() {
+  if (!bundle) return;
+  for (const p of bundle.params || []) {
+    const v = p.variant;
+    if (!v || !v.param) continue;
+    const parent = paramByName(v.param);
+    const el = $('param-' + p.name);
+    if (!parent || !el) continue;
+    const cur = paramCurrentStringValue(parent);
+    const show = cur !== null && (v.values || []).map(String).includes(cur);
+    const wrap = el.closest('.paramCard');
+    if (wrap) wrap.style.display = show ? '' : 'none';
+  }
+}
 function applyValues(values) {
   for (const p of bundle.params || []) {
     if (!(p.name in values)) continue;
@@ -2251,6 +2274,7 @@ function applyValues(values) {
     else el.value = String(values[p.name]);
     syncParamControl(p);
   }
+  applyVariantVisibility();
 }
 function validateValues(values) {
   for (const p of bundle.params || []) {
@@ -2334,6 +2358,7 @@ function writeBackRandomSeeds(values) {
 }
 
 $('params').addEventListener('input', (e) => {
+  applyVariantVisibility();
   const t = e.target;
   const ds = t.dataset || {};
   if (ds.sliderFor) {
@@ -2377,6 +2402,7 @@ $('params').addEventListener('input', (e) => {
   $('promptPreview').hidden = true;
 });
 $('params').addEventListener('change', (e) => {
+  applyVariantVisibility();
   const t = e.target;
   if (t.dataset && t.dataset.uploadFor) {
     const file = t.files && t.files[0];
