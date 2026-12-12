@@ -44,7 +44,9 @@ pub(crate) fn diag_json(d: &comfyc_syntax::Diagnostic, source: &str) -> Value {
     })
 }
 
-pub(crate) fn prepare_diags(mut diags: Vec<comfyc_syntax::Diagnostic>) -> Vec<comfyc_syntax::Diagnostic> {
+pub(crate) fn prepare_diags(
+    mut diags: Vec<comfyc_syntax::Diagnostic>,
+) -> Vec<comfyc_syntax::Diagnostic> {
     let mut seen: HashSet<(String, usize, usize, String)> = HashSet::new();
     diags.retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     diags.sort_by_key(|d| (d.span.start, d.code.clone()));
@@ -264,7 +266,10 @@ pub(crate) fn virtual_entry_path(
 }
 
 /// エントリからの相対パス (`/` 区切り)。範囲外はベース名へ落とす (CLI と同規則)。
-pub(crate) fn relative_module_path(entry_dir: &std::path::Path, module_path: &std::path::Path) -> String {
+pub(crate) fn relative_module_path(
+    entry_dir: &std::path::Path,
+    module_path: &std::path::Path,
+) -> String {
     if let Ok(rel) = module_path.strip_prefix(entry_dir) {
         let mut parts: Vec<String> = Vec::new();
         let mut ok = true;
@@ -749,4 +754,3 @@ pub(crate) fn handle_format(mut request: Request) {
         }
     }
 }
-

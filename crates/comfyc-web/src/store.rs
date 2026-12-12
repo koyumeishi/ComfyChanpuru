@@ -185,7 +185,13 @@ impl GenerateStore {
 
     /// recipe を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
     /// 追加/更新後のエントリ (コピー) を返す。
-    pub(crate) fn upsert_recipe(&mut self, id: String, name: String, recipe: Value, now: u64) -> SavedRecipe {
+    pub(crate) fn upsert_recipe(
+        &mut self,
+        id: String,
+        name: String,
+        recipe: Value,
+        now: u64,
+    ) -> SavedRecipe {
         if let Some(existing) = self.recipes.iter_mut().find(|b| b.id == id) {
             existing.name = name;
             existing.recipe = recipe;
@@ -345,7 +351,12 @@ pub(crate) fn recipe_display_name(recipe: &Value, explicit: &str) -> String {
 }
 
 /// ComfyUI 本体から画像を取るプロキシ URL (サーバ URL を直接指定する形)。
-pub(crate) fn view_url_for_server(server: &str, filename: &str, subfolder: &str, ty: &str) -> String {
+pub(crate) fn view_url_for_server(
+    server: &str,
+    filename: &str,
+    subfolder: &str,
+    ty: &str,
+) -> String {
     format!(
         "/api/view?server={}&filename={}&subfolder={}&type={}",
         percent_encode(server.trim_end_matches('/')),
@@ -354,5 +365,3 @@ pub(crate) fn view_url_for_server(server: &str, filename: &str, subfolder: &str,
         percent_encode(ty),
     )
 }
-
-

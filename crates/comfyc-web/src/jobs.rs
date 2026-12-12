@@ -462,4 +462,3 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
         }
     }
 }
-

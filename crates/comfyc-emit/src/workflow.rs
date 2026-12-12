@@ -1,6 +1,6 @@
 use super::*;
-use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 
 /// グラフを UI 形式 workflow.json に変換する (03 §3)。
 ///
@@ -517,4 +517,3 @@ fn link_type(
     }
     "*".to_owned()
 }
-

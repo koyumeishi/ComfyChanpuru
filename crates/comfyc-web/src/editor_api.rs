@@ -360,7 +360,6 @@ pub(crate) fn upload_response(uploaded: &Value, size: usize) -> Value {
     })
 }
 
-
 /// Node Library 用: 全クラスの概要 (名前・表示名・カテゴリ・提供元) を返す。
 /// サイドバーはこれを Category (スラッシュ階層) / Provider (ドット階層) に
 /// グルーピングしてツリー表示する。
@@ -436,4 +435,3 @@ pub(crate) fn handle_node_detail(request: Request, state: &State, query: &str) {
         }),
     );
 }
-

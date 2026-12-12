@@ -339,7 +339,6 @@ fn query_params(query: &str) -> HashMap<String, String> {
         .collect()
 }
 
-
 mod compile;
 mod editor_api;
 mod generate_api;
@@ -380,9 +379,15 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/completion") => editor_api::handle_completion(request, state),
         (Method::Post, "/api/hover") => editor_api::handle_hover(request, state),
         (Method::Post, "/api/definition") => editor_api::handle_definition(request, state),
-        (Method::Post, "/api/generate/upload-image") => generate_api::handle_upload_image(request, &query),
-        (Method::Post, "/api/generate/use-as-input") => generate_api::handle_use_as_input(request, state),
-        (Method::Get, "/api/generate/combo-options") => generate_api::handle_combo_options(request, &query),
+        (Method::Post, "/api/generate/upload-image") => {
+            generate_api::handle_upload_image(request, &query)
+        }
+        (Method::Post, "/api/generate/use-as-input") => {
+            generate_api::handle_use_as_input(request, state)
+        }
+        (Method::Get, "/api/generate/combo-options") => {
+            generate_api::handle_combo_options(request, &query)
+        }
         (Method::Get, "/api/node") => editor_api::handle_node_detail(request, state, &query),
         (Method::Get, "/api/samples") => editor_api::handle_samples(request),
         (Method::Get, "/api/library") => editor_api::handle_library(request, state),
@@ -393,26 +398,48 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/api/project") => compile::handle_get_project(request, state),
         (Method::Post, "/api/project") => compile::handle_set_project(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
-        (Method::Get, "/api/generate/library") => generate_api::handle_saved_recipes_list(request, state),
-        (Method::Post, "/api/generate/library") => generate_api::handle_saved_recipe_save(request, state),
+        (Method::Get, "/api/generate/library") => {
+            generate_api::handle_saved_recipes_list(request, state)
+        }
+        (Method::Post, "/api/generate/library") => {
+            generate_api::handle_saved_recipe_save(request, state)
+        }
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
         }
-        (Method::Get, "/api/generate/input-files") => generate_api::handle_input_files(request, &query),
+        (Method::Get, "/api/generate/input-files") => {
+            generate_api::handle_input_files(request, &query)
+        }
         (Method::Get, "/api/generate/history") => generate_api::handle_history_list(request, state),
-        (Method::Post, "/api/generate/history/clear") => generate_api::handle_history_clear(request, state),
-        (Method::Post, "/api/generate/handoff") => generate_api::handle_handoff_save(request, state),
+        (Method::Post, "/api/generate/history/clear") => {
+            generate_api::handle_history_clear(request, state)
+        }
+        (Method::Post, "/api/generate/handoff") => {
+            generate_api::handle_handoff_save(request, state)
+        }
         (Method::Get, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_get(request, state, &p["/api/generate/library/".len()..]);
+            generate_api::handle_saved_recipe_get(
+                request,
+                state,
+                &p["/api/generate/library/".len()..],
+            );
         }
         (Method::Delete, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_delete(request, state, &p["/api/generate/library/".len()..]);
+            generate_api::handle_saved_recipe_delete(
+                request,
+                state,
+                &p["/api/generate/library/".len()..],
+            );
         }
         (Method::Get, p) if p.starts_with("/api/generate/history/") => {
             generate_api::handle_history_get(request, state, &p["/api/generate/history/".len()..]);
         }
         (Method::Delete, p) if p.starts_with("/api/generate/history/") => {
-            generate_api::handle_history_delete(request, state, &p["/api/generate/history/".len()..]);
+            generate_api::handle_history_delete(
+                request,
+                state,
+                &p["/api/generate/history/".len()..],
+            );
         }
         (Method::Get, p) if p.starts_with("/api/generate/handoff/") => {
             generate_api::handle_handoff_get(request, state, &p["/api/generate/handoff/".len()..]);
@@ -426,7 +453,6 @@ fn handle(request: Request, state: &State) {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

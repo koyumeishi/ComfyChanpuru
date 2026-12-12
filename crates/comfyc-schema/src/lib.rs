@@ -469,8 +469,7 @@ fn normalize_node(class: &str, entry: &Value) -> Option<NodeSchema> {
             for (idx, tid) in mts.iter().enumerate() {
                 if let Some(tid) = tid.as_str() {
                     if let Some(input_names) = template_id_to_input.get(tid) {
-                        node.matchtype_outputs
-                            .push((idx, input_names.clone()));
+                        node.matchtype_outputs.push((idx, input_names.clone()));
                     }
                 }
             }

@@ -2950,8 +2950,7 @@ impl<'a> Checker<'a> {
                 let group_ok = match &req.kind {
                     InputKind::Widget { spec, .. } => match &spec.dynamic_group {
                         Some(tpl) => {
-                            tpl.min == 0
-                                || dyn_group_subs.iter().any(|s| s.parent == req.name)
+                            tpl.min == 0 || dyn_group_subs.iter().any(|s| s.parent == req.name)
                         }
                         None => false,
                     },
@@ -2970,9 +2969,7 @@ impl<'a> Checker<'a> {
         // COMFY_MATCHTYPE_V3 出力は連携入力の接続型に従う。
         // 複数入力が連携する場合は接続型が一意なときだけ追随し、曖昧なら any。
         let out_ty = |idx: usize, raw: &str| -> Ty {
-            if let Some((_, input_names)) =
-                node.matchtype_outputs.iter().find(|(i, _)| *i == idx)
-            {
+            if let Some((_, input_names)) = node.matchtype_outputs.iter().find(|(i, _)| *i == idx) {
                 let mut found: Option<Ty> = None;
                 for input_name in input_names {
                     if let Some(t) = arg_tys.get(input_name) {

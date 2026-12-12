@@ -451,12 +451,12 @@ pub graph g() {
 "#;
     let source = write(&dir, "g.chanpuru", src);
     let out_dir = dir.join("out");
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stderr={stderr}");
-    let prompt: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap(),
-    )
-    .unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap())
+            .unwrap();
     let node = prompt
         .as_object()
         .unwrap()

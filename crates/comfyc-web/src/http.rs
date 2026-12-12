@@ -65,7 +65,6 @@ pub(crate) fn respond_json(request: Request, status: u16, value: Value) {
     respond_text(request, status, "application/json", &body);
 }
 
-
 pub(crate) fn content_type_for(filename: &str) -> &'static str {
     let lower = filename.to_ascii_lowercase();
     if lower.ends_with(".png") {
@@ -114,4 +113,3 @@ pub(crate) fn percent_encode(s: &str) -> String {
     }
     out
 }
-

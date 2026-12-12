@@ -239,9 +239,9 @@ impl Lowerer {
                     None => break,
                 }
                 if cur.peek_token_kind_at(0) == Some(SyntaxKind::Dot)
-                    && cur.peek_token_kind_at(1).is_some_and(|k| {
-                        k.is_name() || k == SyntaxKind::Int
-                    })
+                    && cur
+                        .peek_token_kind_at(1)
+                        .is_some_and(|k| k.is_name() || k == SyntaxKind::Int)
                 {
                     cur.eat_token(SyntaxKind::Dot);
                     continue;
@@ -741,7 +741,9 @@ impl Lowerer {
                 let mut i = 0;
                 while i < elems.len() {
                     match token_kind(&elems[i]) {
-                        Some(SyntaxKind::LBrace) | Some(SyntaxKind::RBrace) | Some(SyntaxKind::Comma) => {
+                        Some(SyntaxKind::LBrace)
+                        | Some(SyntaxKind::RBrace)
+                        | Some(SyntaxKind::Comma) => {
                             i += 1;
                         }
                         _ => {
@@ -864,9 +866,9 @@ impl<'a> Cur<'a> {
             match self.peek_token_kind_at(i) {
                 Some(SyntaxKind::Eq) => return true,
                 Some(SyntaxKind::Dot)
-                    if self.peek_token_kind_at(i + 1).is_some_and(|k| {
-                        k.is_name() || k == SyntaxKind::Int
-                    }) =>
+                    if self
+                        .peek_token_kind_at(i + 1)
+                        .is_some_and(|k| k.is_name() || k == SyntaxKind::Int) =>
                 {
                     i += 2;
                 }

@@ -1057,7 +1057,11 @@ impl Builder {
                     self.bump();
                     if !self.eat(SyntaxKind::Colon) {
                         let span = self.cur_span();
-                        self.err("CCP0101", span, "expected ':' after field name in record literal");
+                        self.err(
+                            "CCP0101",
+                            span,
+                            "expected ':' after field name in record literal",
+                        );
                         break;
                     }
                     self.expr(0);
@@ -1141,9 +1145,9 @@ impl Builder {
                         break;
                     }
                     Some(SyntaxKind::Dot)
-                        if self.sig_leaf(i + 1).is_some_and(|l| {
-                            l.kind.is_name() || l.kind == SyntaxKind::Int
-                        }) =>
+                        if self
+                            .sig_leaf(i + 1)
+                            .is_some_and(|l| l.kind.is_name() || l.kind == SyntaxKind::Int) =>
                     {
                         i += 2;
                     }

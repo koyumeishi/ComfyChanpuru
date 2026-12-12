@@ -202,7 +202,6 @@ pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     None
 }
 
-
 mod prompt;
 mod recipe;
 mod workflow;

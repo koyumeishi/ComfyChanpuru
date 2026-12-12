@@ -221,17 +221,17 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     let generate = app.get("/generate");
     assert!(generate.contains("200"), "generate response: {generate}");
     for needle in [
-        "recipeFile",    // file から開く (従来)
-        "recipePaste",   // paste で入力
-        "loadPasteBtn",  // paste 読み込みボタン
-        "recipeSidebar",  // 左サイドバー (折りたたみ式)
-        "sidebarToggle",  // サイドバー開閉ボタン
-        "topbarLeft",     // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
-        "savedList",      // 保存済みライブラリ一覧 (サイドバー内)
-        "flashCopyButton", // コピー成否のボタン表示
+        "recipeFile",       // file から開く (従来)
+        "recipePaste",      // paste で入力
+        "loadPasteBtn",     // paste 読み込みボタン
+        "recipeSidebar",    // 左サイドバー (折りたたみ式)
+        "sidebarToggle",    // サイドバー開閉ボタン
+        "topbarLeft",       // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
+        "savedList",        // 保存済みライブラリ一覧 (サイドバー内)
+        "flashCopyButton",  // コピー成否のボタン表示
         "paramChooser",     // 画像投入先の選択ダイアログ
         "chooseFileParam",  // 複数候補時の投入先選択
-        "recipeTree",     // Recipe ツリー (階層表示)
+        "recipeTree",       // Recipe ツリー (階層表示)
         "renderRecipeTree", // ツリー描画
         "recipeExamples",   // 生成例ストリップ
         "/api/generate/recipes",
@@ -253,9 +253,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sliderFor",
         "colorInput",
         "colorPickerFor",
-        "colorPopWheel",    // 円環+三角 (HSV) ピッカー面
-        "drawColorWheel",   // 円環+三角の描画
-        "Hue wheel",        // 面切替ボタン
+        "colorPopWheel",  // 円環+三角 (HSV) ピッカー面
+        "drawColorWheel", // 円環+三角の描画
+        "Hue wheel",      // 面切替ボタン
         // descriptor の widget 明示 (08-generate-widgets.md): color chart /
         // list bool checkbox / bool-enum の on/off ラベル
         "element_widget",
@@ -882,8 +882,7 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     std::fs::write(examples_dir.join("txt2img-wide.png"), "fake-png-bytes")
         .expect("write example image");
     // 別 recipe の例は混ざらない。
-    std::fs::write(examples_dir.join("other-01.values.json"), r#"{}"#)
-        .expect("write other values");
+    std::fs::write(examples_dir.join("other-01.values.json"), r#"{}"#).expect("write other values");
 
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
@@ -904,11 +903,22 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
         "recipe id: {body}"
     );
     assert!(body.contains("\"paramCount\":1"), "param count: {body}");
-    assert!(body.contains("テスト用グラフ"), "recipe description: {body}");
-    assert!(body.contains("\"name\":\"txt2img-wide\""), "example: {body}");
-    assert!(body.contains("\"hasValues\":true"), "example values: {body}");
     assert!(
-        body.contains("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png"),
+        body.contains("テスト用グラフ"),
+        "recipe description: {body}"
+    );
+    assert!(
+        body.contains("\"name\":\"txt2img-wide\""),
+        "example: {body}"
+    );
+    assert!(
+        body.contains("\"hasValues\":true"),
+        "example values: {body}"
+    );
+    assert!(
+        body.contains(
+            "/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png"
+        ),
         "example image url: {body}"
     );
     assert!(
@@ -926,19 +936,27 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     let body = json_body(&resp);
     assert!(body.contains("\"graph\""), "compiled recipe graph: {body}");
     assert!(body.contains("テスト用グラフ"), "meta description: {body}");
-    assert!(body.contains("2行目の説明"), "meta description line2: {body}");
+    assert!(
+        body.contains("2行目の説明"),
+        "meta description line2: {body}"
+    );
 
     // 生成例画像の配信 (拡張子ベースの Content-Type)。
-    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
+    let resp =
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
     assert!(resp.contains("200"), "example image: {resp}");
     assert!(resp.contains("image/png"), "example content type: {resp}");
     assert!(resp.contains("fake-png-bytes"), "example bytes: {resp}");
 
     // パストラバーサルや未知 stem は弾く。
-    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
+    let resp =
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
     assert!(resp.contains("404"), "traversal must be 404: {resp}");
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Fnope");
-    assert!(resp.contains("400"), "missing recipe entry must be 400: {resp}");
+    assert!(
+        resp.contains("400"),
+        "missing recipe entry must be 400: {resp}"
+    );
 
     app.stop();
     let _ = std::fs::remove_dir_all(&recipe_root);

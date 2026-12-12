@@ -1,8 +1,12 @@
 use super::*;
 use crate::editor_api::upload_response;
-use crate::http::{percent_decode, read_bytes, read_json, respond_json, valid_server_url, MAX_UPLOAD_BYTES};
+use crate::http::{
+    percent_decode, read_bytes, read_json, respond_json, valid_server_url, MAX_UPLOAD_BYTES,
+};
 use crate::recipes::upload_extension_ok;
-use crate::store::{recipe_display_name, save_store_locked, validate_recipe, GenerateStore, MAX_HANDOFFS};
+use crate::store::{
+    recipe_display_name, save_store_locked, validate_recipe, GenerateStore, MAX_HANDOFFS,
+};
 use serde_json::{json, Value};
 use tiny_http::Request;
 
@@ -121,7 +125,6 @@ pub(crate) fn handle_saved_recipe_delete(request: Request, state: &State, id: &s
     save_store_locked(state, &store);
     respond_json(request, 200, json!({"deleted": true, "id": id}));
 }
-
 
 pub(crate) fn handle_history_list(request: Request, state: &State) {
     let store = state.store.lock().unwrap();
@@ -736,4 +739,3 @@ pub(crate) fn input_spec_json(spec: &comfyc_schema::InputSpec, required: bool) -
         }
     }
 }
-

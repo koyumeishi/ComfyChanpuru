@@ -1,6 +1,6 @@
 use super::*;
-use std::collections::HashMap;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 /// `pub graph <name>` 宣言の直前にある連続コメント行 (`//` / `///`) を
 /// ドキュメントとして集める (recipe の `meta.description` 用、03 §4)。
@@ -283,12 +283,7 @@ fn param_variant_condition(
             InputValue::Param { index, .. } => *index,
             _ => return None,
         };
-        let pname = graph
-            .params
-            .iter()
-            .find(|p| p.index == pidx)?
-            .name
-            .clone();
+        let pname = graph.params.iter().find(|p| p.index == pidx)?.name.clone();
         match &cond {
             None => cond = Some((pname, values)),
             Some((cp, cv)) => {

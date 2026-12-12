@@ -86,7 +86,12 @@ pub(crate) fn handle_recipe_get(request: Request, state: &State, recipe_id: &str
     }
 }
 
-pub(crate) fn handle_recipe_example(request: Request, state: &State, recipe_id: &str, filename: &str) {
+pub(crate) fn handle_recipe_example(
+    request: Request,
+    state: &State,
+    recipe_id: &str,
+    filename: &str,
+) {
     // ベース名だけ受け付ける (パストラバーサル防止)。拡張子はメディアのみ。
     let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
     if base.is_empty()
@@ -116,7 +121,8 @@ pub(crate) fn handle_recipe_example(request: Request, state: &State, recipe_id: 
         respond_json(request, 413, json!({"error": "example too large"}));
         return;
     }
-    let header = Header::from_bytes(&b"Content-Type"[..], content_type_for(base).as_bytes()).unwrap();
+    let header =
+        Header::from_bytes(&b"Content-Type"[..], content_type_for(base).as_bytes()).unwrap();
     let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
     let resp = Response::from_data(bytes)
         .with_header(header)
@@ -178,7 +184,9 @@ pub(crate) fn compile_recipe_entry(
             .map(|d| format!("{}: {}", d.code, d.message))
             .unwrap_or_else(|| "compile failed".to_owned())
     })?;
-    let recipe = ok.recipe.ok_or_else(|| "recipe emit produced nothing".to_owned())?;
+    let recipe = ok
+        .recipe
+        .ok_or_else(|| "recipe emit produced nothing".to_owned())?;
     Ok((ok.graph_name, recipe))
 }
 
@@ -472,8 +480,6 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-
 pub(crate) fn upload_extension_ok(filename: &str) -> bool {
     media_kind_of_filename(filename).is_some()
 }
-

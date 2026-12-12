@@ -159,4 +159,3 @@ fn fill_group_defaults(
         }
     }
 }
-
