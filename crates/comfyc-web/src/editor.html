@@ -33,9 +33,17 @@ __COMFYC_CSS__
     <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
     <span>Run</span>
   </button>
-  <button id="compileBtn" class="primaryBtn" title="Build Recipe from the DSL and open it in Generate mode (always builds the latest source first)">
+  <button id="buildBtn" class="ghostBtn" title="Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
+    <span>Build</span>
+  </button>
+  <button id="compileBtn" class="primaryBtn" title="Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
     <span class="buildLabel">Build &amp; Open in Generate</span>
+  </button>
+  <button id="openComfyBtn" class="ghostBtn" title="Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+    <span>ComfyUI</span>
   </button>
   <button id="settingsBtn" class="iconBtn" title="Settings (backend URL, project directory, schema)" aria-label="Settings">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -150,9 +158,8 @@ __COMFYC_CSS__
               <button id="downloadOutBtn">Download</button>
             </div>
             <pre class="out" id="outView">(Build / Run 後に生成物がここに表示されます)</pre>
-            <div class="artFooter">
+            <div class="artFooter hidden" id="workflowActions">
               <button id="copyWorkflowBtn" title="Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)">Copy Workflow</button>
-              <button id="openComfyBtn" title="Copy workflow.json to the clipboard, then open the ComfyUI web app — paste it there yourself">Open in ComfyUI ↗</button>
               <span id="openComfyMsg"></span>
               <span class="muted artNote">ComfyUI への貼り付けはユーザー側で行います。</span>
             </div>
@@ -170,11 +177,9 @@ __COMFYC_CSS__
 </div>
 
 <footer id="statusbar">
-  <span class="stItem">DSL</span>
+  <span class="stItem" id="stLsp" title="comfyc-web 内蔵の LSP (補完・診断)">LSP —</span>
   <span class="stSep">·</span>
-  <span class="stItem" id="stLsp">LSP —</span>
-  <span class="stSep">·</span>
-  <span class="stItem" id="stBackend">Backend —</span>
+  <span class="stItem" id="stBackend" title="ComfyUI サーバへの接続状態">ComfyUI —</span>
   <span class="stSep">·</span>
   <span class="stItem muted" id="stSchema">schema: —</span>
   <button id="diagSummary" class="stLink" title="Open Problems">no diagnostics</button>

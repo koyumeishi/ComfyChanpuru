@@ -69,9 +69,9 @@ function setBackendStatus(state) {
   const el = $('stBackend');
   if (!el) return;
   el.classList.remove('ok', 'bad');
-  if (state === 'ok') { el.textContent = 'Backend Connected'; el.classList.add('ok'); }
-  else if (state === 'bad') { el.textContent = 'Backend Unavailable'; el.classList.add('bad'); }
-  else { el.textContent = 'Backend —'; }
+  if (state === 'ok') { el.textContent = 'ComfyUI Connected'; el.classList.add('ok'); }
+  else if (state === 'bad') { el.textContent = 'ComfyUI Unavailable'; el.classList.add('bad'); }
+  else { el.textContent = 'ComfyUI —'; }
 }
 function logConsole(msg, cls) {
   const el = $('debugConsole');
@@ -588,6 +588,8 @@ function renderOutput() {
   const v = outputs[currentOut];
   $('outView').textContent = v ? JSON.stringify(v, null, 2) : '(no ' + currentOut + ' output — Build / Run first)';
   $('artifactTitle').textContent = currentOut + '.json';
+  // workflow.json 専用の操作 (Copy Workflow) は workflow 表示中だけ出す。
+  $('workflowActions').classList.toggle('hidden', currentOut !== 'workflow');
   document.querySelectorAll('.artifactItem').forEach(b => {
     b.classList.toggle('active', b.dataset.out === currentOut);
   });
@@ -1748,15 +1750,56 @@ $('downloadOutBtn').addEventListener('click', () => {
   if (v) downloadText(names[currentOut] || 'output.json', JSON.stringify(v, null, 2) + '\n');
 });
 
-// Build & Open in Generate (primary action): 常に最新ソースから Recipe を
-// ビルドしてからサーバ側の handoff に預け、Generate ページ (別タブ) で開く。
-// (編集後にコンパイルし直していない古い recipe を送らないため「変わってない」を防ぐ。)
+// Build (単独コマンド): prompt.json / workflow.json / recipe.json を生成して
+// Artifacts に置くだけ。ComfyUI への実行も Generate への遷移も伴わない。
+// 前回のビルドから変更がなければ再ビルドせず Artifacts を開く。
+async function buildOnly() {
+  const btn = $('buildBtn');
+  btn.disabled = true;
+  try {
+    if (!outputStale && outputs.prompt) {
+      logConsole('変更がないため再ビルドをスキップします。');
+      currentOut = 'recipe';
+      renderOutput();
+      showTab('artifacts');
+      return;
+    }
+    logConsole('Build: DSL → prompt.json / workflow.json / recipe.json …');
+    const data = await compile(false);
+    if (!data) {
+      logConsole('Build に失敗しました — Problems を確認してください。', 'logErr');
+      return;
+    }
+    currentOut = 'recipe';
+    renderOutput();
+    showTab('artifacts');
+    const meta = (data.recipe && data.recipe.meta) || {};
+    const name = meta.name || data.graphName || '';
+    logConsole('Built artifacts: recipe.json / prompt.json / workflow.json (' + name + ')', 'logOk');
+    if (meta.description) {
+      logConsole('description: ' + meta.description.split('\n')[0] + ' …', '');
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('buildBtn').addEventListener('click', buildOnly);
+
+// Build & Open in Generate (primary action): 最新の Recipe をビルド (変更が
+// なければ既存の成果物を利用) してからサーバ側の handoff に預け、Generate
+// ページ (別タブ) で開く。(編集後に古い recipe を送らないため「変わってない」を防ぐ。)
 async function sendToGenerate() {
   const server = $('server').value.replace(/\/+$/, '');
   const btn = $('compileBtn');
   btn.disabled = true;
-  logConsole('Build Recipe: DSL → recipe.json …');
-  const data = await compile(false);
+  let data = null;
+  if (!outputStale && outputs.recipe) {
+    logConsole('変更がないため再ビルドをスキップし、既存の Recipe で Generate を開きます。');
+    data = { recipe: outputs.recipe, graphName: outputs.recipe.meta && outputs.recipe.meta.name };
+  } else {
+    logConsole('Build Recipe: DSL → recipe.json …');
+    data = await compile(false);
+  }
   if (!data || !data.recipe) { btn.disabled = false; return; } // compile() が Problems を開いて理由を表示済み
   currentOut = 'recipe';
   renderOutput();
@@ -1813,12 +1856,16 @@ $('openComfyBtn').addEventListener('click', async () => {
   const msg = $('openComfyMsg');
   const server = $('server').value.replace(/\/+$/, '');
   if (!/^https?:\/\//.test(server)) {
-    msg.textContent = 'ComfyUI server URL が不正です (http:// / https:// から始まる URL を入力してください): ' + (server || '(empty)');
+    const m = 'ComfyUI server URL が不正です (Settings で http:// / https:// から始まる URL を入力してください): ' + (server || '(empty)');
+    msg.textContent = m;
+    logConsole(m, 'logErr');
+    setSettingsOpen(true);
     return;
   }
   const wf = await ensureWorkflow();
   if (!wf) {
     msg.textContent = 'workflow のビルドに失敗しました — Problems を確認してください。';
+    logConsole('workflow のビルドに失敗しました — Problems を確認してください。', 'logErr');
     return;
   }
   try {

@@ -663,6 +663,74 @@ pub(crate) fn handle_check(mut request: Request, state: &State) {
     );
 }
 
+/// プロジェクトディレクトリ (とライブラリ探索パス) 配下の `*.chanpuru` の
+/// 内容指紋。エントリ以外の依存ファイルが変わってもキャッシュが効かない
+/// ようにする。読めない/大きすぎる場合は None (キャッシュしない)。
+fn project_files_fingerprint(dirs: &[&std::path::Path]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = dirs.iter().map(|d| d.to_path_buf()).collect();
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).ok()?;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                // 隠しディレクトリ (.git 等) は辿らない
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if !name.starts_with('.') {
+                    stack.push(p);
+                }
+            } else if p.extension().map(|e| e == "chanpuru").unwrap_or(false) {
+                paths.push(p);
+            }
+        }
+        if paths.len() > 512 {
+            return None;
+        }
+    }
+    paths.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for p in paths {
+        let bytes = std::fs::read(&p).ok()?;
+        if bytes.len() > 1_000_000 {
+            return None;
+        }
+        p.to_string_lossy().hash(&mut hasher);
+        bytes.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// コンパイル応答キャッシュのキー。ソース・要求フラグ・プロジェクトファイル群・
+/// スキーマ指紋が全て一致するときだけヒットする。
+fn compile_cache_key(
+    source: &str,
+    graph_name: Option<&str>,
+    want_workflow: bool,
+    want_recipe: bool,
+    ctx: &ProjectContext,
+    schema_fingerprint: &str,
+) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    graph_name.hash(&mut hasher);
+    want_workflow.hash(&mut hasher);
+    want_recipe.hash(&mut hasher);
+    schema_fingerprint.hash(&mut hasher);
+    let mut dirs: Vec<&std::path::Path> = Vec::new();
+    if let Some(d) = &ctx.dir {
+        dirs.push(d.as_path());
+    }
+    for d in &ctx.lib_paths {
+        dirs.push(d.as_path());
+    }
+    if !dirs.is_empty() {
+        project_files_fingerprint(&dirs)?.hash(&mut hasher);
+    }
+    Some(format!("{:016x}", hasher.finish()))
+}
+
 pub(crate) fn handle_compile(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
@@ -695,6 +763,22 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
     };
 
     let ctx = ProjectContext::from_request(&parsed, state);
+    // 未変更の再ビルド回避: ソース+依存ファイル+スキーマが同一ならキャッシュを返す。
+    let cache_key = compile_cache_key(
+        source,
+        graph_name,
+        want_workflow,
+        want_recipe,
+        &ctx,
+        &schema.fingerprint(),
+    );
+    if let Some(key) = &cache_key {
+        let hit = state.compile_cache.lock().unwrap().get(key).cloned();
+        if let Some(body) = hit {
+            respond_json(request, 200, body);
+            return;
+        }
+    }
     match compile_source(
         source,
         &schema,
@@ -714,6 +798,13 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
             }
             if let Some(b) = ok.recipe {
                 body["recipe"] = b;
+            }
+            if let Some(key) = &cache_key {
+                let mut cache = state.compile_cache.lock().unwrap();
+                if cache.len() > 64 {
+                    cache.clear();
+                }
+                cache.insert(key.clone(), body.clone());
             }
             respond_json(request, 200, body);
         }

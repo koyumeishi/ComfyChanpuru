@@ -116,6 +116,9 @@ struct State {
     /// generate 用 Recipe の探索ルート (起動時に決まる。Recipe はファイルから
     /// 毎回発見されるため、編集は再起動なしで反映される)。
     recipe_dirs: Vec<PathBuf>,
+    /// /api/compile の成功応答キャッシュ (キー = ソース+依存ファイル+スキーマの指紋)。
+    /// 未変更の再ビルドを即応答するためのもので、最大件数を超えたら全消しする。
+    compile_cache: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 #[derive(Default)]
@@ -177,6 +180,7 @@ fn main() {
             lib_paths,
         })),
         recipe_dirs,
+        compile_cache: Arc::new(Mutex::new(HashMap::new())),
     });
     let server = Server::http((args.host.as_str(), args.port)).expect("bind comfyc-web server");
     // 起動ログは stdout へベストエフォートで出す (パイプ切断時に落とさない)

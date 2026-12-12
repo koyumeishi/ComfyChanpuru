@@ -237,6 +237,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/backend",
         "id=\"vimCursor\"",
         "updateVimCursor",
+        "id=\"buildBtn\"",
+        "buildOnly",
+        "ComfyUI Connected",
+        "id=\"openComfyBtn\"",
     ] {
         assert!(
             editor.contains(needle),
@@ -254,6 +258,8 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "renderRecipePreview",
         "Preview in Generate",
         "Debug Run",
+        "Backend Connected",
+        "Backend Unavailable",
     ] {
         assert!(
             !editor.contains(absent),
@@ -491,6 +497,13 @@ fn app_check_compile_format_endpoints() {
         "embedded source format: {b}"
     );
     assert!(b.contains("\"source_sha256\""), "embedded source meta: {b}");
+    // 未変更の再コンパイルはキャッシュから同一応答を返す (2回目も成功し内容一致)。
+    let resp2 = app.post_json("/api/compile", &body);
+    assert!(resp2.contains("200"), "second compile response: {resp2}");
+    assert!(
+        json_body(&resp2).contains("ImageScaleBy"),
+        "second compile must return the same prompt: {resp2}"
+    );
 
     // compile 失敗時は 400 + 診断
     let resp = app.post_json("/api/compile", bad);

@@ -5,7 +5,7 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 
 - **Editor は作る場所。Generate は使う場所。**
 - DSL Editor がワークフロー定義の中心。Node Canvas / 双方向編集は導入しない。
-- Editor の主要な成果物は Recipe（`recipe.json`）。`prompt.json` は Debug Run 用、
+- Editor の主要な成果物は Recipe（`recipe.json`）。`prompt.json` は Run 用、
   `workflow.json` は ComfyUI Web app への手貼り用。
 - ComfyUI はバックエンドとして扱い、日常的な導線には置かない。
 
@@ -22,9 +22,9 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 │ ◨  │ API Reference │  1  let model = ...                             │
 │    │               │                                                  │
 ├────┴───────────────┴──────────────────────────────────────────────────┤
-│ Problems  Debug Console  Artifacts  Results                [⌄]     │
+│ Problems  Console  Artifacts  Results                [⌄]     │
 ├──────────────────────────────────────────────────────────────────────┤
-│ DSL · LSP Ready · Backend Connected                     Ln 28, Col 12│
+│ LSP Ready · ComfyUI Connected                     Ln 28, Col 12│
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -41,6 +41,7 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 | 操作 | 意味 |
 |---|---|
 | **Build & Open in Generate**（Primary） | 最新ソースから `recipe.json` をビルドし Generate mode で開く（Editor の作業フローはこれ1本） |
+| **Build** | `prompt.json` / `workflow.json` / `recipe.json` の生成だけを行う（実行・遷移なし）。前回ビルドから変更がなければ再ビルドしない |
 | **Run**（Secondary） | DSL をコンパイルして `prompt.json` を ComfyUI API へ POST し `.chanpuru` の動作確認をする |
 | **Copy Workflow** | `workflow.json` を Clipboard へコピー |
 | **Open in ComfyUI** | `workflow.json` をコピーしてから ComfyUI Web app を開く（貼り付けはユーザー側） |
@@ -53,10 +54,12 @@ Recipe Preview（右 Inspector）は置かない。`recipe.json` の中身は Ar
 
 Backend URL / Sync Nodes / Schema File / Project Directory は Settings
 ダイアログ（歯車アイコン）へ集約する。Status Bar には接続状態だけを表示する
-（`DSL · LSP Ready · Backend Connected`）。接続状態は 5 秒間隔の死活確認
+（`LSP Ready · ComfyUI Connected` — LSP は comfyc-web 内蔵機能、
+ComfyUI はバックエンドサーバの接続状態）。接続状態は 5 秒間隔の死活確認
 （`GET /api/backend` → ComfyUI の `/system_stats`）で更新され、サーバ停止時には
-速やかに「Backend Unavailable」へ切り替わる。comfyc-web 自体への通信エラーも
-Problems パネルに表示される（握りつぶさない）。
+速やかに「ComfyUI Unavailable」へ切り替わる。comfyc-web 自体への通信エラーも
+Problems パネルに表示される（握りつぶさない）。「Open in ComfyUI」は
+ヘッダーの ComfyUI ボタンから行う（生成物をコピーして Web app を開く）。
 
 ## Recipe の description（doc comment）
 
