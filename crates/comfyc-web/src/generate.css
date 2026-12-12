@@ -1,11 +1,15 @@
   body { font-family: system-ui, sans-serif; margin: 1rem auto 2rem; max-width: 1280px; padding: 0 .8rem 2rem; background: #16181d; color: #e8eaed; }
   h1 { font-size: 1.25rem; margin: .2rem 0 0; }
   h2 { font-size: 1rem; margin: 0 0 .5rem; }
-  .topbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; flex-wrap: wrap; }
-  .topbar nav { font-size: .85rem; margin-top: .15rem; }
-  .serverBox { display: flex; align-items: center; gap: .5rem; }
-  .serverBox label { margin: 0; }
-  .serverBox input { width: 250px; max-width: 60vw; }
+  /* 上部は一行: [☰ Recipes] タイトル Editorリンク ... ComfyUI URL (幅が足りない時だけ折れる) */
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: .35rem 1rem; flex-wrap: wrap; }
+  .topbarLeft { display: flex; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; min-width: 0; }
+  .topbarLeft h1 { margin: 0; }
+  .topbarLeft nav { font-size: .85rem; margin-top: 0; white-space: nowrap; }
+  .topbarLeft #sidebarToggle { margin-top: 0; flex: none; white-space: nowrap; }
+  .serverBox { display: flex; align-items: center; gap: .5rem; flex: none; }
+  .serverBox label { margin: 0; flex: none; white-space: nowrap; }
+  .serverBox input { width: 250px; max-width: 60vw; flex: none; }
   .layout { display: grid; grid-template-columns: minmax(370px, 520px) 1fr; gap: 1rem; align-items: start; margin-top: .8rem; }
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
   .card { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .55rem .7rem; margin-top: .7rem; }

@@ -226,6 +226,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "loadPasteBtn",  // paste 読み込みボタン
         "recipeSidebar",  // 左サイドバー (折りたたみ式)
         "sidebarToggle",  // サイドバー開閉ボタン
+        "topbarLeft",     // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
         "savedList",      // 保存済みライブラリ一覧 (サイドバー内)
         "flashCopyButton", // コピー成否のボタン表示
         "paramChooser",     // 画像投入先の選択ダイアログ
