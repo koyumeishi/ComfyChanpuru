@@ -46,9 +46,7 @@ impl ConstEvalError {
         match self {
             ConstEvalError::DivisionByZero => "division by zero in constant arithmetic",
             ConstEvalError::Overflow => "integer overflow in constant arithmetic",
-            ConstEvalError::NonFiniteResult => {
-                "non-finite float result in constant arithmetic"
-            }
+            ConstEvalError::NonFiniteResult => "non-finite float result in constant arithmetic",
             ConstEvalError::UnsupportedOperands => {
                 "unsupported operand types in constant arithmetic"
             }
@@ -72,15 +70,11 @@ pub fn eval_binary_const(
 ) -> Result<ConstValue, ConstEvalError> {
     match op {
         BinOp::And => match (l, r) {
-            (ConstValue::Bool(a), ConstValue::Bool(b)) => {
-                Ok(ConstValue::Bool(*a && *b))
-            }
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => Ok(ConstValue::Bool(*a && *b)),
             _ => Err(ConstEvalError::UnsupportedOperands),
         },
         BinOp::Or => match (l, r) {
-            (ConstValue::Bool(a), ConstValue::Bool(b)) => {
-                Ok(ConstValue::Bool(*a || *b))
-            }
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => Ok(ConstValue::Bool(*a || *b)),
             _ => Err(ConstEvalError::UnsupportedOperands),
         },
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -95,59 +89,57 @@ pub fn eval_binary_const(
             };
             Ok(ConstValue::Bool(v))
         }
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-            match (l, r) {
-                (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
-                    Ok(ConstValue::Str(format!("{a}{b}")))
-                }
-                (ConstValue::Int(a), ConstValue::Int(b)) => {
-                    let v = match op {
-                        BinOp::Add => a.checked_add(*b),
-                        BinOp::Sub => a.checked_sub(*b),
-                        BinOp::Mul => a.checked_mul(*b),
-                        BinOp::Div => {
-                            if *b == 0 {
-                                return Err(ConstEvalError::DivisionByZero);
-                            }
-                            a.checked_div(*b)
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (l, r) {
+            (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
+                Ok(ConstValue::Str(format!("{a}{b}")))
+            }
+            (ConstValue::Int(a), ConstValue::Int(b)) => {
+                let v = match op {
+                    BinOp::Add => a.checked_add(*b),
+                    BinOp::Sub => a.checked_sub(*b),
+                    BinOp::Mul => a.checked_mul(*b),
+                    BinOp::Div => {
+                        if *b == 0 {
+                            return Err(ConstEvalError::DivisionByZero);
                         }
-                        _ => {
-                            if *b == 0 {
-                                return Err(ConstEvalError::DivisionByZero);
-                            }
-                            int_py_rem(*a, *b)
-                        }
-                    };
-                    v.map(ConstValue::Int).ok_or(ConstEvalError::Overflow)
-                }
-                _ => {
-                    let a = const_f64(l).ok_or(ConstEvalError::UnsupportedOperands)?;
-                    let b = const_f64(r).ok_or(ConstEvalError::UnsupportedOperands)?;
-                    let v = match op {
-                        BinOp::Add => a + b,
-                        BinOp::Sub => a - b,
-                        BinOp::Mul => a * b,
-                        BinOp::Div => {
-                            if b == 0.0 {
-                                return Err(ConstEvalError::DivisionByZero);
-                            }
-                            a / b
-                        }
-                        _ => {
-                            if b == 0.0 {
-                                return Err(ConstEvalError::DivisionByZero);
-                            }
-                            float_py_rem(a, b)
-                        }
-                    };
-                    if v.is_finite() {
-                        Ok(ConstValue::Float(v))
-                    } else {
-                        Err(ConstEvalError::NonFiniteResult)
+                        a.checked_div(*b)
                     }
+                    _ => {
+                        if *b == 0 {
+                            return Err(ConstEvalError::DivisionByZero);
+                        }
+                        int_py_rem(*a, *b)
+                    }
+                };
+                v.map(ConstValue::Int).ok_or(ConstEvalError::Overflow)
+            }
+            _ => {
+                let a = const_f64(l).ok_or(ConstEvalError::UnsupportedOperands)?;
+                let b = const_f64(r).ok_or(ConstEvalError::UnsupportedOperands)?;
+                let v = match op {
+                    BinOp::Add => a + b,
+                    BinOp::Sub => a - b,
+                    BinOp::Mul => a * b,
+                    BinOp::Div => {
+                        if b == 0.0 {
+                            return Err(ConstEvalError::DivisionByZero);
+                        }
+                        a / b
+                    }
+                    _ => {
+                        if b == 0.0 {
+                            return Err(ConstEvalError::DivisionByZero);
+                        }
+                        float_py_rem(a, b)
+                    }
+                };
+                if v.is_finite() {
+                    Ok(ConstValue::Float(v))
+                } else {
+                    Err(ConstEvalError::NonFiniteResult)
                 }
             }
-        }
+        },
     }
 }
 
@@ -192,12 +184,42 @@ pub struct MathBuiltin {
 
 /// math ライブラリの組み込み関数一覧。
 pub const MATH_BUILTINS: &[MathBuiltin] = &[
-    MathBuiltin { name: "add", expression: "a + b", op: Some(BinOp::Add), unary: false },
-    MathBuiltin { name: "sub", expression: "a - b", op: Some(BinOp::Sub), unary: false },
-    MathBuiltin { name: "mul", expression: "a * b", op: Some(BinOp::Mul), unary: false },
-    MathBuiltin { name: "div", expression: "a / b", op: Some(BinOp::Div), unary: false },
-    MathBuiltin { name: "mod", expression: "a % b", op: Some(BinOp::Mod), unary: false },
-    MathBuiltin { name: "neg", expression: "-a", op: None, unary: true },
+    MathBuiltin {
+        name: "add",
+        expression: "a + b",
+        op: Some(BinOp::Add),
+        unary: false,
+    },
+    MathBuiltin {
+        name: "sub",
+        expression: "a - b",
+        op: Some(BinOp::Sub),
+        unary: false,
+    },
+    MathBuiltin {
+        name: "mul",
+        expression: "a * b",
+        op: Some(BinOp::Mul),
+        unary: false,
+    },
+    MathBuiltin {
+        name: "div",
+        expression: "a / b",
+        op: Some(BinOp::Div),
+        unary: false,
+    },
+    MathBuiltin {
+        name: "mod",
+        expression: "a % b",
+        op: Some(BinOp::Mod),
+        unary: false,
+    },
+    MathBuiltin {
+        name: "neg",
+        expression: "-a",
+        op: None,
+        unary: true,
+    },
 ];
 
 /// 名前から math 組み込み関数の定義を引く。
@@ -320,7 +342,14 @@ pub fn parse_color_str(s: &str) -> Option<(u8, u8, u8, u8)> {
 
 /// `format_color_value` が受理する形式名。
 pub const COLOR_FORMATS: &[&str] = &[
-    "hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva",
+    "hex",
+    "hex_alpha",
+    "0x",
+    "0x_alpha",
+    "rgb",
+    "rgba",
+    "hsv",
+    "hsva",
 ];
 
 /// 色を整数として出力する形式名 (`.to_int(fmt = ...)` 用)。
@@ -440,7 +469,11 @@ pub struct Node {
 
 impl Node {
     pub fn new(id: impl Into<NodeId>, class: impl Into<ClassRef>) -> Self {
-        Node { id: id.into(), class: class.into(), inputs: BTreeMap::new() }
+        Node {
+            id: id.into(),
+            class: class.into(),
+            inputs: BTreeMap::new(),
+        }
     }
 
     pub fn with_input(mut self, name: impl Into<InputName>, value: InputValue) -> Self {
@@ -572,7 +605,9 @@ fn visit(
     match state.get(&idx) {
         Some(Visit::Permanent) => return Ok(()),
         Some(Visit::Temporary) => {
-            return Err(CycleError { node: graph.nodes[idx].id.clone() });
+            return Err(CycleError {
+                node: graph.nodes[idx].id.clone(),
+            });
         }
         None => {}
     }
@@ -597,8 +632,13 @@ mod tests {
     fn topological_order_puts_dependencies_first() {
         let graph = Graph {
             nodes: vec![
-                Node::new("pos", "CLIPTextEncode")
-                    .with_input("clip", InputValue::Link { node: "ckpt".into(), slot: 1 }),
+                Node::new("pos", "CLIPTextEncode").with_input(
+                    "clip",
+                    InputValue::Link {
+                        node: "ckpt".into(),
+                        slot: 1,
+                    },
+                ),
                 Node::new("ckpt", "CheckpointLoaderSimple"),
             ],
             params: Vec::new(),
@@ -710,10 +750,7 @@ mod tests {
             Ok(ConstValue::Int(514))
         );
         let div = math_builtin("div").expect("div");
-        assert_eq!(
-            eval_math_const(&div, &[i(7), i(2)]),
-            Ok(ConstValue::Int(3))
-        );
+        assert_eq!(eval_math_const(&div, &[i(7), i(2)]), Ok(ConstValue::Int(3)));
         assert_eq!(
             eval_math_const(&div, &[f(7.0), i(2)]),
             Ok(ConstValue::Float(3.5))
@@ -734,9 +771,18 @@ mod tests {
         // 24bit は alpha を落とす。32bit は rgba32 / argb32 の順序を守る。
         assert_eq!(format_color_int_value("#ff8800", "rgb24"), Some(0xFF8800));
         assert_eq!(format_color_int_value("#ff880080", "rgb24"), Some(0xFF8800));
-        assert_eq!(format_color_int_value("#ff8800", "rgba32"), Some(0xFF8800FF));
-        assert_eq!(format_color_int_value("#ff880080", "rgba32"), Some(0xFF880080));
-        assert_eq!(format_color_int_value("#ff880080", "argb32"), Some(0x80FF8800));
+        assert_eq!(
+            format_color_int_value("#ff8800", "rgba32"),
+            Some(0xFF8800FF)
+        );
+        assert_eq!(
+            format_color_int_value("#ff880080", "rgba32"),
+            Some(0xFF880080)
+        );
+        assert_eq!(
+            format_color_int_value("#ff880080", "argb32"),
+            Some(0x80FF8800)
+        );
         // descriptor 形式 (`int:` 接頭辞) も受理する。
         assert_eq!(
             format_color_int_value("#2266ff", "int:rgba32"),
@@ -752,11 +798,17 @@ mod tests {
             nodes: vec![
                 Node::new("a", "X").with_input(
                     "in",
-                    InputValue::Link { node: "b".into(), slot: 0 },
+                    InputValue::Link {
+                        node: "b".into(),
+                        slot: 0,
+                    },
                 ),
                 Node::new("b", "Y").with_input(
                     "in",
-                    InputValue::Link { node: "a".into(), slot: 0 },
+                    InputValue::Link {
+                        node: "a".into(),
+                        slot: 0,
+                    },
                 ),
             ],
             params: Vec::new(),

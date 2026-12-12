@@ -18,8 +18,7 @@ use comfyc_graph::{
     format_color_value, topological_order, ConstValue, CycleError, Graph, InputValue, Param,
 };
 use comfyc_schema::{
-    ConstValue as SchemaConst, InputKind, InputSpec, NodeSchema, SchemaSet, TypeRef,
-    WidgetSpec,
+    ConstValue as SchemaConst, InputKind, InputSpec, NodeSchema, SchemaSet, TypeRef, WidgetSpec,
 };
 use serde_json::{json, Map, Value};
 
@@ -30,7 +29,10 @@ pub enum EmitError {
     /// グラフ中のノードクラスがスキーマに無い (UI 形式変換時に検査)。
     UnknownClass(String),
     /// グラフ中の入力名がスキーマに無い (hidden を含む)。
-    UnknownInput { node: String, input: String },
+    UnknownInput {
+        node: String,
+        input: String,
+    },
 }
 
 impl std::fmt::Display for EmitError {
@@ -121,11 +123,7 @@ impl<'a> SourceEmbed<'a> {
 /// 同梱用にファイル名をベース名へ落とす (パス区切りは `/` と `\` の両方)。
 /// 空・ベース名なしのときは既定名を返す。
 fn source_basename(filename: &str) -> String {
-    let base = filename
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if base.is_empty() {
         "workflow.chanpuru".to_owned()
     } else {
@@ -165,7 +163,10 @@ pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     }
     let nodes = root.get("nodes")?.as_array()?;
     let note_text = |node: &Value| -> Option<String> {
-        if !matches!(node.get("type").and_then(Value::as_str), Some("Note" | "MarkdownNote")) {
+        if !matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("Note" | "MarkdownNote")
+        ) {
             return None;
         }
         node.get("widgets_values")?
@@ -246,10 +247,9 @@ pub fn to_prompt_json_with_schema(
                         let converted;
                         let v = match (format, default) {
                             (Some(f), ConstValue::Str(s)) if f.starts_with("int:") => {
-                                converted =
-                                    comfyc_graph::format_color_int_value(s, f)
-                                        .map(ConstValue::Int)
-                                        .unwrap_or_else(|| default.clone());
+                                converted = comfyc_graph::format_color_int_value(s, f)
+                                    .map(ConstValue::Int)
+                                    .unwrap_or_else(|| default.clone());
                                 &converted
                             }
                             (Some(f), ConstValue::Str(s)) => {
@@ -260,14 +260,17 @@ pub fn to_prompt_json_with_schema(
                             }
                             _ => default,
                         };
-                        inputs.insert(
-                            name.clone(),
-                            const_for_prompt(v, bool_map(name).as_ref()),
-                        );
+                        inputs.insert(name.clone(), const_for_prompt(v, bool_map(name).as_ref()));
                     }
                 }
                 InputValue::Defaulted => {}
             }
+        }
+        // DYNAMICCOMBO: 選択中の選択肢の必須サブ入力が欠落しているとサーバ検証で
+        // 弾かれるため、既定値を持つサブ入力はドットキーで補完する
+        // (フロントエンドが常に全ウィジェット値を送る挙動に合わせる)。
+        if let Some(ns) = schema.and_then(|s| s.get(&node.class)) {
+            fill_dynamic_defaults(ns, &mut inputs);
         }
         let entry = json!({
             "class_type": node.class,
@@ -277,6 +280,49 @@ pub fn to_prompt_json_with_schema(
         root.insert(node.id.clone(), entry);
     }
     Ok(Value::Object(root))
+}
+
+/// DYNAMICCOMBO 親入力について、選択中の選択肢のサブ入力のうち
+/// 既定値を持つものをドットキーで補完する (入れ子も再帰)。
+fn fill_dynamic_defaults(node_schema: &NodeSchema, inputs: &mut Map<String, Value>) {
+    for spec in node_schema
+        .inputs_required
+        .iter()
+        .chain(node_schema.inputs_optional.iter())
+    {
+        if let InputKind::Widget { spec: w, .. } = &spec.kind {
+            if w.dynamic_choices.is_some() {
+                fill_dyn_level(w, &spec.name.clone(), inputs);
+            }
+        }
+    }
+}
+
+fn fill_dyn_level(w: &WidgetSpec, prefix: &str, inputs: &mut Map<String, Value>) {
+    let Some(key) = inputs
+        .get(prefix)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let Some(choice) = w.dynamic_choice(&key).cloned() else {
+        return;
+    };
+    for sub in &choice.inputs {
+        if let InputKind::Widget { ty: sty, spec: sw } = &sub.kind {
+            if sw.autogrow.is_some() {
+                continue;
+            }
+            let full = format!("{prefix}.{}", sub.name);
+            if !inputs.contains_key(&full) && sw.default.is_some() {
+                inputs.insert(full.clone(), schema_default_or_zero(sty, sw));
+            }
+            if sw.dynamic_choices.is_some() {
+                fill_dyn_level(sw, &full, inputs);
+            }
+        }
+    }
 }
 
 /// グラフを UI 形式 workflow.json に変換する (03 §3)。
@@ -366,7 +412,7 @@ pub fn to_workflow_json_with_source(
                         || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
                 })
             });
-            if !autogrow_ok {
+            if !autogrow_ok && !dynamiccombo_expanded_ok(&specs, name) {
                 return Err(EmitError::UnknownInput {
                     node: node.id.clone(),
                     input: name.clone(),
@@ -392,8 +438,10 @@ pub fn to_workflow_json_with_source(
 
         let mut inputs_json: Vec<Value> = Vec::new();
         for (slot, name) in link_names.iter().enumerate() {
-            let InputValue::Link { node: src, slot: src_slot } =
-                &node.inputs[name]
+            let InputValue::Link {
+                node: src,
+                slot: src_slot,
+            } = &node.inputs[name]
             else {
                 unreachable!("link_names only contains links")
             };
@@ -425,35 +473,17 @@ pub fn to_workflow_json_with_source(
         // input_order に載らない widget があれば宣言順で後ろに追加する。
         let mut widgets: Vec<Value> = Vec::new();
         let mut widget_seen: HashSet<&str> = HashSet::new();
-        let push_widget = |spec: &WidgetSpec, ty: &TypeRef, name: &str,
-                               widgets: &mut Vec<Value>| {
-            let value = match node.inputs.get(name) {
-                Some(InputValue::Const(v)) => graph_const_to_widget(v, spec),
-                Some(InputValue::Link { .. }) => schema_default_or_zero(ty, spec),
-                Some(InputValue::Param { index, format }) => match graph.param_default(*index) {
-                    Some(ConstValue::Str(s))
-                        if format.as_deref().is_some_and(|f| f.starts_with("int:")) =>
-                    {
-                        match format.as_deref().and_then(|f| {
-                            comfyc_graph::format_color_int_value(s, f)
-                        }) {
-                            Some(n) => graph_const_to_widget(&ConstValue::Int(n), spec),
-                            None => graph_const_to_widget(
-                                graph.param_default(*index).expect("checked above"),
-                                spec,
-                            ),
-                        }
-                    }
-                    Some(v) => graph_const_to_widget(v, spec),
-                    None => schema_default_or_zero(ty, spec),
-                },
-                Some(InputValue::Defaulted) | None => schema_default_or_zero(ty, spec),
+        let push_widget =
+            |spec: &WidgetSpec, ty: &TypeRef, name: &str, widgets: &mut Vec<Value>| {
+                widgets.push(dynamic_widget_value(graph, node, spec, ty, name));
+                if spec.control_after_generate {
+                    widgets.push(json!("randomize"));
+                }
+                // DYNAMICCOMBO は親キーの直後に選択中サブ入力の値が続く。
+                if spec.dynamic_choices.is_some() {
+                    push_dynamic_sub_widgets(graph, node, spec, name, widgets);
+                }
             };
-            widgets.push(value);
-            if spec.control_after_generate {
-                widgets.push(json!("randomize"));
-            }
-        };
         for name in &node_schema.input_order {
             if !widget_seen.insert(name.as_str()) {
                 continue;
@@ -513,19 +543,14 @@ pub fn to_workflow_json_with_source(
         let node_id = graph
             .nodes
             .iter()
-            .find(|n| {
-                int_id[n.id.as_str()] == node_json["id"].as_i64().unwrap_or(-1)
-            })
+            .find(|n| int_id[n.id.as_str()] == node_json["id"].as_i64().unwrap_or(-1))
             .expect("node exists")
             .id
             .clone();
         let mut outputs = Vec::new();
         for slot in 0..node_schema.outputs.len() {
             let ty = &node_schema.outputs[slot];
-            let name = node_schema
-                .output_names
-                .get(slot)
-                .unwrap_or(ty);
+            let name = node_schema.output_names.get(slot).unwrap_or(ty);
             let slot_links = out_links
                 .get(&(node_id.clone(), slot as u32))
                 .cloned()
@@ -620,14 +645,146 @@ fn spec_for_expanded<'a>(
     if let Some(s) = specs.get(name) {
         return Some(s);
     }
-    specs.values().find(|spec| {
-        spec.autogrow_template().is_some_and(|tpl| {
-            name.strip_prefix(&format!("{}.", spec.name)).is_some_and(|suffix| {
-                tpl.names.iter().any(|n| n == suffix)
-                    || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
+    let autogrow_parent = specs
+        .values()
+        .find(|spec| {
+            spec.autogrow_template().is_some_and(|tpl| {
+                name.strip_prefix(&format!("{}.", spec.name))
+                    .is_some_and(|suffix| {
+                        tpl.names.iter().any(|n| n == suffix)
+                            || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
+                    })
             })
         })
-    }).copied()
+        .copied();
+    if autogrow_parent.is_some() {
+        return autogrow_parent;
+    }
+    // DYNAMICCOMBO サブ入力名 (`size_mode.width`、autogrow 子の展開を含む) は親 spec。
+    let (head, _) = name.split_once('.')?;
+    let parent = specs.get(head).copied()?;
+    match &parent.kind {
+        InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some() => Some(parent),
+        _ => None,
+    }
+}
+
+/// ドット名が DYNAMICCOMBO のサブ入力 (autogrow 子の展開名を含む) か。
+fn dynamiccombo_expanded_ok(
+    specs: &std::collections::HashMap<&str, &comfyc_schema::InputSpec>,
+    name: &str,
+) -> bool {
+    let Some((head, rest)) = name.split_once('.') else {
+        return false;
+    };
+    let Some(parent) = specs.get(head) else {
+        return false;
+    };
+    let InputKind::Widget { spec: w, .. } = &parent.kind else {
+        return false;
+    };
+    if w.dynamic_choices.is_none() {
+        return false;
+    }
+    let segs: Vec<&str> = rest.split('.').collect();
+    if w.dynamic_sub_kind(&segs).is_some() {
+        return true;
+    }
+    // autogrow 子: プレフィックスまでが autogrow で、末尾1セグメントが展開名。
+    for i in 1..segs.len() {
+        if let Some(InputKind::Widget { spec: sw, .. }) = w.dynamic_sub_kind(&segs[..i]) {
+            if let Some(tpl) = &sw.autogrow {
+                let suffix = segs[i];
+                if tpl.names.iter().any(|n| n == suffix)
+                    || (!tpl.prefix.is_empty() && suffix.starts_with(&tpl.prefix))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// widget 1 スロット分の値をグラフ入力から解決する (欠落時はスキーマ既定値)。
+fn dynamic_widget_value(
+    graph: &Graph,
+    node: &comfyc_graph::Node,
+    spec: &WidgetSpec,
+    ty: &TypeRef,
+    name: &str,
+) -> Value {
+    match node.inputs.get(name) {
+        Some(InputValue::Const(v)) => graph_const_to_widget(v, spec),
+        Some(InputValue::Link { .. }) => schema_default_or_zero(ty, spec),
+        Some(InputValue::Param { index, format }) => match graph.param_default(*index) {
+            Some(ConstValue::Str(s))
+                if format.as_deref().is_some_and(|f| f.starts_with("int:")) =>
+            {
+                match format
+                    .as_deref()
+                    .and_then(|f| comfyc_graph::format_color_int_value(s, f))
+                {
+                    Some(n) => graph_const_to_widget(&ConstValue::Int(n), spec),
+                    None => graph_const_to_widget(
+                        graph.param_default(*index).expect("checked above"),
+                        spec,
+                    ),
+                }
+            }
+            Some(v) => graph_const_to_widget(v, spec),
+            None => schema_default_or_zero(ty, spec),
+        },
+        Some(InputValue::Defaulted) | None => schema_default_or_zero(ty, spec),
+    }
+}
+
+/// DYNAMICCOMBO の選択中サブ入力の widget 値を、親キーの直後に積む。
+/// 順序はフロントエンドのシリアライズ規則 (親キー → 子の値) に合わせる。
+fn push_dynamic_sub_widgets(
+    graph: &Graph,
+    node: &comfyc_graph::Node,
+    w: &WidgetSpec,
+    prefix: &str,
+    widgets: &mut Vec<Value>,
+) {
+    let key: Option<String> = match node.inputs.get(prefix) {
+        Some(InputValue::Const(ConstValue::Str(s))) => Some(s.clone()),
+        Some(InputValue::Param { index, .. }) => match graph.param_default(*index) {
+            Some(ConstValue::Str(s)) => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+    .or_else(|| match &w.default {
+        Some(SchemaConst::Str(s)) => Some(s.clone()),
+        _ => None,
+    })
+    .or_else(|| {
+        w.dynamic_choices
+            .as_ref()
+            .and_then(|cs| cs.first())
+            .map(|c| c.key.clone())
+    });
+    let Some(key) = key else { return };
+    let Some(choice) = w.dynamic_choice(&key) else {
+        return;
+    };
+    for sub in &choice.inputs {
+        if let InputKind::Widget { ty: sty, spec: sw } = &sub.kind {
+            if sw.autogrow.is_some() {
+                continue;
+            }
+            let full = format!("{prefix}.{}", sub.name);
+            widgets.push(dynamic_widget_value(graph, node, sw, sty, &full));
+            if sw.control_after_generate {
+                widgets.push(json!("randomize"));
+            }
+            if sw.dynamic_choices.is_some() {
+                push_dynamic_sub_widgets(graph, node, sw, &full, widgets);
+            }
+        }
+    }
 }
 
 fn link_type(
@@ -658,11 +815,7 @@ fn link_type(
 /// - 各 param の使用箇所 (widget 入力) を `json_path` / `json_paths` に記録し、
 ///   アプリは JSON をパッチするだけで値を差し替えられる (再コンパイル不要)
 /// - seed 型 param は `control: "randomize"` を付け、生成時の採番をアプリ側に委ねる
-pub fn to_bundle_json(
-    graph: &Graph,
-    schema: &SchemaSet,
-    name: &str,
-) -> Result<Value, EmitError> {
+pub fn to_bundle_json(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
     to_bundle_json_with_source(graph, schema, name, None)
 }
 
@@ -714,8 +867,7 @@ pub fn to_bundle_json_with_source(
     if !graph.variants.is_empty() {
         let mut variant_values: Vec<Value> = Vec::new();
         for variant in &graph.variants {
-            let variant_prompt =
-                to_prompt_json_with_schema(&variant.graph, Some(schema))?;
+            let variant_prompt = to_prompt_json_with_schema(&variant.graph, Some(schema))?;
             let mut when = serde_json::Map::new();
             for (index, value) in &variant.when {
                 if let Some(param) = graph.params.iter().find(|p| p.index == *index) {
@@ -887,8 +1039,16 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
             .filter_map(|r| r.max.as_ref())
             .filter_map(|c| schema_const_plain(c).as_f64())
             .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a: f64| a.min(v))));
-        let declared_min = param.min.as_ref().map(graph_const_plain).and_then(|v| v.as_f64());
-        let declared_max = param.max.as_ref().map(graph_const_plain).and_then(|v| v.as_f64());
+        let declared_min = param
+            .min
+            .as_ref()
+            .map(graph_const_plain)
+            .and_then(|v| v.as_f64());
+        let declared_max = param
+            .max
+            .as_ref()
+            .map(graph_const_plain)
+            .and_then(|v| v.as_f64());
         let eff_min = match (declared_min, widget_min) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -904,10 +1064,7 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
             desc["max"] = number_json(mx, kind == "int");
         }
         // 排他上限が実際に効くのは採用された上限が宣言側のときだけ。
-        if param.max_exclusive
-            && declared_max.is_some()
-            && declared_max == eff_max
-        {
+        if param.max_exclusive && declared_max.is_some() && declared_max == eff_max {
             desc["max_exclusive"] = json!(true);
         }
         if let Some(step) = widgets
@@ -928,9 +1085,7 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
         // (BOOLEAN widget と混在すると prompt の値形式が両立しないため)。
         let mut maps = widgets.iter().filter_map(|w| w.bool_map.as_ref());
         if let Some(first) = maps.next() {
-            if !widgets.iter().any(|w| w.bool_map.is_none())
-                && maps.all(|m| m == first)
-            {
+            if !widgets.iter().any(|w| w.bool_map.is_none()) && maps.all(|m| m == first) {
                 desc["on"] = json!(first.on);
                 desc["off"] = json!(first.off);
             }
@@ -945,13 +1100,11 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, &InputSpec)]) -> Value {
     } else if kind == "str" {
         desc["widget"] = json!("text");
     } else if matches!(kind, "int" | "float") {
-        desc["widget"] = json!(
-            if desc.get("min").is_some() && desc.get("max").is_some() {
-                "slider"
-            } else {
-                "number"
-            }
-        );
+        desc["widget"] = json!(if desc.get("min").is_some() && desc.get("max").is_some() {
+            "slider"
+        } else {
+            "number"
+        });
     } else if kind == "seed" {
         desc["widget"] = json!("seed");
     }
@@ -1092,9 +1245,7 @@ fn graph_const_plain(v: &ConstValue) -> Value {
         ConstValue::Float(f) => json!(f),
         ConstValue::Str(s) => json!(s),
         ConstValue::Bool(b) => json!(b),
-        ConstValue::List(items) => {
-            Value::Array(items.iter().map(graph_const_plain).collect())
-        }
+        ConstValue::List(items) => Value::Array(items.iter().map(graph_const_plain).collect()),
     }
 }
 
@@ -1104,9 +1255,7 @@ fn schema_const_plain(v: &SchemaConst) -> Value {
         SchemaConst::Float(f) => json!(f),
         SchemaConst::Str(s) => json!(s),
         SchemaConst::Bool(b) => json!(b),
-        SchemaConst::List(items) => {
-            Value::Array(items.iter().map(schema_const_plain).collect())
-        }
+        SchemaConst::List(items) => Value::Array(items.iter().map(schema_const_plain).collect()),
     }
 }
 
@@ -1174,7 +1323,10 @@ mod tests {
                     .with_input("text", InputValue::Const(C::Str("a cat".into())))
                     .with_input(
                         "clip",
-                        InputValue::Link { node: "txt2img/ckpt#0".into(), slot: 1 },
+                        InputValue::Link {
+                            node: "txt2img/ckpt#0".into(),
+                            slot: 1,
+                        },
                     ),
                 Node::new("txt2img/ckpt#0", "CheckpointLoaderSimple").with_input(
                     "ckpt_name",
@@ -1185,11 +1337,17 @@ mod tests {
                     .with_input("steps", InputValue::Const(C::Int(20)))
                     .with_input(
                         "model",
-                        InputValue::Link { node: "txt2img/ckpt#0".into(), slot: 0 },
+                        InputValue::Link {
+                            node: "txt2img/ckpt#0".into(),
+                            slot: 0,
+                        },
                     )
                     .with_input(
                         "positive",
-                        InputValue::Link { node: "txt2img/pos#0".into(), slot: 0 },
+                        InputValue::Link {
+                            node: "txt2img/pos#0".into(),
+                            slot: 0,
+                        },
                     )
                     .with_input("denoise", InputValue::Defaulted),
             ],
@@ -1221,7 +1379,9 @@ mod tests {
             json!(["txt2img/ckpt#0", 0])
         );
         assert!(
-            prompt["txt2img/ksampler#0"]["inputs"].get("denoise").is_none(),
+            prompt["txt2img/ksampler#0"]["inputs"]
+                .get("denoise")
+                .is_none(),
             "Defaulted input must be omitted"
         );
         // トポロジカル順: ckpt が pos より先に出る
@@ -1252,8 +1412,13 @@ mod tests {
     #[test]
     fn param_uses_declared_default() {
         let graph = Graph {
-            nodes: vec![Node::new("n", "SomeNode")
-                .with_input("text", InputValue::Param { index: 0, format: None })],
+            nodes: vec![Node::new("n", "SomeNode").with_input(
+                "text",
+                InputValue::Param {
+                    index: 0,
+                    format: None,
+                },
+            )],
             params: vec![Param {
                 index: 0,
                 name: "prompt".into(),
@@ -1334,7 +1499,10 @@ mod tests {
     }
 
     fn workflow_graph() -> Graph {
-        let link = |node: &str, slot: u32| InputValue::Link { node: node.into(), slot };
+        let link = |node: &str, slot: u32| InputValue::Link {
+            node: node.into(),
+            slot,
+        };
         Graph {
             nodes: vec![
                 Node::new("txt2img/ckpt#0", "CheckpointLoaderSimple").with_input(
@@ -1359,10 +1527,7 @@ mod tests {
                     .with_input("negative", link("txt2img/neg#0", 0)),
                 Node::new("txt2img/save#0", "SaveImage")
                     .with_input("images", link("txt2img/ksampler#0", 0))
-                    .with_input(
-                        "filename_prefix",
-                        InputValue::Const(C::Str("test".into())),
-                    ),
+                    .with_input("filename_prefix", InputValue::Const(C::Str("test".into()))),
             ],
             params: Vec::new(),
             outputs: vec!["txt2img/save#0".into()],
@@ -1414,7 +1579,10 @@ mod tests {
         // ckpt の CLIP 出力 (slot1) には pos/neg へのリンクが2本ぶら下がる
         let ckpt = find_node(&workflow, "CheckpointLoaderSimple");
         assert_eq!(ckpt["outputs"][1]["type"], "CLIP");
-        assert_eq!(ckpt["outputs"][1]["links"].as_array().expect("links").len(), 2);
+        assert_eq!(
+            ckpt["outputs"][1]["links"].as_array().expect("links").len(),
+            2
+        );
 
         // 整数 id は 1..=5 の連番
         let mut ids: Vec<i64> = workflow["nodes"]
@@ -1431,7 +1599,10 @@ mod tests {
     fn workflow_autogrow_expanded_link_does_not_panic() {
         // autogrow 展開名 (`images.image0`) へのリンクで panic せず emit できること。
         let schema = workflow_fixture_schema();
-        let link = |node: &str, slot: u32| InputValue::Link { node: node.into(), slot };
+        let link = |node: &str, slot: u32| InputValue::Link {
+            node: node.into(),
+            slot,
+        };
         let graph = Graph {
             nodes: vec![
                 Node::new("g/img#0", "GLSLShader")
@@ -1478,10 +1649,8 @@ mod tests {
         ));
 
         let bad_input = Graph {
-            nodes: vec![Node::new("n", "SaveImage").with_input(
-                "nope",
-                InputValue::Const(C::Str("x".into())),
-            )],
+            nodes: vec![Node::new("n", "SaveImage")
+                .with_input("nope", InputValue::Const(C::Str("x".into())))],
             params: Vec::new(),
             outputs: vec!["n".into()],
             variants: vec![],
@@ -1506,15 +1675,21 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         });
         let ksampler = graph
             .nodes
             .iter_mut()
             .find(|n| n.class == "KSampler")
             .expect("KSampler node");
-        ksampler.inputs.insert("seed".into(), InputValue::Param { index: 1, format: None });
+        ksampler.inputs.insert(
+            "seed".into(),
+            InputValue::Param {
+                index: 1,
+                format: None,
+            },
+        );
         // 列挙型 widget に刺さる param (sampler) を追加する
         graph.params.push(Param {
             index: 2,
@@ -1525,27 +1700,29 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         });
-        ksampler
-            .inputs
-            .insert("sampler_name".into(), InputValue::Param { index: 2, format: None });
+        ksampler.inputs.insert(
+            "sampler_name".into(),
+            InputValue::Param {
+                index: 2,
+                format: None,
+            },
+        );
         // SaveImage を出力に登録する (CheckpointLoaderSimple の出力ではない)
         graph.outputs = vec!["save".into()];
-        graph.nodes.push(
-            Node::new("save", "SaveImage").with_input(
-                "images",
-                InputValue::Link { node: "txt2img/ksampler#0".into(), slot: 0 },
-            ),
-        );
+        graph.nodes.push(Node::new("save", "SaveImage").with_input(
+            "images",
+            InputValue::Link {
+                node: "txt2img/ksampler#0".into(),
+                slot: 0,
+            },
+        ));
 
         let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
         assert_eq!(bundle["comfyc_version"], "0.1.0");
-        assert_eq!(
-            bundle["schema_fingerprint"].as_str().unwrap().len(),
-            7 + 64
-        );
+        assert_eq!(bundle["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
         assert_eq!(bundle["meta"]["name"], "txt2img");
 
         let params = bundle["params"].as_array().expect("params");
@@ -1656,7 +1833,13 @@ mod tests {
             .iter_mut()
             .find(|n| n.class == "CLIPTextEncode")
             .expect("pos node");
-        pos.inputs.insert("text".into(), InputValue::Param { index: 0, format: None });
+        pos.inputs.insert(
+            "text".into(),
+            InputValue::Param {
+                index: 0,
+                format: None,
+            },
+        );
         graph.params.push(Param {
             index: 1,
             name: "sampler".into(),
@@ -1666,17 +1849,21 @@ mod tests {
             max: None,
             max_exclusive: false,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         });
         let ksampler = graph
             .nodes
             .iter_mut()
             .find(|n| n.class == "KSampler")
             .expect("KSampler node");
-        ksampler
-            .inputs
-            .insert("sampler_name".into(), InputValue::Param { index: 1, format: None });
+        ksampler.inputs.insert(
+            "sampler_name".into(),
+            InputValue::Param {
+                index: 1,
+                format: None,
+            },
+        );
 
         let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
         let params = bundle["params"].as_array().expect("params");
@@ -1704,8 +1891,8 @@ mod tests {
             max: Some(C::Int(20000)),
             max_exclusive: false,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         });
         // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
         graph.params.push(Param {
@@ -1717,24 +1904,42 @@ mod tests {
             max: Some(C::Float(20.0)),
             max_exclusive: true,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         });
         let ksampler = graph
             .nodes
             .iter_mut()
             .find(|n| n.class == "KSampler")
             .expect("KSampler node");
-        ksampler.inputs.insert("steps".into(), InputValue::Param { index: 1, format: None });
-        ksampler.inputs.insert("cfg".into(), InputValue::Param { index: 2, format: None });
+        ksampler.inputs.insert(
+            "steps".into(),
+            InputValue::Param {
+                index: 1,
+                format: None,
+            },
+        );
+        ksampler.inputs.insert(
+            "cfg".into(),
+            InputValue::Param {
+                index: 2,
+                format: None,
+            },
+        );
 
         let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
         let params = bundle["params"].as_array().expect("params");
-        let steps = params.iter().find(|p| p["name"] == "steps").expect("steps param");
+        let steps = params
+            .iter()
+            .find(|p| p["name"] == "steps")
+            .expect("steps param");
         assert_eq!(steps["type"]["kind"], "int");
         assert_eq!(steps["type"]["min"], json!(5));
         assert_eq!(steps["type"]["max"], json!(10000));
-        let cfg = params.iter().find(|p| p["name"] == "cfg").expect("cfg param");
+        let cfg = params
+            .iter()
+            .find(|p| p["name"] == "cfg")
+            .expect("cfg param");
         assert_eq!(cfg["type"]["kind"], "float");
         assert_eq!(cfg["type"]["min"], json!(0.0));
         assert_eq!(cfg["type"]["max"], json!(20.0));
@@ -1742,8 +1947,7 @@ mod tests {
         assert_eq!(cfg["type"]["step"], json!(0.1));
     }
 
-    const SAMPLE_SOURCE: &str =
-        r#"use comfy.std as n;
+    const SAMPLE_SOURCE: &str = r#"use comfy.std as n;
 
 pub graph txt2img() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -1774,12 +1978,9 @@ pub graph txt2img() {
     #[test]
     fn workflow_with_source_embeds_note_and_extra() {
         let schema = workflow_fixture_schema();
-        let workflow = to_workflow_json_with_source(
-            &workflow_graph(),
-            &schema,
-            Some(sample_embed()),
-        )
-        .expect("emit");
+        let workflow =
+            to_workflow_json_with_source(&workflow_graph(), &schema, Some(sample_embed()))
+                .expect("emit");
         let nodes = workflow["nodes"].as_array().expect("nodes");
         // 実ノード5件 + Note 1件。Note は末尾 (id は last_node_id と一致)。
         assert_eq!(nodes.len(), 6);
@@ -1797,7 +1998,10 @@ pub graph txt2img() {
         assert_eq!(meta["graph"], "txt2img");
         assert_eq!(meta["schema_fingerprint"], schema.fingerprint());
         assert_eq!(meta["source_sha256"], source_sha256(SAMPLE_SOURCE));
-        assert!(meta.get("text").is_none(), "meta must not duplicate text: {meta}");
+        assert!(
+            meta.get("text").is_none(),
+            "meta must not duplicate text: {meta}"
+        );
         // extra 側が機械可読な正本。
         let extra_src = &workflow["extra"]["comfyc"]["source"];
         assert_eq!(extra_src["text"], SAMPLE_SOURCE);
@@ -1812,17 +2016,20 @@ pub graph txt2img() {
         let workflow = to_workflow_json(&workflow_graph(), &schema).expect("emit");
         assert_eq!(workflow["last_node_id"], 5);
         assert_eq!(workflow["extra"], json!({}));
-        assert!(
-            workflow["nodes"]
-                .as_array()
-                .expect("nodes")
-                .iter()
-                .all(|n| n["type"] != "Note")
-        );
+        assert!(workflow["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .all(|n| n["type"] != "Note"));
         // 空ソースも同梱しない。
-        let empty = SourceEmbed { text: "  \n", filename: "x.chanpuru", graph: "g", modules: &[] };
-        let workflow = to_workflow_json_with_source(&workflow_graph(), &schema, Some(empty))
-            .expect("emit");
+        let empty = SourceEmbed {
+            text: "  \n",
+            filename: "x.chanpuru",
+            graph: "g",
+            modules: &[],
+        };
+        let workflow =
+            to_workflow_json_with_source(&workflow_graph(), &schema, Some(empty)).expect("emit");
         assert_eq!(workflow["extra"], json!({}));
         assert_eq!(workflow["last_node_id"], 5);
     }
@@ -1830,13 +2037,9 @@ pub graph txt2img() {
     #[test]
     fn bundle_with_source_keeps_graph_prompt_pure() {
         let schema = workflow_fixture_schema();
-        let bundle = to_bundle_json_with_source(
-            &txt2img_graph(),
-            &schema,
-            "txt2img",
-            Some(sample_embed()),
-        )
-        .expect("bundle");
+        let bundle =
+            to_bundle_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+                .expect("bundle");
         assert_eq!(bundle["source"]["format"], SOURCE_FORMAT);
         assert_eq!(bundle["source"]["text"], SAMPLE_SOURCE);
         assert_eq!(bundle["source"]["filename"], "txt2img.chanpuru");
@@ -1848,7 +2051,10 @@ pub graph txt2img() {
         );
         // graph 本体には Note もソース全文も入らない (実行経路の純度)。
         let graph_text = bundle["graph"].to_string();
-        assert!(!graph_text.contains("Note"), "graph must not contain Note: {graph_text}");
+        assert!(
+            !graph_text.contains("Note"),
+            "graph must not contain Note: {graph_text}"
+        );
         assert!(
             !graph_text.contains("pub graph"),
             "graph must not contain source text: {graph_text}"
@@ -1868,24 +2074,17 @@ pub graph txt2img() {
     #[test]
     fn extract_roundtrips_workflow_and_bundle() {
         let schema = workflow_fixture_schema();
-        let workflow = to_workflow_json_with_source(
-            &workflow_graph(),
-            &schema,
-            Some(sample_embed()),
-        )
-        .expect("workflow");
+        let workflow =
+            to_workflow_json_with_source(&workflow_graph(), &schema, Some(sample_embed()))
+                .expect("workflow");
         let got = extract_embedded_source(&workflow).expect("extract workflow");
         assert_eq!(got["text"], SAMPLE_SOURCE);
         assert_eq!(got["filename"], "txt2img.chanpuru");
         assert_eq!(got["source_sha256"], source_sha256(SAMPLE_SOURCE));
 
-        let bundle = to_bundle_json_with_source(
-            &txt2img_graph(),
-            &schema,
-            "txt2img",
-            Some(sample_embed()),
-        )
-        .expect("bundle");
+        let bundle =
+            to_bundle_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+                .expect("bundle");
         let got = extract_embedded_source(&bundle).expect("extract bundle");
         assert_eq!(got["text"], SAMPLE_SOURCE);
 
@@ -1898,6 +2097,8 @@ pub graph txt2img() {
     #[test]
     fn extract_falls_back_to_note_widget() {
         // extra が GUI 保存で落ちたケース: properties メタ + Note ウィジェットから復元。
+        // (raw 文字列の行頭空白は内容に混ざるため、明示的な "\n" で組む)
+        let src_g = "pub graph g() {}\n";
         let workflow = json!({
             "last_node_id": 2,
             "nodes": [
@@ -1908,30 +2109,26 @@ pub graph txt2img() {
                  "flags": {}, "order": 5, "mode": 0, "inputs": [], "outputs": [],
                  "properties": {"comfyc_source": {
                      "format": SOURCE_FORMAT, "filename": "g.chanpuru", "graph": "g",
-                     "source_sha256": source_sha256(r"pub graph g() {}
-")
+                     "source_sha256": source_sha256(src_g)
                  }},
-                 "widgets_values": [r"pub graph g() {}
-"]}
+                 "widgets_values": [src_g]}
             ],
             "links": [], "groups": [], "config": {}, "extra": {}, "version": 0.4
         });
         let got = extract_embedded_source(&workflow).expect("extract from Note");
-        assert_eq!(got["text"], r"pub graph g() {}
-");
+        assert_eq!(got["text"], src_g);
         assert_eq!(got["filename"], "g.chanpuru");
 
         // メタ無しでも `pub graph` を含む Note が1件だけなら拾う。
+        let src_h = "pub graph h() {}\n";
         let bare = json!({
             "nodes": [
-                {"id": 1, "type": "Note", "widgets_values": [r"pub graph h() {}
-"]},
+                {"id": 1, "type": "Note", "widgets_values": [src_h]},
                 {"id": 2, "type": "Note", "widgets_values": ["ただのメモ"]}
             ]
         });
         let got = extract_embedded_source(&bare).expect("extract bare Note");
-        assert_eq!(got["text"], r"pub graph h() {}
-");
+        assert_eq!(got["text"], src_h);
     }
 
     fn widget_fixture_schema() -> comfyc_schema::SchemaSet {
@@ -1978,8 +2175,8 @@ pub graph txt2img() {
             max: None,
             max_exclusive: false,
             element_ty: None,
-                widget: None,
-                format: None,
+            widget: None,
+            format: None,
         }
     }
 
@@ -1988,18 +2185,48 @@ pub graph txt2img() {
         let schema = widget_fixture_schema();
         let graph = Graph {
             nodes: vec![
-                Node::new("g/enum", "BoolEnumNode")
-                    .with_input("enable_preview", InputValue::Param { index: 0, format: None }),
-                Node::new("g/flag", "BoolEnumNode")
-                    .with_input("flag", InputValue::Param { index: 1, format: None }),
-                Node::new("g/color", "ColorNode")
-                    .with_input("background", InputValue::Param { index: 2, format: None }),
-                Node::new("g/img", "LoadImage")
-                    .with_input("image", InputValue::Param { index: 3, format: None }),
-                Node::new("g/list", "ListNode")
-                    .with_input("items", InputValue::Param { index: 4, format: None }),
-                Node::new("g/img2", "LoadImage")
-                    .with_input("image", InputValue::Param { index: 5, format: None }),
+                Node::new("g/enum", "BoolEnumNode").with_input(
+                    "enable_preview",
+                    InputValue::Param {
+                        index: 0,
+                        format: None,
+                    },
+                ),
+                Node::new("g/flag", "BoolEnumNode").with_input(
+                    "flag",
+                    InputValue::Param {
+                        index: 1,
+                        format: None,
+                    },
+                ),
+                Node::new("g/color", "ColorNode").with_input(
+                    "background",
+                    InputValue::Param {
+                        index: 2,
+                        format: None,
+                    },
+                ),
+                Node::new("g/img", "LoadImage").with_input(
+                    "image",
+                    InputValue::Param {
+                        index: 3,
+                        format: None,
+                    },
+                ),
+                Node::new("g/list", "ListNode").with_input(
+                    "items",
+                    InputValue::Param {
+                        index: 4,
+                        format: None,
+                    },
+                ),
+                Node::new("g/img2", "LoadImage").with_input(
+                    "image",
+                    InputValue::Param {
+                        index: 5,
+                        format: None,
+                    },
+                ),
             ],
             params: vec![
                 widget_param(0, "preview", "bool", Some(C::Bool(false))),
@@ -2051,7 +2278,10 @@ pub graph txt2img() {
         assert_eq!(preview["type"]["widget"], "checkbox");
         assert_eq!(preview["type"]["on"], "enable");
         assert_eq!(preview["type"]["off"], "disable");
-        assert_eq!(bundle["graph"]["g/enum"]["inputs"]["enable_preview"], "disable");
+        assert_eq!(
+            bundle["graph"]["g/enum"]["inputs"]["enable_preview"],
+            "disable"
+        );
         // BOOLEAN widget は checkbox のみで on/off は載らない
         let flag = by_name("flag");
         assert_eq!(flag["type"]["widget"], "checkbox");
@@ -2084,8 +2314,13 @@ pub graph txt2img() {
     fn prompt_with_schema_converts_bool_param_to_on_off_string() {
         let schema = widget_fixture_schema();
         let graph = Graph {
-            nodes: vec![Node::new("g/enum", "BoolEnumNode")
-                .with_input("enable_preview", InputValue::Param { index: 0, format: None })],
+            nodes: vec![Node::new("g/enum", "BoolEnumNode").with_input(
+                "enable_preview",
+                InputValue::Param {
+                    index: 0,
+                    format: None,
+                },
+            )],
             params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
             outputs: vec!["g/enum".into()],
             variants: vec![],
@@ -2102,10 +2337,20 @@ pub graph txt2img() {
         let schema = widget_fixture_schema();
         let graph = Graph {
             nodes: vec![
-                Node::new("g/enum", "BoolEnumNode")
-                    .with_input("enable_preview", InputValue::Param { index: 0, format: None }),
-                Node::new("g/color", "ColorNode")
-                    .with_input("background", InputValue::Param { index: 1, format: None }),
+                Node::new("g/enum", "BoolEnumNode").with_input(
+                    "enable_preview",
+                    InputValue::Param {
+                        index: 0,
+                        format: None,
+                    },
+                ),
+                Node::new("g/color", "ColorNode").with_input(
+                    "background",
+                    InputValue::Param {
+                        index: 1,
+                        format: None,
+                    },
+                ),
             ],
             params: vec![
                 widget_param(0, "preview", "bool", Some(C::Bool(false))),
@@ -2137,12 +2382,27 @@ pub graph txt2img() {
         let graph = Graph {
             nodes: vec![
                 // COLOR でない通常の STRING widget への接続でも明示が勝つ
-                Node::new("g/list", "ListNode")
-                    .with_input("items", InputValue::Param { index: 0, format: None }),
-                Node::new("g/num", "ListNode")
-                    .with_input("items", InputValue::Param { index: 1, format: None }),
-                Node::new("g/pal", "ListNode")
-                    .with_input("items", InputValue::Param { index: 2, format: None }),
+                Node::new("g/list", "ListNode").with_input(
+                    "items",
+                    InputValue::Param {
+                        index: 0,
+                        format: None,
+                    },
+                ),
+                Node::new("g/num", "ListNode").with_input(
+                    "items",
+                    InputValue::Param {
+                        index: 1,
+                        format: None,
+                    },
+                ),
+                Node::new("g/pal", "ListNode").with_input(
+                    "items",
+                    InputValue::Param {
+                        index: 2,
+                        format: None,
+                    },
+                ),
             ],
             params: vec![bg, count, pal],
             outputs: vec!["g/list".into()],

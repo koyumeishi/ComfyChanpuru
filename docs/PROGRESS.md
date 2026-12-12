@@ -41,7 +41,9 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 フィクスチャ:
 
 - `docs/research/fixtures/object_info.json` — 実 ComfyUI から取得したスキーマ（1114 クラス）
-- `docs/research/fixtures/workflows/` — 実 workflow 15 件（blueprint 14 件＋default_workflow）
+- `docs/research/fixtures/workflows/` — 実 workflow 17 件（blueprint 16 件＋default_workflow）。
+  GLSLShader / ResizeImageMaskNode（いずれも `COMFY_DYNAMICCOMBO_V3` 使用）の
+  公式 blueprint から workflow 生成を検証するテストが `crates/comfyc-cli/tests/templates.rs` にある
 - `examples/classical_upscale.chanpuru` — 実サーバ検証済みの古典処理グラフ例
 
 ## 検証済みの到達点
@@ -83,8 +85,10 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 
 ## 既知の制限・残課題
 
-- **DYNAMICCOMBO のサブ入力は未表現。** `size_mode = "custom"` の width/height は
-  言語に落とせない（キーの Enum のみ）。
+- **DYNAMICCOMBO のサブ入力はドット付き引数名で表現可能。**
+  `size_mode.width = 512` の形で書け、選択中の必須サブ入力の欠落は CCP0508
+  （`@allow(CCP0508)` で抑制可能）、既定値のあるサブ入力は emit 時に補完される。
+  bundle/generate フォームでの条件付きサブ入力編集は未対応。
 - **AUTOGROW の検証は GLSLShader 中心。** フィクスチャ全体で 60 ノード以上に
   AUTOGROW/DYNAMICCOMBO が現れるが、明示的に検証しているのは
   GLSLShader 形式（list 引数）のコンパイルのみ。
@@ -502,7 +506,8 @@ widget の仕様からコントロールを選ぶようにした（設計:
 
 ## 次の作業順序（提案）
 
-1. DYNAMICCOMBO のサブ入力表現を言語に取り込むか判断する。
+1. （完了）DYNAMICCOMBO のサブ入力表現を取り込んだ（ドット付き引数名＋`@allow`）。
+   残りは bundle/generate フォームの条件付きサブ入力と実サーバ実行検証。
 2. 実行可能 workflow をさらに収集し、20 本規模でコンパイル＋実行同値を検証する。
 3. M3 仕上げ（salsa 増分・code action）とアプリ永続化へ進む。
 

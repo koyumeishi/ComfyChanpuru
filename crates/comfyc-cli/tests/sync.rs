@@ -110,8 +110,7 @@ fn sync_server_down_exits_two() {
     let dir = test_dir("down");
     let out = dir.join("comfyui.object_info.json");
     // ポート1は通常未使用で接続拒否になる
-    let (code, _stdout, stderr) =
-        run_comfyc(&sync_args("http://127.0.0.1:1", &out));
+    let (code, _stdout, stderr) = run_comfyc(&sync_args("http://127.0.0.1:1", &out));
     assert_eq!(code, 2, "stderr={stderr}");
     assert!(stderr.contains("failed to fetch"), "stderr={stderr}");
 }

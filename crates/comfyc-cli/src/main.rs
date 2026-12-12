@@ -21,7 +21,11 @@ use codespan_reporting::term::termcolor::{ColorChoice, StandardStream};
 use codespan_reporting::term::{self, Config};
 
 #[derive(Parser)]
-#[command(name = "comfyc", version, about = "ComfyChanpuru: a typed language for ComfyUI node graphs")]
+#[command(
+    name = "comfyc",
+    version,
+    about = "ComfyChanpuru: a typed language for ComfyUI node graphs"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -189,9 +193,7 @@ fn main() -> ExitCode {
         )),
         Command::Fmt { file, check } => ExitCode::from(run_fmt(&file, check)),
         Command::Nodes { command } => ExitCode::from(match command {
-            NodesCommand::Sync { server, out } => {
-                run_nodes_sync(&server, out.as_deref())
-            }
+            NodesCommand::Sync { server, out } => run_nodes_sync(&server, out.as_deref()),
         }),
     }
 }
@@ -212,10 +214,7 @@ fn effective_lib_paths(args: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// プロジェクト読み込み (`comfyc-project`)。エントリの読み込み失敗は終了コード 2。
-fn load_cli_project(
-    file: &Path,
-    lib_paths: &[PathBuf],
-) -> Result<comfyc_project::Project, u8> {
+fn load_cli_project(file: &Path, lib_paths: &[PathBuf]) -> Result<comfyc_project::Project, u8> {
     match comfyc_project::load_project(file, &effective_lib_paths(lib_paths)) {
         Ok(p) => Ok(p),
         Err(e) => {
@@ -254,8 +253,7 @@ fn render_shifted_diags(
     project: &comfyc_project::Project,
     diags: &[comfyc_syntax::Diagnostic],
 ) -> (u32, u32) {
-    let mut grouped: Vec<Vec<comfyc_syntax::Diagnostic>> =
-        vec![Vec::new(); project.files.len()];
+    let mut grouped: Vec<Vec<comfyc_syntax::Diagnostic>> = vec![Vec::new(); project.files.len()];
     for d in diags {
         let (idx, local) = project.locate(d.span);
         let mut c = d.clone();
@@ -449,7 +447,11 @@ fn collect_calls_in_block(block: &comfyc_syntax::ast::Block, out: &mut Vec<Sourc
                 collect_calls_in_expr(iter, None, out);
                 collect_calls_in_block(body, out);
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 collect_calls_in_expr(cond, None, out);
                 collect_calls_in_block(then_block, out);
                 if let Some(eb) = else_block {
@@ -510,8 +512,8 @@ fn debug_map_json(
     schema: &comfyc_schema::SchemaSet,
 ) -> serde_json::Value {
     use comfyc_graph::InputValue;
-    let order = comfyc_graph::topological_order(graph)
-        .unwrap_or_else(|_| (0..graph.nodes.len()).collect());
+    let order =
+        comfyc_graph::topological_order(graph).unwrap_or_else(|_| (0..graph.nodes.len()).collect());
     let mut step_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for (step, &idx) in order.iter().enumerate() {
         step_of.insert(graph.nodes[idx].id.as_str(), step);
@@ -529,11 +531,8 @@ fn debug_map_json(
         binding_of.insert(node.id.as_str(), b);
     }
 
-    let params_by_index: std::collections::HashMap<u32, &comfyc_graph::Param> = graph
-        .params
-        .iter()
-        .map(|p| (p.index, p))
-        .collect();
+    let params_by_index: std::collections::HashMap<u32, &comfyc_graph::Param> =
+        graph.params.iter().map(|p| (p.index, p)).collect();
 
     let mut steps = Vec::new();
     for (step, &idx) in order.iter().enumerate() {
@@ -620,13 +619,12 @@ fn debug_map_text(map: &serde_json::Value) -> String {
                 let text = match kind {
                     "const" => format!("{name}={}", short_value(&entry["value"])),
                     "link" => {
-                        let from = entry["from_step"].as_u64().map_or("?".to_owned(), |s| s.to_string());
+                        let from = entry["from_step"]
+                            .as_u64()
+                            .map_or("?".to_owned(), |s| s.to_string());
                         format!("{name}<-#{from}.{}", entry["slot"].as_u64().unwrap_or(0))
                     }
-                    "param" => format!(
-                        "{name}=param({})",
-                        entry["name"].as_str().unwrap_or("?")
-                    ),
+                    "param" => format!("{name}=param({})", entry["name"].as_str().unwrap_or("?")),
                     _ => format!("{name}=({kind})"),
                 };
                 summary.push(text);
@@ -660,8 +658,7 @@ fn const_preview(v: &comfyc_graph::ConstValue) -> serde_json::Value {
         }
         ConstValue::Bool(b) => serde_json::json!(b),
         ConstValue::List(items) => {
-            let mut arr: Vec<serde_json::Value> =
-                items.iter().take(5).map(const_preview).collect();
+            let mut arr: Vec<serde_json::Value> = items.iter().take(5).map(const_preview).collect();
             if items.len() > 5 {
                 arr.push(serde_json::json!(format!("… ({} items)", items.len())));
             }
@@ -971,16 +968,20 @@ fn run_run(
     let client = comfyc_client::Client::new(server);
     let timeout_dur = std::time::Duration::from_secs(timeout_secs.unwrap_or(600));
     let mut printed_id = false;
-    let entry = match client.submit_and_wait_with_progress(&prompt, timeout_dur, &mut |ev| {
-        match ev {
-            comfyc_client::ProgressEvent::Progress { value, max, node, .. } => {
-                eprintln!("progress: {value}/{max} node={}", node.as_deref().unwrap_or("?"));
-            }
-            comfyc_client::ProgressEvent::Executing { node: Some(n), .. } => {
-                eprintln!("executing node {n}");
-            }
-            _ => {}
+    let entry = match client.submit_and_wait_with_progress(&prompt, timeout_dur, &mut |ev| match ev
+    {
+        comfyc_client::ProgressEvent::Progress {
+            value, max, node, ..
+        } => {
+            eprintln!(
+                "progress: {value}/{max} node={}",
+                node.as_deref().unwrap_or("?")
+            );
         }
+        comfyc_client::ProgressEvent::Executing { node: Some(n), .. } => {
+            eprintln!("executing node {n}");
+        }
+        _ => {}
     }) {
         Ok(entry) => entry,
         Err(comfyc_client::ClientError::WebSocket(m)) => {
@@ -1036,10 +1037,7 @@ fn run_run(
                 continue;
             };
             for image in images {
-                let filename = image
-                    .get("filename")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let filename = image.get("filename").and_then(|v| v.as_str()).unwrap_or("");
                 let subfolder = image
                     .get("subfolder")
                     .and_then(|v| v.as_str())
@@ -1064,10 +1062,7 @@ fn run_run(
                                 saved += 1;
                             }
                             Err(e) => {
-                                eprintln!(
-                                    "error: cannot write {}: {e}",
-                                    path.display()
-                                );
+                                eprintln!("error: cannot write {}: {e}", path.display());
                                 return 2;
                             }
                         }
@@ -1183,9 +1178,7 @@ fn count_errors(diags: &[comfyc_syntax::Diagnostic]) -> usize {
 
 fn prepare_diags(mut diags: Vec<comfyc_syntax::Diagnostic>) -> Vec<comfyc_syntax::Diagnostic> {
     let mut seen: HashSet<(String, usize, usize, String)> = HashSet::new();
-    diags.retain(|d| {
-        seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone()))
-    });
+    diags.retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     diags.sort_by_key(|d| (d.span.start, d.code.clone()));
     diags
 }
@@ -1255,8 +1248,8 @@ fn resolve_schema_path(arg: Option<&Path>) -> PathBuf {
         return p.to_path_buf();
     }
     // 旧名 `CFL_OBJECT_INFO` (ComfyFlow 時代) も移行用に受ける。
-    if let Ok(env) = std::env::var("COMFYC_OBJECT_INFO")
-        .or_else(|_| std::env::var("CFL_OBJECT_INFO"))
+    if let Ok(env) =
+        std::env::var("COMFYC_OBJECT_INFO").or_else(|_| std::env::var("CFL_OBJECT_INFO"))
     {
         if !env.is_empty() {
             return PathBuf::from(env);

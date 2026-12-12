@@ -385,9 +385,21 @@ lowering で `images.image0`, `floats.u_float0` のような展開名に変換�
 
 ### Q. `size_mode = "custom"` の width/height は書けますか？
 
-現時点では書けません。`COMFY_DYNAMICCOMBO_V3` は選択肢キーの Enum としてのみ
-扱われ、選択肢ごとのサブ入力は未表現です。`from_input` のような
-サブ入力なしの選択肢はそのまま使えます。
+はい。ドット付き引数名で書けます（サーバへの出力キーも同じドット名です）。
+
+```chanpuru
+let out = n.GLSLShader(
+    size_mode = "custom",
+    size_mode.width = 640,
+    size_mode.height = 480,
+    images = [img.image],
+);
+```
+
+既定値を持つサブ入力は省略しても大丈夫で、emit 時に既定値で補完されます。
+既定値のない必須サブ入力（ソケットなど）が欠けると CCP0508 になりますが、
+意図的に欠かしたまま compile したい場合は `@allow(CCP0508)` を文の上に付けます
+（サーバで弾かれる可能性があることは自己責任になります）。
 
 ### Q. `CurveEditor` の curve のようなオブジェクト入力は？
 

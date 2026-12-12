@@ -54,7 +54,11 @@ pub fn lower_file(
             (Some(graph), diags)
         }
         None => {
-            let span = file.items.first().map(|i| i.span()).unwrap_or(Span::new(0, 0));
+            let span = file
+                .items
+                .first()
+                .map(|i| i.span())
+                .unwrap_or(Span::new(0, 0));
             (
                 None,
                 vec![Diagnostic::error(
@@ -106,9 +110,7 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
         }
     }
 
-    let resolve = |id: &str| -> String {
-        rep_of.get(id).cloned().unwrap_or_else(|| id.to_owned())
-    };
+    let resolve = |id: &str| -> String { rep_of.get(id).cloned().unwrap_or_else(|| id.to_owned()) };
     let nodes: Vec<Node> = graph
         .nodes
         .iter()
@@ -125,7 +127,11 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
                 };
                 inputs.insert(name.clone(), nv);
             }
-            Node { id: n.id.clone(), class: n.class.clone(), inputs }
+            Node {
+                id: n.id.clone(),
+                class: n.class.clone(),
+                inputs,
+            }
         })
         .collect();
     let outputs: Vec<String> = graph.outputs.iter().map(|o| resolve(o)).collect();
@@ -162,8 +168,7 @@ fn structural_key(node: &Node, key_of: &HashMap<&str, String>) -> Option<String>
 
 /// 出力ノードから到達できないノードを落とし、落とした id 列を返す。
 pub fn prune_unreachable(graph: &Graph) -> (Graph, Vec<String>) {
-    let by_id: HashMap<&str, &Node> =
-        graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let by_id: HashMap<&str, &Node> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let mut reachable: HashSet<String> = HashSet::new();
     let mut stack: Vec<String> = graph.outputs.clone();
     while let Some(id) = stack.pop() {
@@ -215,14 +220,20 @@ enum SeedKind {
 #[derive(Debug, Clone)]
 enum Value {
     Const(ConstValue),
-    Handle { node: String, slot: u32 },
+    Handle {
+        node: String,
+        slot: u32,
+    },
     Record(Vec<(String, Value)>),
     /// list リテラル (autogrow 入力用)。定数だけの場合は Const(List) になる。
     Handles(Vec<Value>),
     /// graph の param (index は Param.index)
     Param(u32),
     /// color param (型 `color`)。`format` は `.to_str(fmt = ...)` の指定。
-    ColorParam { index: u32, format: Option<String> },
+    ColorParam {
+        index: u32,
+        format: Option<String>,
+    },
     /// seed 型 param、または int param を seed として使う場合
     SeedParam(u32),
     Seed(SeedKind),
@@ -235,7 +246,9 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        Env { scopes: vec![HashMap::new()] }
+        Env {
+            scopes: vec![HashMap::new()],
+        }
     }
 
     fn push_scope(&mut self) {
@@ -340,9 +353,10 @@ fn bool_formula_of(expr: &Expr, env: &Env) -> Option<BoolFormula> {
             Some(Value::Param(index)) => Some(BoolFormula::Param(index)),
             _ => None,
         },
-        ExprKind::Unary { op: UnOp::Not, expr: inner } => {
-            bool_formula_of(inner, env).map(|f| BoolFormula::Not(Box::new(f)))
-        }
+        ExprKind::Unary {
+            op: UnOp::Not,
+            expr: inner,
+        } => bool_formula_of(inner, env).map(|f| BoolFormula::Not(Box::new(f))),
         ExprKind::Binary { op, lhs, rhs } => {
             let l = bool_formula_of(lhs, env)?;
             let r = bool_formula_of(rhs, env)?;
@@ -457,6 +471,41 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// autogrow の list 値を `full_name.expanded0` … の展開名で格納する。
+    /// トップレベル autogrow と、DYNAMICCOMBO サブ入力の autogrow で共用する。
+    fn insert_expanded_autogrow(
+        &mut self,
+        inputs: &mut BTreeMap<String, InputValue>,
+        full_name: &str,
+        tpl: &comfyc_schema::AutogrowTemplate,
+        value: &Value,
+        span: Span,
+    ) {
+        match value {
+            Value::Handles(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    let key = format!("{}.{}", full_name, tpl.expanded_name(i));
+                    let elem_kind = autogrow_element_kind(tpl);
+                    inputs.insert(key, input_value_for(item, elem_kind.as_ref()));
+                }
+            }
+            Value::Const(ConstValue::List(items)) => {
+                for (i, item) in items.iter().enumerate() {
+                    let key = format!("{}.{}", full_name, tpl.expanded_name(i));
+                    inputs.insert(key, InputValue::Const(item.clone()));
+                }
+            }
+            _ => {
+                self.diag(
+                    "CCP0314",
+                    span,
+                    format!("autogrow input `{full_name}` expects a list literal"),
+                );
+                inputs.insert(full_name.to_owned(), InputValue::Defaulted);
+            }
+        }
+    }
+
     /// 既定グラフ (宣言既定値で決定的) を低下し、発見した bool トグルについて
     /// 全組み合わせのバリアントグラフを追加する。
     fn run(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
@@ -491,8 +540,10 @@ impl<'a> Builder<'a> {
                 _ => return (graph, diags),
             }
         }
-        let mut seen: HashSet<String> =
-            diags.iter().map(|d| format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message)).collect();
+        let mut seen: HashSet<String> = diags
+            .iter()
+            .map(|d| format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message))
+            .collect();
         let n = toggles.len();
         for mask in 0..(1u32 << n) {
             let when: Vec<(u32, bool)> = toggles
@@ -540,8 +591,7 @@ impl<'a> Builder<'a> {
                 Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
                 _ => None,
             };
-            let (declared_min, declared_max, max_exclusive) =
-                param_declared_range(&p.ty);
+            let (declared_min, declared_max, max_exclusive) = param_declared_range(&p.ty);
             let widget_kind = ui_widget_kind(&p.attrs);
             let is_color = matches!(&p.ty.kind, TypeKind::Name(n) if n == "color");
             self.params.push(Param {
@@ -561,7 +611,10 @@ impl<'a> Builder<'a> {
                 if is_seed {
                     Value::SeedParam(index)
                 } else if is_color {
-                    Value::ColorParam { index, format: None }
+                    Value::ColorParam {
+                        index,
+                        format: None,
+                    }
                 } else if let Some(&override_value) = self.overrides.get(&index) {
                     // バリアント低下中: トグル param は上書き値の定数として束縛する
                     // (`if` 条件もこの値で決まる)。
@@ -630,11 +683,7 @@ impl<'a> Builder<'a> {
     /// param は診断して `None` を返さず (false, false) を返す。
     /// 対象外の式 (ノード出力・関数呼び出し等) は `None` で呼び出し側の
     /// 通常評価に委ねる。
-    fn bool_formula_branch(
-        &mut self,
-        cond: &Expr,
-        env: &Env,
-    ) -> Option<(bool, bool)> {
+    fn bool_formula_branch(&mut self, cond: &Expr, env: &Env) -> Option<(bool, bool)> {
         let formula = bool_formula_of(cond, env)?;
         let mut params: Vec<u32> = Vec::new();
         formula.collect_params(&mut params);
@@ -692,7 +741,9 @@ impl<'a> Builder<'a> {
             StmtKind::Expr(e) => {
                 self.eval_expr(e, env, Some(&stmt.attrs));
             }
-            StmtKind::For { var, iter, body, .. } => {
+            StmtKind::For {
+                var, iter, body, ..
+            } => {
                 let iv = self.eval_expr(iter, env, None);
                 let items = match iv {
                     Value::Const(ConstValue::List(items)) => items,
@@ -722,7 +773,11 @@ impl<'a> Builder<'a> {
                 }
                 env.pop_scope();
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 // bool param (既定値つき) の論理式は bundle トグルとして扱う:
                 // コンパイル (既定グラフ) の枝は宣言既定値で決定的に決め、
                 // param index を記録してバリアント生成に使う。
@@ -772,18 +827,18 @@ impl<'a> Builder<'a> {
                     Value::Unit
                 }
             },
-            ExprKind::Field { base, name, name_span } => {
+            ExprKind::Field {
+                base,
+                name,
+                name_span,
+            } => {
                 let bv = self.eval_expr(base, env, None);
                 match bv {
                     Value::Record(fields) => {
                         match fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
                             Some((_, v)) => v.clone(),
                             None => {
-                                self.diag(
-                                    "CCP0313",
-                                    *name_span,
-                                    format!("no field `{name}`"),
-                                );
+                                self.diag("CCP0313", *name_span, format!("no field `{name}`"));
                                 Value::Unit
                             }
                         }
@@ -895,17 +950,25 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            ExprKind::Range { start, end, inclusive } => {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
                 let sv = self.eval_expr(start, env, None);
                 let ev = self.eval_expr(end, env, None);
                 match (sv, ev) {
                     (Value::Const(ConstValue::Int(lo)), Value::Const(ConstValue::Int(hi))) => {
-                        let hi_eff = if *inclusive { hi.checked_add(1) } else { Some(hi) };
+                        let hi_eff = if *inclusive {
+                            hi.checked_add(1)
+                        } else {
+                            Some(hi)
+                        };
                         match hi_eff {
                             Some(hi_eff)
-                                if hi_eff
-                                    .checked_sub(lo)
-                                    .is_some_and(|n| (0..=DEFAULT_UNROLL_LIMIT as i64).contains(&n)) =>
+                                if hi_eff.checked_sub(lo).is_some_and(|n| {
+                                    (0..=DEFAULT_UNROLL_LIMIT as i64).contains(&n)
+                                }) =>
                             {
                                 Value::Const(ConstValue::List(
                                     (lo..hi_eff).map(ConstValue::Int).collect(),
@@ -948,12 +1011,8 @@ impl<'a> Builder<'a> {
                         match parse_inner_expr(inner) {
                             Some(e) => match self.eval_expr(&e, env, None) {
                                 Value::Const(ConstValue::Str(s)) => out.push_str(&s),
-                                Value::Const(ConstValue::Int(n)) => {
-                                    out.push_str(&n.to_string())
-                                }
-                                Value::Const(ConstValue::Float(f)) => {
-                                    out.push_str(&fmt_float(f))
-                                }
+                                Value::Const(ConstValue::Int(n)) => out.push_str(&n.to_string()),
+                                Value::Const(ConstValue::Float(f)) => out.push_str(&fmt_float(f)),
                                 Value::Const(ConstValue::Bool(b)) => {
                                     out.push_str(if b { "true" } else { "false" })
                                 }
@@ -1035,7 +1094,9 @@ impl<'a> Builder<'a> {
                 }
                 Value::Unit
             }
-            ExprKind::Field { base, name: class, .. } => {
+            ExprKind::Field {
+                base, name: class, ..
+            } => {
                 // color 値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
                 // 唯一の変換点 (widget 側で自動変換はしない。08 §6)。
                 if class == "to_str" {
@@ -1057,13 +1118,22 @@ impl<'a> Builder<'a> {
                         }
                         Value::ColorParam { index, .. } => {
                             self.record_color_format(index, &fmt, whole.span);
-                            Value::ColorParam { index, format: Some(fmt) }
+                            Value::ColorParam {
+                                index,
+                                format: Some(fmt),
+                            }
                         }
                         Value::Param(index)
-                            if self.params.get(index as usize).is_some_and(|p| p.ty == "color") =>
+                            if self
+                                .params
+                                .get(index as usize)
+                                .is_some_and(|p| p.ty == "color") =>
                         {
                             self.record_color_format(index, &fmt, whole.span);
-                            Value::ColorParam { index, format: Some(fmt) }
+                            Value::ColorParam {
+                                index,
+                                format: Some(fmt),
+                            }
                         }
                         _ => {
                             self.diag(
@@ -1096,13 +1166,22 @@ impl<'a> Builder<'a> {
                         }
                         Value::ColorParam { index, .. } => {
                             self.record_color_format(index, &stored, whole.span);
-                            Value::ColorParam { index, format: Some(stored) }
+                            Value::ColorParam {
+                                index,
+                                format: Some(stored),
+                            }
                         }
                         Value::Param(index)
-                            if self.params.get(index as usize).is_some_and(|p| p.ty == "color") =>
+                            if self
+                                .params
+                                .get(index as usize)
+                                .is_some_and(|p| p.ty == "color") =>
                         {
                             self.record_color_format(index, &stored, whole.span);
-                            Value::ColorParam { index, format: Some(stored) }
+                            Value::ColorParam {
+                                index,
+                                format: Some(stored),
+                            }
                         }
                         _ => {
                             self.diag(
@@ -1263,10 +1342,7 @@ impl<'a> Builder<'a> {
             let v = self.eval_expr(&a.value, env, None);
             let target = match &a.name {
                 Some(n) => params.iter().find(|p| **p == n.as_str()).copied(),
-                None => params
-                    .iter()
-                    .find(|p| !assigned.contains_key(**p))
-                    .copied(),
+                None => params.iter().find(|p| !assigned.contains_key(**p)).copied(),
             };
             match target {
                 Some(p) => {
@@ -1382,7 +1458,10 @@ impl<'a> Builder<'a> {
         }
         let id = self.next_id(crate::MATH_EXPRESSION_NODE);
         self.origins.insert(id.clone(), span);
-        if attrs.map(|a| a.iter().any(|x| x.name == "no_cse")).unwrap_or(false) {
+        if attrs
+            .map(|a| a.iter().any(|x| x.name == "no_cse"))
+            .unwrap_or(false)
+        {
             self.no_cse.insert(id.clone());
         }
         let mut inputs: BTreeMap<String, InputValue> = BTreeMap::new();
@@ -1450,10 +1529,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-
     fn eval_user_call(&mut self, decl: &Decl, args: &[Arg], span: Span, env: &mut Env) -> Value {
         if self.depth >= MAX_CALL_DEPTH {
-            self.diag("CCP0314", span, "call depth limit exceeded (recursive graph?)".to_owned());
+            self.diag(
+                "CCP0314",
+                span,
+                "call depth limit exceeded (recursive graph?)".to_owned(),
+            );
             return Value::Unit;
         }
         // 引数を呼び出し側環境で評価する
@@ -1555,7 +1637,10 @@ impl<'a> Builder<'a> {
 
         let id = self.next_id(class);
         self.origins.insert(id.clone(), span);
-        if attrs.map(|a| a.iter().any(|x| x.name == "no_cse")).unwrap_or(false) {
+        if attrs
+            .map(|a| a.iter().any(|x| x.name == "no_cse"))
+            .unwrap_or(false)
+        {
             self.no_cse.insert(id.clone());
         }
 
@@ -1568,42 +1653,27 @@ impl<'a> Builder<'a> {
                 .chain(node_schema.inputs_optional.iter())
                 .find(|s| &s.name == name);
             let spec_kind = spec_opt.map(|s| &s.kind);
-            // autogrow 入力: list<要素> を `prefix0`/`prefix1` … へ展開する。
-            if let Some(spec) = spec_opt {
-                if let Some(tpl) = spec.autogrow_template() {
-                    match value {
-                        Value::Handles(items) => {
-                            for (i, item) in items.iter().enumerate() {
-                                let key = format!("{}.{}", name, tpl.expanded_name(i));
-                                let elem_kind = autogrow_element_kind(tpl);
-                                inputs.insert(key, input_value_for(item, elem_kind.as_ref()));
-                            }
-                            continue;
-                        }
-                        Value::Const(ConstValue::List(items)) => {
-                            for (i, item) in items.iter().enumerate() {
-                                let key = format!("{}.{}", name, tpl.expanded_name(i));
-                                let elem_kind = autogrow_element_kind(tpl);
-                                inputs.insert(
-                                    key,
-                                    InputValue::Const(item.clone()),
-                                );
-                                let _ = elem_kind;
-                            }
-                            continue;
-                        }
-                        _ => {
-                            self.diag(
-                                "CCP0314",
-                                span,
-                                format!(
-                                    "autogrow input `{name}` expects a list literal"
-                                ),
-                            );
-                            inputs.insert(name.clone(), InputValue::Defaulted);
+            // DYNAMICCOMBO サブ入力 (`size_mode.width` 等): スキーマを辿って種別を
+            // 解決する。autogrow サブ入力なら展開し、それ以外はドット名のまま格納
+            // (サーバのワイヤ形式も同じ平坦ドットキー)。
+            if name.contains('.') {
+                if let Some(kind) = dotted_sub_kind(node_schema, name) {
+                    if let InputKind::Widget { spec, .. } = &kind {
+                        if let Some(tpl) = &spec.autogrow {
+                            self.insert_expanded_autogrow(&mut inputs, name, tpl, value, span);
                             continue;
                         }
                     }
+                    inputs.insert(name.clone(), input_value_for(value, Some(&kind)));
+                    continue;
+                }
+                // 解決できないドット名は型検査で診断済みのはず。素通しで格納する。
+            }
+            // autogrow 入力: list<要素> を `prefix0`/`prefix1` … へ展開する。
+            if let Some(spec) = spec_opt {
+                if let Some(tpl) = spec.autogrow_template() {
+                    self.insert_expanded_autogrow(&mut inputs, name, tpl, value, span);
+                    continue;
                 }
             }
             inputs.insert(name.clone(), input_value_for(value, spec_kind));
@@ -1632,7 +1702,13 @@ impl<'a> Builder<'a> {
                             .cloned()
                             .unwrap_or_default()
                             .to_lowercase();
-                        (fname, Value::Handle { node: id.clone(), slot: i as u32 })
+                        (
+                            fname,
+                            Value::Handle {
+                                node: id.clone(),
+                                slot: i as u32,
+                            },
+                        )
                     })
                     .collect(),
             ),
@@ -1678,16 +1754,39 @@ fn input_value_for(value: &Value, spec_kind: Option<&InputKind>) -> InputValue {
             slot: *slot,
         },
         Value::Record(_) | Value::Unit | Value::Handles(_) => InputValue::Defaulted,
-        Value::Param(i) => InputValue::Param { index: *i, format: None },
-        Value::ColorParam { index, format } => {
-            InputValue::Param { index: *index, format: format.clone() }
-        }
-        Value::SeedParam(i) => InputValue::Param { index: *i, format: None },
+        Value::Param(i) => InputValue::Param {
+            index: *i,
+            format: None,
+        },
+        Value::ColorParam { index, format } => InputValue::Param {
+            index: *index,
+            format: format.clone(),
+        },
+        Value::SeedParam(i) => InputValue::Param {
+            index: *i,
+            format: None,
+        },
         Value::Seed(SeedKind::Random) => InputValue::Defaulted,
         Value::Seed(SeedKind::Fixed(n)) => InputValue::Const(ConstValue::Int(*n)),
-        Value::Seed(SeedKind::Increment { from }) => {
-            InputValue::Const(ConstValue::Int(*from))
+        Value::Seed(SeedKind::Increment { from }) => InputValue::Const(ConstValue::Int(*from)),
+    }
+}
+
+/// ドット名 (`size_mode.width`、`format.codec.crf` 等) に対応するサブ入力の種別。
+/// 親 DYNAMICCOMBO の全選択肢の和集合から辿る (入れ子も再帰解決)。
+fn dotted_sub_kind(node_schema: &comfyc_schema::NodeSchema, name: &str) -> Option<InputKind> {
+    let (head, rest) = name.split_once('.')?;
+    let parent = node_schema
+        .inputs_required
+        .iter()
+        .chain(node_schema.inputs_optional.iter())
+        .find(|s| s.name == head)?;
+    match &parent.kind {
+        InputKind::Widget { spec, .. } => {
+            let segs: Vec<&str> = rest.split('.').collect();
+            spec.dynamic_sub_kind(&segs).cloned()
         }
+        _ => None,
     }
 }
 
@@ -1695,10 +1794,14 @@ fn input_value_for(value: &Value, spec_kind: Option<&InputKind>) -> InputValue {
 fn autogrow_element_kind(tpl: &comfyc_schema::AutogrowTemplate) -> Option<InputKind> {
     let opts = tpl.element_opts.as_ref();
     let force = opts.is_some_and(|o| {
-        o.get("forceInput").and_then(|v| v.as_bool()).unwrap_or(false)
+        o.get("forceInput")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
     });
     if force {
-        Some(InputKind::Socket { ty: tpl.element_ty.clone() })
+        Some(InputKind::Socket {
+            ty: tpl.element_ty.clone(),
+        })
     } else {
         None
     }
@@ -1711,10 +1814,17 @@ fn find_attr<'x>(attrs: Option<&'x [Attr]>, name: &str) -> Option<&'x Attr> {
 fn unroll_limit(attrs: &[Attr]) -> usize {
     for attr in attrs {
         if attr.name == "limit" {
-            if let Some(arg) = attr.args.iter().find(|a| a.name.as_deref() == Some("unroll")) {
+            if let Some(arg) = attr
+                .args
+                .iter()
+                .find(|a| a.name.as_deref() == Some("unroll"))
+            {
                 let value = match &arg.value.kind {
                     ExprKind::Int(n) => Some(*n),
-                    ExprKind::Unary { op: UnOp::Neg, expr } => match &expr.kind {
+                    ExprKind::Unary {
+                        op: UnOp::Neg,
+                        expr,
+                    } => match &expr.kind {
                         ExprKind::Int(n) => n.checked_neg(),
                         _ => None,
                     },
@@ -1846,8 +1956,15 @@ fn param_declared_range(ty: &TypeExpr) -> (Option<ConstValue>, Option<ConstValue
             return param_declared_range(arg);
         }
     }
-    let TypeKind::Refined { base, refinement: Refinement::Range { min, max, inclusive_end } } =
-        &ty.kind
+    let TypeKind::Refined {
+        base,
+        refinement:
+            Refinement::Range {
+                min,
+                max,
+                inclusive_end,
+            },
+    } = &ty.kind
     else {
         return (None, None, false);
     };
@@ -2011,6 +2128,25 @@ mod tests {
                 }},
                 "output": ["FLOAT", "INT", "BOOLEAN"],
                 "output_name": ["FLOAT", "INT", "BOOL"]
+            },
+            "DynExtender": {
+                "input": { "required": {
+                    "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "a", "inputs": {"required": {
+                            "video": ["VIDEO", {}],
+                            "refs": ["COMFY_AUTOGROW_V3", {"template": {
+                                "input": {"required": {"image": ["IMAGE", {}]}},
+                                "prefix": "ref", "min": 0, "max": 5
+                            }}],
+                            "format": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                                {"key": "mp4", "inputs": {"required": {"crf": ["INT", {"default": 18}]}}}
+                            ]}]
+                        }}},
+                        {"key": "b", "inputs": {"required": {}}}
+                    ]}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
             }
         }))
     }
@@ -2069,12 +2205,19 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     #[test]
     fn lowers_txt2img_shape() {
         let (graph, diags) = lower(TXT2IMG);
-        assert!(diags.iter().all(|d| d.severity == Severity::Warning), "{diags:?}");
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "{diags:?}"
+        );
         assert!(diags.iter().all(|d| d.code == "CCP0402"), "{diags:?}");
 
         // パスベース id
         for n in &graph.nodes {
-            assert!(n.id.starts_with("txt2img/"), "id must be path-based: {}", n.id);
+            assert!(
+                n.id.starts_with("txt2img/"),
+                "id must be path-based: {}",
+                n.id
+            );
             assert!(n.id.contains('#'), "id must contain unroll index: {}", n.id);
         }
 
@@ -2082,9 +2225,15 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
         // seed param は index 1
         assert_eq!(
             sampler.inputs["seed"],
-            InputValue::Param { index: 1, format: None }
+            InputValue::Param {
+                index: 1,
+                format: None
+            }
         );
-        assert_eq!(sampler.inputs["steps"], InputValue::Const(ConstValue::Int(20)));
+        assert_eq!(
+            sampler.inputs["steps"],
+            InputValue::Const(ConstValue::Int(20))
+        );
         match &sampler.inputs["model"] {
             InputValue::Link { node, slot } => {
                 assert!(node.contains("CheckpointLoaderSimple"), "{node}");
@@ -2098,8 +2247,14 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
         // ループ展開で LatentUpscaleBy が2つ、パスに for[i] を含む
         let upscales = nodes_of(&graph, "LatentUpscaleBy");
         assert_eq!(upscales.len(), 2);
-        assert!(upscales.iter().any(|n| n.id.contains("for[0]")), "{upscales:?}");
-        assert!(upscales.iter().any(|n| n.id.contains("for[1]")), "{upscales:?}");
+        assert!(
+            upscales.iter().any(|n| n.id.contains("for[0]")),
+            "{upscales:?}"
+        );
+        assert!(
+            upscales.iter().any(|n| n.id.contains("for[1]")),
+            "{upscales:?}"
+        );
 
         // params: prompt(0), seed(1, 既定 random のため None)
         assert_eq!(graph.params.len(), 2);
@@ -2184,7 +2339,11 @@ pub graph g() -> Image {
 }
 "#;
         let (graph, _diags) = lower(src);
-        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 1, "CSE must merge");
+        assert_eq!(
+            nodes_of(&graph, "CLIPTextEncode").len(),
+            1,
+            "CSE must merge"
+        );
         let sampler = node(&graph, "KSampler");
         let pos_target = match &sampler.inputs["positive"] {
             InputValue::Link { node, .. } => node.clone(),
@@ -2216,7 +2375,11 @@ pub graph g() -> Image {
 }
 "##;
         let (graph, _diags) = lower(src);
-        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 2, "no_cse must keep both");
+        assert_eq!(
+            nodes_of(&graph, "CLIPTextEncode").len(),
+            2,
+            "no_cse must keep both"
+        );
     }
 
     #[test]
@@ -2233,7 +2396,11 @@ pub graph g() -> Image {
 }
 "#;
         let (graph, diags) = lower(src);
-        assert_eq!(nodes_of(&graph, "CLIPTextEncode").len(), 0, "unused node must be pruned");
+        assert_eq!(
+            nodes_of(&graph, "CLIPTextEncode").len(),
+            0,
+            "unused node must be pruned"
+        );
         assert!(diags.iter().any(|d| d.code == "CCP0402"), "{diags:?}");
     }
 
@@ -2251,11 +2418,18 @@ pub graph g() -> Image {
 }
 "#;
         let (graph, _diags) = lower(src);
-        assert_eq!(nodes_of(&graph, "VAEDecode").len(), 0, "bypassed node must not be emitted");
+        assert_eq!(
+            nodes_of(&graph, "VAEDecode").len(),
+            0,
+            "bypassed node must not be emitted"
+        );
         let save = node(&graph, "SaveImage");
         match &save.inputs["images"] {
             InputValue::Link { node, .. } => {
-                assert!(node.contains("EmptyLatentImage"), "bypass must pass samples through: {node}")
+                assert!(
+                    node.contains("EmptyLatentImage"),
+                    "bypass must pass samples through: {node}"
+                )
             }
             other => panic!("images must be a link, got {other:?}"),
         }
@@ -2295,12 +2469,27 @@ pub graph g() -> Image {
         let (graph, diags) = lower(src);
         assert!(diags.is_empty(), "{diags:?}");
         let latent = node(&graph, "EmptyLatentImage");
-        assert_eq!(latent.inputs["width"], InputValue::Const(ConstValue::Int(768)));
-        assert_eq!(latent.inputs["height"], InputValue::Const(ConstValue::Int(1024)));
-        assert_eq!(latent.inputs["batch_size"], InputValue::Const(ConstValue::Int(2)));
+        assert_eq!(
+            latent.inputs["width"],
+            InputValue::Const(ConstValue::Int(768))
+        );
+        assert_eq!(
+            latent.inputs["height"],
+            InputValue::Const(ConstValue::Int(1024))
+        );
+        assert_eq!(
+            latent.inputs["batch_size"],
+            InputValue::Const(ConstValue::Int(2))
+        );
         let sampler = node(&graph, "KSampler");
-        assert_eq!(sampler.inputs["seed"], InputValue::Const(ConstValue::Int(43)));
-        assert_eq!(sampler.inputs["steps"], InputValue::Const(ConstValue::Int(20)));
+        assert_eq!(
+            sampler.inputs["seed"],
+            InputValue::Const(ConstValue::Int(43))
+        );
+        assert_eq!(
+            sampler.inputs["steps"],
+            InputValue::Const(ConstValue::Int(20))
+        );
         assert_eq!(
             sampler.inputs["cfg"],
             InputValue::Const(ConstValue::Float(8.0))
@@ -2357,7 +2546,13 @@ pub graph g(width: int = 512) -> Image {
             math_node.inputs["expression"],
             InputValue::Const(ConstValue::Str("a + b".into()))
         );
-        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0, format: None });
+        assert_eq!(
+            math_node.inputs["values.a"],
+            InputValue::Param {
+                index: 0,
+                format: None
+            }
+        );
         assert_eq!(
             math_node.inputs["values.b"],
             InputValue::Const(ConstValue::Int(768))
@@ -2375,14 +2570,17 @@ pub graph g(width: int = 512) -> Image {
 
     #[test]
     fn math_positional_arguments_emit_same_node() {
-        let src = MATH_RUNTIME_SRC.replace(
-            "math.add(a = width, b = 768)",
-            "math.add(width, 768)",
-        );
+        let src = MATH_RUNTIME_SRC.replace("math.add(a = width, b = 768)", "math.add(width, 768)");
         let (graph, diags) = lower(&src);
         assert!(diags.is_empty(), "{diags:?}");
         let math_node = node(&graph, "ComfyMathExpression");
-        assert_eq!(math_node.inputs["values.a"], InputValue::Param { index: 0, format: None });
+        assert_eq!(
+            math_node.inputs["values.a"],
+            InputValue::Param {
+                index: 0,
+                format: None
+            }
+        );
         assert_eq!(
             math_node.inputs["values.b"],
             InputValue::Const(ConstValue::Int(768))
@@ -2399,13 +2597,26 @@ pub graph g(width: int = 512) -> Image {
         let (graph, diags) = lower(&src);
         assert!(diags.is_empty(), "{diags:?}");
         let math_nodes = nodes_of(&graph, "ComfyMathExpression");
-        assert_eq!(math_nodes.len(), 2, "chained ops must create two nodes: {math_nodes:?}");
+        assert_eq!(
+            math_nodes.len(),
+            2,
+            "chained ops must create two nodes: {math_nodes:?}"
+        );
         let first = math_nodes
             .iter()
             .find(|n| n.inputs["expression"] == InputValue::Const(ConstValue::Str("a * b".into())))
             .expect("mul node");
-        assert_eq!(first.inputs["values.a"], InputValue::Param { index: 0, format: None });
-        assert_eq!(first.inputs["values.b"], InputValue::Const(ConstValue::Int(2)));
+        assert_eq!(
+            first.inputs["values.a"],
+            InputValue::Param {
+                index: 0,
+                format: None
+            }
+        );
+        assert_eq!(
+            first.inputs["values.b"],
+            InputValue::Const(ConstValue::Int(2))
+        );
         // 単項 `-` の実行時演算もノード化される。
         let src_neg = MATH_RUNTIME_SRC.replace(
             "let wide = math.add(a = width, b = 768)",
@@ -2536,7 +2747,10 @@ pub graph g(width: int = 512) -> Image {
         let sampler = node(&graph, "KSampler");
         assert_eq!(
             sampler.inputs["steps"],
-            InputValue::Param { index: steps_w.index, format: None }
+            InputValue::Param {
+                index: steps_w.index,
+                format: None
+            }
         );
         // color param は型名 "color" で記録され (種別は型から決まる)、
         // `.to_str(fmt = "0x")` の形式が Param と使用箇所の両方に残る。
@@ -2609,7 +2823,11 @@ pub graph g(width: int = 512) -> Image {
         );
         // 既定 (true) のグラフには Sharpen がある。
         assert_eq!(nodes_of(&graph, "ImageSharpen").len(), 1);
-        let hires = graph.params.iter().find(|p| p.name == "hires").expect("hires param");
+        let hires = graph
+            .params
+            .iter()
+            .find(|p| p.name == "hires")
+            .expect("hires param");
         assert_eq!(hires.default, Some(ConstValue::Bool(true)));
         // バリアントは hires=false の1件で、Sharpen が無い。
         assert_eq!(graph.variants.len(), 1);
@@ -2632,7 +2850,9 @@ pub graph g(width: int = 512) -> Image {
         );
         let (_graph, diags) = lower(&src);
         assert!(
-            diags.iter().any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
+            diags
+                .iter()
+                .any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
             "missing-default toggle must be CCP0314 with guidance: {diags:?}"
         );
     }
@@ -2669,5 +2889,56 @@ pub graph g(width: int = 512) -> Image {
             })
             .expect("hires=true, extra=false variant");
         assert_eq!(nodes_of(&on_variant.graph, "ImageSharpen").len(), 1);
+    }
+
+    #[test]
+    fn dynamiccombo_dotted_subs_lower_to_flat_keys() {
+        // ドット付き kwarg は平坦ドットキーになり、autogrow 子は展開され、
+        // 入れ子 DYNAMICCOMBO の子も解決される。
+        let src = r#"use comfy.std as n;
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let out = n.DynExtender(
+        model = "a",
+        model.video = ckpt.model,
+        model.refs = [ckpt.clip],
+        model.format = "mp4",
+        model.format.crf = 20,
+    );
+    n.SaveImage(images = out);
+    out
+}
+"#;
+        let (graph, diags) = lower(src);
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "lowering must not error: {diags:?}"
+        );
+        let ext = node(&graph, "DynExtender");
+        assert!(matches!(
+            ext.inputs.get("model"),
+            Some(InputValue::Const(ConstValue::Str(s))) if s == "a"
+        ));
+        assert!(
+            matches!(ext.inputs.get("model.video"), Some(InputValue::Link { .. })),
+            "inputs={:?}",
+            ext.inputs.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            matches!(
+                ext.inputs.get("model.refs.ref0"),
+                Some(InputValue::Link { .. })
+            ),
+            "inputs={:?}",
+            ext.inputs.keys().collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            ext.inputs.get("model.format"),
+            Some(InputValue::Const(ConstValue::Str(s))) if s == "mp4"
+        ));
+        assert!(matches!(
+            ext.inputs.get("model.format.crf"),
+            Some(InputValue::Const(ConstValue::Int(20)))
+        ));
     }
 }

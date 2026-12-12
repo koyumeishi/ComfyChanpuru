@@ -12,12 +12,12 @@ use std::collections::{HashMap, HashSet};
 
 use comfyc_graph::{
     eval_binary_const, eval_math_const, eval_unary_const, format_color_int_value,
-    format_color_value, math_builtin, ConstEvalError, ConstValue, COLOR_FORMATS,
-    COLOR_INT_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+    format_color_value, math_builtin, ConstEvalError, ConstValue, COLOR_FORMATS, COLOR_INT_FORMATS,
+    MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
 };
 use comfyc_schema::{
-    ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef,
-    WidgetSpec,
+    ConstValue as SchemaConst, DynamicComboChoice, InputKind, InputSpec, SchemaSet,
+    TypeRef as SchemaTypeRef, WidgetSpec,
 };
 use comfyc_syntax::ast::*;
 
@@ -39,6 +39,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         bool_toggle_missing: HashSet::new(),
         toggle_aliases: HashMap::new(),
         toggle_aliases_missing: HashSet::new(),
+        allow_stack: Vec::new(),
     };
 
     // use エイリアス収集
@@ -70,9 +71,19 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
                 params: d
                     .params
                     .iter()
-                    .map(|p| (p.name.clone(), ty_from_type_expr(&p.ty), p.default.is_some()))
+                    .map(|p| {
+                        (
+                            p.name.clone(),
+                            ty_from_type_expr(&p.ty),
+                            p.default.is_some(),
+                        )
+                    })
                     .collect(),
-                ret: d.ret_ty.as_ref().map(ty_from_type_expr).unwrap_or(Ty::Unknown),
+                ret: d
+                    .ret_ty
+                    .as_ref()
+                    .map(ty_from_type_expr)
+                    .unwrap_or(Ty::Unknown),
             };
             if checker.sigs.contains_key(&d.name) {
                 checker.diag(
@@ -151,9 +162,9 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
 
     // ループ展開による重複診断を除く (同一コード・位置・文面)
     let mut seen: HashSet<(String, usize, usize, String)> = HashSet::new();
-    checker.diags.retain(|d| {
-        seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone()))
-    });
+    checker
+        .diags
+        .retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     checker.diags.sort_by_key(|d| d.span.start);
     checker.diags
 }
@@ -210,7 +221,11 @@ fn collect_calls_block(b: &Block, out: &mut Vec<CallRef>) {
                 collect_calls_expr(iter, out);
                 collect_calls_block(body, out);
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 collect_calls_expr(cond, out);
                 collect_calls_block(then_block, out);
                 if let Some(eb) = else_block {
@@ -233,7 +248,9 @@ fn decl_has_output(
     if visited.contains(name) {
         return false;
     }
-    let Some(decl) = decls.get(name) else { return false };
+    let Some(decl) = decls.get(name) else {
+        return false;
+    };
     visited.insert(name.to_owned());
     let found = block_has_output(&decl.body, decls, schema, visited);
     visited.remove(name);
@@ -248,7 +265,9 @@ fn block_has_output(
     schema: &SchemaSet,
     visited: &mut HashSet<String>,
 ) -> bool {
-    b.stmts.iter().any(|s| stmt_has_output(s, decls, schema, visited))
+    b.stmts
+        .iter()
+        .any(|s| stmt_has_output(s, decls, schema, visited))
         || b.trailing
             .as_ref()
             .is_some_and(|e| expr_has_output(e, decls, schema, visited))
@@ -290,7 +309,11 @@ fn stmt_has_output(
                 block_has_output(body, decls, schema, visited)
             }
         }
-        StmtKind::If { cond, then_block, else_block } => match &cond.kind {
+        StmtKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => match &cond.kind {
             ExprKind::Bool(true) => block_has_output(then_block, decls, schema, visited),
             ExprKind::Bool(false) => else_block
                 .as_ref()
@@ -324,10 +347,14 @@ fn expr_has_output(
                 }
                 _ => expr_has_output(callee, decls, schema, visited),
             };
-            hit || args.iter().any(|a| expr_has_output(&a.value, decls, schema, visited))
+            hit || args
+                .iter()
+                .any(|a| expr_has_output(&a.value, decls, schema, visited))
         }
         ExprKind::Field { base, .. } => expr_has_output(base, decls, schema, visited),
-        ExprKind::List(items) => items.iter().any(|it| expr_has_output(it, decls, schema, visited)),
+        ExprKind::List(items) => items
+            .iter()
+            .any(|it| expr_has_output(it, decls, schema, visited)),
         ExprKind::Range { start, end, .. } => {
             expr_has_output(start, decls, schema, visited)
                 || expr_has_output(end, decls, schema, visited)
@@ -364,12 +391,31 @@ impl Typed {
     }
 
     fn constant(ty: Ty, value: ConstValue) -> Self {
-        Typed { ty, konst: Some(value) }
+        Typed {
+            ty,
+            konst: Some(value),
+        }
     }
 
     fn unknown() -> Self {
-        Typed { ty: Ty::Unknown, konst: None }
+        Typed {
+            ty: Ty::Unknown,
+            konst: None,
+        }
     }
+}
+
+/// ドット付き引数 (`size_mode.width`) として与えられた DYNAMICCOMBO サブ入力。
+struct DynSubArg {
+    /// 親入力名 (`size_mode`)。
+    parent: String,
+    /// 親名を除いた残り (`width`、`codec.encoding.crf`)。
+    rest: String,
+    /// 全名 (`size_mode.width`)。
+    full: String,
+    typed: Typed,
+    name_span: Span,
+    value_span: Span,
 }
 
 /// 色文字列か。定義はグラフ側の `parse_color_str` に一本化する
@@ -389,8 +435,8 @@ fn media_ext_matches(media: &str, filename: &str) -> bool {
         "audio" => &["wav", "mp3", "flac", "ogg", "m4a", "aac"],
         "video" => &["mp4", "webm", "mov", "mkv", "avi", "m4v"],
         _ => &[
-            "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "wav", "mp3", "flac",
-            "ogg", "m4a", "aac", "mp4", "webm", "mov", "mkv", "avi", "m4v",
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "wav", "mp3", "flac", "ogg", "m4a",
+            "aac", "mp4", "webm", "mov", "mkv", "avi", "m4v",
         ],
     };
     exts.contains(&ext.as_str())
@@ -418,7 +464,9 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        Env { scopes: vec![HashMap::new()] }
+        Env {
+            scopes: vec![HashMap::new()],
+        }
     }
 
     fn push_scope(&mut self) {
@@ -486,12 +534,25 @@ struct Checker<'a> {
     toggle_aliases: HashMap<String, String>,
     /// 既定値の無い bool param への `let` エイリアス。
     toggle_aliases_missing: HashSet<String>,
+    /// `@allow(...)` 抑制スタック (外側ほど下位)。診断コードの集合の列。
+    /// 宣言・文の範囲で push/pop する (仕様 language §8)。
+    allow_stack: Vec<Vec<String>>,
 }
 
 const UNROLL_LIMIT: usize = 256;
 
 impl<'a> Checker<'a> {
+    /// `@allow` スタックのいずれかがこのコードを抑制しているか。
+    fn is_suppressed(&self, code: &str) -> bool {
+        self.allow_stack
+            .iter()
+            .any(|layer| layer.iter().any(|c| c == code))
+    }
+
     fn diag(&mut self, code: &str, span: Span, message: String) {
+        if self.is_suppressed(code) {
+            return;
+        }
         self.diags.push(Diagnostic::error(code, span, message));
     }
 
@@ -506,6 +567,9 @@ impl<'a> Checker<'a> {
     }
 
     fn warn(&mut self, code: &str, span: Span, message: String) {
+        if self.is_suppressed(code) {
+            return;
+        }
         self.diags.push(Diagnostic {
             code: code.to_owned(),
             span,
@@ -534,6 +598,9 @@ impl<'a> Checker<'a> {
         self.toggle_aliases.clear();
         self.toggle_aliases_missing.clear();
         self.check_attrs(&d.attrs, "decl");
+        // `@allow` on decl: 宣言本体全体に抑制を効かせる。
+        self.allow_stack.clear();
+        self.allow_stack.push(Self::allow_codes(&d.attrs));
         let mut env = Env::new();
 
         for p in &d.params {
@@ -549,7 +616,11 @@ impl<'a> Checker<'a> {
             }
             self.validate_ui_hint(p, &ty);
             if env.contains_current(&p.name) {
-                self.diag("CCP0206", p.name_span, format!("duplicate parameter `{}`", p.name));
+                self.diag(
+                    "CCP0206",
+                    p.name_span,
+                    format!("duplicate parameter `{}`", p.name),
+                );
             }
             // 既定値式はこのパラメータ自身を参照できない (先行パラメータのみ)。
             let mut default_konst: Option<ConstValue> = None;
@@ -585,7 +656,10 @@ impl<'a> Checker<'a> {
             self.diag(
                 "CCP0401",
                 d.name_span,
-                format!("graph `{}` has no output node call (e.g. SaveImage)", d.name),
+                format!(
+                    "graph `{}` has no output node call (e.g. SaveImage)",
+                    d.name
+                ),
             );
         }
 
@@ -603,14 +677,20 @@ impl<'a> Checker<'a> {
                 ),
             }
         }
+        self.allow_stack.pop();
     }
 
     /// 属性の対象位置検証 (仕様 language §8 のレジストリ)。未知・誤配置は CCP0209。
     fn check_attrs(&mut self, attrs: &[Attr], target: &str) {
         for a in attrs {
             let ok = match target {
-                "decl" => false,
-                "stmt" => matches!(a.name.as_str(), "bypass" | "mute" | "no_cse" | "limit"),
+                "decl" => a.name == "allow",
+                "stmt" => {
+                    matches!(
+                        a.name.as_str(),
+                        "bypass" | "mute" | "no_cse" | "limit" | "allow"
+                    )
+                }
                 "param" => a.name == "ui",
                 _ => false,
             };
@@ -630,8 +710,7 @@ impl<'a> Checker<'a> {
     fn check_attr_args(&mut self, a: &Attr) {
         match a.name.as_str() {
             "bypass" | "mute" => {
-                let ok = a.args.len() == 1
-                    && matches!(&a.args[0].name, Some(n) if n == "if");
+                let ok = a.args.len() == 1 && matches!(&a.args[0].name, Some(n) if n == "if");
                 if !ok {
                     self.diag(
                         "CCP0209",
@@ -657,7 +736,28 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0209",
                         a.name_span,
-                        "`@limit` requires one non-negative integer argument `unroll = N`".to_owned(),
+                        "`@limit` requires one non-negative integer argument `unroll = N`"
+                            .to_owned(),
+                    );
+                }
+            }
+            "allow" => {
+                // `@allow(CCP0508, CCP0601)` 形式: 位置引数の診断コードのみ。
+                let ok = !a.args.is_empty()
+                    && a.args.iter().all(|arg| {
+                        arg.name.is_none()
+                            && match &arg.value.kind {
+                                ExprKind::Ident(s) => is_diag_code(s),
+                                ExprKind::Str(s) => is_diag_code(s),
+                                _ => false,
+                            }
+                    });
+                if !ok {
+                    self.diag(
+                        "CCP0209",
+                        a.name_span,
+                        "`@allow` requires one or more diagnostic codes (e.g. `@allow(CCP0508)`)"
+                            .to_owned(),
                     );
                 }
             }
@@ -665,13 +765,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `@allow` が列挙する診断コード一覧 (形式検証は check_attr_args 側)。
+    fn allow_codes(attrs: &[Attr]) -> Vec<String> {
+        let mut codes = Vec::new();
+        for a in attrs {
+            if a.name != "allow" {
+                continue;
+            }
+            for arg in &a.args {
+                let code = match &arg.value.kind {
+                    ExprKind::Ident(s) => Some(s.clone()),
+                    ExprKind::Str(s) => Some(s.clone()),
+                    _ => None,
+                };
+                if let Some(c) = code {
+                    if is_diag_code(&c) {
+                        codes.push(c);
+                    }
+                }
+            }
+        }
+        codes
+    }
+
     /// `for` 文の展開上限 (`@limit(unroll = N)`、上限は 256 に丸める)。
     fn for_limit(&self, attrs: &[Attr]) -> usize {
         for a in attrs {
             if a.name == "limit" {
-                if let Some(arg) =
-                    a.args.iter().find(|x| x.name.as_deref() == Some("unroll"))
-                {
+                if let Some(arg) = a.args.iter().find(|x| x.name.as_deref() == Some("unroll")) {
                     if let Some(n) = int_literal_value(&arg.value) {
                         if n >= 0 {
                             return (n as usize).min(UNROLL_LIMIT);
@@ -765,7 +886,9 @@ impl<'a> Checker<'a> {
             );
             return;
         }
-        let Some(attr) = ui_attrs.first().copied() else { return };
+        let Some(attr) = ui_attrs.first().copied() else {
+            return;
+        };
         if self.current_kind != DeclKind::Graph {
             self.diag(
                 "CCP0317",
@@ -806,8 +929,15 @@ impl<'a> Checker<'a> {
             "checkbox" | "toggle" => matches!(inner, Ty::Bool),
             "slider" => matches!(
                 inner,
-                Ty::RefinedInt { min: Some(_), max: Some(_), .. }
-                    | Ty::RefinedFloat { min: Some(_), max: Some(_), .. }
+                Ty::RefinedInt {
+                    min: Some(_),
+                    max: Some(_),
+                    ..
+                } | Ty::RefinedFloat {
+                    min: Some(_),
+                    max: Some(_),
+                    ..
+                }
             ),
             "number" => matches!(
                 inner,
@@ -855,7 +985,10 @@ impl<'a> Checker<'a> {
                         self.diag(
                             "CCP0317",
                             a.value.span,
-                            format!("`@ui` on parameter `{}` has an unexpected positional argument", p.name),
+                            format!(
+                                "`@ui` on parameter `{}` has an unexpected positional argument",
+                                p.name
+                            ),
                         );
                         continue;
                     }
@@ -869,13 +1002,16 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Some("media") => match &a.value.kind {
-                    ExprKind::Str(s) if matches!(s.as_str(), "image" | "audio" | "video" | "file") => {
+                    ExprKind::Str(s)
+                        if matches!(s.as_str(), "image" | "audio" | "video" | "file") =>
+                    {
                         media = Some(s.clone());
                     }
                     _ => self.diag(
                         "CCP0317",
                         a.value.span,
-                        "`media` must be one of \"image\", \"audio\", \"video\", \"file\"".to_owned(),
+                        "`media` must be one of \"image\", \"audio\", \"video\", \"file\""
+                            .to_owned(),
                     ),
                 },
                 Some(other) => self.diag(
@@ -1005,12 +1141,7 @@ impl<'a> Checker<'a> {
 
     /// `if` 条件が bool トグル param の論理式かどうかを判定する。
     /// 戻り値は (論理式か, 既定値の無い param 名一覧)。
-    fn toggle_formula(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        missing: &mut Vec<String>,
-    ) -> bool {
+    fn toggle_formula(&self, expr: &Expr, env: &Env, missing: &mut Vec<String>) -> bool {
         match &expr.kind {
             ExprKind::Bool(_) => true,
             ExprKind::Ident(name) => {
@@ -1038,9 +1169,10 @@ impl<'a> Checker<'a> {
                 }
                 false
             }
-            ExprKind::Unary { op: UnOp::Not, expr: inner } => {
-                self.toggle_formula(inner, env, missing)
-            }
+            ExprKind::Unary {
+                op: UnOp::Not,
+                expr: inner,
+            } => self.toggle_formula(inner, env, missing),
             ExprKind::Binary { op, lhs, rhs }
                 if matches!(op, BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne) =>
             {
@@ -1064,7 +1196,11 @@ impl<'a> Checker<'a> {
             );
         }
         // `@bypass` / `@mute` はノード呼び出しの文 (let 束縛の呼び出しを含む) にのみ付く。
-        if stmt.attrs.iter().any(|a| matches!(a.name.as_str(), "bypass" | "mute")) {
+        if stmt
+            .attrs
+            .iter()
+            .any(|a| matches!(a.name.as_str(), "bypass" | "mute"))
+        {
             let is_node_call = match &stmt.kind {
                 StmtKind::Expr(e) => matches!(e.kind, ExprKind::Call { .. }),
                 StmtKind::Let { value, .. } => matches!(value.kind, ExprKind::Call { .. }),
@@ -1078,8 +1214,13 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // `@allow` on stmt: この文 (入れ子を含む) の診断だけを抑制する。
+        // 属性自体の検証 (上の check_attrs / 配置検証) は抑制対象にしない。
+        self.allow_stack.push(Self::allow_codes(&stmt.attrs));
         match &stmt.kind {
-            StmtKind::Let { name, ty, value, .. } => {
+            StmtKind::Let {
+                name, ty, value, ..
+            } => {
                 let typed = self.check_expr(value, env);
                 if matches!(typed.ty.unraw(), Ty::Unit) {
                     self.diag(
@@ -1104,14 +1245,19 @@ impl<'a> Checker<'a> {
                 let eff_ty = declared.unwrap_or_else(|| typed.ty.clone());
                 env.bind(
                     name,
-                    Typed { ty: eff_ty, konst: typed.konst.clone() },
+                    Typed {
+                        ty: eff_ty,
+                        konst: typed.konst.clone(),
+                    },
                 );
                 self.track_toggle_alias(name, value, &typed);
             }
             StmtKind::Expr(e) => {
                 self.check_expr(e, env);
             }
-            StmtKind::For { var, iter, body, .. } => {
+            StmtKind::For {
+                var, iter, body, ..
+            } => {
                 let limit = self.for_limit(&stmt.attrs);
                 let iter_typed = self.check_expr(iter, env);
                 match &iter_typed.konst {
@@ -1120,10 +1266,7 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0404",
                                 iter.span,
-                                format!(
-                                    "unroll limit exceeded ({} > {limit})",
-                                    items.len()
-                                ),
+                                format!("unroll limit exceeded ({} > {limit})", items.len()),
                             );
                         }
                         env.push_scope();
@@ -1154,7 +1297,11 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 let ct = self.check_expr(cond, env);
                 if !matches!(ct.ty.unraw(), Ty::Bool | Ty::Unknown) {
                     self.diag(
@@ -1225,6 +1372,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.allow_stack.pop();
     }
 
     // ---- 式 ----
@@ -1255,7 +1403,11 @@ impl<'a> Checker<'a> {
                 self.diag("CCP0201", expr.span, format!("undefined variable `{name}`"));
                 Typed::unknown()
             }
-            ExprKind::Field { base, name, name_span } => {
+            ExprKind::Field {
+                base,
+                name,
+                name_span,
+            } => {
                 let bt = self.check_expr(base, env);
                 match bt.ty.unraw().clone() {
                     Ty::Record(fields) => {
@@ -1359,7 +1511,11 @@ impl<'a> Checker<'a> {
                 let r = self.check_expr(rhs, env);
                 self.check_binary(*op, l, r, expr.span)
             }
-            ExprKind::Range { start, end, inclusive } => {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
                 let s = self.check_expr(start, env);
                 let e = self.check_expr(end, env);
                 match (&s.konst, &e.konst) {
@@ -1375,9 +1531,8 @@ impl<'a> Checker<'a> {
                                     .checked_sub(*lo)
                                     .is_some_and(|n| (0..=UNROLL_LIMIT as i64).contains(&n)) =>
                             {
-                                let items: Vec<ConstValue> = (*lo..hi_eff)
-                                    .map(ConstValue::Int)
-                                    .collect();
+                                let items: Vec<ConstValue> =
+                                    (*lo..hi_eff).map(ConstValue::Int).collect();
                                 Typed {
                                     ty: Ty::List(Box::new(Ty::Int)),
                                     konst: Some(ConstValue::List(items)),
@@ -1426,11 +1581,7 @@ impl<'a> Checker<'a> {
     fn check_unary(&mut self, op: UnOp, t: Typed, span: Span) -> Typed {
         // 単項 `-` は数値の実行時オペランド可 (math ノードへ低下)。
         // `!` はコンパイル時定数のみ。
-        if op == UnOp::Not
-            && t.konst.is_none()
-            && !t.ty.is_unknown()
-            && self.in_graph()
-        {
+        if op == UnOp::Not && t.konst.is_none() && !t.ty.is_unknown() && self.in_graph() {
             self.diag(
                 "CCP0314",
                 span,
@@ -1471,7 +1622,10 @@ impl<'a> Checker<'a> {
                     },
                     None => None,
                 };
-                Typed { ty: result_ty, konst }
+                Typed {
+                    ty: result_ty,
+                    konst,
+                }
             }
             UnOp::Not => match &ty {
                 Ty::Bool => Typed {
@@ -1519,7 +1673,12 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0301",
                         span,
-                        format!("operands of '{}' must be bool, found `{}` and `{}`", binop_str(op), l.ty, r.ty),
+                        format!(
+                            "operands of '{}' must be bool, found `{}` and `{}`",
+                            binop_str(op),
+                            l.ty,
+                            r.ty
+                        ),
                     );
                 } else if l.konst.is_none() || r.konst.is_none() {
                     self.diag_const_only_op(op, span);
@@ -1528,7 +1687,10 @@ impl<'a> Checker<'a> {
                     (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                     _ => None,
                 };
-                Typed { ty: Ty::Bool, konst }
+                Typed {
+                    ty: Ty::Bool,
+                    konst,
+                }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 // オペランドの比較可能性: 順序比較は数値同士か文字列同士、
@@ -1568,16 +1730,16 @@ impl<'a> Checker<'a> {
                     (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                     _ => None,
                 };
-                Typed { ty: Ty::Bool, konst }
+                Typed {
+                    ty: Ty::Bool,
+                    konst,
+                }
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 if lt.is_unknown() || rt.is_unknown() {
                     return Typed::unknown();
                 }
-                if matches!(op, BinOp::Add)
-                    && is_str_ty(&lt)
-                    && is_str_ty(&rt)
-                {
+                if matches!(op, BinOp::Add) && is_str_ty(&lt) && is_str_ty(&rt) {
                     // 文字列結合はコンパイル時定数同士のみ (実行時文字列演算は無い)。
                     if l.konst.is_none() || r.konst.is_none() {
                         self.diag_const_only_op(op, span);
@@ -1592,7 +1754,10 @@ impl<'a> Checker<'a> {
                     // 数値四則演算は実行時オペランド可 (低下時に math ノード化)。
                     // ただし定数 0 での除算・剰余は実行時でも常に失敗するので診断する。
                     if matches!(op, BinOp::Div | BinOp::Mod)
-                        && matches!(r.konst, Some(ConstValue::Int(0)) | Some(ConstValue::Float(0.0)))
+                        && matches!(
+                            r.konst,
+                            Some(ConstValue::Int(0)) | Some(ConstValue::Float(0.0))
+                        )
                     {
                         self.diag(
                             "CCP0316",
@@ -1609,16 +1774,15 @@ impl<'a> Checker<'a> {
                     let konst = match (&l.konst, &r.konst) {
                         (Some(a), Some(b)) => match eval_binary_const(op, a, b) {
                             Ok(v) => Some(v),
-                            Err(e @ (ConstEvalError::DivisionByZero
-                            | ConstEvalError::Overflow
-                            | ConstEvalError::NonFiniteResult)) => {
+                            Err(
+                                e @ (ConstEvalError::DivisionByZero
+                                | ConstEvalError::Overflow
+                                | ConstEvalError::NonFiniteResult),
+                            ) => {
                                 self.diag(
                                     "CCP0316",
                                     span,
-                                    format!(
-                                        "constant arithmetic failed: {}",
-                                        e.reason()
-                                    ),
+                                    format!("constant arithmetic failed: {}", e.reason()),
                                 );
                                 None
                             }
@@ -1626,7 +1790,10 @@ impl<'a> Checker<'a> {
                         },
                         _ => None,
                     };
-                    return Typed { ty: result_ty, konst };
+                    return Typed {
+                        ty: result_ty,
+                        konst,
+                    };
                 }
                 self.diag(
                     "CCP0301",
@@ -1692,7 +1859,11 @@ impl<'a> Checker<'a> {
                         i = i + 1 + rel + 1;
                     }
                     None => {
-                        self.diag("CCP0101", span, "unterminated interpolation in f-string".to_owned());
+                        self.diag(
+                            "CCP0101",
+                            span,
+                            "unterminated interpolation in f-string".to_owned(),
+                        );
                         all_const = false;
                         break;
                     }
@@ -1777,7 +1948,9 @@ impl<'a> Checker<'a> {
                 }
                 Typed::unknown()
             }
-            ExprKind::Field { base, name: class, .. } => {
+            ExprKind::Field {
+                base, name: class, ..
+            } => {
                 // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は出力形式を
                 // chanpuru 側で決める唯一の変換点。形式名は定数文字列でなければならない。
                 if class == "to_str" || class == "to_int" {
@@ -1788,10 +1961,7 @@ impl<'a> Checker<'a> {
                         self.diag(
                             "CCP0313",
                             callee.span,
-                            format!(
-                                "`{}` has no method `{class}` (only color values do)",
-                                bt.ty
-                            ),
+                            format!("`{}` has no method `{class}` (only color values do)", bt.ty),
                         );
                         for a in args {
                             self.check_expr(&a.value, env);
@@ -1909,9 +2079,7 @@ impl<'a> Checker<'a> {
                             format!("undefined namespace `{alias}` (add a `use` declaration)"),
                         );
                     }
-                    if self.aliases.get(alias).map(String::as_str)
-                        == Some(MATH_LIBRARY_NAMESPACE)
-                    {
+                    if self.aliases.get(alias).map(String::as_str) == Some(MATH_LIBRARY_NAMESPACE) {
                         return self.check_math_call(class, args, whole.span, env);
                     }
                     // `comfy.*` でない名前空間はユーザー モジュール。単一ファイル
@@ -1956,7 +2124,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_user_call(&mut self, name: &str, args: &[Arg], call_span: Span, env: &mut Env) -> Typed {
+    fn check_user_call(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        call_span: Span,
+        env: &mut Env,
+    ) -> Typed {
         // 呼び出し先が本体で出力ノードを呼ぶなら、呼び出し側の根として数える (仕様 §10)。
         if self.decl_has_output.get(name).copied().unwrap_or(false) {
             self.output_count += 1;
@@ -2152,15 +2326,18 @@ impl<'a> Checker<'a> {
         }
         let result_ty = if any_float { Ty::Float } else { Ty::Int };
         // 定数同士なら折り込む (失敗は CCP0316)。
-        let konst_values: Option<Vec<ConstValue>> = expected_params.iter().map(|p| {
-            operands.get(*p).and_then(|(t, _)| t.konst.clone())
-        }).collect();
+        let konst_values: Option<Vec<ConstValue>> = expected_params
+            .iter()
+            .map(|p| operands.get(*p).and_then(|(t, _)| t.konst.clone()))
+            .collect();
         if let Some(values) = konst_values {
             return match eval_math_const(&builtin, &values) {
                 Ok(v) => Typed::constant(result_ty, v),
-                Err(e @ (ConstEvalError::DivisionByZero
-                | ConstEvalError::Overflow
-                | ConstEvalError::NonFiniteResult)) => {
+                Err(
+                    e @ (ConstEvalError::DivisionByZero
+                    | ConstEvalError::Overflow
+                    | ConstEvalError::NonFiniteResult),
+                ) => {
                     self.diag(
                         "CCP0316",
                         call_span,
@@ -2224,7 +2401,9 @@ impl<'a> Checker<'a> {
                         return outcome;
                     }
                 }
-                StmtKind::For { var, iter, body, .. } => {
+                StmtKind::For {
+                    var, iter, body, ..
+                } => {
                     let iter_outcome = self.eval_pure(iter, env, depth);
                     match iter_outcome {
                         PureEval::Failed(_) | PureEval::Blocked => return iter_outcome,
@@ -2236,10 +2415,7 @@ impl<'a> Checker<'a> {
                             for item in items {
                                 env.insert(var.clone(), PureEval::Value(item));
                                 let outcome = self.eval_block_pure(body, env, depth);
-                                if matches!(
-                                    outcome,
-                                    PureEval::Failed(_) | PureEval::Blocked
-                                ) {
+                                if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
                                     return outcome;
                                 }
                             }
@@ -2247,23 +2423,25 @@ impl<'a> Checker<'a> {
                         PureEval::Value(_) => return PureEval::Runtime,
                     }
                 }
-                StmtKind::If { cond, then_block, else_block } => {
-                    match self.eval_pure(cond, env, depth) {
-                        PureEval::Failed(e) => return PureEval::Failed(e),
-                        PureEval::Blocked => return PureEval::Blocked,
-                        PureEval::Runtime => return PureEval::Blocked,
-                        PureEval::Value(ConstValue::Bool(true)) => {
-                            return self.eval_block_pure(then_block, env, depth)
-                        }
-                        PureEval::Value(ConstValue::Bool(false)) => {
-                            return match else_block {
-                                Some(b) => self.eval_block_pure(b, env, depth),
-                                None => PureEval::Runtime,
-                            }
-                        }
-                        PureEval::Value(_) => return PureEval::Runtime,
+                StmtKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => match self.eval_pure(cond, env, depth) {
+                    PureEval::Failed(e) => return PureEval::Failed(e),
+                    PureEval::Blocked => return PureEval::Blocked,
+                    PureEval::Runtime => return PureEval::Blocked,
+                    PureEval::Value(ConstValue::Bool(true)) => {
+                        return self.eval_block_pure(then_block, env, depth)
                     }
-                }
+                    PureEval::Value(ConstValue::Bool(false)) => {
+                        return match else_block {
+                            Some(b) => self.eval_block_pure(b, env, depth),
+                            None => PureEval::Runtime,
+                        }
+                    }
+                    PureEval::Value(_) => return PureEval::Runtime,
+                },
             }
         }
         match &block.trailing {
@@ -2278,12 +2456,7 @@ impl<'a> Checker<'a> {
     /// - `Blocked`: 定数を要求する演算子に実行時の値が当たった
     /// - `Failed`: 定数評価そのものが失敗した (0 除算・オーバーフロー等)
     /// - `Runtime`: 定数でも失敗でもない (ノード出力など実行時の値)
-    fn eval_pure(
-        &self,
-        expr: &Expr,
-        env: &HashMap<String, PureEval>,
-        depth: usize,
-    ) -> PureEval {
+    fn eval_pure(&self, expr: &Expr, env: &HashMap<String, PureEval>, depth: usize) -> PureEval {
         match &expr.kind {
             ExprKind::Int(v) => PureEval::Value(ConstValue::Int(*v)),
             ExprKind::Float(v) => {
@@ -2312,7 +2485,11 @@ impl<'a> Checker<'a> {
                     PureEval::Value(ConstValue::List(items))
                 }
             }
-            ExprKind::Range { start, end, inclusive } => {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
                 let lo = self.eval_pure(start, env, depth);
                 let hi = self.eval_pure(end, env, depth);
                 match (lo, hi) {
@@ -2320,7 +2497,10 @@ impl<'a> Checker<'a> {
                     (_, PureEval::Failed(e)) => PureEval::Failed(e),
                     (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
                     (PureEval::Runtime, _) | (_, PureEval::Runtime) => PureEval::Blocked,
-                    (PureEval::Value(ConstValue::Int(lo)), PureEval::Value(ConstValue::Int(hi))) => {
+                    (
+                        PureEval::Value(ConstValue::Int(lo)),
+                        PureEval::Value(ConstValue::Int(hi)),
+                    ) => {
                         let hi_eff = if *inclusive {
                             hi.checked_add(1)
                         } else {
@@ -2381,13 +2561,11 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::FString(raw) => self.eval_fstring_pure(raw, env, depth),
-            ExprKind::Field { base, .. } => {
-                match self.eval_pure(base, env, depth) {
-                    PureEval::Failed(e) => PureEval::Failed(e),
-                    PureEval::Blocked => PureEval::Blocked,
-                    _ => PureEval::Runtime,
-                }
-            }
+            ExprKind::Field { base, .. } => match self.eval_pure(base, env, depth) {
+                PureEval::Failed(e) => PureEval::Failed(e),
+                PureEval::Blocked => PureEval::Blocked,
+                _ => PureEval::Runtime,
+            },
             ExprKind::Call { callee, args } => {
                 // ユーザー定義 fn なら本体を評価する。それ以外 (ノード呼び出し等) は
                 // 実行時の値だが、引数側の Blocked/Failed は伝播させる。
@@ -2397,7 +2575,10 @@ impl<'a> Checker<'a> {
                     }
                 }
                 // math ライブラリ関数: 定数オペランドなら折り込み、実行時値なら Runtime。
-                if let ExprKind::Field { base, name: fname, .. } = &callee.kind {
+                if let ExprKind::Field {
+                    base, name: fname, ..
+                } = &callee.kind
+                {
                     // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は定数なら折り込む。
                     if fname == "to_str" || fname == "to_int" {
                         let is_int = fname == "to_int";
@@ -2457,9 +2638,7 @@ impl<'a> Checker<'a> {
                                     }
                                     let outcome = self.eval_pure(&a.value, env, depth);
                                     match outcome {
-                                        PureEval::Failed(_) | PureEval::Blocked => {
-                                            return outcome
-                                        }
+                                        PureEval::Failed(_) | PureEval::Blocked => return outcome,
                                         other => {
                                             assigned.insert(p, other);
                                         }
@@ -2478,9 +2657,7 @@ impl<'a> Checker<'a> {
                                 }
                                 return match eval_math_const(&builtin, &values) {
                                     Ok(v) => PureEval::Value(v),
-                                    Err(ConstEvalError::UnsupportedOperands) => {
-                                        PureEval::Runtime
-                                    }
+                                    Err(ConstEvalError::UnsupportedOperands) => PureEval::Runtime,
                                     Err(e) => PureEval::Failed(e),
                                 };
                             }
@@ -2516,7 +2693,9 @@ impl<'a> Checker<'a> {
         };
         let mut callee_env: HashMap<String, PureEval> = HashMap::new();
         for p in &decl.params {
-            let found = args.iter().find(|a| a.name.as_deref() == Some(p.name.as_str()));
+            let found = args
+                .iter()
+                .find(|a| a.name.as_deref() == Some(p.name.as_str()));
             let outcome = match found {
                 Some(a) => self.eval_pure(&a.value, env, depth),
                 None => match &p.default {
@@ -2551,9 +2730,7 @@ impl<'a> Checker<'a> {
                         match parse_inner_expr(inner) {
                             Some(e) => match self.eval_pure(&e, env, depth) {
                                 PureEval::Value(ConstValue::Str(s)) => out.push_str(&s),
-                                PureEval::Value(ConstValue::Int(n)) => {
-                                    out.push_str(&n.to_string())
-                                }
+                                PureEval::Value(ConstValue::Int(n)) => out.push_str(&n.to_string()),
                                 PureEval::Value(ConstValue::Float(f)) => {
                                     out.push_str(&fmt_const_float(f))
                                 }
@@ -2579,9 +2756,19 @@ impl<'a> Checker<'a> {
         PureEval::Value(ConstValue::Str(out))
     }
 
-    fn check_node_call(&mut self, class: &str, args: &[Arg], call_span: Span, env: &mut Env) -> Typed {
+    fn check_node_call(
+        &mut self,
+        class: &str,
+        args: &[Arg],
+        call_span: Span,
+        env: &mut Env,
+    ) -> Typed {
         let Some(node) = self.schema.get(class) else {
-            self.diag("CCP0202", call_span, format!("undefined node class `{class}`"));
+            self.diag(
+                "CCP0202",
+                call_span,
+                format!("undefined node class `{class}`"),
+            );
             for a in args {
                 self.check_expr(&a.value, env);
             }
@@ -2606,6 +2793,10 @@ impl<'a> Checker<'a> {
             .collect();
 
         let mut seen: HashSet<String> = HashSet::new();
+        // DYNAMICCOMBO 親引数とドット付きサブ入力は、キー値が揃ってから
+        // 条件付きで検査するため後段に回す。
+        let mut dyn_parents: Vec<(String, Span, Typed)> = Vec::new();
+        let mut dyn_subs: Vec<DynSubArg> = Vec::new();
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
             let Some(an) = &arg.name else {
@@ -2620,12 +2811,46 @@ impl<'a> Checker<'a> {
             match spec_map.get(an.as_str()) {
                 Some(spec) => {
                     let spec = *spec;
-                    self.check_arg_against_spec(class, spec, &typed, arg.value.span)
+                    self.check_arg_against_spec(class, spec, &typed, arg.value.span);
+                    if matches!(&spec.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
+                    {
+                        dyn_parents.push((an.clone(), name_span, typed.clone()));
+                    }
                 }
                 None => {
-                    self.diag("CCP0304", name_span, format!("`{class}` has no input `{an}`"))
+                    // ドット付きサブ入力 (`size_mode.width`): 親が DYNAMICCOMBO の場合のみ受理する。
+                    let mut handled = false;
+                    if let Some((head, rest)) = an.split_once('.') {
+                        if let Some(parent) = spec_map.get(head) {
+                            if matches!(&parent.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
+                            {
+                                dyn_subs.push(DynSubArg {
+                                    parent: head.to_owned(),
+                                    rest: rest.to_owned(),
+                                    full: an.clone(),
+                                    typed: typed.clone(),
+                                    name_span,
+                                    value_span: arg.value.span,
+                                });
+                                handled = true;
+                            }
+                        }
+                    }
+                    if !handled {
+                        self.diag(
+                            "CCP0304",
+                            name_span,
+                            format!("`{class}` has no input `{an}`"),
+                        )
+                    }
                 }
             }
+        }
+
+        for (pname, pspan, ptyped) in &dyn_parents {
+            let pspec = spec_map[pname.as_str()];
+            let subs: Vec<&DynSubArg> = dyn_subs.iter().filter(|s| &s.parent == pname).collect();
+            self.check_dynamiccombo_parent(class, pspec, pname, *pspan, ptyped, &subs);
         }
 
         for req in &node.inputs_required {
@@ -2635,7 +2860,8 @@ impl<'a> Checker<'a> {
                     &req.kind,
                     InputKind::Widget { spec, .. } if spec.autogrow.as_ref().is_some_and(|t| t.min == 0)
                 );
-                let has_default = matches!(&req.kind, InputKind::Widget { spec, .. } if spec.default.is_some());
+                let has_default =
+                    matches!(&req.kind, InputKind::Widget { spec, .. } if spec.default.is_some());
                 // socketless ウィジェットで表現できない既定 (CURVE 等) は
                 // サーバ側既定に委ねるため必須扱いにしない。
                 let socketless_unrepresentable = matches!(
@@ -2665,6 +2891,309 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// DYNAMICCOMBO 親引数に対するサブ入力の条件付き検査。
+    ///
+    /// キーが定数なら選択中の選択肢について必須・型・範囲を検査し、
+    /// 既定値の無い必須サブ入力の欠落を CCP0508 にする (サーバは欠落を弾く)。
+    /// `@allow(CCP0508)` で意図的に握り潰して compile を通すことができる。
+    /// キーが非定数なら型は和集合で検査し、検証不能である旨を CCP0509 警告にする。
+    fn check_dynamiccombo_parent(
+        &mut self,
+        class: &str,
+        parent_spec: &InputSpec,
+        parent_name: &str,
+        parent_span: Span,
+        parent_typed: &Typed,
+        subs: &[&DynSubArg],
+    ) {
+        let wspec = match &parent_spec.kind {
+            InputKind::Widget { spec, .. } => spec,
+            _ => return,
+        };
+        let Some(choices) = &wspec.dynamic_choices else {
+            return;
+        };
+        let provided: HashMap<&str, &DynSubArg> =
+            subs.iter().map(|s| (s.rest.as_str(), *s)).collect();
+        match &parent_typed.konst {
+            Some(ConstValue::Str(key)) => {
+                let Some(choice) = wspec.dynamic_choice(key) else {
+                    return; // 候補外キーは CCP0306 済み
+                };
+                let mut consumed: HashSet<String> = HashSet::new();
+                self.dyn_check_level(
+                    class,
+                    parent_name,
+                    "",
+                    choices,
+                    choice,
+                    &provided,
+                    &mut consumed,
+                    parent_span,
+                );
+            }
+            _ => {
+                if !subs.is_empty() {
+                    self.warn(
+                        "CCP0509",
+                        parent_span,
+                        format!(
+                            "sub-inputs of `{class}.{parent_name}` cannot be checked because the variant key is not a constant"
+                        ),
+                    );
+                }
+                for s in subs {
+                    self.dyn_union_check_entry(class, s, "", choices);
+                }
+            }
+        }
+    }
+
+    /// 選択中の選択肢 1 段分の検査 (入れ子 DYNAMICCOMBO へ再帰する)。
+    #[allow(clippy::too_many_arguments)]
+    fn dyn_check_level(
+        &mut self,
+        class: &str,
+        parent_name: &str,
+        prefix_rest: &str,
+        level_choices: &[DynamicComboChoice],
+        choice: &DynamicComboChoice,
+        provided: &HashMap<&str, &DynSubArg>,
+        consumed: &mut HashSet<String>,
+        missing_span: Span,
+    ) {
+        let join = |seg: &str| -> String {
+            if prefix_rest.is_empty() {
+                seg.to_owned()
+            } else {
+                format!("{prefix_rest}.{seg}")
+            }
+        };
+        for sub in &choice.inputs {
+            let sub_rest = join(&sub.name);
+            let nested_choices = match &sub.kind {
+                InputKind::Widget { spec, .. } => spec.dynamic_choices.as_ref(),
+                _ => None,
+            };
+            match provided.get(sub_rest.as_str()).copied() {
+                Some(entry) => {
+                    consumed.insert(sub_rest.clone());
+                    let tmp = InputSpec {
+                        name: entry.full.clone(),
+                        kind: sub.kind.clone(),
+                    };
+                    self.check_arg_against_spec(class, &tmp, &entry.typed, entry.value_span);
+                    if let Some(nested) = nested_choices {
+                        match &entry.typed.konst {
+                            Some(ConstValue::Str(k2)) => {
+                                let nested_spec = match &sub.kind {
+                                    InputKind::Widget { spec, .. } => Some(spec),
+                                    _ => None,
+                                };
+                                match nested_spec.and_then(|w| w.dynamic_choice(k2)) {
+                                    Some(nc) => self.dyn_check_level(
+                                        class,
+                                        parent_name,
+                                        &sub_rest,
+                                        nested,
+                                        nc,
+                                        provided,
+                                        consumed,
+                                        entry.name_span,
+                                    ),
+                                    None => {
+                                        // 不正キー (CCP0306 済み): 深部は黙って消費する。
+                                        let deep_prefix = format!("{sub_rest}.");
+                                        for r in provided.keys() {
+                                            if r.starts_with(&deep_prefix) {
+                                                consumed.insert((*r).to_owned());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
+                                let deep_prefix = format!("{sub_rest}.");
+                                let deeper: Vec<&DynSubArg> = provided
+                                    .values()
+                                    .filter(|s| s.rest.starts_with(&deep_prefix))
+                                    .copied()
+                                    .collect();
+                                if !deeper.is_empty() {
+                                    self.warn(
+                                        "CCP0509",
+                                        entry.name_span,
+                                        format!(
+                                            "sub-inputs under `{class}.{}` cannot be checked because the variant key is not a constant",
+                                            entry.full
+                                        ),
+                                    );
+                                    for d in deeper {
+                                        consumed.insert(d.rest.clone());
+                                        self.dyn_union_check_entry(class, d, &sub_rest, nested);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if sub.required
+                        && !dyn_kind_has_default(&sub.kind)
+                        && !dyn_kind_socketless_skip(&sub.kind)
+                    {
+                        // 入れ子 DYNAMICCOMBO 自体に既定キーがある場合は
+                        // その選択肢の必須サブ入力を検査する (emit が既定キーを補う)。
+                        let mut handled = false;
+                        if let (Some(nested), InputKind::Widget { spec: w, .. }) =
+                            (nested_choices, &sub.kind)
+                        {
+                            if let Some(SchemaConst::Str(dflt_key)) = &w.default {
+                                if let Some(nc) = w.dynamic_choice(dflt_key) {
+                                    self.dyn_check_level(
+                                        class,
+                                        parent_name,
+                                        &sub_rest,
+                                        nested,
+                                        nc,
+                                        provided,
+                                        consumed,
+                                        missing_span,
+                                    );
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if !handled {
+                            let full_missing = format!("{parent_name}.{sub_rest}");
+                            self.diag(
+                                "CCP0508",
+                                missing_span,
+                                format!(
+                                    "`{class}.{full_missing}`: required sub-input of variant `{}` is missing (write `{full_missing} = ...`, or suppress with `@allow(CCP0508)`)",
+                                    choice.key
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // 未消費の残エントリ (このレベル配下): 存在しないサブ入力か、選択中ではない
+        // 選択肢のサブ入力かを区別して診断する。
+        for (rest, entry) in provided.iter() {
+            if consumed.contains(*rest) {
+                continue;
+            }
+            let rel = if prefix_rest.is_empty() {
+                *rest
+            } else {
+                match rest
+                    .strip_prefix(prefix_rest)
+                    .and_then(|r| r.strip_prefix('.'))
+                {
+                    Some(r) => r,
+                    None => continue,
+                }
+            };
+            let first = rel.split('.').next().unwrap_or("");
+            if choice.inputs.iter().any(|s| s.name == first) {
+                self.diag(
+                    "CCP0304",
+                    entry.name_span,
+                    format!("`{class}` has no input `{}`", entry.full),
+                );
+            } else if level_choices
+                .iter()
+                .any(|c| c.inputs.iter().any(|s| s.name == first))
+            {
+                self.diag(
+                    "CCP0510",
+                    entry.name_span,
+                    format!(
+                        "`{class}.{}` is not an input of variant `{}`",
+                        entry.full, choice.key
+                    ),
+                );
+            } else {
+                self.diag(
+                    "CCP0304",
+                    entry.name_span,
+                    format!("`{class}` has no input `{}`", entry.full),
+                );
+            }
+            consumed.insert((*rest).to_owned());
+        }
+    }
+
+    /// 和集合モードで 1 エントリを検査する (キーが非定数のレベル用)。
+    /// `base_rest` 配下の相対パスを `choices` の和集合で辿る。
+    fn dyn_union_check_entry(
+        &mut self,
+        class: &str,
+        entry: &DynSubArg,
+        base_rest: &str,
+        choices: &[DynamicComboChoice],
+    ) {
+        let rel = if base_rest.is_empty() {
+            entry.rest.as_str()
+        } else {
+            match entry
+                .rest
+                .strip_prefix(base_rest)
+                .and_then(|r| r.strip_prefix('.'))
+            {
+                Some(r) => r,
+                None => return,
+            }
+        };
+        let segs: Vec<&str> = rel.split('.').collect();
+        let mut cur_choices = choices;
+        for (i, seg) in segs.iter().enumerate() {
+            let sub = cur_choices
+                .iter()
+                .flat_map(|c| c.inputs.iter())
+                .find(|s| s.name == *seg);
+            let Some(sub) = sub else {
+                self.diag(
+                    "CCP0304",
+                    entry.name_span,
+                    format!("`{class}` has no input `{}`", entry.full),
+                );
+                return;
+            };
+            if i + 1 == segs.len() {
+                let tmp = InputSpec {
+                    name: entry.full.clone(),
+                    kind: sub.kind.clone(),
+                };
+                self.check_arg_against_spec(class, &tmp, &entry.typed, entry.value_span);
+                return;
+            }
+            match &sub.kind {
+                InputKind::Widget { spec, .. } => match &spec.dynamic_choices {
+                    Some(nested) => cur_choices = nested,
+                    None => {
+                        self.diag(
+                            "CCP0304",
+                            entry.name_span,
+                            format!("`{class}` has no input `{}`", entry.full),
+                        );
+                        return;
+                    }
+                },
+                _ => {
+                    self.diag(
+                        "CCP0304",
+                        entry.name_span,
+                        format!("`{class}` has no input `{}`", entry.full),
+                    );
+                    return;
+                }
+            }
+        }
+    }
+
     fn check_arg_against_spec(&mut self, class: &str, spec: &InputSpec, typed: &Typed, span: Span) {
         match &spec.kind {
             InputKind::Socket { ty } => self.check_socket(class, &spec.name, ty, typed, span),
@@ -2675,7 +3204,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_socket(&mut self, class: &str, input_name: &str, expected_raw: &str, typed: &Typed, span: Span) {
+    fn check_socket(
+        &mut self,
+        class: &str,
+        input_name: &str,
+        expected_raw: &str,
+        typed: &Typed,
+        span: Span,
+    ) {
         let expected = socket_ty(expected_raw);
         let actual = typed.ty.unraw().clone();
         if actual.is_unknown() || expected.is_unknown() {
@@ -2694,8 +3230,13 @@ impl<'a> Checker<'a> {
         if matches!(expected, Ty::Int | Ty::Float | Ty::Str | Ty::Bool) {
             let ok = match (&expected, &actual) {
                 (Ty::Int, Ty::Int | Ty::RefinedInt { .. } | Ty::Seed) => true,
-                (Ty::Float, Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }) => true,
-                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr) => true,
+                (
+                    Ty::Float,
+                    Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. },
+                ) => true,
+                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr) => {
+                    true
+                }
                 (Ty::Bool, Ty::Bool) => true,
                 _ => false,
             };
@@ -2728,6 +3269,14 @@ impl<'a> Checker<'a> {
         };
         match &actual {
             Ty::Socket(s) if exp_name.as_deref() == Some(s.as_str()) => {}
+            // multi-type ソケット (`IMAGE,MASK` 等) への単一型の接続。
+            Ty::Socket(s)
+                if exp_name.as_ref().is_some_and(|e| {
+                    e.contains(',')
+                        && e.split(',')
+                            .map(str::trim)
+                            .any(|p| p.eq_ignore_ascii_case(s))
+                }) => {}
             Ty::Any => {
                 self.warn(
                     "CCP0601",
@@ -2794,7 +3343,10 @@ impl<'a> Checker<'a> {
                 }
                 // FLOAT の autogrow は int 定数も許容する (0.5 は float、0 は int)
                 if expected_elem == Ty::Float {
-                    return matches!(e, Ty::Float | Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. });
+                    return matches!(
+                        e,
+                        Ty::Float | Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
+                    );
                 }
                 if expected_elem == Ty::Int {
                     return matches!(e, Ty::Int | Ty::RefinedInt { .. });
@@ -2803,9 +3355,13 @@ impl<'a> Checker<'a> {
                     return matches!(e, Ty::Bool);
                 }
                 if expected_elem == Ty::Str {
-                    return matches!(e, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::Color);
+                    return matches!(
+                        e,
+                        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::Color
+                    );
                 }
-                if matches!(&expected_elem, Ty::Socket(s) if s == "COLOR") && matches!(e, Ty::Color) {
+                if matches!(&expected_elem, Ty::Socket(s) if s == "COLOR") && matches!(e, Ty::Color)
+                {
                     return true;
                 }
                 // マルチ型要素 (`"FLOAT,INT,BOOLEAN"` 等) は各プリミティブ型で受ける。
@@ -2814,10 +3370,18 @@ impl<'a> Checker<'a> {
                         return s.split(',').any(|p| {
                             let pt = socket_ty(p.trim());
                             match (&pt, e) {
-                                (Ty::Float, Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }) => true,
+                                (
+                                    Ty::Float,
+                                    Ty::Int
+                                    | Ty::Float
+                                    | Ty::RefinedInt { .. }
+                                    | Ty::RefinedFloat { .. },
+                                ) => true,
                                 (Ty::Int, Ty::Int | Ty::RefinedInt { .. }) => true,
                                 (Ty::Bool, Ty::Bool) => true,
-                                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. }) => true,
+                                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. }) => {
+                                    true
+                                }
                                 _ => pt == *e,
                             }
                         });
@@ -2843,9 +3407,7 @@ impl<'a> Checker<'a> {
                         self.diag(
                             "CCP0302",
                             span,
-                            format!(
-                                "{ctx}: expects list<{expected_elem}>, found list<{elem_ty}>"
-                            ),
+                            format!("{ctx}: expects list<{expected_elem}>, found list<{elem_ty}>"),
                         );
                     }
                 }
@@ -2885,16 +3447,28 @@ impl<'a> Checker<'a> {
                         }
                     }
                     (_, Some(ConstValue::Float(_))) => {
-                        self.diag("CCP0308", span, format!("{ctx} expects an integer, found a float literal"));
+                        self.diag(
+                            "CCP0308",
+                            span,
+                            format!("{ctx} expects an integer, found a float literal"),
+                        );
                     }
                     (Ty::Int, _) => {}
                     (Ty::RefinedInt { min, max }, _) => {
                         if !raw && !i64_subset(*min, *max, smin, smax) {
-                            self.diag("CCP0307", span, format!("{ctx}: integer range is not within {smin:?}..={smax:?}"));
+                            self.diag(
+                                "CCP0307",
+                                span,
+                                format!("{ctx}: integer range is not within {smin:?}..={smax:?}"),
+                            );
                         }
                     }
                     (Ty::Float | Ty::RefinedFloat { .. }, _) => {
-                        self.diag("CCP0308", span, format!("{ctx} expects an integer, found `{actual}`"));
+                        self.diag(
+                            "CCP0308",
+                            span,
+                            format!("{ctx} expects an integer, found `{actual}`"),
+                        );
                     }
                     _ => self.diag(
                         "CCP0302",
@@ -2908,18 +3482,30 @@ impl<'a> Checker<'a> {
                 match (&actual, &typed.konst) {
                     (_, Some(ConstValue::Float(v))) => {
                         if !raw && out_of_range_f64(*v, smin, smax) {
-                            self.diag("CCP0307", span, format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"));
+                            self.diag(
+                                "CCP0307",
+                                span,
+                                format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"),
+                            );
                         }
                     }
                     (_, Some(ConstValue::Int(v))) => {
                         if !raw && out_of_range_f64(*v as f64, smin, smax) {
-                            self.diag("CCP0307", span, format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"));
+                            self.diag(
+                                "CCP0307",
+                                span,
+                                format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"),
+                            );
                         }
                     }
                     (Ty::Float, _) => {}
                     (Ty::RefinedFloat { min, max, .. }, _) => {
                         if !raw && !f64_subset(*min, *max, smin, smax) {
-                            self.diag("CCP0307", span, format!("{ctx}: float range is not within {smin:?}..={smax:?}"));
+                            self.diag(
+                                "CCP0307",
+                                span,
+                                format!("{ctx}: float range is not within {smin:?}..={smax:?}"),
+                            );
                         }
                     }
                     (Ty::Int, _) => {}
@@ -2927,7 +3513,11 @@ impl<'a> Checker<'a> {
                         let amin = min.map(|v| v as f64);
                         let amax = max.map(|v| v as f64);
                         if !raw && !f64_subset(amin, amax, smin, smax) {
-                            self.diag("CCP0307", span, format!("{ctx}: integer range is not within {smin:?}..={smax:?}"));
+                            self.diag(
+                                "CCP0307",
+                                span,
+                                format!("{ctx}: integer range is not within {smin:?}..={smax:?}"),
+                            );
                         }
                     }
                     _ => self.diag(
@@ -2991,11 +3581,7 @@ impl<'a> Checker<'a> {
                             .iter()
                             .any(|o| schema_const_to_graph(o) == ConstValue::Str(s.clone()))
                     {
-                        self.diag(
-                            "CCP0306",
-                            span,
-                            format!("{ctx} has no variant `{s}`"),
-                        );
+                        self.diag("CCP0306", span, format!("{ctx} has no variant `{s}`"));
                     }
                     return;
                 }
@@ -3013,7 +3599,9 @@ impl<'a> Checker<'a> {
                     _ => self.diag(
                         "CCP0302",
                         span,
-                        format!("type mismatch for {ctx}: expected an enum value, found `{actual}`"),
+                        format!(
+                            "type mismatch for {ctx}: expected an enum value, found `{actual}`"
+                        ),
                     ),
                 }
             }
@@ -3044,23 +3632,49 @@ impl<'a> Checker<'a> {
         match (&exp, &typed.konst) {
             (Ty::RefinedInt { min, max }, Some(ConstValue::Int(v))) => {
                 if out_of_range_i64(*v, *min, *max) {
-                    self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
+                    self.diag(
+                        "CCP0307",
+                        span,
+                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                    );
                     return;
                 }
                 return;
             }
-            (Ty::RefinedFloat { min, max, max_exclusive }, Some(ConstValue::Float(v))) => {
+            (
+                Ty::RefinedFloat {
+                    min,
+                    max,
+                    max_exclusive,
+                },
+                Some(ConstValue::Float(v)),
+            ) => {
                 let at_excl_hi = *max_exclusive && max.is_some_and(|m| *v == m);
                 if out_of_range_f64(*v, *min, *max) || at_excl_hi {
-                    self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
+                    self.diag(
+                        "CCP0307",
+                        span,
+                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                    );
                     return;
                 }
                 return;
             }
-            (Ty::RefinedFloat { min, max, max_exclusive }, Some(ConstValue::Int(v))) => {
+            (
+                Ty::RefinedFloat {
+                    min,
+                    max,
+                    max_exclusive,
+                },
+                Some(ConstValue::Int(v)),
+            ) => {
                 let at_excl_hi = *max_exclusive && max.is_some_and(|m| *v as f64 == m);
                 if out_of_range_f64(*v as f64, *min, *max) || at_excl_hi {
-                    self.diag("CCP0307", span, format!("{what}: value `{v}` is out of range {min:?}..={max:?}"));
+                    self.diag(
+                        "CCP0307",
+                        span,
+                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                    );
                     return;
                 }
                 return;
@@ -3070,7 +3684,11 @@ impl<'a> Checker<'a> {
                 let lo_ok = min_len.is_none_or(|m| len >= m);
                 let hi_ok = max_len.is_none_or(|m| len <= m);
                 if !(lo_ok && hi_ok) {
-                    self.diag("CCP0307", span, format!("{what}: string length {len} is out of range"));
+                    self.diag(
+                        "CCP0307",
+                        span,
+                        format!("{what}: string length {len} is out of range"),
+                    );
                     return;
                 }
                 return;
@@ -3119,13 +3737,29 @@ impl<'a> Checker<'a> {
         let ok = match (&exp, &act) {
             (Ty::Int, Ty::RefinedInt { .. }) => true,
             // 定数でない平たい int/float/str から絞り込み型への代入は不可 (証明できない)。
-            (Ty::RefinedInt { min: emin, max: emax }, Ty::RefinedInt { min: amin, max: amax }) => {
-                i64_subset(*amin, *amax, *emin, *emax)
-            }
-            (Ty::Float, Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. } | Ty::Float) => true,
             (
-                Ty::RefinedFloat { min: emin, max: emax, max_exclusive: eexcl },
-                Ty::RefinedInt { min: amin, max: amax },
+                Ty::RefinedInt {
+                    min: emin,
+                    max: emax,
+                },
+                Ty::RefinedInt {
+                    min: amin,
+                    max: amax,
+                },
+            ) => i64_subset(*amin, *amax, *emin, *emax),
+            (Ty::Float, Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. } | Ty::Float) => {
+                true
+            }
+            (
+                Ty::RefinedFloat {
+                    min: emin,
+                    max: emax,
+                    max_exclusive: eexcl,
+                },
+                Ty::RefinedInt {
+                    min: amin,
+                    max: amax,
+                },
             ) => refined_float_subset(
                 amin.map(|v| v as f64),
                 amax.map(|v| v as f64),
@@ -3135,14 +3769,28 @@ impl<'a> Checker<'a> {
                 *eexcl,
             ),
             (
-                Ty::RefinedFloat { min: emin, max: emax, max_exclusive: eexcl },
-                Ty::RefinedFloat { min: amin, max: amax, max_exclusive: aexcl },
+                Ty::RefinedFloat {
+                    min: emin,
+                    max: emax,
+                    max_exclusive: eexcl,
+                },
+                Ty::RefinedFloat {
+                    min: amin,
+                    max: amax,
+                    max_exclusive: aexcl,
+                },
             ) => refined_float_subset(*amin, *amax, *aexcl, *emin, *emax, *eexcl),
             (Ty::Str, Ty::RefinedStr { .. }) => true,
             (Ty::Str, Ty::Enum { .. }) => true,
             (
-                Ty::RefinedStr { min_len: emin, max_len: emax },
-                Ty::RefinedStr { min_len: amin, max_len: amax },
+                Ty::RefinedStr {
+                    min_len: emin,
+                    max_len: emax,
+                },
+                Ty::RefinedStr {
+                    min_len: amin,
+                    max_len: amax,
+                },
             ) => {
                 let lo_ok = match (amin, emin) {
                     (_, None) => true,
@@ -3162,12 +3810,16 @@ impl<'a> Checker<'a> {
             }
             (Ty::Tuple(e), Ty::Tuple(a)) => {
                 e.len() == a.len()
-                    && e.iter().zip(a.iter()).all(|(x, y)| x.unraw() == y.unraw() || self.assignable_quiet(x, y))
+                    && e.iter()
+                        .zip(a.iter())
+                        .all(|(x, y)| x.unraw() == y.unraw() || self.assignable_quiet(x, y))
             }
             (Ty::Record(e), Ty::Record(a)) => e.iter().all(|(n, et)| {
                 a.iter()
                     .find(|(an, _)| an.eq_ignore_ascii_case(n))
-                    .is_some_and(|(_, at)| et.unraw() == at.unraw() || self.assignable_quiet(et, at))
+                    .is_some_and(|(_, at)| {
+                        et.unraw() == at.unraw() || self.assignable_quiet(et, at)
+                    })
             }),
             (Ty::Enum { options }, Ty::Enum { options: ao }) => same_options(options, ao),
             _ => false,
@@ -3192,7 +3844,11 @@ impl<'a> Checker<'a> {
                         .iter()
                         .any(|o| schema_const_to_graph(o) == ConstValue::Str(s.clone()))
                 {
-                    self.diag("CCP0306", span, format!("{what}: `{s}` is not a valid variant"));
+                    self.diag(
+                        "CCP0306",
+                        span,
+                        format!("{what}: `{s}` is not a valid variant"),
+                    );
                     return;
                 }
                 if raw {
@@ -3207,7 +3863,9 @@ impl<'a> Checker<'a> {
             self.diag(
                 "CCP0308",
                 span,
-                format!("{what}: expected an integer, found `{act}` (explicit conversion required)"),
+                format!(
+                    "{what}: expected an integer, found `{act}` (explicit conversion required)"
+                ),
             );
             return;
         }
@@ -3267,10 +3925,28 @@ fn negated_refined_int(ty: &Ty) -> Ty {
 }
 
 /// 整数リテラル (単項 `-` 含む) ならその値。属性引数の検証用。
+/// widget に既定値があるか (サブ入力の欠落を許容するかどうかの判定用)。
+fn dyn_kind_has_default(kind: &InputKind) -> bool {
+    matches!(kind, InputKind::Widget { spec, .. } if spec.default.is_some())
+}
+
+/// 表現できない既定を持つ socketless widget か (必須扱いを免除する)。
+fn dyn_kind_socketless_skip(kind: &InputKind) -> bool {
+    matches!(kind, InputKind::Widget { spec, .. } if spec.socketless && spec.default.is_none())
+}
+
+/// 診断コード (`CCP` + 4桁) か。
+fn is_diag_code(s: &str) -> bool {
+    s.len() == 7 && s.starts_with("CCP") && s[3..].chars().all(|c| c.is_ascii_digit())
+}
+
 fn int_literal_value(e: &Expr) -> Option<i64> {
     match &e.kind {
         ExprKind::Int(n) => Some(*n),
-        ExprKind::Unary { op: UnOp::Neg, expr } => match &expr.kind {
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            expr,
+        } => match &expr.kind {
             ExprKind::Int(n) => n.checked_neg(),
             _ => None,
         },
@@ -3295,16 +3971,24 @@ fn socket_ty(name: &str) -> Ty {
 fn int_bounds(spec: &WidgetSpec) -> (Option<i64>, Option<i64>) {
     let range = spec.range.as_ref();
     (
-        range.and_then(|r| r.min.as_ref()).and_then(schema_const_i64),
-        range.and_then(|r| r.max.as_ref()).and_then(schema_const_i64),
+        range
+            .and_then(|r| r.min.as_ref())
+            .and_then(schema_const_i64),
+        range
+            .and_then(|r| r.max.as_ref())
+            .and_then(schema_const_i64),
     )
 }
 
 fn float_bounds(spec: &WidgetSpec) -> (Option<f64>, Option<f64>) {
     let range = spec.range.as_ref();
     (
-        range.and_then(|r| r.min.as_ref()).and_then(schema_const_f64),
-        range.and_then(|r| r.max.as_ref()).and_then(schema_const_f64),
+        range
+            .and_then(|r| r.min.as_ref())
+            .and_then(schema_const_f64),
+        range
+            .and_then(|r| r.max.as_ref())
+            .and_then(schema_const_f64),
     )
 }
 
@@ -3390,7 +4074,10 @@ fn f64_subset(amin: Option<f64>, amax: Option<f64>, smin: Option<f64>, smax: Opt
 
 fn same_options(a: &[SchemaConst], b: &[SchemaConst]) -> bool {
     a.len() == b.len()
-        && a.iter().all(|x| b.iter().any(|y| schema_const_to_graph(x) == schema_const_to_graph(y)))
+        && a.iter().all(|x| {
+            b.iter()
+                .any(|y| schema_const_to_graph(x) == schema_const_to_graph(y))
+        })
 }
 
 fn is_int_ty(ty: &Ty) -> bool {
@@ -3406,7 +4093,10 @@ fn is_num_ty(ty: &Ty) -> bool {
 }
 
 fn is_str_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr)
+    matches!(
+        ty,
+        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr
+    )
 }
 
 fn binop_str(op: BinOp) -> &'static str {
@@ -3523,6 +4213,44 @@ mod tests {
                 }},
                 "output": ["FLOAT", "INT", "BOOLEAN"],
                 "output_name": ["FLOAT", "INT", "BOOL"]
+            },
+            "Shader": {
+                "input": { "required": {
+                    "fragment_shader": ["STRING", {"default": "void main(){}", "multiline": true}],
+                    "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "from_input", "inputs": {"required": {}}},
+                        {"key": "custom", "inputs": {"required": {
+                            "width": ["INT", {"default": 512, "min": 1, "max": 16384}],
+                            "height": ["INT", {"default": 512, "min": 1, "max": 16384}]
+                        }}}
+                    ]}],
+                    "images": ["COMFY_AUTOGROW_V3", {"template": {
+                        "input": {"required": {"image": ["IMAGE", {}]}},
+                        "prefix": "image", "min": 1, "max": 5
+                    }}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            },
+            "LoadImage": {
+                "input": { "required": {
+                    "image": [["test.png", "x.png"], {"image_upload": true}]
+                }},
+                "output": ["IMAGE", "MASK"],
+                "output_name": ["IMAGE", "MASK"]
+            },
+            "Extender": {
+                "input": { "required": {
+                    "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "a", "inputs": {"required": {
+                            "prompt": ["STRING", {"default": ""}],
+                            "video": ["VIDEO", {}]
+                        }}},
+                        {"key": "b", "inputs": {"required": {}}}
+                    ]}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
             }
         }))
     }
@@ -3561,7 +4289,10 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 
     fn check(src: &str) -> Vec<Diagnostic> {
         let (file, parse_diags) = comfyc_syntax::parse_source(src);
-        assert!(parse_diags.is_empty(), "test source must parse cleanly: {parse_diags:?}");
+        assert!(
+            parse_diags.is_empty(),
+            "test source must parse cleanly: {parse_diags:?}"
+        );
         check_file(&file, &test_schema())
     }
 
@@ -3620,6 +4351,96 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     fn invalid_enum_is_ccp0306() {
         let src = VALID.replace("sampler_name = \"euler\"", "sampler_name = \"bogus\"");
         assert_has(&src, "CCP0306");
+    }
+
+    fn dyn_src(body: &str) -> String {
+        format!(
+            "use comfy.std as n;\npub graph g() -> Image {{\n    let img = n.LoadImage(image = \"x.png\");\n{body}\n    img.image\n}}\n"
+        )
+    }
+
+    #[test]
+    fn dynamiccombo_custom_with_subs_is_clean() {
+        // width は明示、height は既定値補完に任せる (CCP0508 にならない)。
+        let src = dyn_src(
+            "    let out = n.Shader(size_mode = \"custom\", size_mode.width = 640, images = [img.image]);\n    n.SaveImage(images = out);",
+        );
+        assert_clean(&src);
+    }
+
+    #[test]
+    fn dynamiccombo_sub_of_other_variant_is_ccp0510() {
+        let src = dyn_src(
+            "    let out = n.Shader(size_mode = \"from_input\", size_mode.width = 640, images = [img.image]);\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0510");
+    }
+
+    #[test]
+    fn dynamiccombo_unknown_sub_is_ccp0304() {
+        let src = dyn_src(
+            "    let out = n.Shader(size_mode = \"custom\", size_mode.widthh = 640, images = [img.image]);\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0304");
+    }
+
+    #[test]
+    fn dynamiccombo_sub_type_mismatch_is_ccp0302() {
+        let src = dyn_src(
+            "    let out = n.Shader(size_mode = \"custom\", size_mode.width = \"wide\", images = [img.image]);\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0302");
+    }
+
+    #[test]
+    fn dynamiccombo_missing_required_socket_sub_is_ccp0508() {
+        let src = dyn_src(
+            "    let out = n.Extender(model = \"a\", model.prompt = \"hi\");\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0508");
+    }
+
+    #[test]
+    fn allow_annotation_suppresses_ccp0508_on_stmt() {
+        // 明示的に @allow を付けた場合は警告相当として握り潰し compile 可能にする。
+        let src = dyn_src(
+            "    @allow(CCP0508)\n    let out = n.Extender(model = \"a\", model.prompt = \"hi\");\n    n.SaveImage(images = out);",
+        );
+        let diags = check(&src);
+        assert!(
+            !diags.iter().any(|d| d.code == "CCP0508"),
+            "CCP0508 must be suppressed, got {diags:?}"
+        );
+    }
+
+    #[test]
+    fn allow_annotation_on_decl_suppresses_in_body() {
+        let src = "use comfy.std as n;\n@allow(CCP0508)\npub graph g() -> Image {\n    let out = n.Extender(model = \"a\");\n    n.SaveImage(images = out);\n    out\n}\n";
+        let diags = check(src);
+        assert!(
+            !diags.iter().any(|d| d.code == "CCP0508"),
+            "decl-level @allow must suppress, got {diags:?}"
+        );
+    }
+
+    #[test]
+    fn allow_with_invalid_code_is_ccp0209() {
+        let src = dyn_src(
+            "    @allow(bogus)\n    let out = n.Extender(model = \"a\");\n    n.SaveImage(images = out);",
+        );
+        assert_has(&src, "CCP0209");
+    }
+
+    #[test]
+    fn allow_on_param_is_ccp0209() {
+        let src = "use comfy.std as n;\npub graph g(@allow(CCP0508) mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    img.image\n}\n";
+        assert_has(src, "CCP0209");
+    }
+
+    #[test]
+    fn dynamiccombo_nonconst_key_with_subs_warns_ccp0509() {
+        let src = "use comfy.std as n;\npub graph g(mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    let out = n.Shader(size_mode = mode, size_mode.width = 640, images = [img.image]);\n    n.SaveImage(images = out);\n    out\n}\n";
+        assert_has(src, "CCP0509");
     }
 
     #[test]
@@ -3704,7 +4525,9 @@ pub graph g(flag: bool) -> Image {
 "#;
         let diags = check(src);
         assert!(
-            diags.iter().any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
+            diags
+                .iter()
+                .any(|d| d.code == "CCP0314" && d.message.contains("needs a default value")),
             "missing-default toggle must guide to a default: {diags:?}"
         );
     }
@@ -3813,10 +4636,13 @@ pub graph g(flag: bool = true) -> Image {
     #[test]
     fn runtime_param_operand_arithmetic_is_allowed() {
         // graph 引数は実行時値として四則演算できる (math ノードへ低下)。
-        let src = VALID.replace("for scale in [1.5, 2.0]", "for scale in [1.5, 2.0]")
+        let src = VALID
+            .replace("for scale in [1.5, 2.0]", "for scale in [1.5, 2.0]")
             .replace("width = 512, height = 512", "width = 512 * w, height = 512")
-            .replace("pub graph txt2img(prompt: str, seed: seed = random)",
-                     "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)");
+            .replace(
+                "pub graph txt2img(prompt: str, seed: seed = random)",
+                "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)",
+            );
         assert_clean(&src);
     }
 
@@ -3854,9 +4680,12 @@ pub graph g(width: int = 512) -> Image {
         assert_has(if_src, "CCP0314");
         // f-string 補間も定数必須。
         assert_has(
-            &VALID.replace("text = prompt", "text = f\"w{width * 2}\"")
-                .replace("pub graph txt2img(prompt: str, seed: seed = random)",
-                         "pub graph txt2img(prompt: str, width: int = 512, seed: seed = random)"),
+            &VALID
+                .replace("text = prompt", "text = f\"w{width * 2}\"")
+                .replace(
+                    "pub graph txt2img(prompt: str, seed: seed = random)",
+                    "pub graph txt2img(prompt: str, width: int = 512, seed: seed = random)",
+                ),
             "CCP0314",
         );
         // 実行時比較も定数専用 (if 条件に限らず比較式自体が CCP0314)。
@@ -3866,9 +4695,12 @@ pub graph g(width: int = 512) -> Image {
         );
         // 定数 0 での実行時除算は CCP0316 (常に失敗する)。
         assert_has(
-            &VALID.replace("width = 512, height = 512", "width = w / 0, height = 512")
-                .replace("pub graph txt2img(prompt: str, seed: seed = random)",
-                         "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)"),
+            &VALID
+                .replace("width = 512, height = 512", "width = w / 0, height = 512")
+                .replace(
+                    "pub graph txt2img(prompt: str, seed: seed = random)",
+                    "pub graph txt2img(prompt: str, w: int = 1, seed: seed = random)",
+                ),
             "CCP0316",
         );
     }
@@ -4021,7 +4853,10 @@ pub graph g(width: int = 512, seed: seed = random) -> Image {
     fn math_library_errors() {
         // 未知の関数
         assert_has(
-            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.pow(a = width, b = 768)"),
+            &MATH_GRAPH.replace(
+                "math.add(a = width, b = 768)",
+                "math.pow(a = width, b = 768)",
+            ),
             "CCP0202",
         );
         // 引数不足
@@ -4031,17 +4866,26 @@ pub graph g(width: int = 512, seed: seed = random) -> Image {
         );
         // 未知の引数名
         assert_has(
-            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = width, c = 768)"),
+            &MATH_GRAPH.replace(
+                "math.add(a = width, b = 768)",
+                "math.add(a = width, c = 768)",
+            ),
             "CCP0304",
         );
         // 非数値オペランド
         assert_has(
-            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = \"w\", b = 768)"),
+            &MATH_GRAPH.replace(
+                "math.add(a = width, b = 768)",
+                "math.add(a = \"w\", b = 768)",
+            ),
             "CCP0301",
         );
         // seed は数値オペランドにできない
         assert_has(
-            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(a = seed, b = 768)"),
+            &MATH_GRAPH.replace(
+                "math.add(a = width, b = 768)",
+                "math.add(a = seed, b = 768)",
+            ),
             "CCP0301",
         );
         // 定数 0 除算は CCP0316
@@ -4054,14 +4898,8 @@ pub graph g(width: int = 512, seed: seed = random) -> Image {
     #[test]
     fn math_positional_arguments_are_allowed() {
         // math 関数は位置引数可 (キーワードとの混在も可)。
-        assert_clean(&MATH_GRAPH.replace(
-            "math.add(a = width, b = 768)",
-            "math.add(width, 768)",
-        ));
-        assert_clean(&MATH_GRAPH.replace(
-            "math.add(a = width, b = 768)",
-            "math.mul(256, b = 4)",
-        ));
+        assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, 768)"));
+        assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.mul(256, b = 4)"));
         // 余分な位置引数は CCP0106。
         assert_has(
             &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, 768, 1)"),
@@ -4073,18 +4911,13 @@ pub graph g(width: int = 512, seed: seed = random) -> Image {
             "CCP0305",
         );
         // neg の位置引数も可 (単項演算子 `-width` ではなくライブラリ関数を使う)。
-        assert_clean(
-            &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.neg(width)"),
-        );
+        assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.neg(width)"));
     }
 
     #[test]
     fn node_and_user_positional_arguments_are_ccp0106() {
         // ノード呼び出しの位置引数は従来通り禁止。
-        assert_has(
-            &VALID.replace("steps = 20", "20"),
-            "CCP0106",
-        );
+        assert_has(&VALID.replace("steps = 20", "20"), "CCP0106");
         // ユーザー fn 呼び出しも禁止。
         let src = r#"use comfy.std as n;
 
@@ -4118,7 +4951,10 @@ pub graph g() -> Image {
         assert_clean(&src);
         // 伝播した定数で widget レンジ検査が効く。
         assert_has(
-            &src.replace("steps = math.div(a = 40, b = 2)", "steps = doubled(x = 20000)"),
+            &src.replace(
+                "steps = math.div(a = 40, b = 2)",
+                "steps = doubled(x = 20000)",
+            ),
             "CCP0307",
         );
     }
@@ -4164,13 +5000,12 @@ pub graph g(
         );
         // DynamicEnum を数値 widget へ渡すと依然として型不一致。
         assert_has(
-            &DYNAMIC_ENUM_GRAPH.replace("width = 512, height = 512", "width = sampler, height = 512"),
+            &DYNAMIC_ENUM_GRAPH
+                .replace("width = 512, height = 512", "width = sampler, height = 512"),
             "CCP0302",
         );
         // DynamicEnum は STRING widget へも普通の文字列として渡せる。
-        assert_clean(
-            &DYNAMIC_ENUM_GRAPH.replace("text = prompt", "text = sampler"),
-        );
+        assert_clean(&DYNAMIC_ENUM_GRAPH.replace("text = prompt", "text = sampler"));
     }
 
     #[test]
@@ -4189,10 +5024,7 @@ pub graph g(
         // 旧名 Raw<int> は CCP0318 (未知の型コンストラクタ)。
         assert_has(&mk("Raw<int>"), "CCP0318");
         // 注釈なしでは CCP0307 (widget min=1)。
-        assert_has(
-            &VALID.replace("steps = 20", "steps = 0"),
-            "CCP0307",
-        );
+        assert_has(&VALID.replace("steps = 20", "steps = 0"), "CCP0307");
     }
 
     const WIDGET_SIG: &str = "pub graph txt2img(prompt: str, seed: seed = random) -> Image {";
@@ -4331,7 +5163,10 @@ pub graph g(
             "CCP0313",
         );
         // `@ui(text)` は DynamicEnum を受けない (select との区別)
-        assert_has(&with_param("@ui(text) sel: DynamicEnum = \"euler\""), "CCP0317");
+        assert_has(
+            &with_param("@ui(text) sel: DynamicEnum = \"euler\""),
+            "CCP0317",
+        );
         // `let` 注釈の list<color> でも色でない要素は CCP0317
         assert_has(
             &VALID.replace(
@@ -4361,7 +5196,10 @@ pub graph g(
         );
         // `@limit(unroll = 1)` の `for` は 2 要素で CCP0404
         assert_has(
-            &VALID.replace("for scale in [1.5, 2.0] {", "@limit(unroll = 1)\n    for scale in [1.5, 2.0] {"),
+            &VALID.replace(
+                "for scale in [1.5, 2.0] {",
+                "@limit(unroll = 1)\n    for scale in [1.5, 2.0] {",
+            ),
             "CCP0404",
         );
         // 裸のノード呼び出しは CCP0203 (修飾必須)
@@ -4391,14 +5229,14 @@ pub graph g(
         let direct = direct.replace("steps = 20", "steps = nsteps");
         assert_clean(&direct);
         // f-string のリテラル波括弧 `\u{7b}` が補間と誤認されない
-        assert_clean(
-            &VALID.replace("f\"x{scale}\"", "f\"x\\u{7b}scale\\u{7d}\""),
-        );
+        assert_clean(&VALID.replace("f\"x{scale}\"", "f\"x\\u{7b}scale\\u{7d}\""));
         // Unit の束縛は CCP0311
         assert_has(
-            &VALID.replace("let pos =", "let u = n.SaveImage(images = latent, filename_prefix = \"z\");\n    let pos ="),
+            &VALID.replace(
+                "let pos =",
+                "let u = n.SaveImage(images = latent, filename_prefix = \"z\");\n    let pos =",
+            ),
             "CCP0311",
         );
     }
-
 }

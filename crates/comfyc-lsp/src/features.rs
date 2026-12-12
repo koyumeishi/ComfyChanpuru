@@ -5,10 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use comfyc_schema::{ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef};
+use comfyc_schema::{
+    ConstValue as SchemaConst, InputKind, InputSpec, SchemaSet, TypeRef as SchemaTypeRef,
+};
 use comfyc_syntax::ast::*;
-use comfyc_typeck::{ty_from_type_expr, Ty};
 use comfyc_syntax::cst::{parse_cst, SyntaxKind, SyntaxNode, SyntaxToken};
+use comfyc_typeck::{ty_from_type_expr, Ty};
 use rowan::NodeOrToken;
 use tower_lsp_server::ls_types::*;
 
@@ -94,10 +96,7 @@ fn node_range(node: &SyntaxNode) -> (usize, usize) {
 /// 呼ぶため、`n.CLIPTextEncode` のクラス名頭で `.` を掴んでしまうと
 /// クラス情報が返らない (境界を含む範囲で左から拾うと前のトークンが勝つ)。
 /// 末尾位置だけは従来通り含めて拾う (フォールバック)。
-fn token_at(
-    root: &SyntaxNode,
-    offset: usize,
-) -> Option<(SyntaxToken, Vec<SyntaxNode>)> {
+fn token_at(root: &SyntaxNode, offset: usize) -> Option<(SyntaxToken, Vec<SyntaxNode>)> {
     fn find(
         node: &SyntaxNode,
         offset: usize,
@@ -160,33 +159,49 @@ fn callee_class(call: &SyntaxNode) -> Option<String> {
         NodeOrToken::Token(t) => Some(t.text().to_owned()),
         NodeOrToken::Node(n) if n.kind() == SyntaxKind::FieldExpr => {
             // 最後の IDENT トークンがクラス名
-            sig_children(n)
-                .iter()
-                .rev()
-                .find_map(|e| match e {
-                    NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
-                        Some(t.text().to_owned())
-                    }
-                    _ => None,
-                })
+            sig_children(n).iter().rev().find_map(|e| match e {
+                NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => Some(t.text().to_owned()),
+                _ => None,
+            })
         }
         _ => None,
     }
 }
 
 /// ARG ノードの名前 (あれば) と名前トークンの範囲を返す。
+/// ドット付き名 (`size_mode.width`) は "." 結合で 1 つの名前として返す。
 fn arg_name(arg: &SyntaxNode) -> Option<(String, (usize, usize))> {
     let elems = sig_children(arg);
-    if elems.len() >= 2 {
-        if let (NodeOrToken::Token(name_tok), NodeOrToken::Token(eq)) =
-            (&elems[0], &elems[1])
-        {
-            if name_tok.kind().is_name() && eq.kind() == SyntaxKind::Eq {
-                return Some((name_tok.text().to_owned(), token_range(name_tok)));
+    // 名前 ("." 名前)* "=" の形か確認する。
+    let mut i = 0usize;
+    let mut joined = String::new();
+    let mut range: Option<(usize, usize)> = None;
+    loop {
+        match elems.get(i) {
+            Some(NodeOrToken::Token(tok)) if tok.kind().is_name() => {
+                if !joined.is_empty() {
+                    joined.push('.');
+                }
+                joined.push_str(tok.text());
+                let (s, e) = token_range(tok);
+                range = Some(match range {
+                    Some((ps, _)) => (ps, e),
+                    None => (s, e),
+                });
+                i += 1;
             }
+            _ => return None,
+        }
+        match elems.get(i) {
+            Some(NodeOrToken::Token(eq)) if eq.kind() == SyntaxKind::Eq => {
+                return range.map(|r| (joined, r));
+            }
+            Some(NodeOrToken::Token(dot)) if dot.kind() == SyntaxKind::Dot => {
+                i += 1;
+            }
+            _ => return None,
         }
     }
-    None
 }
 
 /// ARG_LIST の子 ARG のうち、カーソルより前に終わっている最後のもの。
@@ -211,6 +226,21 @@ fn spec_of<'a>(schema: &'a SchemaSet, class: &str, input: &str) -> Option<&'a In
         .iter()
         .chain(ns.inputs_optional.iter())
         .find(|s| s.name == input)
+}
+
+/// ドット名 (`size_mode.width`) のサブ入力仕様を解決する (値補完用)。
+fn spec_of_dotted(schema: &SchemaSet, class: &str, full: &str) -> Option<InputSpec> {
+    let (head, rest) = full.split_once('.')?;
+    let parent = spec_of(schema, class, head)?;
+    let InputKind::Widget { spec: w, .. } = &parent.kind else {
+        return None;
+    };
+    let segs: Vec<&str> = rest.split('.').collect();
+    let kind = w.dynamic_sub_kind(&segs)?.clone();
+    Some(InputSpec {
+        name: full.to_owned(),
+        kind,
+    })
 }
 
 // ---- 補完 ----
@@ -294,22 +324,19 @@ pub fn completion_items(
     // 3. ARG_LIST 内: 引数名 / 列挙値 / 変数
     if let Some((_, path)) = &at {
         if let Some(arg_list) = ancestor_of_kind(path, SyntaxKind::ArgList) {
-            let class = ancestor_of_kind(path, SyntaxKind::CallExpr)
-                .and_then(callee_class);
-            let prev_sig = source[..offset]
-                .chars()
-                .rev()
-                .find(|c| !c.is_whitespace());
+            let class = ancestor_of_kind(path, SyntaxKind::CallExpr).and_then(callee_class);
+            let prev_sig = source[..offset].chars().rev().find(|c| !c.is_whitespace());
             let after_open_or_comma = matches!(prev_sig, Some('(') | Some(','));
             // 現在の引数: 祖先の ARG、無ければカーソル直前の ARG (値が未入力のケース)
             let arg_node = ancestor_of_kind(path, SyntaxKind::Arg);
             let current_name = arg_node
                 .and_then(|a| arg_name(a))
                 .map(|(n, _)| n)
-                .or_else(|| last_arg_before(arg_list, offset).and_then(|a| arg_name(&a).map(|(n, _)| n)));
-            let on_name_token = arg_node.is_some_and(|a| {
-                arg_name(a).is_some_and(|(_, (s, e))| s <= offset && offset <= e)
-            });
+                .or_else(|| {
+                    last_arg_before(arg_list, offset).and_then(|a| arg_name(&a).map(|(n, _)| n))
+                });
+            let on_name_token = arg_node
+                .is_some_and(|a| arg_name(a).is_some_and(|(_, (s, e))| s <= offset && offset <= e));
             // math ライブラリ呼び出し内: 引数名は a/b、値位置では変数候補。
             if let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) {
                 if let Some((alias, fname)) = callee_field_parts(call) {
@@ -318,8 +345,7 @@ pub fn completion_items(
                     {
                         if let Some(b) = comfyc_graph::math_builtin(&fname) {
                             if after_open_or_comma || on_name_token {
-                                let params: &[&str] =
-                                    if b.unary { &["a"] } else { &["a", "b"] };
+                                let params: &[&str] = if b.unary { &["a"] } else { &["a", "b"] };
                                 let mut used: HashSet<String> = HashSet::new();
                                 for elem in sig_children(arg_list) {
                                     if let NodeOrToken::Node(n) = &elem {
@@ -384,7 +410,10 @@ pub fn completion_items(
             if let (Some(class), Some(schema)) = (&class, schema) {
                 if !after_open_or_comma && !on_name_token {
                     if let Some(an) = &current_name {
-                        if let Some(spec) = spec_of(schema, class, an) {
+                        let resolved = spec_of(schema, class, an)
+                            .cloned()
+                            .or_else(|| spec_of_dotted(schema, class, an));
+                        if let Some(spec) = &resolved {
                             if let Some(items) = enum_items_for_spec(spec) {
                                 return items;
                             }
@@ -502,10 +531,7 @@ fn math_builtin_items(prefix: &str) -> Vec<CompletionItem> {
             CompletionItem {
                 label: b.name.to_owned(),
                 kind: Some(CompletionItemKind::FUNCTION),
-                detail: Some(format!(
-                    "math.{}({params}) -> int | float",
-                    b.name
-                )),
+                detail: Some(format!("math.{}({params}) -> int | float", b.name)),
                 documentation: markdown_doc(&format!(
                     "ComfyChanpuru math library (`{}`). Constant operands fold at \
                      compile time; runtime operands lower to a \
@@ -640,7 +666,10 @@ fn color_int_format_example(fmt: &str) -> &'static str {
 fn color_int_format_doc() -> String {
     let mut s = "Integer output formats for `.to_int(fmt = ...)`:\n".to_owned();
     for fmt in comfyc_graph::COLOR_INT_FORMATS {
-        s.push_str(&format!("- `{fmt}` → `{}` (example for #ff0000)\n", color_int_format_example(fmt)));
+        s.push_str(&format!(
+            "- `{fmt}` → `{}` (example for #ff0000)\n",
+            color_int_format_example(fmt)
+        ));
     }
     s.trim_end().to_owned()
 }
@@ -741,7 +770,15 @@ fn receiver_ty_at(source: &str, dot_pos: usize, schema: Option<&SchemaSet>) -> O
         let (s, e) = receiver_text_span(source, dot_pos)?;
         parse_expr_text(&source[s..e])
     })?;
-    infer_typed(&expr, &bindings, &file, schema, &aliases, 0, &mut Vec::new())
+    infer_typed(
+        &expr,
+        &bindings,
+        &file,
+        schema,
+        &aliases,
+        0,
+        &mut Vec::new(),
+    )
 }
 
 fn member_items(
@@ -761,8 +798,9 @@ fn find_expr_ending_at_in_block(block: &Block, end: usize) -> Option<Expr> {
         let hit = match &stmt.kind {
             StmtKind::Let { value, .. } => find_expr_ending_at(value, end),
             StmtKind::Expr(e) => find_expr_ending_at(e, end),
-            StmtKind::For { iter, body, .. } => find_expr_ending_at(iter, end)
-                .or_else(|| find_expr_ending_at_in_block(body, end)),
+            StmtKind::For { iter, body, .. } => {
+                find_expr_ending_at(iter, end).or_else(|| find_expr_ending_at_in_block(body, end))
+            }
             StmtKind::If {
                 cond,
                 then_block,
@@ -788,9 +826,8 @@ fn find_expr_ending_at_in_block(block: &Block, end: usize) -> Option<Expr> {
 fn find_expr_ending_at(expr: &Expr, end: usize) -> Option<Expr> {
     let child_hit = match &expr.kind {
         ExprKind::Field { base, .. } => find_expr_ending_at(base, end),
-        ExprKind::Call { callee, args } => find_expr_ending_at(callee, end).or_else(|| {
-            args.iter().find_map(|a| find_expr_ending_at(&a.value, end))
-        }),
+        ExprKind::Call { callee, args } => find_expr_ending_at(callee, end)
+            .or_else(|| args.iter().find_map(|a| find_expr_ending_at(&a.value, end))),
         ExprKind::List(items) => items.iter().find_map(|e| find_expr_ending_at(e, end)),
         ExprKind::Range { start, end: e2, .. } => {
             find_expr_ending_at(start, end).or_else(|| find_expr_ending_at(e2, end))
@@ -1021,12 +1058,12 @@ fn infer_typed(
                     infer_typed(init, bindings, file, schema, aliases, depth + 1, seen)
                 }),
                 BindingKind::For => match b.iter.as_ref() {
-                    Some(iter) => match infer_typed(
-                        iter, bindings, file, schema, aliases, depth + 1, seen,
-                    ) {
-                        Some(Ty::List(elem)) => Some(*elem),
-                        _ => None,
-                    },
+                    Some(iter) => {
+                        match infer_typed(iter, bindings, file, schema, aliases, depth + 1, seen) {
+                            Some(Ty::List(elem)) => Some(*elem),
+                            _ => None,
+                        }
+                    }
                     None => None,
                 },
                 BindingKind::Param => None,
@@ -1055,7 +1092,13 @@ fn infer_typed(
                     if name == "to_str" || name == "to_int" {
                         let want_int = name == "to_int";
                         return match infer_typed(
-                            base, bindings, file, schema, aliases, depth + 1, seen,
+                            base,
+                            bindings,
+                            file,
+                            schema,
+                            aliases,
+                            depth + 1,
+                            seen,
                         )? {
                             t if matches!(t.unraw(), Ty::Color) => {
                                 Some(if want_int { Ty::Int } else { Ty::Str })
@@ -1111,9 +1154,9 @@ fn infer_typed(
             }
         }
         ExprKind::List(items) => {
-            let elem = items.first().and_then(|e| {
-                infer_typed(e, bindings, file, schema, aliases, depth + 1, seen)
-            });
+            let elem = items
+                .first()
+                .and_then(|e| infer_typed(e, bindings, file, schema, aliases, depth + 1, seen));
             Some(Ty::List(Box::new(elem.unwrap_or(Ty::Unknown))))
         }
         ExprKind::Range { start, .. } => {
@@ -1121,7 +1164,11 @@ fn infer_typed(
                 infer_typed(start, bindings, file, schema, aliases, depth + 1, seen),
                 Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
             );
-            Some(Ty::List(Box::new(if is_float { Ty::Float } else { Ty::Int })))
+            Some(Ty::List(Box::new(if is_float {
+                Ty::Float
+            } else {
+                Ty::Int
+            })))
         }
         ExprKind::Unary { op, expr } => match op {
             UnOp::Not => Some(Ty::Bool),
@@ -1216,21 +1263,27 @@ fn spec_detail(spec: &InputSpec, required: bool) -> String {
             }
         }
         InputKind::Widget { ty, spec: w } => {
-            let mut s = schema_type_display(ty);
+            let mut s = if w.dynamic_choices.is_some() {
+                // 選択肢キーを添えて DYNAMICCOMBO であることを示す。
+                let keys: Vec<String> = w
+                    .options
+                    .as_ref()
+                    .map(|opts| opts.iter().map(const_display).collect())
+                    .unwrap_or_default();
+                if keys.is_empty() {
+                    "dynamic combo".to_owned()
+                } else {
+                    format!("dynamic combo ({})", keys.join(" | "))
+                }
+            } else {
+                schema_type_display(ty)
+            };
             if let Some(def) = &w.default {
                 s.push_str(&format!(" = {}", const_display(def)));
             }
             if let Some(range) = &w.range {
-                let lo = range
-                    .min
-                    .as_ref()
-                    .map(const_display)
-                    .unwrap_or_default();
-                let hi = range
-                    .max
-                    .as_ref()
-                    .map(const_display)
-                    .unwrap_or_default();
+                let lo = range.min.as_ref().map(const_display).unwrap_or_default();
+                let hi = range.max.as_ref().map(const_display).unwrap_or_default();
                 s.push_str(&format!(" <{lo}..={hi}>"));
             }
             s
@@ -1263,11 +1316,7 @@ fn const_display(v: &SchemaConst) -> String {
     }
 }
 
-fn arg_name_items(
-    arg_list: &SyntaxNode,
-    class: &str,
-    schema: &SchemaSet,
-) -> Vec<CompletionItem> {
+fn arg_name_items(arg_list: &SyntaxNode, class: &str, schema: &SchemaSet) -> Vec<CompletionItem> {
     let Some(ns) = schema.get(class) else {
         return Vec::new();
     };
@@ -1282,32 +1331,90 @@ fn arg_name_items(
         }
     }
     let mut items = Vec::new();
+    let mut pushed: HashSet<String> = HashSet::new();
     for (spec, required) in ns
         .inputs_required
         .iter()
         .map(|s| (s, true))
         .chain(ns.inputs_optional.iter().map(|s| (s, false)))
     {
-        if used.contains(&spec.name) {
-            continue;
+        if !used.contains(&spec.name) {
+            let tooltip = match &spec.kind {
+                InputKind::Widget { spec: w, .. } => w.tooltip.clone(),
+                _ => None,
+            };
+            pushed.insert(spec.name.clone());
+            items.push(CompletionItem {
+                label: spec.name.clone(),
+                kind: Some(CompletionItemKind::PROPERTY),
+                detail: Some(spec_detail(spec, required)),
+                documentation: tooltip.and_then(|t| markdown_doc(&t)),
+                ..Default::default()
+            });
         }
-        let tooltip = match &spec.kind {
-            InputKind::Widget { spec: w, .. } => w.tooltip.clone(),
-            _ => None,
-        };
-        items.push(CompletionItem {
-            label: spec.name.clone(),
-            kind: Some(CompletionItemKind::PROPERTY),
-            detail: Some(spec_detail(spec, required)),
-            documentation: tooltip.and_then(|t| markdown_doc(&t)),
-            ..Default::default()
-        });
+        // DYNAMICCOMBO のサブ入力もドット名で提案する (全選択肢の和集合, 入れ子含む)。
+        if let InputKind::Widget { spec: w, .. } = &spec.kind {
+            if w.dynamic_choices.is_some() {
+                let mut subs: Vec<(String, InputKind, bool, Option<String>)> = Vec::new();
+                collect_dynamic_sub_items(w, &spec.name, &mut subs);
+                for (label, kind, sub_required, tooltip) in subs {
+                    if used.contains(&label) || !pushed.insert(label.clone()) {
+                        continue;
+                    }
+                    let tmp = InputSpec {
+                        name: label.clone(),
+                        kind,
+                    };
+                    items.push(CompletionItem {
+                        label,
+                        kind: Some(CompletionItemKind::PROPERTY),
+                        detail: Some(spec_detail(&tmp, sub_required)),
+                        documentation: tooltip.and_then(|t| markdown_doc(&t)),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
     }
     items
 }
 
+/// DYNAMICCOMBO のサブ入力 (ドット名, 入れ子含む) を重複除去して集める。
+fn collect_dynamic_sub_items(
+    w: &comfyc_schema::WidgetSpec,
+    prefix: &str,
+    out: &mut Vec<(String, InputKind, bool, Option<String>)>,
+) {
+    let Some(choices) = &w.dynamic_choices else {
+        return;
+    };
+    let mut seen: HashSet<&str> = HashSet::new();
+    for choice in choices {
+        for sub in &choice.inputs {
+            if !seen.insert(sub.name.as_str()) {
+                continue;
+            }
+            let label = format!("{prefix}.{}", sub.name);
+            let tooltip = match &sub.kind {
+                InputKind::Widget { spec: sw, .. } => sw.tooltip.clone(),
+                _ => None,
+            };
+            out.push((label.clone(), sub.kind.clone(), sub.required, tooltip));
+            if let InputKind::Widget { spec: sw, .. } = &sub.kind {
+                if sw.dynamic_choices.is_some() {
+                    collect_dynamic_sub_items(sw, &label, out);
+                }
+            }
+        }
+    }
+}
+
 fn enum_items_for_spec(spec: &InputSpec) -> Option<Vec<CompletionItem>> {
-    let InputKind::Widget { ty: SchemaTypeRef::Enum { options }, .. } = &spec.kind else {
+    let InputKind::Widget {
+        ty: SchemaTypeRef::Enum { options },
+        ..
+    } = &spec.kind
+    else {
         return None;
     };
     let items = options
@@ -1324,13 +1431,18 @@ fn enum_items_for_spec(spec: &InputSpec) -> Option<Vec<CompletionItem>> {
     Some(items)
 }
 
-fn enum_value_items(path: &[SyntaxNode], schema: Option<&SchemaSet>) -> Option<Vec<CompletionItem>> {
+fn enum_value_items(
+    path: &[SyntaxNode],
+    schema: Option<&SchemaSet>,
+) -> Option<Vec<CompletionItem>> {
     let schema = schema?;
     let class = ancestor_of_kind(path, SyntaxKind::CallExpr).and_then(callee_class)?;
     let arg = ancestor_of_kind(path, SyntaxKind::Arg)?;
     let (arg_name, _) = arg_name(arg)?;
-    let spec = spec_of(schema, &class, &arg_name)?;
-    enum_items_for_spec(spec)
+    let spec = spec_of(schema, &class, &arg_name)
+        .cloned()
+        .or_else(|| spec_of_dotted(schema, &class, &arg_name))?;
+    enum_items_for_spec(&spec)
 }
 
 fn is_callee_token(tok: &SyntaxToken, path: &[SyntaxNode]) -> bool {
@@ -1339,7 +1451,9 @@ fn is_callee_token(tok: &SyntaxToken, path: &[SyntaxNode]) -> bool {
         return false;
     };
     let elems = sig_children(call);
-    let Some(first) = elems.first() else { return false };
+    let Some(first) = elems.first() else {
+        return false;
+    };
     match first {
         NodeOrToken::Token(t) => token_range(t) == token_range(tok),
         NodeOrToken::Node(n) => {
@@ -1415,7 +1529,11 @@ fn collect_block_vars(block: &Block, offset: usize, names: &mut Vec<String>) {
                     collect_block_vars(body, offset, names);
                 }
             }
-            StmtKind::If { then_block, else_block, .. } => {
+            StmtKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
                 if stmt.span.start <= offset && offset <= stmt.span.end {
                     collect_block_vars(then_block, offset, names);
                     if let Some(eb) = else_block {
@@ -1491,9 +1609,7 @@ pub fn signature_help(
     // `=` まで未入力の引数名の断片 (例: "st" → steps)
     let current_partial = current_arg_node.as_ref().and_then(|a| {
         sig_children(a).iter().find_map(|e| match e {
-            NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => {
-                Some(t.text().to_owned())
-            }
+            NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident => Some(t.text().to_owned()),
             _ => None,
         })
     });
@@ -1501,9 +1617,9 @@ pub fn signature_help(
         .as_ref()
         .and_then(|cn| ordered.iter().position(|s| &s.name == cn))
         .or_else(|| {
-            current_partial.as_ref().and_then(|p| {
-                ordered.iter().position(|s| s.name.starts_with(p.as_str()))
-            })
+            current_partial
+                .as_ref()
+                .and_then(|p| ordered.iter().position(|s| s.name.starts_with(p.as_str())))
         })
         .or_else(|| ordered.iter().position(|s| !used.contains(&s.name)))
         .unwrap_or(0);
@@ -1518,10 +1634,12 @@ pub fn signature_help(
             };
             let documentation = tooltip
                 .filter(|t| !t.trim().is_empty())
-                .map(|t| Documentation::MarkupContent(MarkupContent {
-                    kind: MarkupKind::Markdown,
-                    value: t,
-                }))
+                .map(|t| {
+                    Documentation::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: t,
+                    })
+                })
                 .or_else(|| {
                     Some(Documentation::MarkupContent(MarkupContent {
                         kind: MarkupKind::Markdown,
@@ -1576,10 +1694,7 @@ fn active_param_index(
     let current = ancestor_of_kind(path, SyntaxKind::Arg)
         .and_then(|a| arg_name(a))
         .map(|(n, _)| n)
-        .or_else(|| {
-            last_arg_before(arg_list, offset)
-                .and_then(|a| arg_name(&a).map(|(n, _)| n))
-        });
+        .or_else(|| last_arg_before(arg_list, offset).and_then(|a| arg_name(&a).map(|(n, _)| n)));
     if let Some(name) = current {
         if let Some(pos) = names.iter().position(|n| n == &name) {
             return Some(pos as u32);
@@ -1761,11 +1876,7 @@ fn alias_path_of_source(source: &str, alias: &str) -> Option<String> {
 
 // ---- hover ----
 
-pub fn hover_at(
-    source: &str,
-    offset: usize,
-    schema: Option<&SchemaSet>,
-) -> Option<Hover> {
+pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Option<Hover> {
     let offset = snap_offset(source, offset);
     let (green, _diags) = parse_cst(source);
     let root = SyntaxNode::new_root(green);
@@ -1801,11 +1912,9 @@ pub fn hover_at(
                         ancestor_of_kind(&path, SyntaxKind::CallExpr).and_then(callee_class)
                     {
                         if let Some(spec) = spec_of(schema, &class, &name) {
-                            let required = schema
-                                .get(&class)
-                                .is_some_and(|ns| {
-                                    ns.inputs_required.iter().any(|s| s.name == name)
-                                });
+                            let required = schema.get(&class).is_some_and(|ns| {
+                                ns.inputs_required.iter().any(|s| s.name == name)
+                            });
                             return Some(Hover {
                                 contents: HoverContents::Markup(MarkupContent {
                                     kind: MarkupKind::Markdown,
@@ -1826,12 +1935,7 @@ pub fn hover_at(
         let Item::Decl(d) = item else { continue };
         for p in &d.params {
             if p.name_span.start == ts && p.name_span.end == te {
-                let value = format!(
-                    "### `{}`\n\n`{}: {}`",
-                    p.name,
-                    p.name,
-                    fmt_type(&p.ty)
-                );
+                let value = format!("### `{}`\n\n`{}: {}`", p.name, p.name, fmt_type(&p.ty));
                 return Some(Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
@@ -1937,8 +2041,7 @@ pub fn hover_at(
     for item in &file.items {
         let Item::Decl(d) = item else { continue };
         let is_decl_name = d.name_span.start == ts && d.name_span.end == te;
-        let is_call_site = d.name == tok_text
-            && source[te..].trim_start().starts_with('(');
+        let is_call_site = d.name == tok_text && source[te..].trim_start().starts_with('(');
         if is_decl_name || is_call_site {
             return mk_hover(decl_signature_hover(source, d));
         }
@@ -1990,19 +2093,17 @@ pub fn hover_at(
             if in_use || before_dot {
                 for item in &file.items {
                     let Item::Use(u) = item else { continue };
-                    let alias = u.alias.clone().unwrap_or_else(|| {
-                        u.path.last().cloned().unwrap_or_default()
-                    });
+                    let alias = u
+                        .alias
+                        .clone()
+                        .unwrap_or_else(|| u.path.last().cloned().unwrap_or_default());
                     if alias == tok_text {
                         let use_text = if u.alias.is_some() {
                             format!("use {} as {}", u.path.join("."), tok_text)
                         } else {
                             format!("use {}", u.path.join("."))
                         };
-                        return mk_hover(format!(
-                            "### `{}`\n\n`{}`",
-                            tok_text, use_text
-                        ));
+                        return mk_hover(format!("### `{}`\n\n`{}`", tok_text, use_text));
                     }
                 }
             }
@@ -2033,7 +2134,11 @@ pub fn hover_at(
             if let Some(slice) = source.get(e.span.start..e.span.end) {
                 let one_line = slice.split_whitespace().collect::<Vec<_>>().join(" ");
                 let shown: String = one_line.chars().take(80).collect();
-                let suffix = if one_line.chars().count() > 80 { "…" } else { "" };
+                let suffix = if one_line.chars().count() > 80 {
+                    "…"
+                } else {
+                    ""
+                };
                 let label = match binding.kind {
                     BindingKind::Param => "default",
                     BindingKind::For => "over",
@@ -2112,7 +2217,12 @@ fn bindings_upto(_source: &str, file: &File, offset: usize) -> Vec<BindingInfo> 
 fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec<BindingInfo>) {
     for stmt in &block.stmts {
         match &stmt.kind {
-            StmtKind::Let { name, name_span, ty, value } => {
+            StmtKind::Let {
+                name,
+                name_span,
+                ty,
+                value,
+            } => {
                 if name_span.start <= offset {
                     out.push(BindingInfo {
                         name: name.clone(),
@@ -2126,7 +2236,12 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
                     });
                 }
             }
-            StmtKind::For { var, var_span, iter, body } => {
+            StmtKind::For {
+                var,
+                var_span,
+                iter,
+                body,
+            } => {
                 if var_span.start <= offset {
                     out.push(BindingInfo {
                         name: var.clone(),
@@ -2141,7 +2256,11 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
                     collect_bindings(body, offset, decl_name, out);
                 }
             }
-            StmtKind::If { then_block, else_block, .. } => {
+            StmtKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
                 collect_bindings(then_block, offset, decl_name, out);
                 if let Some(eb) = else_block {
                     collect_bindings(eb, offset, decl_name, out);
@@ -2232,13 +2351,17 @@ fn find_field_in_block(block: &Block, start: usize, end: usize) -> Option<(Expr,
             StmtKind::Expr(e) => find_field_in_expr(e, start, end),
             StmtKind::For { iter, body, .. } => find_field_in_expr(iter, start, end)
                 .or_else(|| find_field_in_block(body, start, end)),
-            StmtKind::If { cond, then_block, else_block } => {
-                find_field_in_expr(cond, start, end)
-                    .or_else(|| find_field_in_block(then_block, start, end))
-                    .or_else(|| {
-                        else_block.as_ref().and_then(|b| find_field_in_block(b, start, end))
-                    })
-            }
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => find_field_in_expr(cond, start, end)
+                .or_else(|| find_field_in_block(then_block, start, end))
+                .or_else(|| {
+                    else_block
+                        .as_ref()
+                        .and_then(|b| find_field_in_block(b, start, end))
+                }),
         };
         if hit.is_some() {
             return hit;
@@ -2252,7 +2375,11 @@ fn find_field_in_block(block: &Block, start: usize, end: usize) -> Option<(Expr,
 
 fn find_field_in_expr(expr: &Expr, start: usize, end: usize) -> Option<(Expr, String)> {
     match &expr.kind {
-        ExprKind::Field { base, name, name_span } => {
+        ExprKind::Field {
+            base,
+            name,
+            name_span,
+        } => {
             if name_span.start == start && name_span.end == end {
                 return Some(((**base).clone(), name.clone()));
             }
@@ -2263,9 +2390,9 @@ fn find_field_in_expr(expr: &Expr, start: usize, end: usize) -> Option<(Expr, St
                 .find_map(|a| find_field_in_expr(&a.value, start, end))
         }),
         ExprKind::List(items) => items.iter().find_map(|e| find_field_in_expr(e, start, end)),
-        ExprKind::Range { start: s, end: e, .. } => {
-            find_field_in_expr(s, start, end).or_else(|| find_field_in_expr(e, start, end))
-        }
+        ExprKind::Range {
+            start: s, end: e, ..
+        } => find_field_in_expr(s, start, end).or_else(|| find_field_in_expr(e, start, end)),
         ExprKind::Unary { expr, .. } => find_field_in_expr(expr, start, end),
         ExprKind::Binary { lhs, rhs, .. } => {
             find_field_in_expr(lhs, start, end).or_else(|| find_field_in_expr(rhs, start, end))
@@ -2375,7 +2502,11 @@ fn infer_field_ty(
     if let Some(class) = call_class_of(base, bindings, file, schema, aliases) {
         if let Some(ns) = schema.and_then(|s| s.get(&class)) {
             if ns.outputs.len() == 1 {
-                if ns.output_names.first().is_none_or(|n| n.eq_ignore_ascii_case(field)) {
+                if ns
+                    .output_names
+                    .first()
+                    .is_none_or(|n| n.eq_ignore_ascii_case(field))
+                {
                     return ns.outputs.first().cloned();
                 }
             } else if let Some(idx) = ns
@@ -2390,7 +2521,11 @@ fn infer_field_ty(
     // レコード型パラメータ / let のフィールド
     if let ExprKind::Ident(name) = &base.kind {
         if let Some(b) = bindings.iter().rev().find(|b| &b.name == name) {
-            if let Some(TypeExpr { kind: TypeKind::Record(fields), .. }) = &b.ty {
+            if let Some(TypeExpr {
+                kind: TypeKind::Record(fields),
+                ..
+            }) = &b.ty
+            {
                 return fields
                     .iter()
                     .find(|(fname, _, _)| fname.eq_ignore_ascii_case(field))
@@ -2403,8 +2538,10 @@ fn infer_field_ty(
                             Item::Decl(d) if &d.name == fname => Some(d),
                             _ => None,
                         }) {
-                            if let Some(TypeExpr { kind: TypeKind::Record(fields), .. }) =
-                                &decl.ret_ty
+                            if let Some(TypeExpr {
+                                kind: TypeKind::Record(fields),
+                                ..
+                            }) = &decl.ret_ty
                             {
                                 return fields
                                     .iter()
@@ -2451,9 +2588,10 @@ fn infer_ty(
                 BindingKind::Let => b.init.as_ref().and_then(|init| {
                     infer_ty(init, bindings, file, schema, aliases, depth + 1, seen)
                 }),
-                BindingKind::For => b.iter.as_ref().and_then(|iter| {
-                    infer_iter_elem_ty(iter, bindings, file, schema, aliases)
-                }),
+                BindingKind::For => b
+                    .iter
+                    .as_ref()
+                    .and_then(|iter| infer_iter_elem_ty(iter, bindings, file, schema, aliases)),
                 BindingKind::Param => None,
             };
             seen.pop();
@@ -2482,9 +2620,9 @@ fn infer_ty(
             None
         }
         ExprKind::List(items) => {
-            let elem = items.first().and_then(|e| {
-                infer_ty(e, bindings, file, schema, aliases, depth + 1, seen)
-            });
+            let elem = items
+                .first()
+                .and_then(|e| infer_ty(e, bindings, file, schema, aliases, depth + 1, seen));
             Some(match elem {
                 Some(t) => format!("list<{t}>"),
                 None => "list".to_owned(),
@@ -2646,15 +2784,12 @@ pub fn definition_at(source: &str, offset: usize) -> Option<(usize, usize)> {
     best
 }
 
-fn collect_var_defs(
-    block: &Block,
-    word: &str,
-    before: usize,
-    best: &mut Option<(usize, usize)>,
-) {
+fn collect_var_defs(block: &Block, word: &str, before: usize, best: &mut Option<(usize, usize)>) {
     for stmt in &block.stmts {
         match &stmt.kind {
-            StmtKind::Let { name, name_span, .. } if name == word => {
+            StmtKind::Let {
+                name, name_span, ..
+            } if name == word => {
                 if name_span.start < before {
                     let better = match best {
                         Some((bs, _)) => name_span.start > *bs,
@@ -2774,7 +2909,11 @@ pub fn document_symbols(source: &str) -> Vec<DocumentSymbol> {
                     range_of(source, d.span.start, d.span.end),
                     range_of(source, d.name_span.start, d.name_span.end),
                     None,
-                    if children.is_empty() { None } else { Some(children) },
+                    if children.is_empty() {
+                        None
+                    } else {
+                        Some(children)
+                    },
                 ));
             }
         }
@@ -2814,7 +2953,11 @@ fn collect_block_symbols(block: &Block, source: &str, out: &mut Vec<DocumentSymb
                     range_of(source, stmt.span.start, stmt.span.end),
                     range_of(source, var_span.start, var_span.end),
                     None,
-                    if children.is_empty() { None } else { Some(children) },
+                    if children.is_empty() {
+                        None
+                    } else {
+                        Some(children)
+                    },
                 ));
             }
             StmtKind::If {
@@ -2838,7 +2981,11 @@ fn fmt_type(te: &TypeExpr) -> String {
         TypeKind::Generic { base, arg } => format!("{base}<{}>", fmt_type(arg)),
         TypeKind::Refined { base, refinement } => {
             let inner = match refinement {
-                Refinement::Range { min, max, inclusive_end } => {
+                Refinement::Range {
+                    min,
+                    max,
+                    inclusive_end,
+                } => {
                     let op = if *inclusive_end { "..=" } else { ".." };
                     let fmt_num = |n: &Option<NumLit>| match n {
                         Some(NumLit::Int(v)) => v.to_string(),
@@ -2993,7 +3140,8 @@ pub graph g() {
         assert!(got2.contains(&"b"), "{got2:?}");
 
         // neg は a だけ提案される (a 使用済みの次引数位置では候補無し)。
-        let src3 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
+        let src3 =
+            "use comfy.math as math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
         let items3 = completion_items(src3, src3.len(), Some(&schema));
         assert!(labels(&items3).is_empty(), "{:?}", labels(&items3));
     }
@@ -3108,14 +3256,28 @@ pub graph g() {
         let src2 = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = ";
         let items2 = completion_items(src2, src2.len(), Some(&schema));
         let got2 = labels(&items2);
-        for f in ["hex", "hex_alpha", "0x", "0x_alpha", "rgb", "rgba", "hsv", "hsva"] {
+        for f in [
+            "hex",
+            "hex_alpha",
+            "0x",
+            "0x_alpha",
+            "rgb",
+            "rgba",
+            "hsv",
+            "hsva",
+        ] {
             assert!(got2.contains(&f), "{f} not in {got2:?}");
         }
         // 文字列の中: プレフィックスで絞る (`"0` → 0x 系のみ)
         let src3 = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = \"0\") }";
         let offset3 = src3.find("fmt = \"0").unwrap() + "fmt = \"0".len();
         let items3 = completion_items(src3, offset3, Some(&schema));
-        assert_eq!(labels(&items3), vec!["0x", "0x_alpha"], "{:?}", labels(&items3));
+        assert_eq!(
+            labels(&items3),
+            vec!["0x", "0x_alpha"],
+            "{:?}",
+            labels(&items3)
+        );
     }
 
     #[test]
@@ -3144,19 +3306,29 @@ pub graph g() {
         let src = "pub graph g(tint: color = \"#ffffff\") { let x = tint.to_str(fmt = \"0x\") }";
         let offset = src.find("\"0x\"").unwrap() + 1;
         let help = signature_help(src, offset, None).expect("to_str signature");
-        assert!(help.signatures[0].label.contains("to_str(fmt: str) -> str"), "{help:?}");
+        assert!(
+            help.signatures[0].label.contains("to_str(fmt: str) -> str"),
+            "{help:?}"
+        );
         assert_eq!(help.active_parameter, Some(0));
         // math 関数: 2 番目の引数で active = 1
-        let src3 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
+        let src3 =
+            "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
         let offset3 = src3.rfind(", }").unwrap() + 1;
         let help3 = signature_help(src3, offset3, Some(&schema)).expect("math signature");
         assert!(help3.signatures[0].label.contains("math.add"), "{help3:?}");
         assert_eq!(help3.active_parameter, Some(1));
         // ユーザー fn
-        let src4 = "fn helper(x: int, y: int) -> int { x }\npub graph g() { let z = helper(x = 1, }";
+        let src4 =
+            "fn helper(x: int, y: int) -> int { x }\npub graph g() { let z = helper(x = 1, }";
         let offset4 = src4.rfind(", }").unwrap() + 1;
         let help4 = signature_help(src4, offset4, Some(&schema)).expect("fn signature");
-        assert!(help4.signatures[0].label.contains("fn helper(x: int, y: int)"), "{help4:?}");
+        assert!(
+            help4.signatures[0]
+                .label
+                .contains("fn helper(x: int, y: int)"),
+            "{help4:?}"
+        );
         assert_eq!(help4.active_parameter, Some(1));
     }
 
@@ -3346,7 +3518,9 @@ pub graph g() {
         let offset = src.find("seed = 1").unwrap() + "seed = ".len();
         let help = signature_help(src, offset, Some(&schema)).expect("signature help");
         assert_eq!(help.active_parameter, Some(1));
-        assert!(help.signatures[0].label.contains("KSampler(model, seed, steps"));
+        assert!(help.signatures[0]
+            .label
+            .contains("KSampler(model, seed, steps"));
 
         // カンマの後 (st...) → 次の未使用引数 steps (index 2)
         let src2 = "use comfy.std as n\npub graph g() { let x = n.KSampler(model = m, st }";
@@ -3385,7 +3559,10 @@ pub graph g(prompt: str) {
         let off2 = src.find("clip = ckpt").unwrap() + "clip = ".len() + 2;
         let (s2, e2) = definition_at(src, off2).expect("ckpt def");
         assert_eq!(&src[s2..e2], "ckpt");
-        assert!(s2 < src.find("clip = ckpt").unwrap(), "def must precede use");
+        assert!(
+            s2 < src.find("clip = ckpt").unwrap(),
+            "def must precede use"
+        );
     }
 
     #[test]
@@ -3405,7 +3582,10 @@ pub graph main() {
         let off = src.rfind("n.KSampler").unwrap();
         let (s, e) = definition_at(src, off).expect("alias def");
         assert_eq!(&src[s..e], "n");
-        assert!(src[..e].contains("use comfy.std as n"), "alias def before use: s={s}");
+        assert!(
+            src[..e].contains("use comfy.std as n"),
+            "alias def before use: s={s}"
+        );
         // helper(...) → 宣言名
         let off2 = src.find("helper(1)").unwrap() + 2;
         let (s2, e2) = definition_at(src, off2).expect("fn def");

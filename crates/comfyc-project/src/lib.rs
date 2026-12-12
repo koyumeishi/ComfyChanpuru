@@ -129,7 +129,9 @@ impl Project {
 
     /// 診断全体 (パース + ローダ) にエラーがあるか。
     pub fn has_errors(&self) -> bool {
-        self.diagnostics.iter().any(|d| d.diag.severity == Severity::Error)
+        self.diagnostics
+            .iter()
+            .any(|d| d.diag.severity == Severity::Error)
     }
 }
 
@@ -171,7 +173,11 @@ pub fn load_project(entry: &Path, lib_paths: &[PathBuf]) -> Result<Project, Load
         path: entry.to_path_buf(),
         error: e.to_string(),
     })?;
-    Ok(load_project_inner(entry.to_path_buf(), entry_text, lib_paths))
+    Ok(load_project_inner(
+        entry.to_path_buf(),
+        entry_text,
+        lib_paths,
+    ))
 }
 
 /// エントリのテキストをメモリから読み込む版 (LSP / Web エディタ用)。
@@ -334,7 +340,10 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
     // パース診断をファイル帰属つきで先頭へ集める。
     for (i, f) in files.iter().enumerate() {
         for d in &f.parse_diags {
-            diagnostics.push(FileDiagnostic { file_index: i, diag: d.clone() });
+            diagnostics.push(FileDiagnostic {
+                file_index: i,
+                diag: d.clone(),
+            });
         }
     }
 
@@ -388,7 +397,10 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                     m.entry(d.name.clone()).or_insert_with(|| {
                         (
                             d.public,
-                            renames[i].get(&d.name).cloned().unwrap_or_else(|| d.name.clone()),
+                            renames[i]
+                                .get(&d.name)
+                                .cloned()
+                                .unwrap_or_else(|| d.name.clone()),
                         )
                     });
                 }
@@ -498,7 +510,9 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
 
     Project {
         files,
-        merged: File { items: merged_items },
+        merged: File {
+            items: merged_items,
+        },
         diagnostics,
         renames,
     }
@@ -553,7 +567,12 @@ impl<'a> RewriteCtx<'a> {
             }
             return CallAction::None;
         }
-        let ExprKind::Field { base, name, name_span } = &callee.kind else {
+        let ExprKind::Field {
+            base,
+            name,
+            name_span,
+        } = &callee.kind
+        else {
             return CallAction::None;
         };
         if name == "to_str" || name == "to_int" {
@@ -621,7 +640,10 @@ impl<'a> RewriteCtx<'a> {
                 match action {
                     CallAction::BareCall(name) => {
                         let span = callee.span;
-                        **callee = Expr { span, kind: ExprKind::Ident(name) };
+                        **callee = Expr {
+                            span,
+                            kind: ExprKind::Ident(name),
+                        };
                     }
                     CallAction::BuiltinAlias(merged) => {
                         if let ExprKind::Field { base, .. } = &mut callee.kind {
@@ -680,7 +702,11 @@ impl<'a> RewriteCtx<'a> {
                 self.rewrite_expr(iter);
                 self.rewrite_block(body);
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 self.rewrite_expr(cond);
                 self.rewrite_block(then_block);
                 if let Some(eb) = else_block {
@@ -744,7 +770,9 @@ fn shift_type(t: &mut TypeExpr, base: usize) {
 fn shift_expr(e: &mut Expr, base: usize) {
     shift(&mut e.span, base);
     match &mut e.kind {
-        ExprKind::Field { base: b, name_span, .. } => {
+        ExprKind::Field {
+            base: b, name_span, ..
+        } => {
             shift_expr(b, base);
             shift(name_span, base);
         }
@@ -792,7 +820,12 @@ fn shift_block(b: &mut Block, base: usize) {
         shift(&mut s.span, base);
         shift_attrs(&mut s.attrs, base);
         match &mut s.kind {
-            StmtKind::Let { name_span, ty, value, .. } => {
+            StmtKind::Let {
+                name_span,
+                ty,
+                value,
+                ..
+            } => {
                 shift(name_span, base);
                 if let Some(t) = ty {
                     shift_type(t, base);
@@ -800,12 +833,21 @@ fn shift_block(b: &mut Block, base: usize) {
                 shift_expr(value, base);
             }
             StmtKind::Expr(e) => shift_expr(e, base),
-            StmtKind::For { var_span, iter, body, .. } => {
+            StmtKind::For {
+                var_span,
+                iter,
+                body,
+                ..
+            } => {
                 shift(var_span, base);
                 shift_expr(iter, base);
                 shift_block(body, base);
             }
-            StmtKind::If { cond, then_block, else_block } => {
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 shift_expr(cond, base);
                 shift_block(then_block, base);
                 if let Some(eb) = else_block {
@@ -852,8 +894,7 @@ mod tests {
     use std::io::Write;
 
     fn test_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("comfyc-project-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("comfyc-project-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -870,7 +911,11 @@ mod tests {
     }
 
     fn codes(project: &Project) -> Vec<String> {
-        project.diagnostics.iter().map(|d| d.diag.code.clone()).collect()
+        project
+            .diagnostics
+            .iter()
+            .map(|d| d.diag.code.clone())
+            .collect()
     }
 
     fn decl_names(project: &Project) -> Vec<String> {
@@ -911,17 +956,28 @@ pub fn scale_by(img: Image, factor: float) -> Image {
         );
         let project = load_project(&entry, &[]).expect("load project");
         assert_eq!(project.files.len(), 3, "files: {:?}", codes(&project));
-        assert!(project.diagnostics.is_empty(), "diags: {:?}", project.diagnostics);
+        assert!(
+            project.diagnostics.is_empty(),
+            "diags: {:?}",
+            project.diagnostics
+        );
         let names = decl_names(&project);
         // エントリは恒等名、ライブラリ側はモジュール接頭辞つきリネーム。
         assert!(names.contains(&"app".to_string()), "{names:?}");
         assert!(names.iter().any(|n| n.ends_with("scale_by")), "{names:?}");
-        assert!(names.iter().any(|n| n.ends_with("clamp_factor")), "{names:?}");
+        assert!(
+            names.iter().any(|n| n.ends_with("clamp_factor")),
+            "{names:?}"
+        );
         assert!(names.iter().any(|n| n.ends_with("go")), "{names:?}");
         // ユーザー モジュールの use は合成に載らない。
         for item in &project.merged.items {
             if let Item::Use(u) = item {
-                assert!(is_builtin_namespace(&u.path), "user use leaked: {:?}", u.path);
+                assert!(
+                    is_builtin_namespace(&u.path),
+                    "user use leaked: {:?}",
+                    u.path
+                );
             }
         }
         // find_graph はエントリを優先する。
@@ -968,7 +1024,11 @@ pub fn scale_by(img: Image, factor: float) -> Image {
     fn lib_path_resolution() {
         let dir = test_dir("libpath");
         let libroot = dir.join("shared");
-        write(&libroot, "shared_ops.chanpuru", "pub fn answer() -> int {\n    42\n}\n");
+        write(
+            &libroot,
+            "shared_ops.chanpuru",
+            "pub fn answer() -> int {\n    42\n}\n",
+        );
         let entry = write(
             &dir,
             "app.chanpuru",
@@ -987,15 +1047,27 @@ pub fn scale_by(img: Image, factor: float) -> Image {
     #[test]
     fn same_named_decls_in_two_libs_do_not_collide() {
         let dir = test_dir("collision");
-        write(&dir, "a.chanpuru", "pub fn helper(x: int) -> int {\n    x\n}\n");
-        write(&dir, "b.chanpuru", "pub fn helper(x: int) -> int {\n    x + 1\n}\n");
+        write(
+            &dir,
+            "a.chanpuru",
+            "pub fn helper(x: int) -> int {\n    x\n}\n",
+        );
+        write(
+            &dir,
+            "b.chanpuru",
+            "pub fn helper(x: int) -> int {\n    x + 1\n}\n",
+        );
         let entry = write(
             &dir,
             "app.chanpuru",
             "use a as a;\nuse b as b;\npub fn both() -> int {\n    a.helper(x = 1)\n}\nfn unused() -> int {\n    b.helper(x = 2)\n}\n",
         );
         let project = load_project(&entry, &[]).expect("load project");
-        assert!(project.diagnostics.is_empty(), "diags: {:?}", project.diagnostics);
+        assert!(
+            project.diagnostics.is_empty(),
+            "diags: {:?}",
+            project.diagnostics
+        );
         let names = decl_names(&project);
         let helpers: Vec<&String> = names.iter().filter(|n| n.contains("helper")).collect();
         assert_eq!(helpers.len(), 2, "{names:?}");
@@ -1012,7 +1084,11 @@ pub fn scale_by(img: Image, factor: float) -> Image {
         let project =
             load_project_from_source(dir.join("virtual_main.chanpuru"), entry_text.clone(), &[]);
         assert_eq!(project.files.len(), 2, "diags: {:?}", project.diagnostics);
-        assert!(project.diagnostics.is_empty(), "diags: {:?}", project.diagnostics);
+        assert!(
+            project.diagnostics.is_empty(),
+            "diags: {:?}",
+            project.diagnostics
+        );
         assert_eq!(project.entry().text, entry_text);
         assert_eq!(project.entry().path, dir.join("virtual_main.chanpuru"));
         assert_eq!(project.files[1].module, "image_ops");

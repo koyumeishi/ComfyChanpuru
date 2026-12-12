@@ -134,7 +134,10 @@ pub enum TypeKind {
     /// `list<IMAGE>`、`Unchecked<int>` のような単一型引数。
     Generic { base: String, arg: Box<TypeExpr> },
     /// `int<64..=2048>`、`str<len>=1>`。
-    Refined { base: String, refinement: Refinement },
+    Refined {
+        base: String,
+        refinement: Refinement,
+    },
     /// `(MODEL, CLIP, VAE)`。
     Tuple(Vec<TypeExpr>),
     /// `{model: MODEL, clip: CLIP, vae: VAE}`。
@@ -179,7 +182,10 @@ pub enum ExprKind {
         name: String,
         name_span: Span,
     },
-    Call { callee: Box<Expr>, args: Vec<Arg> },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Arg>,
+    },
     List(Vec<Expr>),
     /// 範囲式 `a..b` / `a..=b`。コンパイル時のリスト展開専用
     /// (型検査層で `list<int>` の定数に展開される。`inclusive` は `..=` のとき true)。
@@ -188,8 +194,15 @@ pub enum ExprKind {
         end: Box<Expr>,
         inclusive: bool,
     },
-    Unary { op: UnOp, expr: Box<Expr> },
-    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    Unary {
+        op: UnOp,
+        expr: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
 }
 
 /// 文。

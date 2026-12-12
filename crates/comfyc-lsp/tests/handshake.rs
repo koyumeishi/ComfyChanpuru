@@ -114,15 +114,24 @@ fn lsp_initialize_and_diagnostics_smoke() {
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#,
     );
     let init_resp = recv_until(&client.rx, "\"id\":1");
-    assert!(init_resp.contains("capabilities"), "init response: {init_resp}");
-    assert!(init_resp.contains("textDocumentSync"), "init response: {init_resp}");
+    assert!(
+        init_resp.contains("capabilities"),
+        "init response: {init_resp}"
+    );
+    assert!(
+        init_resp.contains("textDocumentSync"),
+        "init response: {init_resp}"
+    );
 
     client.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     client.send(
         r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/smoke.chanpuru","languageId":"comfychanpuru","version":1,"text":"pub graph g() { let x = }"}}}"#,
     );
     let diag_msg = recv_until(&client.rx, "publishDiagnostics");
-    assert!(diag_msg.contains("CCP01"), "diagnostics must carry CCP codes: {diag_msg}");
+    assert!(
+        diag_msg.contains("CCP01"),
+        "diagnostics must carry CCP codes: {diag_msg}"
+    );
 
     client.send(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#);
     let _shutdown_resp = recv_until(&client.rx, "\"id\":2");
@@ -179,7 +188,8 @@ fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
     )
     .expect("write library");
     // パースエラーのあるライブラリ。
-    std::fs::write(dir.join("broken_lib.chanpuru"), "pub fn broken( {\n").expect("write broken library");
+    std::fs::write(dir.join("broken_lib.chanpuru"), "pub fn broken( {\n")
+        .expect("write broken library");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_comfyc-lsp"))
         .env_remove("COMFYC_OBJECT_INFO")
@@ -203,7 +213,10 @@ fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
         json_escape(&root_uri)
     ));
     let init_resp = recv_until(&client.rx, "\"id\":1");
-    assert!(init_resp.contains("capabilities"), "init response: {init_resp}");
+    assert!(
+        init_resp.contains("capabilities"),
+        "init response: {init_resp}"
+    );
     client.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
 
     // 1) private 宣言への他ファイルからのアクセスは CCP0205 としてエントリへ出る
@@ -214,7 +227,10 @@ fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
     client.send(&did_open(&file_uri(&entry1), text1, 1));
     let diag = recv_until(&client.rx, "CCP0205");
     assert!(diag.contains("publishDiagnostics"), "{diag}");
-    assert!(diag.contains("app1.chanpuru"), "entry uri diagnostics: {diag}");
+    assert!(
+        diag.contains("app1.chanpuru"),
+        "entry uri diagnostics: {diag}"
+    );
 
     // 2) pub な ok のみ呼ぶエントリは診断なし (空の publishDiagnostics が来る)。
     let entry2 = dir.join("app2.chanpuru");
@@ -223,7 +239,10 @@ fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
     client.send(&did_open(&file_uri(&entry2), text2, 1));
     let diag = recv_until(&client.rx, "app2.chanpuru");
     assert!(diag.contains("publishDiagnostics"), "{diag}");
-    assert!(!diag.contains("CCP020"), "no module diagnostics expected: {diag}");
+    assert!(
+        !diag.contains("CCP020"),
+        "no module diagnostics expected: {diag}"
+    );
 
     // 3) ライブラリ側のパースエラーはライブラリファイルの URI へ公開される。
     let entry3 = dir.join("app3.chanpuru");
@@ -232,7 +251,10 @@ fn lsp_multifile_diagnostics_resolve_modules_and_publish_per_file() {
     client.send(&did_open(&file_uri(&entry3), text3, 1));
     let diag = recv_until(&client.rx, "broken_lib.chanpuru");
     assert!(diag.contains("publishDiagnostics"), "{diag}");
-    assert!(diag.contains("CCP01"), "parse diagnostic code expected: {diag}");
+    assert!(
+        diag.contains("CCP01"),
+        "parse diagnostic code expected: {diag}"
+    );
 
     client.send(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#);
     let _shutdown_resp = recv_until(&client.rx, "\"id\":2");

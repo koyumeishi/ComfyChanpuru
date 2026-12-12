@@ -62,10 +62,7 @@ impl Client {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        Self::with_client_id(
-            base_url,
-            format!("comfyc-{}-{nanos}", std::process::id()),
-        )
+        Self::with_client_id(base_url, format!("comfyc-{}-{nanos}", std::process::id()))
     }
 
     pub fn with_client_id(base_url: impl Into<String>, client_id: impl Into<String>) -> Self {
@@ -97,8 +94,7 @@ impl Client {
             }
             Err(ureq::Error::Status(_, resp)) => {
                 let text = resp.into_string().unwrap_or_default();
-                let v: Value = serde_json::from_str(&text)
-                    .unwrap_or_else(|_| Value::String(text));
+                let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text));
                 Err(ClientError::PromptRejected(v))
             }
             Err(e) => Err(io_err(e)),
@@ -160,9 +156,7 @@ impl Client {
         stream
             .set_read_timeout(Some(Duration::from_millis(500)))
             .ok();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(10)))
-            .ok();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
         let request = tungstenite::http::Request::builder()
             .method("GET")
             .uri(&url)
@@ -204,11 +198,7 @@ impl Client {
     /// 取りこぼし対策として履歴ポーリングも併用する。
     /// WS 接続に失敗した場合は submit 前にエラーを返し、
     /// 呼び出し側が `wait_for_completion` へフォールバックできる。
-    pub fn submit_and_wait(
-        &self,
-        prompt: &Value,
-        timeout: Duration,
-    ) -> Result<Value, ClientError> {
+    pub fn submit_and_wait(&self, prompt: &Value, timeout: Duration) -> Result<Value, ClientError> {
         self.submit_and_wait_with_progress(prompt, timeout, &mut |_| {})
     }
 
@@ -238,10 +228,7 @@ impl Client {
                             return self.fetch_entry(&prompt_id);
                         }
                         ProgressEvent::ExecutionError(data) => {
-                            let pid = data
-                                .get("prompt_id")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
+                            let pid = data.get("prompt_id").and_then(Value::as_str).unwrap_or("");
                             if pid.is_empty() || pid == prompt_id {
                                 return Err(ClientError::ExecutionFailed(data.clone()));
                             }
@@ -329,17 +316,19 @@ impl Client {
         };
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         body.extend_from_slice(
-            format!(
-                "Content-Disposition: form-data; name=\"image\"; filename=\"{safe_name}\"\r\n"
-            )
-            .as_bytes(),
+            format!("Content-Disposition: form-data; name=\"image\"; filename=\"{safe_name}\"\r\n")
+                .as_bytes(),
         );
         body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
         body.extend_from_slice(bytes);
         body.extend_from_slice(b"\r\n");
         field(&mut body, "type", "input");
         field(&mut body, "subfolder", subfolder);
-        field(&mut body, "overwrite", if overwrite { "true" } else { "false" });
+        field(
+            &mut body,
+            "overwrite",
+            if overwrite { "true" } else { "false" },
+        );
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
         let resp = ureq::post(&self.url("/upload/image"))
@@ -355,8 +344,7 @@ impl Client {
                 .map_err(|e| ClientError::Json(e.to_string())),
             Err(ureq::Error::Status(_, resp)) => {
                 let text = resp.into_string().unwrap_or_default();
-                let v: Value =
-                    serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text));
+                let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text));
                 Err(ClientError::Http(format!("upload rejected: {v}")))
             }
             Err(e) => Err(io_err(e)),
@@ -475,10 +463,10 @@ pub fn apply_params(
                     .and_then(Value::as_str)
                     .is_some() =>
             {
-                let on = ty.expect("checked above")["on"].as_str().expect("on is str");
-                let off = ty.expect("checked above")["off"]
+                let on = ty.expect("checked above")["on"]
                     .as_str()
-                    .unwrap_or("");
+                    .expect("on is str");
+                let off = ty.expect("checked above")["off"].as_str().unwrap_or("");
                 value_holder = if *b { json!(on) } else { json!(off) };
                 &value_holder
             }
@@ -498,9 +486,7 @@ pub fn apply_params(
                             &value_holder
                         }
                         None => {
-                            return Err(format!(
-                                "invalid color value `{s}` for format `{fmt}`"
-                            ))
+                            return Err(format!("invalid color value `{s}` for format `{fmt}`"))
                         }
                     }
                 } else {
@@ -510,14 +496,14 @@ pub fn apply_params(
                             &value_holder
                         }
                         None => {
-                            return Err(format!(
-                                "invalid color value `{s}` for format `{fmt}`"
-                            ))
+                            return Err(format!("invalid color value `{s}` for format `{fmt}`"))
                         }
                     }
                 }
             }
-            Value::Array(_) if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("list") => {
+            Value::Array(_)
+                if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("list") =>
+            {
                 value_holder = json!({ "__value__": raw_value.clone() });
                 &value_holder
             }
@@ -725,10 +711,8 @@ mod tests {
                         Ok(0) => break,
                         Ok(n) => {
                             req.extend_from_slice(&tmp[..n]);
-                            let header_end = req
-                                .windows(4)
-                                .position(|w| w == b"\r\n\r\n")
-                                .map(|p| p + 4);
+                            let header_end =
+                                req.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
                             if let Some(he) = header_end {
                                 let head = String::from_utf8_lossy(&req[..he]).into_owned();
                                 let len: usize = head
@@ -821,7 +805,10 @@ mod tests {
         let err = client.submit_prompt(&json!({})).expect_err("must reject");
         match err {
             ClientError::PromptRejected(v) => {
-                assert_eq!(v["node_errors"]["1"]["errors"][0]["type"], "value_not_in_list");
+                assert_eq!(
+                    v["node_errors"]["1"]["errors"][0]["type"],
+                    "value_not_in_list"
+                );
             }
             other => panic!("expected PromptRejected, got {other:?}"),
         }
@@ -838,14 +825,20 @@ mod tests {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
             let req = read_http_request(&mut stream);
             assert!(req.starts_with("POST /upload/image"), "got: {req}");
-            assert!(req.contains("filename=\"my pic.png\""), "multipart filename: {req}");
+            assert!(
+                req.contains("filename=\"my pic.png\""),
+                "multipart filename: {req}"
+            );
             assert!(req.contains("name=\"type\""), "type field: {req}");
             assert!(req.contains("input"), "type=input: {req}");
             assert!(req.contains("PNGDATA"), "image bytes: {req}");
-            respond(&mut stream, 200, r#"{"name":"my pic.png","subfolder":"","type":"input"}"#);
+            respond(
+                &mut stream,
+                200,
+                r#"{"name":"my pic.png","subfolder":"","type":"input"}"#,
+            );
         });
-        let client =
-            Client::with_client_id(format!("http://127.0.0.1:{port}"), "test-client");
+        let client = Client::with_client_id(format!("http://127.0.0.1:{port}"), "test-client");
         let v = client
             .upload_image("my pic.png", b"PNGDATA", "", true)
             .expect("upload");
@@ -993,7 +986,10 @@ mod tests {
         let values2: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"palette": {"__value__": [1, 2]}})).unwrap();
         let prompt2 = apply_params(&bundle, &values2).expect("apply");
-        assert_eq!(prompt2["n2"]["inputs"]["items"], json!({ "__value__": [1, 2] }));
+        assert_eq!(
+            prompt2["n2"]["inputs"]["items"],
+            json!({ "__value__": [1, 2] })
+        );
     }
 
     #[test]
@@ -1049,10 +1045,9 @@ mod tests {
             }
         );
 
-        let ev = parse_progress_message(
-            r#"{"type":"executing","data":{"node":null,"prompt_id":"p1"}}"#,
-        )
-        .expect("executing event");
+        let ev =
+            parse_progress_message(r#"{"type":"executing","data":{"node":null,"prompt_id":"p1"}}"#)
+                .expect("executing event");
         assert_eq!(
             ev,
             ProgressEvent::Executing {
@@ -1080,10 +1075,7 @@ mod tests {
                 Ok(0) => break,
                 Ok(n) => {
                     req.extend_from_slice(&tmp[..n]);
-                    let header_end = req
-                        .windows(4)
-                        .position(|w| w == b"\r\n\r\n")
-                        .map(|p| p + 4);
+                    let header_end = req.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
                     if let Some(he) = header_end {
                         let head = String::from_utf8_lossy(&req[..he]).into_owned();
                         let len: usize = head
@@ -1164,8 +1156,7 @@ mod tests {
                 }
             }
         });
-        let client =
-            Client::with_client_id(format!("http://127.0.0.1:{port}"), "test-client");
+        let client = Client::with_client_id(format!("http://127.0.0.1:{port}"), "test-client");
         let mut events: Vec<ProgressEvent> = Vec::new();
         let entry = client
             .submit_and_wait_with_progress(
@@ -1182,9 +1173,14 @@ mod tests {
             "execution_start event expected, got: {events:?}"
         );
         assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, ProgressEvent::Progress { value: 1, max: 4, .. })),
+            events.iter().any(|e| matches!(
+                e,
+                ProgressEvent::Progress {
+                    value: 1,
+                    max: 4,
+                    ..
+                }
+            )),
             "progress event expected, got: {events:?}"
         );
         assert!(

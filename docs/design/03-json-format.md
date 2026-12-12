@@ -297,8 +297,9 @@ id は変わるが、グラフ構造と値が一致すれば合格。
 - `COMFY_AUTOGROW_V3` (GLSLShader の `images`/`floats` 等) は
   言語の `list<要素型>` として書き、lowering で `images.image0` 等の
   展開名へ変換する。
-- `COMFY_DYNAMICCOMBO_V3` (`size_mode` 等) は選択肢キーの Enum として扱う。
-  選択肢ごとのサブ入力 (width/height 等) は未表現。
+- `COMFY_DYNAMICCOMBO_V3` (`size_mode` 等) は選択肢キーの Enum として扱い、
+  サブ入力はドット付き引数名で書く。prompt への出力も同じドット平坦キー
+  (`size_mode.width`) で、既定値のある必須サブ入力は emit 時に補完する。
 - `socketless` ウィジェット (CURVE/COLOR 等) はウィジェットとして扱い、
   表現できない既定オブジェクトは省略してサーバ既定に委ねる。
 - 候補が空の COMBO は動的候補として値検査をスキップする。

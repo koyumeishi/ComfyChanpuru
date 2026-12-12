@@ -133,7 +133,11 @@ impl<'a> Lexer<'a> {
                     let (text, terminated) = self.scan_string();
                     let end = self.pos;
                     if !terminated {
-                        self.diag("CCP0103", Span::new(start, end), "unterminated string literal");
+                        self.diag(
+                            "CCP0103",
+                            Span::new(start, end),
+                            "unterminated string literal",
+                        );
                     }
                     self.push(TokenKind::Str, start, text);
                 }
@@ -153,11 +157,16 @@ impl<'a> Lexer<'a> {
 
     fn push(&mut self, kind: TokenKind, start: usize, text: String) {
         let end = self.pos;
-        self.tokens.push(Token { kind, span: Span::new(start, end), text });
+        self.tokens.push(Token {
+            kind,
+            span: Span::new(start, end),
+            text,
+        });
     }
 
     fn diag(&mut self, code: &str, span: Span, message: impl Into<String>) {
-        self.diags.push(Diagnostic::error(code, span, message.into()));
+        self.diags
+            .push(Diagnostic::error(code, span, message.into()));
     }
 
     fn skip_line_comment(&mut self) {
@@ -183,7 +192,11 @@ impl<'a> Lexer<'a> {
                 let (content, terminated) = self.scan_raw_string(hashes);
                 let end = self.pos;
                 if !terminated {
-                    self.diag("CCP0103", Span::new(start, end), "unterminated string literal");
+                    self.diag(
+                        "CCP0103",
+                        Span::new(start, end),
+                        "unterminated string literal",
+                    );
                 }
                 self.push(TokenKind::Str, start, content);
                 return;
@@ -195,7 +208,11 @@ impl<'a> Lexer<'a> {
             let (body, terminated) = self.scan_string();
             let end = self.pos;
             if !terminated {
-                self.diag("CCP0103", Span::new(start, end), "unterminated string literal");
+                self.diag(
+                    "CCP0103",
+                    Span::new(start, end),
+                    "unterminated string literal",
+                );
             }
             self.push(TokenKind::FStr, start, body);
             return;
@@ -218,9 +235,7 @@ impl<'a> Lexer<'a> {
         }
         let mut is_float = false;
         // 小数部: '.' の次が数字のときだけ (範囲 `1..=2` と区別する)
-        if self.peek_at(0) == Some(b'.')
-            && self.peek_at(1).is_some_and(|c| c.is_ascii_digit())
-        {
+        if self.peek_at(0) == Some(b'.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
             is_float = true;
             self.pos += 1; // '.'
             while self.pos < self.bytes.len() {
@@ -269,7 +284,11 @@ impl<'a> Lexer<'a> {
             }
         }
         let text: String = raw.chars().filter(|c| *c != '_').collect();
-        let kind = if is_float { TokenKind::Float } else { TokenKind::Int };
+        let kind = if is_float {
+            TokenKind::Float
+        } else {
+            TokenKind::Int
+        };
         self.push(kind, start, text);
     }
 
@@ -296,8 +315,7 @@ impl<'a> Lexer<'a> {
         let content_start = self.pos;
         while self.pos < self.bytes.len() {
             if self.bytes[self.pos] == b'"' {
-                let closing_ok = (0..hashes)
-                    .all(|i| self.peek_at(1 + i) == Some(b'#'));
+                let closing_ok = (0..hashes).all(|i| self.peek_at(1 + i) == Some(b'#'));
                 if closing_ok {
                     let content = self.src[content_start..self.pos].to_owned();
                     self.pos += 1 + hashes;
@@ -365,7 +383,11 @@ impl<'a> Lexer<'a> {
     fn scan_unicode_escape(&mut self, esc_start: usize) -> char {
         // 現在位置は 'u' の直後。形式は {HEX}
         if self.peek_at(0) != Some(b'{') {
-            self.diag("CCP0103", Span::new(esc_start, self.pos), "invalid unicode escape");
+            self.diag(
+                "CCP0103",
+                Span::new(esc_start, self.pos),
+                "invalid unicode escape",
+            );
             return '\u{FFFD}';
         }
         self.pos += 1;
@@ -384,17 +406,29 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                 }
                 None => {
-                    self.diag("CCP0103", Span::new(esc_start, self.pos), "invalid unicode escape");
+                    self.diag(
+                        "CCP0103",
+                        Span::new(esc_start, self.pos),
+                        "invalid unicode escape",
+                    );
                     return '\u{FFFD}';
                 }
             }
         }
         if !any {
-            self.diag("CCP0103", Span::new(esc_start, self.pos), "invalid unicode escape");
+            self.diag(
+                "CCP0103",
+                Span::new(esc_start, self.pos),
+                "invalid unicode escape",
+            );
             return '\u{FFFD}';
         }
         char::from_u32(value).unwrap_or_else(|| {
-            self.diag("CCP0103", Span::new(esc_start, self.pos), "invalid unicode escape");
+            self.diag(
+                "CCP0103",
+                Span::new(esc_start, self.pos),
+                "invalid unicode escape",
+            );
             '\u{FFFD}'
         })
     }

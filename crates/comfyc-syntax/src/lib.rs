@@ -20,9 +20,7 @@ pub fn parse_source(src: &str) -> (File, Vec<Diagnostic>) {
     diags.append(&mut lower_diags);
     // 位置順にし、同一診断の二重出力を除く
     let mut seen = std::collections::HashSet::new();
-    diags.retain(|d| {
-        seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone()))
-    });
+    diags.retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     diags.sort_by_key(|d| (d.span.start, d.code.clone()));
     (file, diags)
 }

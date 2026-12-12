@@ -1,7 +1,7 @@
 {
   "format": "comfyc-debug-map/1",
   "graph": "classical_upscale",
-  "schema_fingerprint": "sha256:3cbd3c847ebe5df20e2e03d2126b9252cb318c72e5ff7bd3eb617ab3cc140dae",
+  "schema_fingerprint": "sha256:9c47ea59fea82e51f7bafbb317e62475cd9b5da3ea2edcf3afc7256b2c4c77f4",
   "outputs": [
     "classical_upscale/SaveImage#0"
   ],

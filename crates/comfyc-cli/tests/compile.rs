@@ -87,6 +87,19 @@ const SCHEMA_JSON: &str = r#"{
     }},
     "output": ["IMAGE"],
     "output_name": ["IMAGE0"]
+  },
+  "Extender": {
+    "input": { "required": {
+      "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+        {"key": "a", "inputs": {"required": {
+          "prompt": ["STRING", {"default": ""}],
+          "video": ["VIDEO", {}]
+        }}},
+        {"key": "b", "inputs": {"required": {}}}
+      ]}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE"]
   }
 }"#;
 
@@ -160,7 +173,8 @@ fn compile_valid_writes_prompt_and_workflow() {
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    let (code, stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
 
     let prompt_path = out_dir.join("txt2img.prompt.json");
@@ -198,7 +212,10 @@ fn compile_debug_map_writes_step_table() {
     assert_eq!(code, 0, "stderr={stderr}");
     // 標準出力にも step 一覧テキストが出る
     assert!(stdout.contains("debug-map:"), "stdout={stdout}");
-    assert!(stdout.contains("ckpt = CheckpointLoaderSimple"), "stdout={stdout}");
+    assert!(
+        stdout.contains("ckpt = CheckpointLoaderSimple"),
+        "stdout={stdout}"
+    );
     assert!(stdout.contains("(output)"), "stdout={stdout}");
 
     let map_path = out_dir.join("txt2img.debug-map.json");
@@ -213,8 +230,7 @@ fn compile_debug_map_writes_step_table() {
     for (i, s) in steps.iter().enumerate() {
         assert_eq!(s["step"].as_u64(), Some(i as u64), "step order: {s}");
     }
-    let bindings: Vec<Option<&str>> =
-        steps.iter().map(|s| s["binding"].as_str()).collect();
+    let bindings: Vec<Option<&str>> = steps.iter().map(|s| s["binding"].as_str()).collect();
     for expected in ["ckpt", "pos", "neg", "latent", "image"] {
         assert!(bindings.contains(&Some(expected)), "bindings={bindings:?}");
     }
@@ -253,10 +269,9 @@ pub graph g() {
 
     let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));
     assert_eq!(code, 0, "stderr={stderr}");
-    let prompt: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap(),
-    )
-    .unwrap();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap())
+            .unwrap();
     let glsl = prompt
         .as_object()
         .unwrap()
@@ -264,9 +279,137 @@ pub graph g() {
         .find(|n| n["class_type"] == "GLSLShader")
         .expect("GLSLShader node");
     assert_eq!(glsl["inputs"]["size_mode"], "from_input");
-    assert!(glsl["inputs"]["images.image0"].is_array(), "inputs={}", glsl["inputs"]);
-    assert!(glsl["inputs"]["floats.u_float0"].is_array(), "inputs={}", glsl["inputs"]);
-    assert!(glsl["inputs"]["fragment_shader"].as_str().is_some_and(|s| s.contains("texture")));
+    assert!(
+        glsl["inputs"]["images.image0"].is_array(),
+        "inputs={}",
+        glsl["inputs"]
+    );
+    assert!(
+        glsl["inputs"]["floats.u_float0"].is_array(),
+        "inputs={}",
+        glsl["inputs"]
+    );
+    assert!(glsl["inputs"]["fragment_shader"]
+        .as_str()
+        .is_some_and(|s| s.contains("texture")));
+}
+
+#[test]
+fn compile_dynamiccombo_custom_subs_and_default_fill() {
+    let dir = test_dir("dyncombo");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let mk_src = |extra: &str| {
+        format!(
+            r#"use comfy.std as n;
+
+pub graph g() {{
+    let img = n.LoadImage(image = "test.png");
+    let out = n.GLSLShader(
+        fragment_shader = "void main() {{}}",
+        size_mode = "custom"{extra},
+        images = [img.image],
+    );
+    n.SaveImage(images = out);
+    out
+}}
+"#
+        )
+    };
+
+    // 明示したサブ入力がドットキーで出力される
+    let source = write(&dir, "g.chanpuru", &mk_src(", size_mode.width = 640"));
+    let out_dir = dir.join("out1");
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap())
+            .unwrap();
+    let glsl = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "GLSLShader")
+        .expect("GLSLShader node");
+    assert_eq!(glsl["inputs"]["size_mode"], "custom");
+    assert_eq!(glsl["inputs"]["size_mode.width"], 640);
+
+    // workflow.json では親キーの直後にサブ入力値が並ぶ
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap())
+            .unwrap();
+    let glsl_node = workflow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "GLSLShader")
+        .expect("GLSLShader workflow node");
+    let wv = glsl_node["widgets_values"].as_array().unwrap();
+    assert!(
+        wv.windows(2).any(|w| w[0] == "custom" && w[1] == 640),
+        "widgets_values must contain [\"custom\", 640] consecutively: {wv:?}"
+    );
+
+    // 省略した必須サブ入力はスキーマ既定値で補完される
+    let source2 = write(&dir, "g2.chanpuru", &mk_src(""));
+    let out_dir2 = dir.join("out2");
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source2, &schema, &out_dir2, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt2: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir2.join("g2.prompt.json")).unwrap())
+            .unwrap();
+    let glsl2 = prompt2
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "GLSLShader")
+        .expect("GLSLShader node");
+    assert_eq!(glsl2["inputs"]["size_mode.width"], 512);
+}
+
+#[test]
+fn compile_dynamiccombo_missing_socket_sub_needs_allow() {
+    let dir = test_dir("dynallow");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let mk_src = |allow: bool| {
+        let attr = if allow { "    @allow(CCP0508)\n" } else { "" };
+        format!(
+            r#"use comfy.std as n;
+
+pub graph g() {{
+{attr}    let out = n.Extender(model = "a", model.prompt = "hi");
+    n.SaveImage(images = out);
+    out
+}}
+"#
+        )
+    };
+
+    // 既定値の無い必須ソケットサブ入力 (video) の欠落は CCP0508 エラー
+    let source = write(&dir, "bad.chanpuru", &mk_src(false));
+    let out_dir = dir.join("out_bad");
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("CCP0508"), "stderr={stderr}");
+    assert!(!out_dir.join("bad.prompt.json").exists());
+
+    // @allow(CCP0508) を明示すれば compile できる (実行時挙動は利用者責任)
+    let source2 = write(&dir, "ok.chanpuru", &mk_src(true));
+    let out_dir2 = dir.join("out_ok");
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source2, &schema, &out_dir2, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir2.join("ok.prompt.json")).unwrap())
+            .unwrap();
+    let ext = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "Extender")
+        .expect("Extender node");
+    assert_eq!(ext["inputs"]["model"], "a");
+    assert_eq!(ext["inputs"]["model.prompt"], "hi");
+    assert!(ext["inputs"].get("model.video").is_none());
 }
 
 #[test]
@@ -290,10 +433,14 @@ fn compile_type_error_writes_nothing() {
 fn compile_without_graph_decl_is_ccp0401() {
     let dir = test_dir("nograph");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let source = write(&dir, "only_fn.chanpuru", r"pub fn helper() {
+    let source = write(
+        &dir,
+        "only_fn.chanpuru",
+        r"pub fn helper() {
     42
 }
-");
+",
+    );
     let out_dir = dir.join("out");
 
     let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));
@@ -334,8 +481,7 @@ fn compile_classical_upscale_example_matches_committed_outputs() {
     let source = manifest_dir.join("../../examples/classical_upscale.chanpuru");
     let schema = manifest_dir.join("../../docs/research/fixtures/object_info.json");
     let committed_prompt = manifest_dir.join("../../examples/classical_upscale.prompt.json");
-    let committed_workflow =
-        manifest_dir.join("../../examples/classical_upscale.workflow.json");
+    let committed_workflow = manifest_dir.join("../../examples/classical_upscale.workflow.json");
 
     let dir = test_dir("classical-upscale-drift");
     let out_dir = dir.join("out");
@@ -394,7 +540,10 @@ fn compile_embeds_source_in_workflow_and_bundle_not_prompt() {
 
     // prompt.json には同梱しない (実行純度)。
     let prompt_raw = std::fs::read_to_string(out_dir.join("txt2img.prompt.json")).unwrap();
-    assert!(!prompt_raw.contains("pub graph"), "prompt must not embed source");
+    assert!(
+        !prompt_raw.contains("pub graph"),
+        "prompt must not embed source"
+    );
     let prompt: serde_json::Value = serde_json::from_str(&prompt_raw).unwrap();
     assert!(
         prompt
@@ -422,7 +571,9 @@ fn compile_embeds_source_in_workflow_and_bundle_not_prompt() {
     assert_eq!(extra_src["filename"], "txt2img.chanpuru");
     assert_eq!(extra_src["graph"], "txt2img");
     assert!(
-        extra_src["source_sha256"].as_str().is_some_and(|s| s.starts_with("sha256:")),
+        extra_src["source_sha256"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("sha256:")),
         "meta sha256: {extra_src}"
     );
     assert_eq!(
@@ -439,7 +590,10 @@ fn compile_embeds_source_in_workflow_and_bundle_not_prompt() {
     assert_eq!(bundle["source"]["text"].as_str(), Some(VALID_SOURCE));
     assert_eq!(bundle["meta"]["source_filename"], "txt2img.chanpuru");
     assert_eq!(bundle["meta"]["source_format"], "comfyc-source/1");
-    assert_eq!(bundle["graph"], prompt, "bundle graph must stay prompt-pure");
+    assert_eq!(
+        bundle["graph"], prompt,
+        "bundle graph must stay prompt-pure"
+    );
 }
 
 #[test]
@@ -474,7 +628,10 @@ fn compile_no_embed_source_omits_everywhere() {
         &std::fs::read_to_string(out_dir.join("txt2img.bundle.json")).unwrap(),
     )
     .unwrap();
-    assert!(bundle.get("source").is_none(), "bundle must have no source: {bundle}");
+    assert!(
+        bundle.get("source").is_none(),
+        "bundle must have no source: {bundle}"
+    );
 }
 
 #[test]

@@ -42,8 +42,7 @@ fn run_comfyc(args: &[String]) -> (i32, String, String) {
 fn fmt_rewrites_file_in_place() {
     let dir = test_dir("rewrite");
     let source = write(&dir, "g.chanpuru", MESSY);
-    let (code, _stdout, stderr) =
-        run_comfyc(&["fmt".to_owned(), source.display().to_string()]);
+    let (code, _stdout, stderr) = run_comfyc(&["fmt".to_owned(), source.display().to_string()]);
     assert_eq!(code, 0, "stderr={stderr}");
     let after = std::fs::read_to_string(&source).unwrap();
     assert_eq!(after, CANONICAL);
@@ -76,8 +75,7 @@ fn fmt_check_exit_codes() {
 fn fmt_syntax_error_exits_one() {
     let dir = test_dir("syntax");
     let source = write(&dir, "bad.chanpuru", "pub graph g( { ");
-    let (code, _stdout, stderr) =
-        run_comfyc(&["fmt".to_owned(), source.display().to_string()]);
+    let (code, _stdout, stderr) = run_comfyc(&["fmt".to_owned(), source.display().to_string()]);
     assert_eq!(code, 1, "stderr={stderr}");
     assert!(stderr.contains("CCP0"), "stderr={stderr}");
 }

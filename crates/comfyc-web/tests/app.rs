@@ -97,9 +97,7 @@ impl App {
     fn request(&self, request: &str) -> String {
         let mut stream =
             TcpStream::connect(("127.0.0.1", self.port)).expect("connect to comfyc-web");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .ok();
+        stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
         stream.write_all(request.as_bytes()).expect("write request");
         let mut resp = String::new();
         let _ = stream.read_to_string(&mut resp);
@@ -143,7 +141,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("id=\"source\""),
         "editor must contain source textarea: {editor}"
     );
-    assert!(editor.contains("/api/run"), "editor must post runs to /api/run");
+    assert!(
+        editor.contains("/api/run"),
+        "editor must post runs to /api/run"
+    );
     // editor → generate の引き継ぎボタン (handoff API を叩く)
     assert!(
         editor.contains("id=\"sendGenBtn\""),
@@ -182,7 +183,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         );
     }
     // ライブラリ詳細 (hint) は閉じられること
-    for needle in ["id=\"libDetailClose\"", "id=\"libDetailShow\"", "setLibDetailOpen"] {
+    for needle in [
+        "id=\"libDetailClose\"",
+        "id=\"libDetailShow\"",
+        "setLibDetailOpen",
+    ] {
         assert!(
             editor.contains(needle),
             "editor node detail must be closable ({needle}): {editor}"
@@ -193,13 +198,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     let generate = app.get("/generate");
     assert!(generate.contains("200"), "generate response: {generate}");
     for needle in [
-        "bundleFile",        // file から開く (従来)
-        "bundlePaste",       // paste で入力
-        "loadPasteBtn",      // paste 読み込みボタン
-        "bundleSelect",      // 保存済み bundle の切り替え
-        "saveBundleBtn",     // ライブラリへ保存
-        "historySearch",     // 履歴の絞り込み
-        "lightbox",          // 画像拡大表示
+        "bundleFile",    // file から開く (従来)
+        "bundlePaste",   // paste で入力
+        "loadPasteBtn",  // paste 読み込みボタン
+        "bundleSelect",  // 保存済み bundle の切り替え
+        "saveBundleBtn", // ライブラリへ保存
+        "historySearch", // 履歴の絞り込み
+        "lightbox",      // 画像拡大表示
         "/api/generate/bundles",
         "/api/generate/history",
         "/api/generate/input-files",
@@ -295,7 +300,12 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     }
     // prompt は単一の入力とは限らない: 履歴カードの単一 prompt 決め打ちは廃止し、
     // 詳細ビューで各 input ごとにコピーする形にする。
-    for absent in ["promptTextOf", "renderInputsPanel", "'Copy prompt'", ">Copy prompt<"] {
+    for absent in [
+        "promptTextOf",
+        "renderInputsPanel",
+        "'Copy prompt'",
+        ">Copy prompt<",
+    ] {
         assert!(
             !generate.contains(absent),
             "generate page must not contain {absent} (single-prompt copy assumption)"
@@ -310,7 +320,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     let body = r#"{"bundle":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
     let resp = app.post_json("/api/patch", body);
     assert!(resp.contains("200"), "patch response: {resp}");
-    assert!(resp.contains("\"seed\":777"), "patched prompt must contain seed: {resp}");
+    assert!(
+        resp.contains("\"seed\":777"),
+        "patched prompt must contain seed: {resp}"
+    );
 
     app.stop();
 }
@@ -326,16 +339,25 @@ fn app_check_compile_format_endpoints() {
     );
     let resp = app.post_json("/api/check", &body);
     assert!(resp.contains("200"), "check response: {resp}");
-    assert!(resp.contains("\"errors\":0"), "check must report 0 errors: {resp}");
+    assert!(
+        resp.contains("\"errors\":0"),
+        "check must report 0 errors: {resp}"
+    );
 
     // 不正なノード名は診断 (コード + 行列つき) が返る
     let bad = r#"{"source":"use comfy.std as n\npub graph g() -> Image {\n    n.SaveImage(images = n.NoSuchNode(), filename_prefix = \"x\")\n}\n"}"#;
     let resp = app.post_json("/api/check", bad);
     assert!(resp.contains("200"), "bad check response: {resp}");
     let b = json_body(&resp);
-    assert!(b.contains("\"code\":\"CCP0"), "diagnostic code expected: {b}");
+    assert!(
+        b.contains("\"code\":\"CCP0"),
+        "diagnostic code expected: {b}"
+    );
     assert!(b.contains("\"line\":3"), "diagnostic line expected: {b}");
-    assert!(b.contains("\"errors\":1") || b.contains("\"errors\":2") || b.contains("\"errors\":3"), "errors counted: {b}");
+    assert!(
+        b.contains("\"errors\":1") || b.contains("\"errors\":2") || b.contains("\"errors\":3"),
+        "errors counted: {b}"
+    );
 
     // compile: prompt / workflow / bundle が出る
     let body = format!(
@@ -345,26 +367,53 @@ fn app_check_compile_format_endpoints() {
     let resp = app.post_json("/api/compile", &body);
     assert!(resp.contains("200"), "compile response: {resp}");
     let b = json_body(&resp);
-    assert!(b.contains("LoadImage"), "prompt must contain LoadImage: {b}");
-    assert!(b.contains("ImageScaleBy"), "prompt must contain ImageScaleBy: {b}");
-    assert!(b.contains("SaveImage"), "prompt must contain SaveImage: {b}");
-    assert!(b.contains("widgets_values"), "workflow must contain widgets_values: {b}");
-    assert!(b.contains("\"graphName\":\"classical_upscale\""), "graph name: {b}");
+    assert!(
+        b.contains("LoadImage"),
+        "prompt must contain LoadImage: {b}"
+    );
+    assert!(
+        b.contains("ImageScaleBy"),
+        "prompt must contain ImageScaleBy: {b}"
+    );
+    assert!(
+        b.contains("SaveImage"),
+        "prompt must contain SaveImage: {b}"
+    );
+    assert!(
+        b.contains("widgets_values"),
+        "workflow must contain widgets_values: {b}"
+    );
+    assert!(
+        b.contains("\"graphName\":\"classical_upscale\""),
+        "graph name: {b}"
+    );
     // ソース同梱: workflow に Note ノード、bundle に source フィールドが入る。
-    assert!(b.contains("\"type\":\"Note\""), "workflow must embed a source Note: {b}");
-    assert!(b.contains("\"comfyc-source/1\""), "embedded source format: {b}");
+    assert!(
+        b.contains("\"type\":\"Note\""),
+        "workflow must embed a source Note: {b}"
+    );
+    assert!(
+        b.contains("\"comfyc-source/1\""),
+        "embedded source format: {b}"
+    );
     assert!(b.contains("\"source_sha256\""), "embedded source meta: {b}");
 
     // compile 失敗時は 400 + 診断
     let resp = app.post_json("/api/compile", bad);
     assert!(resp.contains("400"), "bad compile must be 400: {resp}");
-    assert!(json_body(&resp).contains("\"diagnostics\""), "diagnostics on failure: {resp}");
+    assert!(
+        json_body(&resp).contains("\"diagnostics\""),
+        "diagnostics on failure: {resp}"
+    );
 
     // format
     let messy = "{\"source\":\"pub graph g() -> Image {\\n    up\\n}\"}";
     let resp = app.post_json("/api/format", messy);
     assert!(resp.contains("200"), "format response: {resp}");
-    assert!(json_body(&resp).contains("pub graph g"), "formatted source: {resp}");
+    assert!(
+        json_body(&resp).contains("pub graph g"),
+        "formatted source: {resp}"
+    );
 
     app.stop();
 }
@@ -524,15 +573,26 @@ fn app_samples_completion_and_node_detail_endpoints() {
     // samples: 全サンプルが配信され、全てコンパイルできる
     let resp = app.get("/api/samples");
     assert!(resp.contains("200"), "samples response: {resp}");
-    let body: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("samples json");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("samples json");
     let samples = body["samples"].as_array().expect("samples array");
-    assert!(samples.len() >= 4, "at least 4 samples expected: {samples:?}");
+    assert!(
+        samples.len() >= 4,
+        "at least 4 samples expected: {samples:?}"
+    );
     let files: Vec<&str> = samples
         .iter()
         .map(|s| s["file"].as_str().unwrap_or(""))
         .collect();
-    for expected in ["classical_upscale.chanpuru", "txt2img.chanpuru", "img2img.chanpuru", "helpers.chanpuru", "bundle_params.chanpuru", "bundle_images.chanpuru", "bundle_widgets.chanpuru", "bundle_toggle.chanpuru"] {
+    for expected in [
+        "classical_upscale.chanpuru",
+        "txt2img.chanpuru",
+        "img2img.chanpuru",
+        "helpers.chanpuru",
+        "bundle_params.chanpuru",
+        "bundle_images.chanpuru",
+        "bundle_widgets.chanpuru",
+        "bundle_toggle.chanpuru",
+    ] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
     for s in samples {
@@ -557,7 +617,10 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "completion response: {resp}");
     let b = json_body(&resp);
-    assert!(b.contains("\"label\":\"KSampler\""), "KSampler completion: {b}");
+    assert!(
+        b.contains("\"label\":\"KSampler\""),
+        "KSampler completion: {b}"
+    );
     assert!(b.contains("\"kind\":\"class\""), "class kind: {b}");
 
     // completion: 呼び出し内では引数名候補
@@ -566,13 +629,22 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "arg completion response: {resp}");
     let b = json_body(&resp);
-    assert!(b.contains("\"label\":\"sampler_name\""), "arg name completion: {b}");
+    assert!(
+        b.contains("\"label\":\"sampler_name\""),
+        "arg name completion: {b}"
+    );
 
     // node detail: 入力一覧が返る / 不明なクラスは 404
     let resp = app.get("/api/node?name=KSampler");
     assert!(resp.contains("200"), "node detail response: {resp}");
-    assert!(json_body(&resp).contains("\"name\":\"KSampler\""), "detail: {resp}");
-    assert!(json_body(&resp).contains("sampler_name"), "inputs listed: {resp}");
+    assert!(
+        json_body(&resp).contains("\"name\":\"KSampler\""),
+        "detail: {resp}"
+    );
+    assert!(
+        json_body(&resp).contains("sampler_name"),
+        "inputs listed: {resp}"
+    );
     let resp = app.get("/api/node?name=NoSuchNodeXyz");
     assert!(resp.contains("404"), "unknown node must be 404: {resp}");
 
@@ -581,8 +653,14 @@ fn app_samples_completion_and_node_detail_endpoints() {
     assert!(resp.contains("200"), "library response: {resp}");
     let b = json_body(&resp);
     assert!(b.contains("\"name\":\"KSampler\""), "library entry: {b}");
-    assert!(b.contains("\"provider\":\"nodes\""), "KSampler provider: {b}");
-    assert!(b.contains("\"category\":\"model/sampling\""), "KSampler category: {b}");
+    assert!(
+        b.contains("\"provider\":\"nodes\""),
+        "KSampler provider: {b}"
+    );
+    assert!(
+        b.contains("\"category\":\"model/sampling\""),
+        "KSampler category: {b}"
+    );
 
     app.stop();
 }
@@ -612,7 +690,10 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
         if last.contains("\"status\":\"succeeded\"") {
             break;
         }
-        assert!(!last.contains("\"status\":\"failed\""), "job failed: {last}");
+        assert!(
+            !last.contains("\"status\":\"failed\""),
+            "job failed: {last}"
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(last.contains("o_00001_.png"), "outputs collected: {last}");
@@ -641,26 +722,38 @@ fn app_generate_bundle_library_and_handoff() {
     // 初期状態: ライブラリは空
     let resp = app.get("/api/generate/bundles");
     assert!(resp.contains("200"), "bundles list: {resp}");
-    assert!(json_body(&resp).contains("\"bundles\":[]"), "initially empty: {resp}");
+    assert!(
+        json_body(&resp).contains("\"bundles\":[]"),
+        "initially empty: {resp}"
+    );
 
     // 保存 (新規)
     let body = serde_json::json!({"name": "my txt2img", "bundle": sample_bundle()}).to_string();
     let resp = app.post_json("/api/generate/bundles", &body);
     assert!(resp.contains("200"), "save bundle: {resp}");
     let bundle_id = extract_string(json_body(&resp), "id").expect("bundle id");
-    assert!(bundle_id.starts_with("bundle-"), "bundle id prefix: {bundle_id}");
+    assert!(
+        bundle_id.starts_with("bundle-"),
+        "bundle id prefix: {bundle_id}"
+    );
 
     // 一覧に載る (param 件数付き)
     let resp = app.get("/api/generate/bundles");
     let b = json_body(&resp);
-    assert!(b.contains("\"name\":\"my txt2img\""), "saved name listed: {b}");
+    assert!(
+        b.contains("\"name\":\"my txt2img\""),
+        "saved name listed: {b}"
+    );
     assert!(b.contains("\"paramCount\":1"), "param count: {b}");
 
     // 個別取得で bundle 本体が返る
     let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
     let b = json_body(&resp);
     assert!(resp.contains("200"), "get bundle: {resp}");
-    assert!(b.contains("\"class_type\":\"KSampler\""), "bundle graph returned: {b}");
+    assert!(
+        b.contains("\"class_type\":\"KSampler\""),
+        "bundle graph returned: {b}"
+    );
 
     // 同一 id で更新できる (名前も差し替わる)
     let body = serde_json::json!({
@@ -693,8 +786,14 @@ fn app_generate_bundle_library_and_handoff() {
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
     let b = json_body(&resp);
     assert!(resp.contains("200"), "handoff get: {resp}");
-    assert!(b.contains("\"server\":\"http://127.0.0.1:8188\""), "handoff server: {b}");
-    assert!(b.contains("\"name\":\"txt2img\""), "handoff name from meta: {b}");
+    assert!(
+        b.contains("\"server\":\"http://127.0.0.1:8188\""),
+        "handoff server: {b}"
+    );
+    assert!(
+        b.contains("\"name\":\"txt2img\""),
+        "handoff name from meta: {b}"
+    );
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
     assert!(resp.contains("404"), "handoff is one-time: {resp}");
 
@@ -746,15 +845,17 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         if last.contains("\"status\":\"succeeded\"") {
             break;
         }
-        assert!(!last.contains("\"status\":\"failed\""), "job failed: {last}");
+        assert!(
+            !last.contains("\"status\":\"failed\""),
+            "job failed: {last}"
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
 
     // 履歴に1件記録される (入力値・ファイル名・サーバ指定の view url)
     let resp = app.get("/api/generate/history");
     assert!(resp.contains("200"), "history list: {resp}");
-    let history: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("history json");
+    let history: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("history json");
     let entries = history["entries"].as_array().expect("entries array");
     assert_eq!(entries.len(), 1, "one history entry expected: {entries:?}");
     let entry = &entries[0];
@@ -780,7 +881,10 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     let resp = app.get(&format!("/api/generate/history/{entry_id}"));
     let b = json_body(&resp);
     assert!(resp.contains("200"), "history detail: {resp}");
-    assert!(b.contains("\"class_type\":\"SaveImage\""), "prompt in detail: {b}");
+    assert!(
+        b.contains("\"class_type\":\"SaveImage\""),
+        "prompt in detail: {b}"
+    );
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く
     let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
@@ -788,8 +892,7 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     let resp = app.post_json("/api/generate/history/clear", "{}");
     assert!(resp.contains("200"), "clear history: {resp}");
     let resp = app.get("/api/generate/history");
-    let history: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("history json");
+    let history: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("history json");
     assert_eq!(history["entries"].as_array().unwrap().len(), 0);
 
     app.stop();
@@ -810,11 +913,17 @@ pub graph g() {
     let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
     let body = serde_json::json!({"source": src, "offset": inside}).to_string();
     let resp = app.post_json("/api/completion", &body);
-    assert!(resp.contains("200"), "non-boundary offset must not crash: {resp}");
+    assert!(
+        resp.contains("200"),
+        "non-boundary offset must not crash: {resp}"
+    );
 
     // サーバは生き続けている
     let resp = app.get("/healthz");
-    assert!(resp.contains("200") && resp.contains("ok"), "server still alive: {resp}");
+    assert!(
+        resp.contains("200") && resp.contains("ok"),
+        "server still alive: {resp}"
+    );
 
     // 正しいバイトオフセットでは従来通り候補が出る (editor 側の変換後と同じ形)
     let offset = src.find("n.KS").unwrap() + 4;
@@ -883,7 +992,9 @@ fn app_input_files_endpoint_lists_server_images() {
     );
 
     // kind=audio: モックには LoadAudio が無いので空一覧 + kind が返る
-    let resp = app.get(&format!("/api/generate/input-files?server={enc}&kind=audio"));
+    let resp = app.get(&format!(
+        "/api/generate/input-files?server={enc}&kind=audio"
+    ));
     assert!(resp.contains("200"), "audio input files response: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("audio files json");
     assert_eq!(body["kind"], "audio");
@@ -924,7 +1035,10 @@ pub graph g() {
     let body = serde_json::json!({"source": src, "offset": offset_head}).to_string();
     let resp = app.post_json("/api/hover", &body);
     let b = json_body(&resp);
-    assert!(b.contains("\"found\":true"), "hover at token head must be found: {b}");
+    assert!(
+        b.contains("\"found\":true"),
+        "hover at token head must be found: {b}"
+    );
     assert!(b.contains("KSampler"), "hover markdown at token head: {b}");
 
     // definition: パラメータ使用箇所から宣言へジャンプできる
@@ -995,7 +1109,10 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // Editor HTML に Project 入力があること。
     let resp = app.get("/");
     assert!(resp.contains("200"), "editor html: {resp}");
-    assert!(json_body(&resp).contains("id=\"projectDir\""), "project input in editor html");
+    assert!(
+        json_body(&resp).contains("id=\"projectDir\""),
+        "project input in editor html"
+    );
 
     // ディスク上に共有ライブラリを用意する。
     let proj = unique_data_dir().join("proj");
@@ -1014,7 +1131,10 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     let body = serde_json::json!({ "source": entry }).to_string();
     let resp = app.post_json("/api/check", &body);
     assert!(resp.contains("200"), "check response: {resp}");
-    assert!(json_body(&resp).contains("CCP0204"), "no project dir: {resp}");
+    assert!(
+        json_body(&resp).contains("CCP0204"),
+        "no project dir: {resp}"
+    );
 
     // GET /api/project で既定 (未設定) が読める。
     let resp = app.get("/api/project");
@@ -1037,8 +1157,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     let body = serde_json::json!({ "source": entry }).to_string();
     let resp = app.post_json("/api/check", &body);
     assert!(resp.contains("200"), "check with project: {resp}");
-    let checked: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("check json");
+    let checked: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("check json");
     assert_eq!(checked["errors"], 0, "{checked}");
     assert_eq!(checked["hasProject"], true, "{checked}");
 
@@ -1046,11 +1165,16 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     let body = serde_json::json!({ "source": entry, "workflow": true, "bundle": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
     assert!(resp.contains("200"), "compile with project: {resp}");
-    let compiled: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("compile json");
+    let compiled: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
     let prompt_text = compiled["prompt"].to_string();
-    assert!(prompt_text.contains("ImageScaleBy"), "prompt: {prompt_text}");
-    assert!(prompt_text.contains("app/ImageScaleBy"), "node ids from entry graph: {prompt_text}");
+    assert!(
+        prompt_text.contains("ImageScaleBy"),
+        "prompt: {prompt_text}"
+    );
+    assert!(
+        prompt_text.contains("app/ImageScaleBy"),
+        "node ids from entry graph: {prompt_text}"
+    );
     let modules = compiled["bundle"]["source"]["modules"]
         .as_array()
         .expect("bundle source.modules");
@@ -1063,17 +1187,21 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
         "use comfy.std as n;\n\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
     )
     .expect("write bad library");
-    let entry_bad = entry.replace("image_ops as ops", "bad_ops as ops").replace("ops.scale_by(img = img.image, factor = 2.0)", "ops.broken(img = img.image)");
+    let entry_bad = entry.replace("image_ops as ops", "bad_ops as ops").replace(
+        "ops.scale_by(img = img.image, factor = 2.0)",
+        "ops.broken(img = img.image)",
+    );
     let body = serde_json::json!({ "source": entry_bad }).to_string();
     let resp = app.post_json("/api/check", &body);
     assert!(resp.contains("200"), "check bad lib: {resp}");
-    let checked: serde_json::Value =
-        serde_json::from_str(json_body(&resp)).expect("check json");
+    let checked: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("check json");
     let diags = checked["diagnostics"].as_array().expect("diagnostics");
     let ext: Vec<&serde_json::Value> = diags.iter().filter(|d| d["external"] == true).collect();
     assert!(!ext.is_empty(), "external diag expected: {checked}");
     assert!(
-        ext.iter().any(|d| d["file"].as_str().is_some_and(|f| f.contains("bad_ops.chanpuru"))),
+        ext.iter().any(|d| d["file"]
+            .as_str()
+            .is_some_and(|f| f.contains("bad_ops.chanpuru"))),
         "diagnostic must point at the library file: {ext:?}"
     );
 

@@ -132,22 +132,36 @@ fn compile_multifile_transitive_embeds_modules() {
     assert_eq!(code, 0, "stderr={stderr}");
 
     let prompt: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.prompt.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.prompt.json")).unwrap())
+            .unwrap();
     let obj = prompt.as_object().expect("prompt object");
-    let classes: Vec<&str> = obj.values().filter_map(|n| n["class_type"].as_str()).collect();
+    let classes: Vec<&str> = obj
+        .values()
+        .filter_map(|n| n["class_type"].as_str())
+        .collect();
     assert!(classes.contains(&"LoadImage"), "{classes:?}");
     // load_scaled + upscale_file の scale_by + app の scale_by = 3 回の拡大。
-    assert_eq!(classes.iter().filter(|c| **c == "ImageScaleBy").count(), 3, "{classes:?}");
+    assert_eq!(
+        classes.iter().filter(|c| **c == "ImageScaleBy").count(),
+        3,
+        "{classes:?}"
+    );
     assert!(classes.contains(&"SaveImage"), "{classes:?}");
     // ノード id はエントリの graph 名基準 (リネームが漏れないこと)。
     for id in obj.keys() {
-        assert!(id.starts_with("app/"), "node id {id} must start with entry graph name");
+        assert!(
+            id.starts_with("app/"),
+            "node id {id} must start with entry graph name"
+        );
     }
 
     // bundle: 依存モジュールが相対パス付きで同梱される。
     let bundle: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.bundle.json")).unwrap()).unwrap();
-    let modules = bundle["source"]["modules"].as_array().expect("source.modules");
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.bundle.json")).unwrap())
+            .unwrap();
+    let modules = bundle["source"]["modules"]
+        .as_array()
+        .expect("source.modules");
     let paths: Vec<&str> = modules.iter().filter_map(|m| m["path"].as_str()).collect();
     assert!(paths.contains(&"image_ops.chanpuru"), "{paths:?}");
     assert!(paths.contains(&"pipeline.chanpuru"), "{paths:?}");
@@ -164,7 +178,8 @@ fn compile_multifile_transitive_embeds_modules() {
 
     // workflow の extra にもモジュールが入る。
     let workflow: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.workflow.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.workflow.json")).unwrap())
+            .unwrap();
     let wmodules = workflow["extra"]["comfyc"]["source"]["modules"]
         .as_array()
         .expect("workflow source.modules");
@@ -341,8 +356,10 @@ fn compile_library_pub_graph_directly_with_graph_flag() {
         out_dir.to_str().unwrap(),
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
-    let prompt: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("pipeline.prompt.json")).unwrap()).unwrap();
+    let prompt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("pipeline.prompt.json")).unwrap(),
+    )
+    .unwrap();
     for id in prompt.as_object().expect("prompt").keys() {
         assert!(id.starts_with("file_thumbnail/"), "node id {id}");
     }

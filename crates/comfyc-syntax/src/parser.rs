@@ -106,7 +106,10 @@ impl Lowerer {
         }
         let body = match cur.eat_node_kind(SyntaxKind::Block) {
             Some(bnode) => self.block(bnode),
-            None => Block { stmts: Vec::new(), trailing: None },
+            None => Block {
+                stmts: Vec::new(),
+                trailing: None,
+            },
         };
         Decl {
             span: node_span(node),
@@ -124,7 +127,9 @@ impl Lowerer {
     fn params(&mut self, node: &SyntaxNode) -> Vec<Param> {
         let mut params = Vec::new();
         for elem in sig_elems(node) {
-            let Some(pnode) = as_node(&elem) else { continue };
+            let Some(pnode) = as_node(&elem) else {
+                continue;
+            };
             if pnode.kind() != SyntaxKind::Param {
                 continue;
             }
@@ -144,7 +149,10 @@ impl Lowerer {
         cur.eat_token(SyntaxKind::Colon);
         let ty = match cur.eat_node_kind(SyntaxKind::Type) {
             Some(tnode) => self.type_node(tnode),
-            None => TypeExpr { span: node_span(node), kind: TypeKind::Name(String::new()) },
+            None => TypeExpr {
+                span: node_span(node),
+                kind: TypeKind::Name(String::new()),
+            },
         };
         let default = if cur.eat_token(SyntaxKind::Eq) {
             cur.next_elem().map(|e| self.expr(e.clone()))
@@ -186,13 +194,19 @@ impl Lowerer {
                 _ => {}
             }
         }
-        Attr { name, name_span, args }
+        Attr {
+            name,
+            name_span,
+            args,
+        }
     }
 
     fn arg_list(&mut self, node: &SyntaxNode) -> Vec<Arg> {
         let mut args = Vec::new();
         for elem in sig_elems(node) {
-            let Some(anode) = as_node(&elem) else { continue };
+            let Some(anode) = as_node(&elem) else {
+                continue;
+            };
             if anode.kind() == SyntaxKind::Arg {
                 args.push(self.arg(anode));
             }
@@ -203,19 +217,40 @@ impl Lowerer {
     fn arg(&mut self, node: &SyntaxNode) -> Arg {
         let elems = sig_elems(node);
         let mut cur = Cur::new(&elems);
-        let (name, name_span) =
-            if cur.peek_is_name()
-                && cur.peek_token_kind_at(1) == Some(SyntaxKind::Eq)
-            {
+        let (name, name_span) = if cur.peek_is_name() && cur.dotted_name_eq_ahead() {
+            // 名前 ("." 名前)* "=" — ドット名は文字列として保持する
+            // (例: DYNAMICCOMBO サブ入力の `size_mode.width`)。
+            let mut joined = String::new();
+            let mut span: Option<Span> = None;
+            loop {
                 let tok = cur.bump_elem().and_then(|e| as_token(e).cloned());
-                cur.eat_token(SyntaxKind::Eq);
                 match tok {
-                    Some(t) => (Some(t.text().to_owned()), Some(token_span(&t))),
-                    None => (None, None),
+                    Some(t) => {
+                        let ts = token_span(&t);
+                        span = Some(match span {
+                            Some(prev) => prev.join(ts),
+                            None => ts,
+                        });
+                        if !joined.is_empty() {
+                            joined.push('.');
+                        }
+                        joined.push_str(t.text());
+                    }
+                    None => break,
                 }
-            } else {
-                (None, None)
-            };
+                if cur.peek_token_kind_at(0) == Some(SyntaxKind::Dot)
+                    && cur.peek_token_kind_at(1).is_some_and(|k| k.is_name())
+                {
+                    cur.eat_token(SyntaxKind::Dot);
+                    continue;
+                }
+                break;
+            }
+            cur.eat_token(SyntaxKind::Eq);
+            (Some(joined), span)
+        } else {
+            (None, None)
+        };
         let value = match cur.next_elem() {
             Some(e) => self.expr(e.clone()),
             None => Expr {
@@ -223,7 +258,11 @@ impl Lowerer {
                 kind: ExprKind::Ident(String::new()),
             },
         };
-        Arg { name, name_span, value }
+        Arg {
+            name,
+            name_span,
+            value,
+        }
     }
 
     fn type_node(&mut self, node: &SyntaxNode) -> TypeExpr {
@@ -247,7 +286,10 @@ impl Lowerer {
             if items.len() == 1 && !had_comma {
                 return items.into_iter().next().expect("one item");
             }
-            return TypeExpr { span, kind: TypeKind::Tuple(items) };
+            return TypeExpr {
+                span,
+                kind: TypeKind::Tuple(items),
+            };
         }
         // '{' ... '}' → レコード型
         if matches!(elems.first(), Some(el) if token_kind(el) == Some(SyntaxKind::LBrace)) {
@@ -260,23 +302,35 @@ impl Lowerer {
                 cur.eat_token(SyntaxKind::Colon);
                 let fty = match cur.eat_node_kind(SyntaxKind::Type) {
                     Some(tn) => self.type_node(tn),
-                    None => TypeExpr { span: fspan, kind: TypeKind::Name(String::new()) },
+                    None => TypeExpr {
+                        span: fspan,
+                        kind: TypeKind::Name(String::new()),
+                    },
                 };
                 fields.push((fname, fspan, fty));
                 cur.eat_token(SyntaxKind::Comma);
             }
-            return TypeExpr { span, kind: TypeKind::Record(fields) };
+            return TypeExpr {
+                span,
+                kind: TypeKind::Record(fields),
+            };
         }
         // 名前 [ '<' ... '>' ]
         let Some(first) = elems.first() else {
-            return TypeExpr { span, kind: TypeKind::Name(String::new()) };
+            return TypeExpr {
+                span,
+                kind: TypeKind::Name(String::new()),
+            };
         };
         let base = match first {
             NodeOrToken::Token(tok) => tok.text().to_owned(),
             NodeOrToken::Node(_) => String::new(),
         };
         if elems.len() == 1 {
-            return TypeExpr { span, kind: TypeKind::Name(base) };
+            return TypeExpr {
+                span,
+                kind: TypeKind::Name(base),
+            };
         }
         // '<' の中身を探す
         let inner: Vec<&El> = elems
@@ -284,7 +338,10 @@ impl Lowerer {
             .filter(|e| !matches!(e, NodeOrToken::Token(t) if t.kind() == SyntaxKind::Lt || t.kind() == SyntaxKind::Gt))
             .collect();
         let has_dotdot = inner.iter().any(|e| {
-            matches!(token_kind(e), Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq))
+            matches!(
+                token_kind(e),
+                Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq)
+            )
         });
         let inclusive = inner
             .iter()
@@ -293,7 +350,10 @@ impl Lowerer {
             let split = inner
                 .iter()
                 .position(|e| {
-                    matches!(token_kind(e), Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq))
+                    matches!(
+                        token_kind(e),
+                        Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq)
+                    )
                 })
                 .unwrap_or(inner.len());
             let min = self.numlit_from(&inner[..split]);
@@ -302,21 +362,26 @@ impl Lowerer {
                 span,
                 kind: TypeKind::Refined {
                     base,
-                    refinement: Refinement::Range { min, max, inclusive_end: inclusive },
+                    refinement: Refinement::Range {
+                        min,
+                        max,
+                        inclusive_end: inclusive,
+                    },
                 },
             };
         }
         let is_len_cmp = inner.len() >= 3
             && matches!(&inner[1], NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident && t.text() == "len")
-            && matches!(token_kind(inner[2]), Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq));
+            && matches!(
+                token_kind(inner[2]),
+                Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
+            );
         if is_len_cmp {
             let op = match token_kind(inner[2]) {
                 Some(SyntaxKind::LtEq) => CmpOp::Le,
                 _ => CmpOp::Ge,
             };
-            let value = self
-                .numlit_from(&inner[3..])
-                .unwrap_or(NumLit::Int(0));
+            let value = self.numlit_from(&inner[3..]).unwrap_or(NumLit::Int(0));
             return TypeExpr {
                 span,
                 kind: TypeKind::Refined {
@@ -334,10 +399,16 @@ impl Lowerer {
                 let arg_ty = self.type_node(anode);
                 TypeExpr {
                     span,
-                    kind: TypeKind::Generic { base, arg: Box::new(arg_ty) },
+                    kind: TypeKind::Generic {
+                        base,
+                        arg: Box::new(arg_ty),
+                    },
                 }
             }
-            None => TypeExpr { span, kind: TypeKind::Name(base) },
+            None => TypeExpr {
+                span,
+                kind: TypeKind::Name(base),
+            },
         }
     }
 
@@ -411,9 +482,17 @@ impl Lowerer {
             };
             let body = match cur.eat_node_kind(SyntaxKind::Block) {
                 Some(bn) => self.block(bn),
-                None => Block { stmts: Vec::new(), trailing: None },
+                None => Block {
+                    stmts: Vec::new(),
+                    trailing: None,
+                },
             };
-            StmtKind::For { var, var_span, iter, body }
+            StmtKind::For {
+                var,
+                var_span,
+                iter,
+                body,
+            }
         } else if cur.eat_token(SyntaxKind::If) {
             let cond = match cur.next_elem() {
                 Some(e) => self.expr(e.clone()),
@@ -421,14 +500,21 @@ impl Lowerer {
             };
             let then_block = match cur.eat_node_kind(SyntaxKind::Block) {
                 Some(bn) => self.block(bn),
-                None => Block { stmts: Vec::new(), trailing: None },
+                None => Block {
+                    stmts: Vec::new(),
+                    trailing: None,
+                },
             };
             let else_block = if cur.eat_token(SyntaxKind::Else) {
                 if cur.peek_node_kind() == Some(SyntaxKind::Stmt) {
-                    match cur.next_elem().and_then(|e| as_node(e).cloned().map(|n| self.stmt(&n))) {
-                        Some(inner) => {
-                            Some(Block { stmts: vec![inner], trailing: None })
-                        }
+                    match cur
+                        .next_elem()
+                        .and_then(|e| as_node(e).cloned().map(|n| self.stmt(&n)))
+                    {
+                        Some(inner) => Some(Block {
+                            stmts: vec![inner],
+                            trailing: None,
+                        }),
                         None => None,
                     }
                 } else if let Some(bn) = cur.eat_node_kind(SyntaxKind::Block) {
@@ -439,7 +525,11 @@ impl Lowerer {
             } else {
                 None
             };
-            StmtKind::If { cond, then_block, else_block }
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            }
         } else if cur.eat_token(SyntaxKind::Let) {
             self.let_tail(&mut cur, span)
         } else if cur.peek_is_name()
@@ -463,7 +553,12 @@ impl Lowerer {
                 Some(e) => self.expr(e.clone()),
                 None => self.dummy_expr(span),
             };
-            StmtKind::Let { name, name_span, ty: None, value }
+            StmtKind::Let {
+                name,
+                name_span,
+                ty: None,
+                value,
+            }
         } else {
             match cur.next_elem() {
                 Some(e) => StmtKind::Expr(self.expr(e.clone())),
@@ -479,7 +574,8 @@ impl Lowerer {
             None => (String::new(), span),
         };
         let ty = if cur.eat_token(SyntaxKind::Colon) {
-            cur.eat_node_kind(SyntaxKind::Type).map(|tn| self.type_node(tn))
+            cur.eat_node_kind(SyntaxKind::Type)
+                .map(|tn| self.type_node(tn))
         } else {
             None
         };
@@ -488,11 +584,19 @@ impl Lowerer {
             Some(e) => self.expr(e.clone()),
             None => self.dummy_expr(span),
         };
-        StmtKind::Let { name, name_span, ty, value }
+        StmtKind::Let {
+            name,
+            name_span,
+            ty,
+            value,
+        }
     }
 
     fn dummy_expr(&self, span: Span) -> Expr {
-        Expr { span, kind: ExprKind::Ident(String::new()) }
+        Expr {
+            span,
+            kind: ExprKind::Ident(String::new()),
+        }
     }
 
     fn expr(&mut self, elem: El) -> Expr {
@@ -536,7 +640,9 @@ impl Lowerer {
         let kind = match node.kind() {
             SyntaxKind::ParenExpr => {
                 // '(' EXPR ')' → 中身をそのまま返す (span は内側に合わせない)
-                return match elems.iter().find(|e| !is_token_kind(e, SyntaxKind::LParen) && !is_token_kind(e, SyntaxKind::RParen)) {
+                return match elems.iter().find(|e| {
+                    !is_token_kind(e, SyntaxKind::LParen) && !is_token_kind(e, SyntaxKind::RParen)
+                }) {
                     Some(e) => self.expr(e.clone()),
                     None => self.dummy_expr(span),
                 };
@@ -546,21 +652,40 @@ impl Lowerer {
                     Some(el) if token_kind(el) == Some(SyntaxKind::Bang) => UnOp::Not,
                     _ => UnOp::Neg,
                 };
-                let inner = elems.get(1).map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
-                ExprKind::Unary { op, expr: Box::new(inner) }
+                let inner = elems
+                    .get(1)
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
+                ExprKind::Unary {
+                    op,
+                    expr: Box::new(inner),
+                }
             }
             SyntaxKind::BinExpr => {
-                let lhs = elems.first().map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
+                let lhs = elems
+                    .first()
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
                 let op = elems
                     .get(1)
                     .and_then(token_kind)
                     .and_then(binop_of_kind)
                     .unwrap_or(BinOp::Add);
-                let rhs = elems.get(2).map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
-                ExprKind::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }
+                let rhs = elems
+                    .get(2)
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
+                ExprKind::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                }
             }
             SyntaxKind::RangeExpr => {
-                let start = elems.first().map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
+                let start = elems
+                    .first()
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
                 let inclusive = elems
                     .iter()
                     .any(|e| token_kind(e) == Some(SyntaxKind::DotDotEq));
@@ -579,23 +704,34 @@ impl Lowerer {
                 }
             }
             SyntaxKind::FieldExpr => {
-                let base = elems.first().map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
+                let base = elems
+                    .first()
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
                 let (name, name_span) = match elems.get(2) {
-                    Some(NodeOrToken::Token(t)) => {
-                        (t.text().to_owned(), token_span(t))
-                    }
+                    Some(NodeOrToken::Token(t)) => (t.text().to_owned(), token_span(t)),
                     _ => (String::new(), span),
                 };
-                ExprKind::Field { base: Box::new(base), name, name_span }
+                ExprKind::Field {
+                    base: Box::new(base),
+                    name,
+                    name_span,
+                }
             }
             SyntaxKind::CallExpr => {
-                let callee = elems.first().map(|e| self.expr(e.clone())).unwrap_or(self.dummy_expr(span));
+                let callee = elems
+                    .first()
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or(self.dummy_expr(span));
                 let args = elems
                     .iter()
                     .find_map(|e| as_node(e).filter(|n| n.kind() == SyntaxKind::ArgList))
                     .map(|n| self.arg_list(n))
                     .unwrap_or_default();
-                ExprKind::Call { callee: Box::new(callee), args }
+                ExprKind::Call {
+                    callee: Box::new(callee),
+                    args,
+                }
             }
             SyntaxKind::ListExpr => {
                 let items = elems
@@ -690,8 +826,26 @@ impl<'a> Cur<'a> {
         self.peek_token_kind_at(0).is_some_and(|k| k.is_name())
     }
 
+    /// 先読み: `名前 ("." 名前)* "="` の形か (ドット付き引数名の判定)。
+    fn dotted_name_eq_ahead(&self) -> bool {
+        let mut i = 1usize;
+        loop {
+            match self.peek_token_kind_at(i) {
+                Some(SyntaxKind::Eq) => return true,
+                Some(SyntaxKind::Dot)
+                    if self.peek_token_kind_at(i + 1).is_some_and(|k| k.is_name()) =>
+                {
+                    i += 2;
+                }
+                _ => return false,
+            }
+        }
+    }
+
     fn peek_node_kind(&self) -> Option<SyntaxKind> {
-        self.elems.get(self.pos).and_then(|e| as_node(e).map(|n| n.kind()))
+        self.elems
+            .get(self.pos)
+            .and_then(|e| as_node(e).map(|n| n.kind()))
     }
 
     fn next_elem(&mut self) -> Option<&'a El> {
@@ -932,6 +1086,48 @@ pub graph txt2img(
     }
 
     #[test]
+    fn dotted_arg_name_parses_as_single_name() {
+        // DYNAMICCOMBO サブ入力用のドット付き kwarg 名 (`size_mode.width`) と
+        // 通常のフィールドアクセス値 (`ckpt.model`) が混在する場合の切り分け。
+        let src = r#"use comfy.std as n;
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m.safetensors");
+    let out = n.GLSLShader(size_mode.width = 512, size_mode.height = 256,
+                           size_mode = "custom", model = ckpt.model);
+    out
+}
+"#;
+        let (file, diags) = crate::parse_source(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let decl = the_decl(&file);
+        let stmt = &decl.body.stmts[1];
+        let args = match &stmt.kind {
+            StmtKind::Let { value, .. } => match &value.kind {
+                ExprKind::Call { args, .. } => args,
+                other => panic!("expected call, got {other:?}"),
+            },
+            other => panic!("expected let, got {other:?}"),
+        };
+        assert!(matches!(
+            arg_value(args, "size_mode.width").kind,
+            ExprKind::Int(512)
+        ));
+        assert!(matches!(
+            arg_value(args, "size_mode.height").kind,
+            ExprKind::Int(256)
+        ));
+        assert!(matches!(
+            arg_value(args, "size_mode").kind,
+            ExprKind::Str(ref s) if s == "custom"
+        ));
+        // フィールドアクセス値はドット名として取り込まれない
+        assert!(matches!(
+            arg_value(args, "model").kind,
+            ExprKind::Field { .. }
+        ));
+    }
+
+    #[test]
     fn parses_design_sample_without_diagnostics() {
         let (file, diags) = sample_decl();
         assert!(diags.is_empty(), "{diags:?}");
@@ -949,7 +1145,9 @@ pub graph txt2img(
         assert!(decl.public);
         assert_eq!(decl.kind, DeclKind::Graph);
         assert_eq!(decl.name, "txt2img");
-        assert!(matches!(decl.ret_ty.as_ref().unwrap().kind, TypeKind::Name(ref n) if n == "Image"));
+        assert!(
+            matches!(decl.ret_ty.as_ref().unwrap().kind, TypeKind::Name(ref n) if n == "Image")
+        );
 
         // パラメータ 4件と型・既定値
         assert_eq!(decl.params.len(), 4);
@@ -969,7 +1167,9 @@ pub graph txt2img(
             }
             other => panic!("width must be refined int, got {other:?}"),
         }
-        assert!(matches!(&decl.params[3].default.as_ref().unwrap().kind, ExprKind::Ident(n) if n == "random"));
+        assert!(
+            matches!(&decl.params[3].default.as_ref().unwrap().kind, ExprKind::Ident(n) if n == "random")
+        );
 
         // 本文: 代入5 + for + if + 式文1 = 8文、末尾式 image
         assert_eq!(decl.body.stmts.len(), 8);
@@ -987,7 +1187,11 @@ pub graph txt2img(
         let pos_stmt = &decl.body.stmts[1];
         let (callee, args) = match &pos_stmt.kind {
             StmtKind::Let {
-                value: Expr { kind: ExprKind::Call { callee, args }, .. },
+                value:
+                    Expr {
+                        kind: ExprKind::Call { callee, args },
+                        ..
+                    },
                 ..
             } => (callee, args),
             other => panic!("pos stmt shape mismatch: {other:?}"),
@@ -1013,14 +1217,19 @@ pub graph txt2img(
             ExprKind::Call { args, .. } => args,
             other => panic!("expected Call, got {other:?}"),
         };
-        assert!(matches!(&arg_value(save_args, "filename_prefix").kind, ExprKind::FString(s) if s == "x{scale}"));
+        assert!(
+            matches!(&arg_value(save_args, "filename_prefix").kind, ExprKind::FString(s) if s == "x{scale}")
+        );
 
         // @bypass(if = true) アトリビュート
         let image_stmt = &decl.body.stmts[6];
         assert_eq!(image_stmt.attrs.len(), 1);
         assert_eq!(image_stmt.attrs[0].name, "bypass");
         assert_eq!(image_stmt.attrs[0].args[0].name.as_deref(), Some("if"));
-        assert!(matches!(&image_stmt.attrs[0].args[0].value.kind, ExprKind::Bool(true)));
+        assert!(matches!(
+            &image_stmt.attrs[0].args[0].value.kind,
+            ExprKind::Bool(true)
+        ));
     }
 
     #[test]
@@ -1028,7 +1237,10 @@ pub graph txt2img(
         // 位置引数の禁止 (CCP0106) は呼び出し先依存のため型検査層で判定する。
         // 構文層では名前なし引数として保持するだけに留める。
         let (file, diags) = crate::parse_source("pub fn f() { let y = g(1, x = 2);\n y }");
-        assert!(diags.is_empty(), "positional arg must parse cleanly: {diags:?}");
+        assert!(
+            diags.is_empty(),
+            "positional arg must parse cleanly: {diags:?}"
+        );
         let decl = the_decl(&file);
         let stmt = &decl.body.stmts[0];
         let args = match &stmt.kind {
@@ -1069,7 +1281,11 @@ pub graph txt2img(
         let (green, cdiags) = crate::cst::parse_cst(src);
         assert!(cdiags.is_empty(), "{cdiags:?}");
         let root = crate::cst::SyntaxNode::new_root(green);
-        assert_eq!(root.text().to_string(), src, "CST must stay lossless with BOM");
+        assert_eq!(
+            root.text().to_string(),
+            src,
+            "CST must stay lossless with BOM"
+        );
     }
 
     #[test]
@@ -1086,7 +1302,11 @@ pub graph txt2img(
             other => panic!("stmt 0 must be For, got {other:?}"),
         };
         match &iter.kind {
-            ExprKind::Range { start, end, inclusive } => {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
                 assert!(!inclusive);
                 assert!(matches!(&start.kind, ExprKind::Int(0)));
                 assert!(
@@ -1110,8 +1330,9 @@ pub graph txt2img(
 
     #[test]
     fn exponent_float_literals_parse_as_float() {
-        let (file, diags) =
-            crate::parse_source("pub graph g() { let a = 1.5e-3;\n let b = 1e3;\n let c = 2E+2;\n a }");
+        let (file, diags) = crate::parse_source(
+            "pub graph g() { let a = 1.5e-3;\n let b = 1e3;\n let c = 2E+2;\n a }",
+        );
         assert!(diags.is_empty(), "{diags:?}");
         let decl = the_decl(&file);
         let float_of = |i: usize| match &decl.body.stmts[i].kind {
@@ -1141,9 +1362,13 @@ pub graph txt2img(
         );
         assert!(diags.is_empty(), "{diags:?}");
         let decl = the_decl(&file);
-        assert!(matches!(&decl.params[0].ty.kind, TypeKind::Generic { base, .. } if base == "list"));
+        assert!(
+            matches!(&decl.params[0].ty.kind, TypeKind::Generic { base, .. } if base == "list")
+        );
         assert!(matches!(&decl.params[1].ty.kind, TypeKind::Tuple(items) if items.len() == 2));
         assert!(matches!(&decl.params[2].ty.kind, TypeKind::Record(fields) if fields.len() == 2));
-        assert!(matches!(&decl.params[3].ty.kind, TypeKind::Refined { base, refinement: Refinement::LenCmp { op: CmpOp::Ge, value: NumLit::Int(1) } } if base == "str"));
+        assert!(
+            matches!(&decl.params[3].ty.kind, TypeKind::Refined { base, refinement: Refinement::LenCmp { op: CmpOp::Ge, value: NumLit::Int(1) } } if base == "str")
+        );
     }
 }

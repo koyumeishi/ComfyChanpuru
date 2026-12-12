@@ -26,7 +26,9 @@ pub enum TypeRef {
     Str,
     Bool,
     /// COMBO の選択肢 (正準語彙への束ねは型検査層で行う)。
-    Enum { options: Vec<ConstValue> },
+    Enum {
+        options: Vec<ConstValue>,
+    },
     /// `{"remote": {...}}` 形式 COMBO。候補はサーバ実行時に解決されるため不明。
     RemoteCombo,
     /// `"*"` ワイルドカード。
@@ -77,12 +79,62 @@ impl AutogrowTemplate {
 }
 
 /// `COMFY_DYNAMICCOMBO_V3` の選択肢 (GLSLShader の `size_mode` 等)。
-/// 言語では `key` の Enum 値として表す。選択肢ごとのサブ入力
-/// (`custom` の width/height 等) は本バージョンでは表現しない。
+/// 言語では `key` の Enum 値として表し、選択肢ごとのサブ入力はドット名
+/// (`size_mode.width` 等) で書く。サブ入力の完全な仕様を再帰的に保持する
+/// (型・必須区分・既定値・入れ子の AUTOGROW/DYNAMICCOMBO を含む)。
+/// サーバ側のワイヤ形式も同じドット平坦キーである
+/// (`docs/research/dynamiccombo-v3.md` §1-5)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DynamicComboChoice {
     pub key: String,
-    pub sub_input_names: Vec<String>,
+    #[serde(default)]
+    pub inputs: Vec<DynamicComboSubInput>,
+}
+
+/// DYNAMICCOMBO 選択肢のサブ入力 1 件。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DynamicComboSubInput {
+    pub name: String,
+    pub required: bool,
+    pub kind: InputKind,
+}
+
+impl WidgetSpec {
+    /// 選択肢キーに対応する選択肢 (DYNAMICCOMBO の場合)。
+    pub fn dynamic_choice(&self, key: &str) -> Option<&DynamicComboChoice> {
+        self.dynamic_choices
+            .as_ref()
+            .and_then(|cs| cs.iter().find(|c| c.key == key))
+    }
+
+    /// ドットパス (`["codec", "encoding", "crf"]` 等) に対応するサブ入力の種別。
+    /// 全選択肢の和集合から探す (キーが定数でない場合の型解決用)。
+    /// 途中に DYNAMICCOMBO のサブ入力がある場合は再帰する。
+    pub fn dynamic_sub_kind(&self, path: &[&str]) -> Option<&InputKind> {
+        let choices = self.dynamic_choices.as_ref()?;
+        find_sub_in_choices(choices, path)
+    }
+}
+
+fn find_sub_in_choices<'a>(
+    choices: &'a [DynamicComboChoice],
+    path: &[&str],
+) -> Option<&'a InputKind> {
+    let (head, rest) = path.split_first()?;
+    let sub = choices
+        .iter()
+        .flat_map(|c| c.inputs.iter())
+        .find(|s| s.name == *head)?;
+    if rest.is_empty() {
+        return Some(&sub.kind);
+    }
+    match &sub.kind {
+        InputKind::Widget { spec, .. } => {
+            let nested = spec.dynamic_choices.as_ref()?;
+            find_sub_in_choices(nested, rest)
+        }
+        _ => None,
+    }
 }
 
 /// widget の付随仕様。
@@ -119,13 +171,21 @@ impl WidgetSpec {
         spec.dynamic = flag(opts, "dynamic");
         spec.socketless = flag(opts, "socketless");
         spec.control_after_generate = flag(opts, "control_after_generate");
-        spec.tooltip = opts.get("tooltip").and_then(Value::as_str).map(str::to_owned);
+        spec.tooltip = opts
+            .get("tooltip")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let min = opts.get("min").and_then(const_from_value);
         let max = opts.get("max").and_then(const_from_value);
         let step = opts.get("step").and_then(const_from_value);
         let round = opts.get("round").and_then(Value::as_f64);
         if min.is_some() || max.is_some() || step.is_some() || round.is_some() {
-            spec.range = Some(Range { min, max, step, round });
+            spec.range = Some(Range {
+                min,
+                max,
+                step,
+                round,
+            });
         }
         spec
     }
@@ -136,8 +196,13 @@ impl WidgetSpec {
 pub enum InputKind {
     /// ソケット接続専用。`ty` は生の型名 (`"MODEL"`, `"*"`、multi-type 文字列など)。
     /// TODO(M1): multi-type `"FLOAT,INT"` の分割と forceInput 時のプリミティブ型付け。
-    Socket { ty: String },
-    Widget { ty: TypeRef, spec: WidgetSpec },
+    Socket {
+        ty: String,
+    },
+    Widget {
+        ty: TypeRef,
+        spec: WidgetSpec,
+    },
     /// 言語からは設定不可 (サーバが注入)。通常はグループ側で名前だけ保持する。
     Hidden,
 }
@@ -229,8 +294,7 @@ impl SchemaSet {
     /// やサーバ同期時の差分検出に使う (02 §4.4)。
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
-        let bytes =
-            serde_json::to_vec(self).expect("SchemaSet serialization is infallible");
+        let bytes = serde_json::to_vec(self).expect("SchemaSet serialization is infallible");
         let digest = Sha256::digest(&bytes);
         let mut out = String::with_capacity(7 + digest.len() * 2);
         out.push_str("sha256:");
@@ -294,7 +358,9 @@ fn normalize_node(class: &str, entry: &Value) -> Option<NodeSchema> {
 
     if let Some(groups) = input.as_object() {
         for (group, specs) in groups {
-            let Some(specs) = specs.as_object() else { continue };
+            let Some(specs) = specs.as_object() else {
+                continue;
+            };
             match group.as_str() {
                 "required" | "optional" => {
                     let list = normalize_group(specs);
@@ -331,7 +397,18 @@ fn normalize_node(class: &str, entry: &Value) -> Option<NodeSchema> {
             .collect();
     }
 
-    node.outputs = str_array(entry.get("output"));
+    // COMFY_MATCHTYPE_V3 出力は output_matchtypes で入力型に従うため、
+    // 静的にはワイルドカードとして扱う (接続は警告付きで通る)。
+    node.outputs = str_array(entry.get("output"))
+        .into_iter()
+        .map(|t| {
+            if t == "COMFY_MATCHTYPE_V3" {
+                "*".to_owned()
+            } else {
+                t
+            }
+        })
+        .collect();
     node.output_names = str_array(entry.get("output_name"));
     if node.output_names.is_empty() {
         node.output_names = node.outputs.clone();
@@ -351,7 +428,12 @@ fn normalize_group(specs: &serde_json::Map<String, Value>) -> Vec<InputSpec> {
 
 fn str_array(v: Option<&Value>) -> Vec<String> {
     v.and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -384,7 +466,8 @@ fn normalize_spec(spec: &Value) -> InputKind {
     if let Some(arr) = spec.as_array() {
         if let Some(first) = arr.first() {
             if let Some(options) = first.as_array() {
-                let options: Vec<ConstValue> = options.iter().filter_map(const_from_value).collect();
+                let options: Vec<ConstValue> =
+                    options.iter().filter_map(const_from_value).collect();
                 let inherited = arr.get(1).map(|o| WidgetSpec::from_opts(Some(o)));
                 return enum_or_bool_widget(options, inherited);
             }
@@ -411,9 +494,16 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
         spec.autogrow = opts.and_then(parse_autogrow_template);
         // 要素型はテンプレート側。widget としては list なので Any を置く
         // (型検査は check_widget の autogrow 分岐で行う)。
-        return InputKind::Widget { ty: TypeRef::Any, spec };
+        return InputKind::Widget {
+            ty: TypeRef::Any,
+            spec,
+        };
     }
-    if ty == "COMFY_DYNAMICCOMBO_V3" {
+    if ty.starts_with("COMFY_DYNAMICCOMBO_") {
+        // V3/V4 等の世代差は型名 prefix で吸収する (options の shape が同じ前提)。
+        // キーは bool ペア (on/off 等) に一致しても bool 吸収しない:
+        // 選択肢ごとのサブ入力という判別情報が失われるため (実フィクスチャに
+        // 34件の該当がある)。キーは常に文字列の Enum として検証する。
         let mut spec = spec_with(opts);
         let choices = opts
             .and_then(|o| o.get("options"))
@@ -422,22 +512,23 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
                 arr.iter()
                     .filter_map(|c| {
                         let key = c.get("key")?.as_str()?.to_owned();
-                        let mut sub_input_names = Vec::new();
-                        if let Some(req) = c
-                            .get("inputs")
-                            .and_then(|i| i.get("required"))
-                            .and_then(Value::as_object)
-                        {
-                            sub_input_names = req.keys().cloned().collect();
+                        let mut inputs = Vec::new();
+                        for (required, group) in [(true, "required"), (false, "optional")] {
+                            if let Some(obj) = c
+                                .get("inputs")
+                                .and_then(|i| i.get(group))
+                                .and_then(Value::as_object)
+                            {
+                                for (name, sub_spec) in obj {
+                                    inputs.push(DynamicComboSubInput {
+                                        name: name.clone(),
+                                        required,
+                                        kind: normalize_spec(sub_spec),
+                                    });
+                                }
+                            }
                         }
-                        if let Some(opt) = c
-                            .get("inputs")
-                            .and_then(|i| i.get("optional"))
-                            .and_then(Value::as_object)
-                        {
-                            sub_input_names.extend(opt.keys().cloned());
-                        }
-                        Some(DynamicComboChoice { key, sub_input_names })
+                        Some(DynamicComboChoice { key, inputs })
                     })
                     .collect::<Vec<_>>()
             })
@@ -446,8 +537,23 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
             .iter()
             .map(|c| ConstValue::Str(c.key.clone()))
             .collect();
+        spec.options = Some(options.clone());
         spec.dynamic_choices = Some(choices);
-        return enum_or_bool_widget(options, Some(spec));
+        return InputKind::Widget {
+            ty: TypeRef::Enum { options },
+            spec,
+        };
+    }
+
+    if ty == "COMFY_MATCHTYPE_V3" {
+        // テンプレート型 (例: ResizeImageMaskNode.input は IMAGE|MASK)。
+        // 許容型リストをそのままソケット型として保持する。
+        let allowed = opts
+            .and_then(|o| o.pointer("/template/allowed_types"))
+            .and_then(Value::as_str)
+            .unwrap_or("*")
+            .to_owned();
+        return InputKind::Socket { ty: allowed };
     }
 
     // socketless: JS エディタ専用ウィジェット (CURVE/COLOR 等)。
@@ -478,7 +584,10 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
         return InputKind::Socket { ty: ty.to_owned() };
     }
 
-    let widget = |ty_ref: TypeRef| InputKind::Widget { ty: ty_ref, spec: spec_with(opts) };
+    let widget = |ty_ref: TypeRef| InputKind::Widget {
+        ty: ty_ref,
+        spec: spec_with(opts),
+    };
 
     match ty {
         "INT" => widget(TypeRef::Int),
@@ -490,7 +599,10 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
             if opts.is_some_and(|o| o.get("remote").is_some()) {
                 spec.remote = true;
                 spec.dynamic = true;
-                return InputKind::Widget { ty: TypeRef::RemoteCombo, spec };
+                return InputKind::Widget {
+                    ty: TypeRef::RemoteCombo,
+                    spec,
+                };
             }
             if let Some(options) = opts
                 .and_then(|o| o.get("options"))
@@ -501,7 +613,9 @@ fn normalize_typed(ty: &str, opts: Option<&Value>) -> InputKind {
                 spec.options = Some(options.clone());
                 return enum_or_bool_widget(options, Some(spec));
             }
-            widget(TypeRef::Enum { options: Vec::new() })
+            widget(TypeRef::Enum {
+                options: Vec::new(),
+            })
         }
         "*" => InputKind::Socket { ty: "*".to_owned() },
         // プリミティブ名以外 (MODEL/CLIP/…、multi-type "FLOAT,INT" を含む) はソケット。
@@ -517,7 +631,11 @@ fn spec_with(opts: Option<&Value>) -> WidgetSpec {
 fn parse_autogrow_template(opts: &Value) -> Option<AutogrowTemplate> {
     let tpl = opts.get("template")?;
     // 展開名の形式は2種: `prefix` (image0, image1...) と `names` 明示列挙 (a, b, c...)。
-    let prefix = tpl.get("prefix").and_then(Value::as_str).unwrap_or("").to_owned();
+    let prefix = tpl
+        .get("prefix")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     let names: Vec<String> = tpl
         .get("names")
         .and_then(Value::as_array)
@@ -530,17 +648,18 @@ fn parse_autogrow_template(opts: &Value) -> Option<AutogrowTemplate> {
     if prefix.is_empty() && names.is_empty() {
         return None;
     }
-    let min = tpl
-        .get("min")
+    let min = tpl.get("min").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let max = tpl
+        .get("max")
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32;
-    let max = tpl.get("max").and_then(Value::as_u64).map(|v| v as u32).unwrap_or_else(|| {
-        if names.is_empty() {
-            u32::MAX
-        } else {
-            names.len() as u32
-        }
-    });
+        .map(|v| v as u32)
+        .unwrap_or_else(|| {
+            if names.is_empty() {
+                u32::MAX
+            } else {
+                names.len() as u32
+            }
+        });
     // 要素型は required / optional のどちらかにある (例: ComfyMathExpression は optional)。
     let (element_ty, element_opts) = {
         let section = |key: &str| {
@@ -552,11 +671,7 @@ fn parse_autogrow_template(opts: &Value) -> Option<AutogrowTemplate> {
         let mut found = (String::new(), None);
         if let Some(spec) = section("required").or_else(|| section("optional")) {
             if let Some(arr) = spec.as_array() {
-                found.0 = arr
-                    .first()
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                found.0 = arr.first().and_then(Value::as_str).unwrap_or("").to_owned();
                 found.1 = arr.get(1).cloned();
             } else if let Some(s) = spec.as_str() {
                 found.0 = s.to_owned();
@@ -564,7 +679,14 @@ fn parse_autogrow_template(opts: &Value) -> Option<AutogrowTemplate> {
         }
         found
     };
-    Some(AutogrowTemplate { prefix, names, min, max, element_ty, element_opts })
+    Some(AutogrowTemplate {
+        prefix,
+        names,
+        min,
+        max,
+        element_ty,
+        element_opts,
+    })
 }
 
 /// combo 選択肢を列挙型として widget 化する。bool-enum は `bool` へ吸収する (01 §3.2.2)。
@@ -573,12 +695,18 @@ fn enum_or_bool_widget(options: Vec<ConstValue>, inherited: Option<WidgetSpec>) 
     if let Some(bool_map) = absorb_bool_enum(&options) {
         spec.bool_map = bool_map;
         spec.options = None;
-        return InputKind::Widget { ty: TypeRef::Bool, spec };
+        return InputKind::Widget {
+            ty: TypeRef::Bool,
+            spec,
+        };
     }
     if spec.options.is_none() {
         spec.options = Some(options.clone());
     }
-    InputKind::Widget { ty: TypeRef::Enum { options }, spec }
+    InputKind::Widget {
+        ty: TypeRef::Enum { options },
+        spec,
+    }
 }
 
 /// 2 値の combo が bool 的ペアなら逆写像を返す。
@@ -599,10 +727,16 @@ fn absorb_bool_enum(options: &[ConstValue]) -> Option<Option<BoolMap>> {
             ];
             for (on, off) in PAIRS {
                 if a.eq_ignore_ascii_case(on) && b.eq_ignore_ascii_case(off) {
-                    return Some(Some(BoolMap { on: a.clone(), off: b.clone() }));
+                    return Some(Some(BoolMap {
+                        on: a.clone(),
+                        off: b.clone(),
+                    }));
                 }
                 if a.eq_ignore_ascii_case(off) && b.eq_ignore_ascii_case(on) {
-                    return Some(Some(BoolMap { on: b.clone(), off: a.clone() }));
+                    return Some(Some(BoolMap {
+                        on: b.clone(),
+                        off: a.clone(),
+                    }));
                 }
             }
             None
@@ -674,7 +808,10 @@ mod tests {
     fn normalizes_int_range_and_control_after_generate() {
         let set = normalize_object_info(&fixture());
         match &input(&set, "KSampler", "seed").kind {
-            InputKind::Widget { ty: TypeRef::Int, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::Int,
+                spec,
+            } => {
                 assert!(spec.control_after_generate);
                 assert_eq!(spec.default, Some(ConstValue::Int(0)));
                 let range = spec.range.as_ref().expect("range");
@@ -691,7 +828,13 @@ mod tests {
         let new = &input(&set, "KSampler", "scheduler").kind;
         for kind in [old, new] {
             assert!(
-                matches!(kind, InputKind::Widget { ty: TypeRef::Enum { .. }, .. }),
+                matches!(
+                    kind,
+                    InputKind::Widget {
+                        ty: TypeRef::Enum { .. },
+                        ..
+                    }
+                ),
                 "combo must normalize to Enum, got {kind:?}"
             );
         }
@@ -701,7 +844,10 @@ mod tests {
     fn absorbs_bool_enum_combo() {
         let set = normalize_object_info(&fixture());
         match &input(&set, "KSampler", "enable_preview").kind {
-            InputKind::Widget { ty: TypeRef::Bool, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::Bool,
+                spec,
+            } => {
                 let map = spec.bool_map.as_ref().expect("bool_map");
                 assert_eq!(map.on, "enable");
                 assert_eq!(map.off, "disable");
@@ -714,7 +860,10 @@ mod tests {
     fn remote_combo_becomes_remote_type() {
         let set = normalize_object_info(&fixture());
         match &input(&set, "LoadImageOutput", "image").kind {
-            InputKind::Widget { ty: TypeRef::RemoteCombo, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::RemoteCombo,
+                spec,
+            } => {
                 assert!(spec.remote && spec.dynamic);
             }
             other => panic!("remote COMBO expected, got {other:?}"),
@@ -726,7 +875,9 @@ mod tests {
         let set = normalize_object_info(&fixture());
         assert_eq!(
             input(&set, "KSampler", "model").kind,
-            InputKind::Socket { ty: "MODEL".to_owned() }
+            InputKind::Socket {
+                ty: "MODEL".to_owned()
+            }
         );
         let node = set.get("KSampler").expect("KSampler");
         assert!(node.inputs_hidden.contains(&"unique_id".to_owned()));
@@ -794,7 +945,10 @@ mod tests {
         assert_eq!(tpl.min, 1);
         assert_eq!(tpl.max, 5);
         assert_eq!(tpl.element_ty, "IMAGE");
-        assert!(images.ty_is_image() == false, "base autogrow itself is a list widget");
+        assert!(
+            images.ty_is_image() == false,
+            "base autogrow itself is a list widget"
+        );
 
         let floats = input(&set, "GLSLShader", "floats");
         let ftpl = floats.autogrow_template().expect("floats autogrow");
@@ -825,20 +979,123 @@ mod tests {
         assert_eq!(vtpl.element_ty, "FLOAT,INT,BOOLEAN");
 
         match &input(&set, "GLSLShader", "size_mode").kind {
-            InputKind::Widget { ty: TypeRef::Enum { options }, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::Enum { options },
+                spec,
+            } => {
                 assert!(spec.dynamic_choices.is_some());
                 assert_eq!(options.len(), 2);
+                // サブ入力の完全な仕様 (型・必須区分・既定値) が保持されること。
+                let custom = spec.dynamic_choice("custom").expect("custom choice");
+                assert_eq!(custom.inputs.len(), 1);
+                let width = &custom.inputs[0];
+                assert_eq!(width.name, "width");
+                assert!(width.required);
+                match &width.kind {
+                    InputKind::Widget {
+                        ty: TypeRef::Int,
+                        spec: w,
+                    } => {
+                        assert_eq!(w.default, Some(ConstValue::Int(512)));
+                    }
+                    other => panic!("width must be INT widget, got {other:?}"),
+                }
+                let from_input = spec
+                    .dynamic_choice("from_input")
+                    .expect("from_input choice");
+                assert!(from_input.inputs.is_empty());
+                // ドットパスの和集合解決。
+                assert!(matches!(
+                    spec.dynamic_sub_kind(&["width"]),
+                    Some(InputKind::Widget {
+                        ty: TypeRef::Int,
+                        ..
+                    })
+                ));
             }
             other => panic!("size_mode must be a dynamiccombo Enum widget, got {other:?}"),
         }
 
         match &input(&set, "CurveEditor", "curve").kind {
-            InputKind::Widget { ty: TypeRef::Any, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::Any,
+                spec,
+            } => {
                 assert!(spec.socketless, "CURVE must be socketless widget");
             }
             other => panic!("CurveEditor.curve must be socketless Any widget, got {other:?}"),
         }
         let _ = glsl;
+    }
+
+    /// DYNAMICCOMBO のキーが bool ペアでも bool 吸収されず、入れ子サブ入力と
+    /// 世代違いの型名 (V4) も同じ形で保持されること。
+    #[test]
+    fn dynamiccombo_bool_pair_keys_not_absorbed_and_nested() {
+        let set = normalize_object_info(&json!({
+            "TextGen": {
+                "input": { "required": {
+                    "sampling_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "on", "inputs": {"required": {"temperature": ["FLOAT", {"default": 0.7}]}}},
+                        {"key": "off", "inputs": {"required": {}}}
+                    ]}],
+                    "format": ["COMFY_DYNAMICCOMBO_V4", {"options": [
+                        {"key": "mp4", "inputs": {"required": {"codec": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                            {"key": "h264", "inputs": {"required": {"crf": ["INT", {"default": 18}]}, "optional": {"preset": ["STRING", {}]}}}
+                        ]}]}}}
+                    ]}]
+                }},
+                "output": ["IMAGE"],
+                "output_name": ["IMAGE"]
+            }
+        }));
+        match &input(&set, "TextGen", "sampling_mode").kind {
+            InputKind::Widget {
+                ty: TypeRef::Enum { options },
+                spec,
+            } => {
+                assert_eq!(options.len(), 2);
+                assert!(
+                    spec.bool_map.is_none(),
+                    "dynamiccombo keys must not absorb to bool"
+                );
+            }
+            other => panic!("sampling_mode must stay Enum, got {other:?}"),
+        }
+        let format_spec = match &input(&set, "TextGen", "format").kind {
+            InputKind::Widget { spec, .. } => spec,
+            other => panic!("format must be widget, got {other:?}"),
+        };
+        // 入れ子: format.codec.encoding 相当のドットパス解決 (codec の選択肢 h264 の子)。
+        assert!(matches!(
+            format_spec.dynamic_sub_kind(&["codec"]),
+            Some(InputKind::Widget { spec, .. }) if spec.dynamic_choices.is_some()
+        ));
+        assert!(matches!(
+            format_spec.dynamic_sub_kind(&["codec", "crf"]),
+            Some(InputKind::Widget {
+                ty: TypeRef::Int,
+                ..
+            })
+        ));
+        assert!(matches!(
+            format_spec.dynamic_sub_kind(&["codec", "preset"]),
+            Some(InputKind::Widget {
+                ty: TypeRef::Str,
+                ..
+            })
+        ));
+        let codec_choice = format_spec
+            .dynamic_sub_kind(&["codec"])
+            .expect("codec kind");
+        match codec_choice {
+            InputKind::Widget { spec, .. } => {
+                let h264 = spec.dynamic_choice("h264").expect("h264 choice");
+                assert!(h264.inputs[0].required, "crf is required");
+                assert!(!h264.inputs[1].required, "preset is optional");
+            }
+            other => panic!("codec must be widget, got {other:?}"),
+        }
     }
 
     /// 実機の `object_info` (docs/research/fixtures) で正規化が壊れないこと。
@@ -853,7 +1110,11 @@ mod tests {
             .expect("real object_info fixture must exist (run: comfyc nodes sync)");
         let v: Value = serde_json::from_str(&text).expect("fixture must be valid JSON");
         let set = normalize_object_info(&v);
-        assert!(set.len() > 1000, "expected >1000 classes, got {}", set.len());
+        assert!(
+            set.len() > 1000,
+            "expected >1000 classes, got {}",
+            set.len()
+        );
 
         // KSampler.seed: control_after_generate が保持される
         let ks = set.get("KSampler").expect("KSampler");
@@ -863,8 +1124,14 @@ mod tests {
             .find(|i| i.name == "seed")
             .expect("seed input");
         match &seed.kind {
-            InputKind::Widget { ty: TypeRef::Int, spec } => {
-                assert!(spec.control_after_generate, "seed must keep control_after_generate");
+            InputKind::Widget {
+                ty: TypeRef::Int,
+                spec,
+            } => {
+                assert!(
+                    spec.control_after_generate,
+                    "seed must keep control_after_generate"
+                );
             }
             other => panic!("KSampler.seed must be an INT widget, got {other:?}"),
         }
@@ -877,7 +1144,10 @@ mod tests {
             .find(|i| i.name == "image")
             .expect("image input");
         match &image.kind {
-            InputKind::Widget { ty: TypeRef::Enum { options }, spec } => {
+            InputKind::Widget {
+                ty: TypeRef::Enum { options },
+                spec,
+            } => {
                 assert!(spec.upload, "LoadImage.image must keep image_upload");
                 assert!(
                     options

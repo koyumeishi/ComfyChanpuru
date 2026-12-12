@@ -108,10 +108,8 @@ fn serve(routes: Vec<(&'static str, &'static str, String)>) -> String {
                     Ok(0) => break,
                     Ok(n) => {
                         req.extend_from_slice(&tmp[..n]);
-                        let header_end = req
-                            .windows(4)
-                            .position(|w| w == b"\r\n\r\n")
-                            .map(|p| p + 4);
+                        let header_end =
+                            req.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
                         if let Some(he) = header_end {
                             let head = String::from_utf8_lossy(&req[..he]).into_owned();
                             let len: usize = head
@@ -213,7 +211,11 @@ fn run_compiles_submits_and_downloads() {
         .expect("run comfyc");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(0), "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={stdout} stderr={stderr}"
+    );
     assert!(stdout.contains("prompt_id: run-1"), "stdout={stdout}");
 
     let saved = out_dir.join("out_00001_.png");

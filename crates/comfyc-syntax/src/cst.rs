@@ -243,7 +243,12 @@ pub fn extract_comments(source: &str) -> Vec<CommentSpan> {
         if let rowan::NodeOrToken::Token(tok) = el {
             if tok.kind() == SyntaxKind::Comment {
                 let range = tok.text_range();
-                let text = tok.text().trim_end().trim_end_matches('\r').trim_end().to_owned();
+                let text = tok
+                    .text()
+                    .trim_end()
+                    .trim_end_matches('\r')
+                    .trim_end()
+                    .to_owned();
                 out.push(CommentSpan {
                     start: u32::from(range.start()) as usize,
                     end: u32::from(range.end()) as usize,
@@ -397,7 +402,10 @@ impl Builder {
         if self.eat(kind) {
             return true;
         }
-        let code = if matches!(kind, SyntaxKind::RParen | SyntaxKind::RBrace | SyntaxKind::RBracket) {
+        let code = if matches!(
+            kind,
+            SyntaxKind::RParen | SyntaxKind::RBrace | SyntaxKind::RBracket
+        ) {
             "CCP0102"
         } else {
             "CCP0101"
@@ -431,7 +439,10 @@ impl Builder {
         let mut n = 0usize;
         while self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::At) {
             n += 2; // `@` と名前
-            if self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::LParen) {
+            if self
+                .sig_leaf(n)
+                .is_some_and(|l| l.kind == SyntaxKind::LParen)
+            {
                 let mut depth = 0usize;
                 while let Some(leaf) = self.sig_leaf(n) {
                     n += 1;
@@ -463,7 +474,11 @@ impl Builder {
         while !self.at_eof() {
             if self.at(SyntaxKind::Semi) {
                 let span = self.cur_span();
-                self.err("CCP0108", span, "unexpected ';' (empty statements do not exist)");
+                self.err(
+                    "CCP0108",
+                    span,
+                    "unexpected ';' (empty statements do not exist)",
+                );
                 self.bump();
                 continue;
             }
@@ -678,12 +693,13 @@ impl Builder {
                 // 型名は単一の識別子のみ (ドット区切り型名は v2 で廃止)。
                 if self.at(SyntaxKind::Lt) {
                     let next = self.sig_leaf(1).map(|l| l.kind);
-                    let len_cmp = self.sig_leaf(1).is_some_and(|l| {
-                        l.kind == SyntaxKind::Ident && l.text == "len"
-                    }) && matches!(
-                        self.sig_leaf(2).map(|l| l.kind),
-                        Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
-                    );
+                    let len_cmp = self
+                        .sig_leaf(1)
+                        .is_some_and(|l| l.kind == SyntaxKind::Ident && l.text == "len")
+                        && matches!(
+                            self.sig_leaf(2).map(|l| l.kind),
+                            Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
+                        );
                     if matches!(
                         next,
                         Some(
@@ -726,11 +742,7 @@ impl Builder {
                 self.err("CCP0101", span, "expected a type");
                 if !matches!(
                     self.sig_leaf(0).map(|l| l.kind),
-                    Some(
-                        SyntaxKind::RParen
-                            | SyntaxKind::RBrace
-                            | SyntaxKind::Comma
-                    ) | None
+                    Some(SyntaxKind::RParen | SyntaxKind::RBrace | SyntaxKind::Comma) | None
                 ) {
                     self.bump();
                 }
@@ -769,7 +781,11 @@ impl Builder {
             }
             if self.at(SyntaxKind::Semi) {
                 let span = self.cur_span();
-                self.err("CCP0108", span, "unexpected ';' (empty statements do not exist)");
+                self.err(
+                    "CCP0108",
+                    span,
+                    "unexpected ';' (empty statements do not exist)",
+                );
                 self.bump();
                 continue;
             }
@@ -789,7 +805,11 @@ impl Builder {
                         break;
                     }
                     let span = self.cur_span();
-                    self.err("CCP0101", span, "unexpected token after trailing expression");
+                    self.err(
+                        "CCP0101",
+                        span,
+                        "unexpected token after trailing expression",
+                    );
                     while !self.at(SyntaxKind::RBrace) && !self.at_eof() {
                         self.bump();
                     }
@@ -816,7 +836,8 @@ impl Builder {
             if top && self.at(SyntaxKind::RBrace) {
                 return StmtOutcome::Trailing;
             }
-            self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::Stmt));
+            self.green
+                .start_node_at(checkpoint, raw_kind(SyntaxKind::Stmt));
             self.green.finish_node();
             return StmtOutcome::NeedsSemi;
         }
@@ -896,7 +917,8 @@ impl Builder {
                 self.bump();
                 if self.at_name() {
                     self.bump();
-                    self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::FieldExpr));
+                    self.green
+                        .start_node_at(checkpoint, raw_kind(SyntaxKind::FieldExpr));
                     self.green.finish_node();
                     continue;
                 }
@@ -906,7 +928,8 @@ impl Builder {
             }
             if self.at(SyntaxKind::LParen) {
                 self.arg_list();
-                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::CallExpr));
+                self.green
+                    .start_node_at(checkpoint, raw_kind(SyntaxKind::CallExpr));
                 self.green.finish_node();
                 continue;
             }
@@ -922,7 +945,8 @@ impl Builder {
                 let inclusive = self.at(SyntaxKind::DotDotEq);
                 self.bump();
                 self.expr(1);
-                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::RangeExpr));
+                self.green
+                    .start_node_at(checkpoint, raw_kind(SyntaxKind::RangeExpr));
                 let _ = inclusive;
                 self.green.finish_node();
                 continue;
@@ -935,9 +959,7 @@ impl Builder {
                 self.expr(0);
                 break;
             }
-            let Some((_, l_bp, r_bp)) =
-                self.sig_leaf(0).and_then(|l| binop_info(l.kind))
-            else {
+            let Some((_, l_bp, r_bp)) = self.sig_leaf(0).and_then(|l| binop_info(l.kind)) else {
                 break;
             };
             if l_bp < min_bp {
@@ -945,7 +967,8 @@ impl Builder {
             }
             self.bump();
             self.expr(r_bp);
-            self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::BinExpr));
+            self.green
+                .start_node_at(checkpoint, raw_kind(SyntaxKind::BinExpr));
             self.green.finish_node();
         }
     }
@@ -956,7 +979,8 @@ impl Builder {
                 let checkpoint = self.green.checkpoint();
                 self.bump();
                 self.expr(7);
-                self.green.start_node_at(checkpoint, raw_kind(SyntaxKind::UnaryExpr));
+                self.green
+                    .start_node_at(checkpoint, raw_kind(SyntaxKind::UnaryExpr));
                 self.green.finish_node();
             }
             Some(
@@ -1062,11 +1086,30 @@ impl Builder {
 
     fn arg(&mut self) {
         self.start(SyntaxKind::Arg);
-        if self.at_name()
-            && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Eq)
-        {
-            self.bump(); // name
-            self.bump(); // =
+        // 名前付き引数: 名前 ("." 名前)* "=" (DYNAMICCOMBO サブ入力のドット名を含む)。
+        // 先読みで `name (.name)* =` の形を確認してから取り込む (値の式は対象外)。
+        if self.at_name() {
+            let mut i = 1usize;
+            let mut is_named = false;
+            loop {
+                match self.sig_leaf(i).map(|l| l.kind) {
+                    Some(SyntaxKind::Eq) => {
+                        is_named = true;
+                        break;
+                    }
+                    Some(SyntaxKind::Dot)
+                        if self.sig_leaf(i + 1).is_some_and(|l| l.kind.is_name()) =>
+                    {
+                        i += 2;
+                    }
+                    _ => break,
+                }
+            }
+            if is_named {
+                for _ in 0..=i {
+                    self.bump();
+                }
+            }
         }
         // 位置引数 (名前なし) は構文としては受理し、禁止判定は呼び出し先が
         // 分かる型検査層で行う (CCP0106)。math ライブラリ関数のみ位置引数可。
@@ -1135,8 +1178,14 @@ pub graph txt2img(prompt: str, width: int<64..=2048> = 512, seed: seed = random)
             .filter(|t| t.kind() == SyntaxKind::Comment)
             .map(|t| t.text().to_owned())
             .collect();
-        assert!(comments.iter().any(|c| c.contains("hires fix")), "{comments:?}");
-        assert!(comments.iter().any(|c| c.contains("2 パス")), "{comments:?}");
+        assert!(
+            comments.iter().any(|c| c.contains("hires fix")),
+            "{comments:?}"
+        );
+        assert!(
+            comments.iter().any(|c| c.contains("2 パス")),
+            "{comments:?}"
+        );
     }
 
     #[test]
@@ -1153,7 +1202,9 @@ pub graph txt2img(prompt: str, width: int<64..=2048> = 512, seed: seed = random)
         assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Type));
         assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Block));
         assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::CallExpr));
-        assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::FieldExpr));
+        assert!(decl
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::FieldExpr));
         assert!(decl.descendants().any(|n| n.kind() == SyntaxKind::Attr));
     }
 

@@ -10,10 +10,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tokio::sync::Mutex;
 use tower_lsp_server::jsonrpc::Result;
 use tower_lsp_server::ls_types::*;
 use tower_lsp_server::{Client, LanguageServer, LspService, Server};
-use tokio::sync::Mutex;
 
 use comfyc_lsp::features;
 use features::position_at;
@@ -36,7 +36,9 @@ impl LanguageServer for Backend {
             .and_then(|folders| folders.first())
             .map(|f| f.uri.clone());
         let schema = load_schema(root.as_ref());
-        *self.root.lock().await = root.as_ref().and_then(|u| u.to_file_path().map(|p| p.into_owned()));
+        *self.root.lock().await = root
+            .as_ref()
+            .and_then(|u| u.to_file_path().map(|p| p.into_owned()));
         let has_schema = schema.is_some();
         *self.schema.lock().await = schema;
         self.client
@@ -96,7 +98,8 @@ impl LanguageServer for Backend {
             .lock()
             .await
             .insert(doc.uri.clone(), doc.text.clone());
-        self.check_and_publish(doc.uri, &doc.text, Some(doc.version)).await;
+        self.check_and_publish(doc.uri, &doc.text, Some(doc.version))
+            .await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
@@ -107,7 +110,10 @@ impl LanguageServer for Backend {
         let uri = params.text_document.uri.clone();
         let version = params.text_document.version;
         let text = last.text.clone();
-        self.documents.lock().await.insert(uri.clone(), text.clone());
+        self.documents
+            .lock()
+            .await
+            .insert(uri.clone(), text.clone());
         let gen = {
             let mut gens = self.generations.lock().await;
             let entry = gens.entry(uri.clone()).or_insert(0);
@@ -135,7 +141,9 @@ impl LanguageServer for Backend {
             *gens.entry(uri.clone()).or_insert(0) += 1;
         }
         self.documents.lock().await.remove(&uri);
-        self.client.publish_diagnostics(uri.clone(), Vec::new(), None).await;
+        self.client
+            .publish_diagnostics(uri.clone(), Vec::new(), None)
+            .await;
         // 複数ファイルで公開した依存ファイル側の診断も片付ける。
         let stale = published_deps()
             .lock()
@@ -147,10 +155,7 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn formatting(
-        &self,
-        params: DocumentFormattingParams,
-    ) -> Result<Option<Vec<TextEdit>>> {
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
         let uri = params.text_document.uri.clone();
         let text = self.documents.lock().await.get(&uri).cloned();
         let Some(text) = text else {
@@ -164,7 +169,10 @@ impl LanguageServer for Backend {
                 let end = position_at(&text, text.len());
                 Ok(Some(vec![TextEdit {
                     range: Range {
-                        start: Position { line: 0, character: 0 },
+                        start: Position {
+                            line: 0,
+                            character: 0,
+                        },
                         end,
                     },
                     new_text: formatted,
@@ -174,10 +182,7 @@ impl LanguageServer for Backend {
         }
     }
 
-    async fn completion(
-        &self,
-        params: CompletionParams,
-    ) -> Result<Option<CompletionResponse>> {
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = params.text_document_position.text_document.uri.clone();
         let text = self.documents.lock().await.get(&uri).cloned();
         let Some(text) = text else {
@@ -190,28 +195,31 @@ impl LanguageServer for Backend {
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
-        let uri = params.text_document_position_params.text_document.uri.clone();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         let text = self.documents.lock().await.get(&uri).cloned();
         let Some(text) = text else {
             return Ok(None);
         };
-        let offset =
-            features::offset_at(&text, params.text_document_position_params.position);
+        let offset = features::offset_at(&text, params.text_document_position_params.position);
         let schema = self.schema.lock().await.clone();
         Ok(features::hover_at(&text, offset, schema.as_deref()))
     }
 
-    async fn signature_help(
-        &self,
-        params: SignatureHelpParams,
-    ) -> Result<Option<SignatureHelp>> {
-        let uri = params.text_document_position_params.text_document.uri.clone();
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         let text = self.documents.lock().await.get(&uri).cloned();
         let Some(text) = text else {
             return Ok(None);
         };
-        let offset =
-            features::offset_at(&text, params.text_document_position_params.position);
+        let offset = features::offset_at(&text, params.text_document_position_params.position);
         let schema = self.schema.lock().await.clone();
         Ok(features::signature_help(&text, offset, schema.as_deref()))
     }
@@ -220,16 +228,17 @@ impl LanguageServer for Backend {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
-        let uri = params.text_document_position_params.text_document.uri.clone();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         let text = self.documents.lock().await.get(&uri).cloned();
         let Some(text) = text else {
             return Ok(None);
         };
-        let offset =
-            features::offset_at(&text, params.text_document_position_params.position);
-        let Some((s, e)) =
-            features::definition_at(&text, offset).map(|(s, e)| (s, e))
-        else {
+        let offset = features::offset_at(&text, params.text_document_position_params.position);
+        let Some((s, e)) = features::definition_at(&text, offset).map(|(s, e)| (s, e)) else {
             return Ok(None);
         };
         Ok(Some(GotoDefinitionResponse::Scalar(Location {
@@ -257,7 +266,15 @@ impl LanguageServer for Backend {
 
 impl Backend {
     async fn check_and_publish(&self, uri: Uri, text: &str, version: Option<i32>) {
-        publish_for(self.client.clone(), self.schema.clone(), self.root.clone(), uri, text, version).await;
+        publish_for(
+            self.client.clone(),
+            self.schema.clone(),
+            self.root.clone(),
+            uri,
+            text,
+            version,
+        )
+        .await;
     }
 }
 
@@ -288,8 +305,7 @@ async fn publish_for(
         diags.extend(comfyc_typeck::check_file(&ast, &schema));
     }
     let diags = dedup_sort_diags(diags);
-    let lsp_diags: Vec<Diagnostic> =
-        diags.iter().map(|d| to_lsp_diagnostic(d, text)).collect();
+    let lsp_diags: Vec<Diagnostic> = diags.iter().map(|d| to_lsp_diagnostic(d, text)).collect();
     client.publish_diagnostics(uri, lsp_diags, version).await;
 }
 
@@ -309,12 +325,10 @@ async fn publish_project_for(
             lib_paths.push(r);
         }
     }
-    let project =
-        comfyc_project::load_project_from_source(entry_path, text.to_owned(), &lib_paths);
+    let project = comfyc_project::load_project_from_source(entry_path, text.to_owned(), &lib_paths);
 
     // ファイルごとの診断 (元ファイル基準の Span)。
-    let mut per_file: Vec<Vec<comfyc_syntax::Diagnostic>> =
-        vec![Vec::new(); project.files.len()];
+    let mut per_file: Vec<Vec<comfyc_syntax::Diagnostic>> = vec![Vec::new(); project.files.len()];
     for fd in &project.diagnostics {
         per_file[fd.file_index].push(fd.diag.clone());
     }
@@ -333,7 +347,11 @@ async fn publish_project_for(
     let mut current_deps: Vec<Uri> = Vec::new();
     for (i, diags) in per_file.iter_mut().enumerate() {
         let deduped = dedup_sort_diags(std::mem::take(diags));
-        let furi = if i == 0 { uri.clone() } else { path_to_uri(&project.files[i].path) };
+        let furi = if i == 0 {
+            uri.clone()
+        } else {
+            path_to_uri(&project.files[i].path)
+        };
         if i > 0 {
             current_deps.push(furi.clone());
         }
@@ -347,7 +365,9 @@ async fn publish_project_for(
     // 前回公開した依存のうち今回消えたものは空で片付ける。
     let stale = {
         let mut map = published_deps().lock().unwrap();
-        let prev = map.insert(entry_key, current_deps.clone()).unwrap_or_default();
+        let prev = map
+            .insert(entry_key, current_deps.clone())
+            .unwrap_or_default();
         prev.into_iter()
             .filter(|u| !current_deps.contains(u))
             .collect::<Vec<_>>()
@@ -359,9 +379,7 @@ async fn publish_project_for(
 
 fn dedup_sort_diags(mut diags: Vec<comfyc_syntax::Diagnostic>) -> Vec<comfyc_syntax::Diagnostic> {
     let mut seen: HashSet<(String, usize, usize, String)> = HashSet::new();
-    diags.retain(|d| {
-        seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone()))
-    });
+    diags.retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     diags.sort_by_key(|d| (d.span.start, d.code.clone()));
     diags
 }
@@ -401,8 +419,8 @@ fn path_to_uri(p: &std::path::Path) -> Uri {
 fn load_schema(root_uri: Option<&Uri>) -> Option<Arc<comfyc_schema::SchemaSet>> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     // 旧名 `CFL_OBJECT_INFO` (ComfyFlow 時代) も移行用に受ける。
-    if let Ok(env) = std::env::var("COMFYC_OBJECT_INFO")
-        .or_else(|_| std::env::var("CFL_OBJECT_INFO"))
+    if let Ok(env) =
+        std::env::var("COMFYC_OBJECT_INFO").or_else(|_| std::env::var("CFL_OBJECT_INFO"))
     {
         if !env.is_empty() {
             candidates.push(PathBuf::from(env));
@@ -465,11 +483,29 @@ mod tests {
         // '日' の開始バイト位置
         let offset = src.find('日').unwrap();
         let pos = position_at(src, offset);
-        assert_eq!(pos, Position { line: 1, character: 0 });
+        assert_eq!(
+            pos,
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
         // 'c' の位置: 行2列目 (日・本・語は各1単位 → 3)
         let offset_c = src.find('c').unwrap();
-        assert_eq!(position_at(src, offset_c), Position { line: 1, character: 3 });
-        assert_eq!(position_at(src, src.len()), Position { line: 2, character: 1 });
+        assert_eq!(
+            position_at(src, offset_c),
+            Position {
+                line: 1,
+                character: 3
+            }
+        );
+        assert_eq!(
+            position_at(src, src.len()),
+            Position {
+                line: 2,
+                character: 1
+            }
+        );
     }
 
     #[test]
@@ -481,8 +517,20 @@ mod tests {
             "out of range",
         );
         let lsp = to_lsp_diagnostic(&d, src);
-        assert_eq!(lsp.range.start, Position { line: 1, character: 4 });
-        assert_eq!(lsp.range.end, Position { line: 1, character: 5 });
+        assert_eq!(
+            lsp.range.start,
+            Position {
+                line: 1,
+                character: 4
+            }
+        );
+        assert_eq!(
+            lsp.range.end,
+            Position {
+                line: 1,
+                character: 5
+            }
+        );
         assert_eq!(lsp.code, Some(NumberOrString::String("CCP0307".to_owned())));
         assert_eq!(lsp.severity, Some(DiagnosticSeverity::ERROR));
         assert_eq!(lsp.source.as_deref(), Some("comfychanpuru"));

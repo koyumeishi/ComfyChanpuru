@@ -20,9 +20,9 @@ pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     let (file, diags) = comfyc_syntax::parse_source(src);
     // `let` 無しの束縛 (CCP0107) と `;` 欠落 (CCP0108) は回復形として AST が得られるため、
     // 整形で `let` と `;` を補える。それ以外の構文エラーは Err。
-    let blocking = diags.iter().any(|d| {
-        d.severity == Severity::Error && d.code != "CCP0107" && d.code != "CCP0108"
-    });
+    let blocking = diags
+        .iter()
+        .any(|d| d.severity == Severity::Error && d.code != "CCP0107" && d.code != "CCP0108");
     if blocking {
         return Err(diags);
     }
@@ -57,7 +57,11 @@ impl CommentCursor {
     /// `bound` 以前の未消費コメントを、独立行として `out` へ追記する。
     fn take_leading(&mut self, bound: usize, indent: usize, out: &mut Vec<String>) {
         while self.pos < self.comments.len() && self.comments[self.pos].start <= bound {
-            out.push(format!("{}{}", spaces(indent), self.comments[self.pos].text));
+            out.push(format!(
+                "{}{}",
+                spaces(indent),
+                self.comments[self.pos].text
+            ));
             self.pos += 1;
         }
     }
@@ -184,8 +188,11 @@ fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
             if a.args.is_empty() {
                 format!("{}@{}", spaces(indent), a.name)
             } else {
-                let args: Vec<String> =
-                    a.args.iter().map(|arg| format_arg_inline(arg, indent)).collect();
+                let args: Vec<String> = a
+                    .args
+                    .iter()
+                    .map(|arg| format_arg_inline(arg, indent))
+                    .collect();
                 format!("{}@{}({})", spaces(indent), a.name, args.join(", "))
             }
         })
@@ -212,8 +219,7 @@ fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
         None => String::new(),
     };
     let params_inline: Vec<String> = d.params.iter().map(|p| format_param(p, 0)).collect();
-    let inline_header =
-        format!("{header_prefix}({}){ret}", params_inline.join(", "));
+    let inline_header = format!("{header_prefix}({}){ret}", params_inline.join(", "));
     if inline_header.chars().count() + 2 <= MAX_LINE {
         out.push_str(&inline_header);
     } else {
@@ -267,8 +273,11 @@ fn format_attr_inline(a: &Attr, indent: usize) -> String {
     if a.args.is_empty() {
         format!("@{}", a.name)
     } else {
-        let args: Vec<String> =
-            a.args.iter().map(|arg| format_arg_inline(arg, indent)).collect();
+        let args: Vec<String> = a
+            .args
+            .iter()
+            .map(|arg| format_arg_inline(arg, indent))
+            .collect();
         format!("@{}({})", a.name, args.join(", "))
     }
 }
@@ -280,7 +289,11 @@ fn format_param(p: &Param, indent: usize) -> String {
         .map(|a| format_attr_inline(a, indent))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut s = format!("{}{}", spaces(indent), if attrs.is_empty() { attrs } else { attrs + " " });
+    let mut s = format!(
+        "{}{}",
+        spaces(indent),
+        if attrs.is_empty() { attrs } else { attrs + " " }
+    );
     s.push_str(&format!("{}: {}", p.name, format_type(&p.ty)));
     if let Some(def) = &p.default {
         s.push_str(&format!(" = {}", fmt_expr(def, indent)));
@@ -310,18 +323,15 @@ fn format_block_lines(
     lines
 }
 
-fn format_stmt(
-    stmt: &Stmt,
-    indent: usize,
-    comments: &mut CommentCursor,
-    lines: &mut Vec<String>,
-) {
+fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: &mut Vec<String>) {
     for line in format_attrs(&stmt.attrs, indent) {
         lines.push(line);
     }
     let pad = spaces(indent);
     match &stmt.kind {
-        StmtKind::Let { name, ty, value, .. } => match ty {
+        StmtKind::Let {
+            name, ty, value, ..
+        } => match ty {
             Some(t) => {
                 lines.push(format!(
                     "{pad}let {name}: {} = {};",
@@ -337,20 +347,25 @@ fn format_stmt(
         StmtKind::Expr(e) => {
             lines.push(format!("{pad}{};", fmt_expr(e, indent)));
         }
-        StmtKind::For { var, iter, body, .. } => {
+        StmtKind::For {
+            var, iter, body, ..
+        } => {
             let header = format!("{pad}for {var} in {} {{", fmt_expr(iter, indent));
             if block_is_empty(body) && !comments.has_pending_before(stmt.span.end) {
                 lines.push(format!("{pad}for {var} in {} {{}}", fmt_expr(iter, indent)));
             } else {
                 lines.push(header);
-                for line in format_block_lines(body, indent + INDENT, stmt.span.end, comments)
-                {
+                for line in format_block_lines(body, indent + INDENT, stmt.span.end, comments) {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
             }
         }
-        StmtKind::If { cond, then_block, else_block } => {
+        StmtKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
             format_if(
                 cond,
                 then_block,
@@ -397,9 +412,7 @@ fn format_if(
 ) {
     let pad = spaces(indent);
     let cond_s = fmt_expr(cond, indent);
-    if block_is_empty(then_block)
-        && else_block.is_none()
-        && !comments.has_pending_before(stmt_end)
+    if block_is_empty(then_block) && else_block.is_none() && !comments.has_pending_before(stmt_end)
     {
         lines.push(format!("{pad}{keyword} {cond_s} {{}}"));
         return;
@@ -418,8 +431,11 @@ fn format_if(
         Some(eb) => {
             // else if 連鎖は平坦化する
             if eb.stmts.len() == 1 && eb.trailing.is_none() {
-                if let StmtKind::If { cond: c2, then_block: t2, else_block: e2 } =
-                    &eb.stmts[0].kind
+                if let StmtKind::If {
+                    cond: c2,
+                    then_block: t2,
+                    else_block: e2,
+                } = &eb.stmts[0].kind
                 {
                     let mut sub = Vec::new();
                     format_if(
@@ -444,9 +460,7 @@ fn format_if(
                 lines.push(format!("{pad}}} else {{}}"));
             } else {
                 lines.push(format!("{pad}}} else {{"));
-                for line in
-                    format_block_lines(eb, indent + INDENT, stmt_end, comments)
-                {
+                for line in format_block_lines(eb, indent + INDENT, stmt_end, comments) {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
@@ -515,7 +529,11 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 s
             }
         }
-        ExprKind::Range { start, end, inclusive } => {
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => {
             let op = if *inclusive { "..=" } else { ".." };
             format!(
                 "{} {op} {}",
@@ -652,7 +670,11 @@ fn format_type(te: &TypeExpr) -> String {
         TypeKind::Generic { base, arg } => format!("{base}<{}>", format_type(arg)),
         TypeKind::Refined { base, refinement } => {
             let inner = match refinement {
-                Refinement::Range { min, max, inclusive_end } => {
+                Refinement::Range {
+                    min,
+                    max,
+                    inclusive_end,
+                } => {
                     let op = if *inclusive_end { "..=" } else { ".." };
                     format!(
                         "{}{}{}",
@@ -763,7 +785,11 @@ pub graph txt2img(prompt: str) -> Image {
             "// 拡大",
             "// ファイル末尾のコメント",
         ] {
-            assert_eq!(once.matches(c).count(), 1, "{c} must appear once in:\n{once}");
+            assert_eq!(
+                once.matches(c).count(),
+                1,
+                "{c} must appear once in:\n{once}"
+            );
         }
         assert_eq!(fmt(&once), once, "formatting must be idempotent");
     }
@@ -920,8 +946,14 @@ pub graph txt2img(
     fn long_calls_wrap_one_arg_per_line() {
         let out = fmt(SAMPLE);
         // KSampler の長い呼び出しは複数行になること
-        assert!(out.contains("model = ckpt.model,\n"), "args must wrap:\n{out}");
-        assert!(out.contains("sampler_name = \"euler\""), "args must be present:\n{out}");
+        assert!(
+            out.contains("model = ckpt.model,\n"),
+            "args must wrap:\n{out}"
+        );
+        assert!(
+            out.contains("sampler_name = \"euler\""),
+            "args must be present:\n{out}"
+        );
     }
 
     #[test]
@@ -938,7 +970,10 @@ pub graph txt2img(
 ";
         let out2 = fmt(src2);
         assert!(out2.contains("a + b * c"), "no parens needed: {out2}");
-        assert!(!out2.contains("(b * c)"), "redundant parens must be dropped: {out2}");
+        assert!(
+            !out2.contains("(b * c)"),
+            "redundant parens must be dropped: {out2}"
+        );
     }
 
     #[test]
@@ -952,7 +987,10 @@ pub graph txt2img(
 }
 ";
         let out = fmt(src);
-        assert!(out.contains("for i in 0 .. (2 * 2) {"), "range end arithmetic: {out}");
+        assert!(
+            out.contains("for i in 0 .. (2 * 2) {"),
+            "range end arithmetic: {out}"
+        );
         assert_eq!(fmt(&out), out, "formatted output must be idempotent");
         // 範囲自体が被演算子の場合は括弧が残る (`(0..3) * 2` は再解釈されない)
         let src2 = r"pub fn f() {
@@ -960,7 +998,10 @@ pub graph txt2img(
 }
 ";
         let out2 = fmt(src2);
-        assert!(out2.contains("(0 .. 3) * 2"), "range operand parens: {out2}");
+        assert!(
+            out2.contains("(0 .. 3) * 2"),
+            "range operand parens: {out2}"
+        );
         assert_eq!(fmt(&out2), out2, "formatted output must be idempotent");
     }
 
@@ -968,7 +1009,10 @@ pub graph txt2img(
     fn math_positional_arguments_roundtrip() {
         let src = "pub graph g(width: int) -> int {\n    math.add(width, 768)\n}\n";
         let out = fmt(src);
-        assert!(out.contains("math.add(width, 768)"), "positional math args: {out}");
+        assert!(
+            out.contains("math.add(width, 768)"),
+            "positional math args: {out}"
+        );
         assert_eq!(fmt(&out), out, "formatted output must be idempotent");
     }
 

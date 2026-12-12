@@ -35,7 +35,11 @@ const EDITOR_HTML: &str = include_str!("editor.html");
 const GENERATE_HTML: &str = include_str!("generate.html");
 
 #[derive(Parser)]
-#[command(name = "comfyc-web", version, about = "ComfyChanpuru web app: editor + bundle generator")]
+#[command(
+    name = "comfyc-web",
+    version,
+    about = "ComfyChanpuru web app: editor + bundle generator"
+)]
 struct Args {
     /// リッスンポート (0 = 空きポートを自動選択)
     #[arg(long = "port", default_value_t = 8765)]
@@ -172,8 +176,11 @@ fn main() {
                 let _ = writeln!(out, "  project dir: {} (multi-file modules)", dir.display());
             }
             if !settings.lib_paths.is_empty() {
-                let joined: Vec<String> =
-                    settings.lib_paths.iter().map(|p| p.display().to_string()).collect();
+                let joined: Vec<String> = settings
+                    .lib_paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
                 let _ = writeln!(out, "  lib paths: {}", joined.join(", "));
             }
         }
@@ -202,8 +209,8 @@ fn load_initial_schema(
         candidates.push(p.to_path_buf());
     }
     // 旧名 `CFL_OBJECT_INFO` (ComfyFlow 時代) も移行用に受ける。
-    if let Ok(env) = std::env::var("COMFYC_OBJECT_INFO")
-        .or_else(|_| std::env::var("CFL_OBJECT_INFO"))
+    if let Ok(env) =
+        std::env::var("COMFYC_OBJECT_INFO").or_else(|_| std::env::var("CFL_OBJECT_INFO"))
     {
         if !env.is_empty() {
             candidates.push(PathBuf::from(env));
@@ -213,7 +220,11 @@ fn load_initial_schema(
     candidates.push(PathBuf::from("docs/research/fixtures/object_info.json"));
     // exe の2階層上 (crates/comfyc-web → リポジトリルート) も見る
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+        if let Some(root) = exe
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+        {
             candidates.push(root.join("docs/research/fixtures/object_info.json"));
         }
     }
@@ -418,18 +429,27 @@ impl GenerateStore {
         Some(HistoryEntry {
             id,
             created_at: v.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
-            server: v.get("server").and_then(Value::as_str).unwrap_or("").to_owned(),
+            server: v
+                .get("server")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             prompt_id: v.get("promptId").and_then(Value::as_str).map(str::to_owned),
             bundle_id: v.get("bundleId").and_then(Value::as_str).map(str::to_owned),
-            bundle_name: v.get("bundleName").and_then(Value::as_str).unwrap_or("").to_owned(),
-            label: v.get("label").and_then(Value::as_str).unwrap_or("").to_owned(),
+            bundle_name: v
+                .get("bundleName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            label: v
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             values: v.get("values").cloned().unwrap_or(json!({})),
             prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
             images,
-            batch: v
-                .get("batch")
-                .cloned()
-                .filter(|b| b.is_object()),
+            batch: v.get("batch").cloned().filter(|b| b.is_object()),
         })
     }
 
@@ -490,7 +510,10 @@ fn load_store(path: &std::path::Path) -> GenerateStore {
         return GenerateStore::default();
     };
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        eprintln!("warning: generate store {} は壊れているため空で起動します", path.display());
+        eprintln!(
+            "warning: generate store {} は壊れているため空で起動します",
+            path.display()
+        );
         return GenerateStore::default();
     };
     let mut store = GenerateStore::default();
@@ -504,7 +527,11 @@ fn load_store(path: &std::path::Path) -> GenerateStore {
             };
             store.bundles.push(SavedBundle {
                 id: id.to_owned(),
-                name: b.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                name: b
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
                 bundle,
                 created_at: b.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
                 updated_at: b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
@@ -564,7 +591,9 @@ fn validate_bundle(bundle: &Value) -> Result<Value, String> {
         }
     }
     if bundle.to_string().len() > MAX_BUNDLE_BYTES {
-        return Err(format!("bundle is too large (max {MAX_BUNDLE_BYTES} bytes)"));
+        return Err(format!(
+            "bundle is too large (max {MAX_BUNDLE_BYTES} bytes)"
+        ));
     }
     let mut normalized = bundle.clone();
     if normalized.get("params").is_none() {
@@ -756,7 +785,10 @@ fn handle_patch(mut request: Request) {
         return;
     };
     let empty = serde_json::Map::new();
-    let values = parsed.get("values").and_then(Value::as_object).unwrap_or(&empty);
+    let values = parsed
+        .get("values")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     match comfyc_client::apply_params(bundle, values) {
         Ok(prompt) => respond_json(request, 200, prompt),
         Err(msg) => respond_json(request, 400, json!({"error": msg})),
@@ -775,7 +807,9 @@ fn handle_bundles_list(request: Request, state: &State) {
         .map(GenerateStore::bundle_summary_json)
         .collect();
     // 更新の新しい順 (切り替え用セレクトの既定を直近のものにする)
-    bundles.sort_by_key(|b| std::cmp::Reverse(b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
+    bundles.sort_by_key(|b| {
+        std::cmp::Reverse(b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
+    });
     respond_json(request, 200, json!({"bundles": bundles}));
 }
 
@@ -804,10 +838,12 @@ fn handle_bundle_save(mut request: Request, state: &State) {
     let now = now_unix();
     let saved = {
         let mut store = state.store.lock().unwrap();
-        let id = match parsed.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            Some(existing) if store.bundles.iter().any(|b| b.id == existing) => {
-                existing.to_owned()
-            }
+        let id = match parsed
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(existing) if store.bundles.iter().any(|b| b.id == existing) => existing.to_owned(),
             _ => new_id(state, "bundle"),
         };
         let saved = store.upsert_bundle(id, name, bundle, now);
@@ -960,7 +996,11 @@ fn handle_handoff_get(request: Request, state: &State, id: &str) {
                 "createdAt": h.created_at,
             }),
         ),
-        None => respond_json(request, 404, json!({"error": "handoff not found (expired or already used)"})),
+        None => respond_json(
+            request,
+            404,
+            json!({"error": "handoff not found (expired or already used)"}),
+        ),
     }
 }
 
@@ -1000,7 +1040,11 @@ fn combo_options_of(spec: &Value) -> Vec<String> {
         .and_then(Value::as_array)
     {
         for item in opts {
-            if let Some(s) = item.as_str() {
+            // 通常の COMBO は文字列、DYNAMICCOMBO は {"key": ..., "inputs": ...}。
+            if let Some(s) = item
+                .as_str()
+                .or_else(|| item.get("key").and_then(Value::as_str))
+            {
                 out.push(s.to_owned());
             }
         }
@@ -1085,12 +1129,20 @@ fn handle_input_files(request: Request, query: &str) {
         Ok(r) => match r.into_json() {
             Ok(v) => v,
             Err(e) => {
-                respond_json(request, 502, json!({"error": format!("invalid object_info JSON: {e}")}));
+                respond_json(
+                    request,
+                    502,
+                    json!({"error": format!("invalid object_info JSON: {e}")}),
+                );
                 return;
             }
         },
         Err(e) => {
-            respond_json(request, 502, json!({"error": format!("failed to fetch {url}: {e}")}));
+            respond_json(
+                request,
+                502,
+                json!({"error": format!("failed to fetch {url}: {e}")}),
+            );
             return;
         }
     };
@@ -1102,7 +1154,11 @@ fn handle_input_files(request: Request, query: &str) {
     };
     let mut files = input_files_from_object_info(&value, kind);
     files.truncate(1000);
-    respond_json(request, 200, json!({"server": server, "kind": kind, "files": files}));
+    respond_json(
+        request,
+        200,
+        json!({"server": server, "kind": kind, "files": files}),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,7 +1174,11 @@ fn line_col(source: &str, offset: usize) -> (usize, usize) {
     }
     let upto = &source[..end];
     let line = upto.matches('\n').count() + 1;
-    let col = upto.rsplit('\n').next().map(|s| s.chars().count() + 1).unwrap_or(1);
+    let col = upto
+        .rsplit('\n')
+        .next()
+        .map(|s| s.chars().count() + 1)
+        .unwrap_or(1);
     (line, col)
 }
 
@@ -1141,13 +1201,9 @@ fn diag_json(d: &comfyc_syntax::Diagnostic, source: &str) -> Value {
     })
 }
 
-fn prepare_diags(
-    mut diags: Vec<comfyc_syntax::Diagnostic>,
-) -> Vec<comfyc_syntax::Diagnostic> {
+fn prepare_diags(mut diags: Vec<comfyc_syntax::Diagnostic>) -> Vec<comfyc_syntax::Diagnostic> {
     let mut seen: HashSet<(String, usize, usize, String)> = HashSet::new();
-    diags.retain(|d| {
-        seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone()))
-    });
+    diags.retain(|d| seen.insert((d.code.clone(), d.span.start, d.span.end, d.message.clone())));
     diags.sort_by_key(|d| (d.span.start, d.code.clone()));
     diags
 }
@@ -1320,7 +1376,11 @@ impl ProjectContext {
             .get("filename")
             .and_then(Value::as_str)
             .map(sanitize_entry_filename);
-        ProjectContext { dir, lib_paths, filename }
+        ProjectContext {
+            dir,
+            lib_paths,
+            filename,
+        }
     }
 }
 
@@ -1545,7 +1605,10 @@ fn compile_project(
     let project =
         comfyc_project::load_project_from_source(virtual_entry, source.to_owned(), &ctx.lib_paths);
     if project.has_errors() {
-        return Err(dedup_web_diags(project_file_diags(&project, &project.diagnostics)));
+        return Err(dedup_web_diags(project_file_diags(
+            &project,
+            &project.diagnostics,
+        )));
     }
     let chosen = project.find_graph(graph_name);
     let decl_name = chosen
@@ -1637,9 +1700,7 @@ fn compile_source_single(
         .items
         .iter()
         .filter_map(|i| match i {
-            comfyc_syntax::ast::Item::Decl(d)
-                if d.kind == comfyc_syntax::ast::DeclKind::Graph =>
-            {
+            comfyc_syntax::ast::Item::Decl(d) if d.kind == comfyc_syntax::ast::DeclKind::Graph => {
                 Some(d.name.clone())
             }
             _ => None,
@@ -1670,15 +1731,19 @@ fn compile_source_single(
     };
 
     let workflow = if want_workflow {
-        Some(comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone()))
-            .map_err(|e| vec![emit_web_diag(format!("workflow emit failed: {e}"), source)])?)
+        Some(
+            comfyc_emit::to_workflow_json_with_source(&graph, schema, Some(embed.clone()))
+                .map_err(|e| vec![emit_web_diag(format!("workflow emit failed: {e}"), source)])?,
+        )
     } else {
         None
     };
 
     let bundle = if want_bundle {
-        Some(comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
-            .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?)
+        Some(
+            comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
+                .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?,
+        )
     } else {
         None
     };
@@ -1717,8 +1782,11 @@ fn handle_check(mut request: Request, state: &State) {
         // 複数ファイル: バッファをエントリとして依存モジュール込みで検査する。
         let dir = ctx.dir.clone().expect("checked above");
         let virtual_entry = virtual_entry_path(&dir, &ctx, &ast);
-        let project =
-            comfyc_project::load_project_from_source(virtual_entry, source.to_owned(), &ctx.lib_paths);
+        let project = comfyc_project::load_project_from_source(
+            virtual_entry,
+            source.to_owned(),
+            &ctx.lib_paths,
+        );
         diags.extend(project_file_diags(&project, &project.diagnostics));
         if !project.has_errors() {
             if let Some(schema) = &schema {
@@ -1757,8 +1825,14 @@ fn handle_compile(mut request: Request, state: &State) {
     };
     let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
     let graph_name = parsed.get("graph").and_then(Value::as_str);
-    let want_workflow = parsed.get("workflow").and_then(Value::as_bool).unwrap_or(false);
-    let want_bundle = parsed.get("bundle").and_then(Value::as_bool).unwrap_or(false);
+    let want_workflow = parsed
+        .get("workflow")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let want_bundle = parsed
+        .get("bundle")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let Some(schema) = current_schema(state) else {
         respond_json(
@@ -1773,7 +1847,14 @@ fn handle_compile(mut request: Request, state: &State) {
     };
 
     let ctx = ProjectContext::from_request(&parsed, state);
-    match compile_source(source, &schema, graph_name, want_workflow, want_bundle, &ctx) {
+    match compile_source(
+        source,
+        &schema,
+        graph_name,
+        want_workflow,
+        want_bundle,
+        &ctx,
+    ) {
         Ok(ok) => {
             let mut body = json!({
                 "prompt": ok.prompt,
@@ -2042,10 +2123,7 @@ fn handle_completion(mut request: Request, state: &State) {
         }
     };
     let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
-    let offset = parsed
-        .get("offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let schema = current_schema(state);
     // LSP サーバ (comfyc-lsp) と同一の補完ロジックをライブラリ経由で呼ぶ
     let items = comfyc_lsp::features::completion_items(source, offset, schema.as_deref());
@@ -2089,10 +2167,7 @@ fn handle_hover(mut request: Request, state: &State) {
         }
     };
     let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
-    let offset = parsed
-        .get("offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let schema = current_schema(state);
     let hover = comfyc_lsp::features::hover_at(source, offset, schema.as_deref());
     let Some(hover) = hover else {
@@ -2154,10 +2229,7 @@ fn handle_definition(mut request: Request, state: &State) {
         }
     };
     let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
-    let offset = parsed
-        .get("offset")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let definition = comfyc_lsp::features::definition_at(source, offset)
         .map(|(s, e)| json!({"start": s, "end": e}));
     respond_json(request, 200, json!({"definition": definition}));
@@ -2199,7 +2271,11 @@ fn upload_extension_ok(filename: &str) -> bool {
 fn handle_upload_image(mut request: Request, query: &str) {
     let params = query_params(query);
     let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
-        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing or invalid `server`"}),
+        );
         return;
     };
     let filename_raw = params.get("filename").cloned().unwrap_or_default();
@@ -2266,20 +2342,49 @@ fn handle_use_as_input(mut request: Request, state: &State) {
             };
             (
                 entry.server.clone(),
-                img.get("filename").and_then(Value::as_str).unwrap_or("").to_owned(),
-                img.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned(),
-                img.get("type").and_then(Value::as_str).unwrap_or("output").to_owned(),
+                img.get("filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                img.get("subfolder")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                img.get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("output")
+                    .to_owned(),
             )
         } else {
             (
-                parsed.get("server").and_then(Value::as_str).unwrap_or("").to_owned(),
-                parsed.get("filename").and_then(Value::as_str).unwrap_or("").to_owned(),
-                parsed.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned(),
-                parsed.get("type").and_then(Value::as_str).unwrap_or("output").to_owned(),
+                parsed
+                    .get("server")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                parsed
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                parsed
+                    .get("subfolder")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                parsed
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("output")
+                    .to_owned(),
             )
         };
     let Some(server) = valid_server_url(&server_raw) else {
-        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing or invalid `server`"}),
+        );
         return;
     };
     if filename.is_empty() {
@@ -2290,7 +2395,11 @@ fn handle_use_as_input(mut request: Request, state: &State) {
     let bytes = match client.download_view(&filename, &subfolder, &ty) {
         Ok(b) => b,
         Err(e) => {
-            respond_json(request, 502, json!({"error": format!("failed to fetch source image {filename}: {e}")}));
+            respond_json(
+                request,
+                502,
+                json!({"error": format!("failed to fetch source image {filename}: {e}")}),
+            );
             return;
         }
     };
@@ -2310,7 +2419,11 @@ fn handle_use_as_input(mut request: Request, state: &State) {
 fn handle_combo_options(request: Request, query: &str) {
     let params = query_params(query);
     let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
-        respond_json(request, 400, json!({"error": "missing or invalid `server`"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing or invalid `server`"}),
+        );
         return;
     };
     let class = params.get("class").cloned().unwrap_or_default();
@@ -2325,12 +2438,20 @@ fn handle_combo_options(request: Request, query: &str) {
         Ok(r) => match r.into_json() {
             Ok(v) => v,
             Err(e) => {
-                respond_json(request, 502, json!({"error": format!("invalid object_info JSON: {e}")}));
+                respond_json(
+                    request,
+                    502,
+                    json!({"error": format!("invalid object_info JSON: {e}")}),
+                );
                 return;
             }
         },
         Err(e) => {
-            respond_json(request, 502, json!({"error": format!("failed to fetch {url}: {e}")}));
+            respond_json(
+                request,
+                502,
+                json!({"error": format!("failed to fetch {url}: {e}")}),
+            );
             return;
         }
     };
@@ -2343,8 +2464,29 @@ fn handle_combo_options(request: Request, query: &str) {
 }
 
 /// `/object_info` から1入力の COMBO 選択肢を取り出す。
-/// 形式: `[["a", ...], {...}]` / `["COMBO", {"options": [...]}]`。
+/// 形式: `[["a", ...], {...}]` / `["COMBO", {"options": [...]}]` /
+/// `["COMFY_DYNAMICCOMBO_V3", {"options": [{"key": ..., "inputs": ...}]}]` (キーを返す)。
+/// `input` は DYNAMICCOMBO サブ入力のドット名 (`model.resolution`) も可。
 fn combo_options_from_object_info(v: &Value, class: &str, input: &str) -> Vec<Value> {
+    fn options_of(spec: &Value) -> Option<Vec<Value>> {
+        let arr = spec.as_array()?;
+        if let Some(Value::Array(opts)) = arr.first() {
+            return Some(opts.clone());
+        }
+        let opts = arr
+            .get(1)
+            .and_then(|o| o.pointer("/options"))
+            .and_then(Value::as_array)?;
+        // DYNAMICCOMBO の選択肢オブジェクトはキー文字列に寄せる。
+        Some(
+            opts.iter()
+                .map(|item| match item.get("key").and_then(Value::as_str) {
+                    Some(k) => json!(k),
+                    None => item.clone(),
+                })
+                .collect(),
+        )
+    }
     for section in ["required", "optional"] {
         let Some(spec) = v
             .get(class)
@@ -2352,28 +2494,63 @@ fn combo_options_from_object_info(v: &Value, class: &str, input: &str) -> Vec<Va
         else {
             continue;
         };
-        if let Some(arr) = spec.as_array() {
-            if let Some(Value::Array(opts)) = arr.first() {
-                return opts.clone();
-            }
-            if let Some(opts) = arr
-                .get(1)
-                .and_then(|o| o.pointer("/options"))
-                .and_then(Value::as_array)
-            {
-                return opts.clone();
+        if let Some(opts) = options_of(spec) {
+            return opts;
+        }
+    }
+    // ドット名: 親 DYNAMICCOMBO の選択肢を辿ってサブ入力仕様を探す。
+    if let Some((head, rest)) = input.split_once('.') {
+        for section in ["required", "optional"] {
+            let Some(spec) = v
+                .get(class)
+                .and_then(|c| c.pointer(&format!("/input/{section}/{head}")))
+            else {
+                continue;
+            };
+            if let Some(sub) = find_dynamic_sub_spec(spec, rest) {
+                if let Some(opts) = options_of(sub) {
+                    return opts;
+                }
             }
         }
     }
     Vec::new()
 }
 
+/// DYNAMICCOMBO 仕様の全選択肢からドットパス (`resolution`、`codec.encoding`) の
+/// サブ入力仕様を探す。
+fn find_dynamic_sub_spec<'a>(spec: &'a Value, rest: &str) -> Option<&'a Value> {
+    let arr = spec.as_array()?;
+    let ty = arr.first()?.as_str()?;
+    if !ty.starts_with("COMFY_DYNAMICCOMBO_") {
+        return None;
+    }
+    let options = arr.get(1)?.pointer("/options")?.as_array()?;
+    let (head, tail) = match rest.split_once('.') {
+        Some((h, t)) => (h, Some(t)),
+        None => (rest, None),
+    };
+    for choice in options {
+        for group in ["required", "optional"] {
+            if let Some(sub) = choice.pointer(&format!("/inputs/{group}/{head}")) {
+                return match tail {
+                    None => Some(sub),
+                    Some(t) => match find_dynamic_sub_spec(sub, t) {
+                        Some(found) => Some(found),
+                        None => continue,
+                    },
+                };
+            }
+        }
+    }
+    None
+}
+
 fn schema_const_plain(v: &comfyc_schema::ConstValue) -> Value {
     use comfyc_schema::ConstValue as C;
     match v {
         C::Int(n) => json!(n),
-        C::Float(f) => serde_json::Number::from_f64(*f)
-            .map_or(Value::Null, Value::Number),
+        C::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
         C::Str(s) => json!(s),
         C::Bool(b) => json!(b),
         C::List(items) => json!(items.iter().map(schema_const_plain).collect::<Vec<_>>()),
@@ -2461,7 +2638,11 @@ fn handle_node_detail(request: Request, state: &State, query: &str) {
         return;
     };
     let Some(ns) = schema.get(&name) else {
-        respond_json(request, 404, json!({"error": format!("unknown node class: {name}")}));
+        respond_json(
+            request,
+            404,
+            json!({"error": format!("unknown node class: {name}")}),
+        );
         return;
     };
     let mut inputs: Vec<Value> = ns
@@ -2522,7 +2703,11 @@ fn handle_run(mut request: Request, state: &State) {
         .trim_end_matches('/')
         .to_owned();
     if server.is_empty() {
-        respond_json(request, 400, json!({"error": "missing `server`", "diagnostics": []}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing `server`", "diagnostics": []}),
+        );
         return;
     }
     let graph_name = parsed
@@ -2548,21 +2733,21 @@ fn handle_run(mut request: Request, state: &State) {
     };
 
     let ctx = ProjectContext::from_request(&parsed, state);
-    let compiled =
-        match compile_source(&source, &schema, graph_name.as_deref(), false, false, &ctx) {
-            Ok(ok) => ok,
-            Err(diags) => {
-                respond_json(
-                    request,
-                    400,
-                    json!({
-                        "error": "compile failed",
-                        "diagnostics": web_diags_to_json(&diags),
-                    }),
-                );
-                return;
-            }
-        };
+    let compiled = match compile_source(&source, &schema, graph_name.as_deref(), false, false, &ctx)
+    {
+        Ok(ok) => ok,
+        Err(diags) => {
+            respond_json(
+                request,
+                400,
+                json!({
+                    "error": "compile failed",
+                    "diagnostics": web_diags_to_json(&diags),
+                }),
+            );
+            return;
+        }
+    };
 
     let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
     let job_id = spawn_run_job(state, server, compiled.prompt, timeout_secs, meta);
@@ -2639,7 +2824,11 @@ fn handle_submit(mut request: Request, state: &State) {
         return;
     };
     if prompt.as_object().is_none_or(|o| o.is_empty()) {
-        respond_json(request, 400, json!({"error": "`prompt` must be a non-empty object"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "`prompt` must be a non-empty object"}),
+        );
         return;
     }
     let server = parsed
@@ -2679,14 +2868,22 @@ fn run_job(
     let result = client.submit_and_wait_with_progress(&prompt, timeout, &mut |ev| {
         let mut j = progress_job.lock().unwrap();
         match ev {
-            comfyc_client::ProgressEvent::Progress { value, max, node, prompt_id } => {
+            comfyc_client::ProgressEvent::Progress {
+                value,
+                max,
+                node,
+                prompt_id,
+            } => {
                 j.progress = Some(json!({"value": value, "max": max, "node": node}));
                 j.message = format!("running {value}/{max}");
                 if let Some(pid) = prompt_id {
                     j.prompt_id = Some(pid.clone());
                 }
             }
-            comfyc_client::ProgressEvent::Executing { node: Some(n), prompt_id } => {
+            comfyc_client::ProgressEvent::Executing {
+                node: Some(n),
+                prompt_id,
+            } => {
                 j.message = format!("executing node {n}");
                 if let Some(pid) = prompt_id {
                     j.prompt_id = Some(pid.clone());
@@ -2712,7 +2909,9 @@ fn run_job(
         Ok(entry) => Ok(entry),
         Err(comfyc_client::ClientError::WebSocket(_)) => {
             // WS 不可時は投入前に戻っているため、ポーリング方式で再投入する (CLI と同等)
-            set_job(&job, |j| j.message = "websocket unavailable; falling back to polling".to_owned());
+            set_job(&job, |j| {
+                j.message = "websocket unavailable; falling back to polling".to_owned()
+            });
             match client.submit_prompt(&prompt) {
                 Ok(prompt_id) => {
                     set_job(&job, |j| {
@@ -2758,14 +2957,15 @@ fn run_job(
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned(),
-                        label: meta.get("label").and_then(Value::as_str).unwrap_or("").to_owned(),
+                        label: meta
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
                         values: meta.get("values").cloned().unwrap_or(json!({})),
                         prompt: prompt.clone(),
                         images: images_from_entry(&entry),
-                        batch: meta
-                            .get("batch")
-                            .cloned()
-                            .filter(|b| b.is_object()),
+                        batch: meta.get("batch").cloned().filter(|b| b.is_object()),
                     };
                     let mut store = ctx.store.lock().unwrap();
                     store.push_history(entry);
@@ -2823,7 +3023,10 @@ fn job_to_json(job_id: &str, job: &Job) -> Value {
         for image in images_from_entry(entry) {
             let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
             let subfolder = image.get("subfolder").and_then(Value::as_str).unwrap_or("");
-            let ty = image.get("type").and_then(Value::as_str).unwrap_or("output");
+            let ty = image
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("output");
             // 画像は comfyc-web 経由で配信する (ブラウザから ComfyUI を
             // 直接叩くと Origin チェックで 403 になるため)
             let url = format!(
@@ -2876,14 +3079,28 @@ fn handle_view(request: Request, state: &State, query: &str) {
     let params = query_params(query);
     let job_id = params.get("job").map(String::as_str).unwrap_or("");
     let filename = params.get("filename").map(String::as_str).unwrap_or("");
-    let server_param = params.get("server").map(String::as_str).unwrap_or("").trim();
+    let server_param = params
+        .get("server")
+        .map(String::as_str)
+        .unwrap_or("")
+        .trim();
     if filename.is_empty() || (job_id.is_empty() && server_param.is_empty()) {
-        respond_text(request, 400, "text/plain; charset=utf-8", "missing job/server or filename");
+        respond_text(
+            request,
+            400,
+            "text/plain; charset=utf-8",
+            "missing job/server or filename",
+        );
         return;
     }
     let server = if !server_param.is_empty() {
         if !(server_param.starts_with("http://") || server_param.starts_with("https://")) {
-            respond_text(request, 400, "text/plain; charset=utf-8", "invalid server url");
+            respond_text(
+                request,
+                400,
+                "text/plain; charset=utf-8",
+                "invalid server url",
+            );
             return;
         }
         server_param.trim_end_matches('/').to_owned()
@@ -2903,11 +3120,9 @@ fn handle_view(request: Request, state: &State, query: &str) {
     let client = comfyc_client::Client::new(server);
     match client.download_view(filename, subfolder, ty) {
         Ok(bytes) => {
-            let header = Header::from_bytes(
-                &b"Content-Type"[..],
-                content_type_for(filename).as_bytes(),
-            )
-            .unwrap();
+            let header =
+                Header::from_bytes(&b"Content-Type"[..], content_type_for(filename).as_bytes())
+                    .unwrap();
             let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
             let resp = Response::from_data(bytes)
                 .with_header(header)
@@ -3037,7 +3252,14 @@ mod tests {
         );
         assert_eq!(
             input_files_from_object_info(&v, "all"),
-            vec!["clip.mp4", "custom.flac", "custom.png", "old.mov", "song.wav", "voice.mp3"]
+            vec![
+                "clip.mp4",
+                "custom.flac",
+                "custom.png",
+                "old.mov",
+                "song.wav",
+                "voice.mp3"
+            ]
         );
         assert!(input_files_from_object_info(&v, "image") == vec!["custom.png"]);
     }
@@ -3065,5 +3287,43 @@ mod tests {
             v["images"][0]["url"],
             "/api/view?job=job-1&filename=a%201.png&subfolder=sub&type=output"
         );
+    }
+
+    #[test]
+    fn combo_options_extracts_dynamiccombo_keys_and_subs() {
+        let v = json!({
+            "Extender": {
+                "input": { "required": {
+                    "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "a", "inputs": {"required": {
+                            "resolution": ["COMBO", {"options": ["720P", "1080P"]}]
+                        }}},
+                        {"key": "b", "inputs": {"required": {}}}
+                    ]}]
+                }}
+            }
+        });
+        // 親: 選択肢オブジェクトからキーを取り出す
+        assert_eq!(
+            combo_options_from_object_info(&v, "Extender", "model"),
+            vec![json!("a"), json!("b")]
+        );
+        // サブ入力 (ドット名): 選択肢を辿って COMBO 候補を返す
+        assert_eq!(
+            combo_options_from_object_info(&v, "Extender", "model.resolution"),
+            vec![json!("720P"), json!("1080P")]
+        );
+        // 生JSON走査のファイル抽出でもキーを拾える
+        let ext = json!({
+            "Extender": {
+                "input": { "required": {
+                    "model": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                        {"key": "clip.mp4", "inputs": {"required": {}}}
+                    ]}]
+                }}
+            }
+        });
+        let spec = ext.pointer("/Extender/input/required/model").unwrap();
+        assert_eq!(combo_options_of(spec), vec!["clip.mp4"]);
     }
 }

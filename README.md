@@ -496,7 +496,6 @@ cargo test --workspace
 M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行っています。
 一方で、次の制限があります（詳細は [docs/PROGRESS.md](docs/PROGRESS.md)）。
 
-- `COMFY_DYNAMICCOMBO_V3` のサブ入力（例: `size_mode = "custom"` の width/height）は未表現
 - `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる
 - 言語にファイル読み込み（read file）は無い。読み込みは ComfyUI ノード側で行う（FAQ 参照）
 - M2 完了条件（実行可能 workflow 20 本の移植と実行同値）は未達成

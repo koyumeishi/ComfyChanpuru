@@ -37,11 +37,23 @@ pub enum Ty {
     Bool,
     /// seed 専用型 (`random` / `fixed(n)` / `increment(from)`)。
     Seed,
-    RefinedInt { min: Option<i64>, max: Option<i64> },
-    RefinedFloat { min: Option<f64>, max: Option<f64>, max_exclusive: bool },
-    RefinedStr { min_len: Option<usize>, max_len: Option<usize> },
+    RefinedInt {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    RefinedFloat {
+        min: Option<f64>,
+        max: Option<f64>,
+        max_exclusive: bool,
+    },
+    RefinedStr {
+        min_len: Option<usize>,
+        max_len: Option<usize>,
+    },
     /// COMBO の候補集合。
-    Enum { options: Vec<SchemaConst> },
+    Enum {
+        options: Vec<SchemaConst>,
+    },
     /// remote COMBO の widget 型 (値は検査しない)。
     RemoteStr,
     List(Box<Ty>),
@@ -93,7 +105,11 @@ impl fmt::Display for Ty {
             Ty::RefinedInt { min, max } => {
                 write!(f, "int<{}..={}>", fmt_i64(min), fmt_i64(max))
             }
-            Ty::RefinedFloat { min, max, max_exclusive } => {
+            Ty::RefinedFloat {
+                min,
+                max,
+                max_exclusive,
+            } => {
                 if *max_exclusive {
                     write!(f, "float<{}..{}>", fmt_f64(min), fmt_f64(max))
                 } else {
@@ -101,7 +117,12 @@ impl fmt::Display for Ty {
                 }
             }
             Ty::RefinedStr { min_len, max_len } => {
-                write!(f, "str<len in {}..={}>", fmt_usize(min_len), fmt_usize(max_len))
+                write!(
+                    f,
+                    "str<len in {}..={}>",
+                    fmt_usize(min_len),
+                    fmt_usize(max_len)
+                )
             }
             Ty::Enum { options } => {
                 let shown: Vec<String> = options
@@ -125,8 +146,7 @@ impl fmt::Display for Ty {
                 write!(f, "({})", parts.join(", "))
             }
             Ty::Record(fields) => {
-                let parts: Vec<String> =
-                    fields.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+                let parts: Vec<String> = fields.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                 write!(f, "{{{}}}", parts.join(", "))
             }
             Ty::Raw(inner) => write!(f, "Unchecked<{inner}>"),
@@ -166,9 +186,7 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
             }
         }
         TypeKind::Refined { base, refinement } => refined_ty(base, refinement),
-        TypeKind::Tuple(items) => {
-            Ty::Tuple(items.iter().map(ty_from_type_expr).collect())
-        }
+        TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_from_type_expr).collect()),
         TypeKind::Record(fields) => Ty::Record(
             fields
                 .iter()
@@ -196,12 +214,29 @@ fn name_ty(name: &str) -> Ty {
 
 fn refined_ty(base: &str, refinement: &Refinement) -> Ty {
     match (base, refinement) {
-        ("int", Refinement::Range { min, max, inclusive_end }) => Ty::RefinedInt {
+        (
+            "int",
+            Refinement::Range {
+                min,
+                max,
+                inclusive_end,
+            },
+        ) => Ty::RefinedInt {
             min: min.as_ref().and_then(numlit_i64),
             // 排他上限 `..<max>` は max-1 を包括的上限にする (仕様 §3.3)。
-            max: max.as_ref().and_then(numlit_i64).map(|v| if *inclusive_end { v } else { v - 1 }),
+            max: max
+                .as_ref()
+                .and_then(numlit_i64)
+                .map(|v| if *inclusive_end { v } else { v - 1 }),
         },
-        ("float", Refinement::Range { min, max, inclusive_end }) => Ty::RefinedFloat {
+        (
+            "float",
+            Refinement::Range {
+                min,
+                max,
+                inclusive_end,
+            },
+        ) => Ty::RefinedFloat {
             min: min.as_ref().and_then(numlit_f64),
             max: max.as_ref().and_then(numlit_f64),
             max_exclusive: !inclusive_end,
