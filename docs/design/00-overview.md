@@ -39,8 +39,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | `comfyc-lsp` | 診断・補完・hover・定義ジャンプ・整形 |
 | `*.prompt.json` | ComfyUI API 形式 (`POST /prompt`) |
 | `*.workflow.json` | GUI で開ける UI 形式 |
-| `*.bundle.json` | 生成アプリ用 (グラフ + パラメータスキーマ) |
-| 生成アプリ | bundle を読み、パラメータ UI を自動生成して実行 |
+| `*.recipe.json` | 生成アプリ用 (グラフ + パラメータスキーマ) |
+| 生成アプリ | recipe を読み、パラメータ UI を自動生成して実行 |
 
 ---
 
@@ -68,7 +68,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | **M2** | JSON 出力の完成 | 実在ワークフロー 20 本が compile → 実行で同結果 |
 | **M3** | LSP | VSCode/Neovim で補完・診断・hover が動く |
 | **M4** | 逆変換 — **廃止** | 一方向化に伴い撤去 (デバッグは `--debug-map` で代替) |
-| **M5** | bundle + 生成アプリ | パラメータ UI 自動生成で画像生成できる |
+| **M5** | recipe + 生成アプリ | パラメータ UI 自動生成で画像生成できる |
 
 ---
 
@@ -113,8 +113,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
       formatting + completion + hover + signature help + 定義ジャンプ +
       document symbols。
       残りは salsa による増分パースとエディタ実機確認
-- [x] M5 基盤 — bundle.json 出力 (`comfyc compile --bundle`) と `comfyc-client`
+- [x] M5 基盤 — recipe.json 出力 (`comfyc compile --recipe`) と `comfyc-client`
       (submit / history / download / WebSocket 進捗) + `comfyc run`
       (WS 進捗表示、接続失敗時は履歴ポーリングへ自動フォールバック) +
-      Web アプリ `comfyc-web` (bundle→フォーム自動生成→実行→結果表示)。
+      Web アプリ `comfyc-web` (recipe→フォーム自動生成→実行→結果表示)。
       実サーバでE2E検証済み。残りはアプリの見た目・永続化

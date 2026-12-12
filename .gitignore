@@ -7,5 +7,5 @@ target/
 *.log
 *.bak
 
-# comfyc-web の generate ストア (bundle ライブラリ + 履歴 / 既定のデータディレクトリ)
+# comfyc-web の generate ストア (recipe ライブラリ + 履歴 / 既定のデータディレクトリ)
 .comfyc-web/

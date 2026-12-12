@@ -447,7 +447,7 @@ pub enum InputValue {
     Const(ConstValue),
     /// 別ノードの出力へのリンク (slot は出力インデックス)。
     Link { node: NodeId, slot: u32 },
-    /// アプリ側パラメータの穴 (bundle.json で差し替えられる)。
+    /// アプリ側パラメータの穴 (recipe.json で差し替えられる)。
     /// `format` は color param の `.to_str(fmt = ...)` による出力形式指定
     /// (emit / apply_params が正規化済み hex から変換する)。通常は None。
     Param {
@@ -490,9 +490,9 @@ pub struct Param {
     /// 型の文字列表現 (基本名。`int<64..=2048>` の絞り込みは下記 min/max へ)。
     pub ty: String,
     /// prompt.json への暫定値。None の場合は入力自体を出力しない
-    /// (bundle 化時に json_path で解決するため、M0 では未使用を許容)。
+    /// (recipe 化時に json_path で解決するため、M0 では未使用を許容)。
     pub default: Option<ConstValue>,
-    /// 宣言型の絞り込み範囲の下限 (`int<64..=2048>` の 64)。bundle の
+    /// 宣言型の絞り込み範囲の下限 (`int<64..=2048>` の 64)。recipe の
     /// slider 範囲として widget 側の範囲と交差させて使う。
     #[serde(default)]
     pub min: Option<ConstValue>,
@@ -517,11 +517,11 @@ pub struct Param {
     pub format: Option<String>,
 }
 
-/// bool パラメータの `if` 条件で切り替わるバリアントグラフ (bundle toggle)。
+/// bool パラメータの `if` 条件で切り替わるバリアントグラフ (recipe toggle)。
 ///
-/// コンパイル結果 (prompt / workflow / bundle の既定グラフ) は常に宣言の
+/// コンパイル結果 (prompt / workflow / recipe の既定グラフ) は常に宣言の
 /// 既定値で決定的に1つだけ生成し、他の分岐はバリアントとしてここに残す。
-/// bundle 化時に各バリアントも prompt 形式へ変換され、生成アプリが
+/// recipe 化時に各バリアントも prompt 形式へ変換され、生成アプリが
 /// トグル値に応じて選んでパラメータをパッチする。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphVariant {

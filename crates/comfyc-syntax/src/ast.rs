@@ -187,6 +187,9 @@ pub enum ExprKind {
         args: Vec<Arg>,
     },
     List(Vec<Expr>),
+    /// レコードリテラル `{field: expr, ...}` (`fn` の複数戻り値などに使う)。
+    /// フィールド名・その Span・値式の組を宣言順に保持する。
+    Record(Vec<(String, Span, Expr)>),
     /// 範囲式 `a..b` / `a..=b`。コンパイル時のリスト展開専用
     /// (型検査層で `list<int>` の定数に展開される。`inclusive` は `..=` のとき true)。
     Range {

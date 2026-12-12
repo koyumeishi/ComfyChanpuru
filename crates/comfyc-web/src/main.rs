@@ -1,11 +1,14 @@
 //! `comfyc-web`: ComfyChanpuru の Web アプリ。
 //!
 //! - `/` — ComfyChanpuru Editor: `.chanpuru` を編集し、サーバ側で検査・コンパイルして
-//!   prompt/workflow/bundle JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
-//! - `/generate` — bundle.json の param フォームから生成するアプリ。
-//!   よく使う bundle をライブラリとして保存して切り替えられ (file / paste /
+//!   prompt/workflow/recipe JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
+//! - `/generate` — recipe.json の param フォームから生成するアプリ。
+//!   よく使う recipe をライブラリとして保存して切り替えられ (file / paste /
 //!   editor からの handoff で投入)、生成履歴はギャラリーとして振り返れる。
 //!   画像の実ファイルは保持せず、ComfyUI サーバの `/view` を都度プロキシ取得する。
+//!   また `--recipe-dir` / `$COMFYC_RECIPE_DIR` (既定 `./recipes`) 配下の
+//!   recipe ツリー (階層フォルダ＋説明＋生成例) からも recipe を選んで
+//!   生成できる (design/03 §4.1)。
 //!
 //! 実行はサーバ側 (`comfyc-client`) 経由で行うためブラウザの CORS に依存しない。
 //! 投入はジョブとして別スレッドで実行し、`GET /api/jobs/<id>` で進捗を引く。
@@ -38,7 +41,7 @@ const GENERATE_HTML: &str = include_str!("generate.html");
 #[command(
     name = "comfyc-web",
     version,
-    about = "ComfyChanpuru web app: editor + bundle generator"
+    about = "ComfyChanpuru web app: editor + recipe generator"
 )]
 struct Args {
     /// リッスンポート (0 = 空きポートを自動選択)
@@ -51,7 +54,7 @@ struct Args {
     /// `./comfyui.object_info.json` かリポジトリ内フィクスチャ)
     #[arg(long = "schema")]
     schema: Option<PathBuf>,
-    /// generate 用の保存先ディレクトリ (bundle ライブラリ + 履歴の JSON ストア)。
+    /// generate 用の保存先ディレクトリ (recipe ライブラリ + 履歴の JSON ストア)。
     /// 省略時は `$COMFYC_WEB_DATA_DIR`、無ければ `./.comfyc-web`。
     #[arg(long = "data-dir")]
     data_dir: Option<PathBuf>,
@@ -63,6 +66,11 @@ struct Args {
     /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ (複数指定可)
     #[arg(long = "lib-path")]
     lib_path: Vec<PathBuf>,
+    /// generate 用 Recipe の探索ルート (複数指定可)。配下を再帰走査し、
+    /// `*.chanpuru` を直下に持つディレクトリが Recipe の置き場になる。
+    /// 省略時は `$COMFYC_RECIPE_DIR`、無ければ `./recipes` (design/03 §4.1)。
+    #[arg(long = "recipe-dir")]
+    recipe_dir: Vec<PathBuf>,
 }
 
 /// 複数ファイルプロジェクトの設定 (実行時に変更可能)。
@@ -77,13 +85,16 @@ struct State {
     schema_path: Option<PathBuf>,
     jobs: Arc<Mutex<HashMap<String, Arc<Mutex<Job>>>>>,
     job_seq: AtomicU64,
-    /// bundle ライブラリ + 生成履歴のストア (ファイルへ永続化、書き込み失敗時はメモリのみ)。
+    /// recipe ライブラリ + 生成履歴のストア (ファイルへ永続化、書き込み失敗時はメモリのみ)。
     store: Arc<Mutex<GenerateStore>>,
     store_path: PathBuf,
-    /// editor → generate の bundle 引き継ぎ (1回だけ読めるメモリ上の受け渡し)。
+    /// editor → generate の recipe 引き継ぎ (1回だけ読めるメモリ上の受け渡し)。
     handoffs: Arc<Mutex<HashMap<String, Handoff>>>,
     /// 複数ファイルプロジェクトの設定 (ディレクトリとライブラリ探索パス)。
     project: Arc<Mutex<ProjectSettings>>,
+    /// generate 用 Recipe の探索ルート (起動時に決まる。Recipe はファイルから
+    /// 毎回発見されるため、編集は再起動なしで反映される)。
+    recipe_dirs: Vec<PathBuf>,
 }
 
 #[derive(Default)]
@@ -95,15 +106,15 @@ struct Job {
     entry: Option<Value>,
     error: Option<String>,
     server: String,
-    /// generate 投入時のメタ情報 ({bundleName, bundleId, label, values})。
+    /// generate 投入時のメタ情報 ({recipeName, recipeId, label, values})。
     /// 成功時に履歴へ記録される。editor の run では None。
     meta: Option<Value>,
 }
 
-/// editor から generate へ渡す bundle (リダイレクト直後に1回だけ取得できる)。
+/// editor から generate へ渡す recipe (リダイレクト直後に1回だけ取得できる)。
 #[derive(Clone)]
 struct Handoff {
-    bundle: Value,
+    recipe: Value,
     server: String,
     name: String,
     created_at: u64,
@@ -131,6 +142,7 @@ fn main() {
             }
         }
     }
+    let recipe_dirs = resolve_recipe_dirs(&args.recipe_dir);
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
         schema_path,
@@ -143,6 +155,7 @@ fn main() {
             dir: project_dir,
             lib_paths,
         })),
+        recipe_dirs,
     });
     let server = Server::http((args.host.as_str(), args.port)).expect("bind comfyc-web server");
     // 起動ログは stdout へベストエフォートで出す (パイプ切断時に落とさない)
@@ -185,12 +198,20 @@ fn main() {
             }
         }
         {
+            let joined: Vec<String> = state
+                .recipe_dirs
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            let _ = writeln!(out, "  recipe dirs: {}", joined.join(", "));
+        }
+        {
             let store = state.store.lock().unwrap();
             let _ = writeln!(
                 out,
-                "  generate store: {} ({} bundles, {} history entries)",
+                "  generate store: {} ({} recipes, {} history entries)",
                 state.store_path.display(),
-                store.bundles.len(),
+                store.recipes.len(),
                 store.history.len()
             );
         }
@@ -253,6 +274,25 @@ fn resolve_data_dir(arg: Option<&std::path::Path>) -> PathBuf {
     PathBuf::from(".comfyc-web")
 }
 
+/// Recipe 探索ルートの決定: `--recipe-dir` (繰り返し可) + `$COMFYC_RECIPE_DIR`
+/// (PATH 区切り)。どちらも無ければ `./recipes`。
+fn resolve_recipe_dirs(arg: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = arg.to_vec();
+    if let Ok(env) = std::env::var("COMFYC_RECIPE_DIR") {
+        if !env.trim().is_empty() {
+            for p in std::env::split_paths(&env) {
+                if !dirs.contains(&p) {
+                    dirs.push(p);
+                }
+            }
+        }
+    }
+    if dirs.is_empty() {
+        dirs.push(PathBuf::from("recipes"));
+    }
+    dirs
+}
+
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -279,26 +319,26 @@ fn query_params(query: &str) -> HashMap<String, String> {
 }
 
 // ---------------------------------------------------------------------------
-// generate ストア: bundle ライブラリ + 生成履歴 (JSON ファイルへ永続化)
+// generate ストア: recipe ライブラリ + 生成履歴 (JSON ファイルへ永続化)
 // ---------------------------------------------------------------------------
 //
 // 画像の実バイト列は保持しない。履歴は「どの ComfyUI サーバの・どのファイルが・
 // どんな入力で生まれたか」のメタデータだけを残し、画像は表示時に
 // `/api/view?server=...` プロキシ経由で ComfyUI へ取りに行く。
 
-/// 保存できる bundle の上限件数 (超過時は更新の古いものから間引く)。
-const MAX_BUNDLES: usize = 100;
+/// 保存できる recipe の上限件数 (超過時は更新の古いものから間引く)。
+const MAX_RECIPES: usize = 100;
 /// 保持する生成履歴の上限件数 (超過時は古いものから間引く)。
 const MAX_HISTORY: usize = 200;
-/// 1 bundle あたりの JSON サイズ上限 (およその上限として文字列長で測る)。
-const MAX_BUNDLE_BYTES: usize = 2_000_000;
+/// 1 recipe あたりの JSON サイズ上限 (およその上限として文字列長で測る)。
+const MAX_RECIPE_BYTES: usize = 2_000_000;
 /// 同時に保持する handoff (editor → generate の受け渡し) の上限。
 const MAX_HANDOFFS: usize = 20;
 
-struct SavedBundle {
+struct SavedRecipe {
     id: String,
     name: String,
-    bundle: Value,
+    recipe: Value,
     created_at: u64,
     updated_at: u64,
 }
@@ -308,8 +348,8 @@ struct HistoryEntry {
     created_at: u64,
     server: String,
     prompt_id: Option<String>,
-    bundle_id: Option<String>,
-    bundle_name: String,
+    recipe_id: Option<String>,
+    recipe_name: String,
     label: String,
     values: Value,
     prompt: Value,
@@ -321,24 +361,24 @@ struct HistoryEntry {
 
 #[derive(Default)]
 struct GenerateStore {
-    bundles: Vec<SavedBundle>,
+    recipes: Vec<SavedRecipe>,
     history: Vec<HistoryEntry>,
 }
 
 impl GenerateStore {
-    fn bundle_to_json(b: &SavedBundle) -> Value {
+    fn recipe_to_json(b: &SavedRecipe) -> Value {
         json!({
             "id": b.id,
             "name": b.name,
-            "bundle": b.bundle,
+            "recipe": b.recipe,
             "createdAt": b.created_at,
             "updatedAt": b.updated_at,
         })
     }
 
-    fn bundle_summary_json(b: &SavedBundle) -> Value {
+    fn recipe_summary_json(b: &SavedRecipe) -> Value {
         let param_count = b
-            .bundle
+            .recipe
             .get("params")
             .and_then(Value::as_array)
             .map(|a| a.len())
@@ -349,7 +389,7 @@ impl GenerateStore {
             "createdAt": b.created_at,
             "updatedAt": b.updated_at,
             "paramCount": param_count,
-            "metaName": b.bundle.get("meta").and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or(""),
+            "metaName": b.recipe.get("meta").and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or(""),
         })
     }
 
@@ -376,8 +416,8 @@ impl GenerateStore {
             "createdAt": h.created_at,
             "server": h.server,
             "promptId": h.prompt_id,
-            "bundleId": h.bundle_id,
-            "bundleName": h.bundle_name,
+            "recipeId": h.recipe_id,
+            "recipeName": h.recipe_name,
             "label": h.label,
             "values": h.values,
             "images": images,
@@ -398,8 +438,8 @@ impl GenerateStore {
             "createdAt": h.created_at,
             "server": h.server,
             "promptId": h.prompt_id,
-            "bundleId": h.bundle_id,
-            "bundleName": h.bundle_name,
+            "recipeId": h.recipe_id,
+            "recipeName": h.recipe_name,
             "label": h.label,
             "values": h.values,
             "prompt": h.prompt,
@@ -435,9 +475,9 @@ impl GenerateStore {
                 .unwrap_or("")
                 .to_owned(),
             prompt_id: v.get("promptId").and_then(Value::as_str).map(str::to_owned),
-            bundle_id: v.get("bundleId").and_then(Value::as_str).map(str::to_owned),
-            bundle_name: v
-                .get("bundleName")
+            recipe_id: v.get("recipeId").and_then(Value::as_str).map(str::to_owned),
+            recipe_name: v
+                .get("recipeName")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
@@ -459,46 +499,46 @@ impl GenerateStore {
         self.history.truncate(MAX_HISTORY);
     }
 
-    /// bundle を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
+    /// recipe を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
     /// 追加/更新後のエントリ (コピー) を返す。
-    fn upsert_bundle(&mut self, id: String, name: String, bundle: Value, now: u64) -> SavedBundle {
-        if let Some(existing) = self.bundles.iter_mut().find(|b| b.id == id) {
+    fn upsert_recipe(&mut self, id: String, name: String, recipe: Value, now: u64) -> SavedRecipe {
+        if let Some(existing) = self.recipes.iter_mut().find(|b| b.id == id) {
             existing.name = name;
-            existing.bundle = bundle;
+            existing.recipe = recipe;
             existing.updated_at = now;
         } else {
-            self.bundles.push(SavedBundle {
+            self.recipes.push(SavedRecipe {
                 id: id.clone(),
                 name,
-                bundle,
+                recipe,
                 created_at: now,
                 updated_at: now,
             });
-            while self.bundles.len() > MAX_BUNDLES {
+            while self.recipes.len() > MAX_RECIPES {
                 let pos = self
-                    .bundles
+                    .recipes
                     .iter()
                     .enumerate()
                     .min_by_key(|(_, b)| b.updated_at)
                     .map(|(i, _)| i)
                     .unwrap_or(0);
-                self.bundles.remove(pos);
+                self.recipes.remove(pos);
             }
         }
-        self.bundles
+        self.recipes
             .iter()
             .find(|b| b.id == id)
-            .map(|b| SavedBundle {
+            .map(|b| SavedRecipe {
                 id: b.id.clone(),
                 name: b.name.clone(),
-                bundle: b.bundle.clone(),
+                recipe: b.recipe.clone(),
                 created_at: b.created_at,
                 updated_at: b.updated_at,
             })
-            .unwrap_or_else(|| SavedBundle {
+            .unwrap_or_else(|| SavedRecipe {
                 id,
                 name: String::new(),
-                bundle: Value::Null,
+                recipe: Value::Null,
                 created_at: now,
                 updated_at: now,
             })
@@ -517,22 +557,22 @@ fn load_store(path: &std::path::Path) -> GenerateStore {
         return GenerateStore::default();
     };
     let mut store = GenerateStore::default();
-    if let Some(bundles) = v.get("bundles").and_then(Value::as_array) {
-        for b in bundles {
-            let (Some(id), Some(bundle)) = (
+    if let Some(recipes) = v.get("recipes").and_then(Value::as_array) {
+        for b in recipes {
+            let (Some(id), Some(recipe)) = (
                 b.get("id").and_then(Value::as_str),
-                b.get("bundle").cloned(),
+                b.get("recipe").cloned(),
             ) else {
                 continue;
             };
-            store.bundles.push(SavedBundle {
+            store.recipes.push(SavedRecipe {
                 id: id.to_owned(),
                 name: b
                     .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
-                bundle,
+                recipe,
                 created_at: b.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
                 updated_at: b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
             });
@@ -553,7 +593,7 @@ fn load_store(path: &std::path::Path) -> GenerateStore {
 fn save_store(path: &std::path::Path, store: &GenerateStore) {
     let value = json!({
         "version": 1,
-        "bundles": store.bundles.iter().map(GenerateStore::bundle_to_json).collect::<Vec<_>>(),
+        "recipes": store.recipes.iter().map(GenerateStore::recipe_to_json).collect::<Vec<_>>(),
         "history": store.history.iter().map(GenerateStore::history_to_stored_json).collect::<Vec<_>>(),
     });
     if let Some(parent) = path.parent() {
@@ -572,30 +612,30 @@ fn save_store_locked(state: &State, store: &GenerateStore) {
     save_store(&state.store_path, store);
 }
 
-/// bundle の形を検証し、正規化して返す (保存・handoff 共用)。
+/// recipe の形を検証し、正規化して返す (保存・handoff 共用)。
 /// `graph` (非空のオブジェクト) が必須で、`params` が無ければ空配列を補う。
-fn validate_bundle(bundle: &Value) -> Result<Value, String> {
-    let obj = bundle
+fn validate_recipe(recipe: &Value) -> Result<Value, String> {
+    let obj = recipe
         .as_object()
-        .ok_or_else(|| "bundle must be a JSON object".to_owned())?;
+        .ok_or_else(|| "recipe must be a JSON object".to_owned())?;
     let graph = obj
         .get("graph")
         .and_then(Value::as_object)
-        .ok_or_else(|| "bundle has no `graph` object (expected a .bundle.json)".to_owned())?;
+        .ok_or_else(|| "recipe has no `graph` object (expected a .recipe.json)".to_owned())?;
     if graph.is_empty() {
-        return Err("bundle `graph` is empty".to_owned());
+        return Err("recipe `graph` is empty".to_owned());
     }
     if let Some(params) = obj.get("params") {
         if !params.is_array() {
-            return Err("bundle `params` must be an array".to_owned());
+            return Err("recipe `params` must be an array".to_owned());
         }
     }
-    if bundle.to_string().len() > MAX_BUNDLE_BYTES {
+    if recipe.to_string().len() > MAX_RECIPE_BYTES {
         return Err(format!(
-            "bundle is too large (max {MAX_BUNDLE_BYTES} bytes)"
+            "recipe is too large (max {MAX_RECIPE_BYTES} bytes)"
         ));
     }
-    let mut normalized = bundle.clone();
+    let mut normalized = recipe.clone();
     if normalized.get("params").is_none() {
         normalized["params"] = json!([]);
     }
@@ -603,12 +643,12 @@ fn validate_bundle(bundle: &Value) -> Result<Value, String> {
 }
 
 /// ライブラリ名の決定: 明示指定 (保存時に入力した名前) があればそれを最優先し、
-/// 無ければ bundle の meta.name、最後に既定の名前を使う。
-fn bundle_display_name(bundle: &Value, explicit: &str) -> String {
+/// 無ければ recipe の meta.name、最後に既定の名前を使う。
+fn recipe_display_name(recipe: &Value, explicit: &str) -> String {
     if !explicit.trim().is_empty() {
         return explicit.trim().to_owned();
     }
-    let name = bundle
+    let name = recipe
         .get("meta")
         .and_then(|m| m.get("name"))
         .and_then(Value::as_str)
@@ -616,7 +656,7 @@ fn bundle_display_name(bundle: &Value, explicit: &str) -> String {
         .filter(|s| !s.is_empty());
     match name {
         Some(n) => n.to_owned(),
-        None => "unnamed bundle".to_owned(),
+        None => "unnamed recipe".to_owned(),
     }
 }
 
@@ -673,17 +713,21 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/api/schema") => handle_schema_info(request, state),
         (Method::Get, "/api/project") => handle_get_project(request, state),
         (Method::Post, "/api/project") => handle_set_project(request, state),
-        (Method::Get, "/api/generate/bundles") => handle_bundles_list(request, state),
-        (Method::Post, "/api/generate/bundles") => handle_bundle_save(request, state),
+        (Method::Get, "/api/generate/recipes") => handle_recipes_list(request, state),
+        (Method::Get, "/api/generate/library") => handle_saved_recipes_list(request, state),
+        (Method::Post, "/api/generate/library") => handle_saved_recipe_save(request, state),
+        (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
+            handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
+        }
         (Method::Get, "/api/generate/input-files") => handle_input_files(request, &query),
         (Method::Get, "/api/generate/history") => handle_history_list(request, state),
         (Method::Post, "/api/generate/history/clear") => handle_history_clear(request, state),
         (Method::Post, "/api/generate/handoff") => handle_handoff_save(request, state),
-        (Method::Get, p) if p.starts_with("/api/generate/bundles/") => {
-            handle_bundle_get(request, state, &p["/api/generate/bundles/".len()..]);
+        (Method::Get, p) if p.starts_with("/api/generate/library/") => {
+            handle_saved_recipe_get(request, state, &p["/api/generate/library/".len()..]);
         }
-        (Method::Delete, p) if p.starts_with("/api/generate/bundles/") => {
-            handle_bundle_delete(request, state, &p["/api/generate/bundles/".len()..]);
+        (Method::Delete, p) if p.starts_with("/api/generate/library/") => {
+            handle_saved_recipe_delete(request, state, &p["/api/generate/library/".len()..]);
         }
         (Method::Get, p) if p.starts_with("/api/generate/history/") => {
             handle_history_get(request, state, &p["/api/generate/history/".len()..]);
@@ -769,7 +813,7 @@ fn respond_json(request: Request, status: u16, value: Value) {
 }
 
 // ---------------------------------------------------------------------------
-// 既存 API: bundle への param 適用
+// 既存 API: recipe への param 適用
 // ---------------------------------------------------------------------------
 
 fn handle_patch(mut request: Request) {
@@ -780,8 +824,8 @@ fn handle_patch(mut request: Request) {
             return;
         }
     };
-    let Some(bundle) = parsed.get("bundle") else {
-        respond_json(request, 400, json!({"error": "missing `bundle`"}));
+    let Some(recipe) = parsed.get("recipe") else {
+        respond_json(request, 400, json!({"error": "missing `recipe`"}));
         return;
     };
     let empty = serde_json::Map::new();
@@ -789,32 +833,32 @@ fn handle_patch(mut request: Request) {
         .get("values")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    match comfyc_client::apply_params(bundle, values) {
+    match comfyc_client::apply_params(recipe, values) {
         Ok(prompt) => respond_json(request, 200, prompt),
         Err(msg) => respond_json(request, 400, json!({"error": msg})),
     }
 }
 
 // ---------------------------------------------------------------------------
-// API: generate の bundle ライブラリ / 履歴 / handoff
+// API: generate の recipe ライブラリ / 履歴 / handoff
 // ---------------------------------------------------------------------------
 
-fn handle_bundles_list(request: Request, state: &State) {
+fn handle_saved_recipes_list(request: Request, state: &State) {
     let store = state.store.lock().unwrap();
-    let mut bundles: Vec<Value> = store
-        .bundles
+    let mut recipes: Vec<Value> = store
+        .recipes
         .iter()
-        .map(GenerateStore::bundle_summary_json)
+        .map(GenerateStore::recipe_summary_json)
         .collect();
     // 更新の新しい順 (切り替え用セレクトの既定を直近のものにする)
-    bundles.sort_by_key(|b| {
+    recipes.sort_by_key(|b| {
         std::cmp::Reverse(b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
     });
-    respond_json(request, 200, json!({"bundles": bundles}));
+    respond_json(request, 200, json!({"recipes": recipes}));
 }
 
-/// Body: `{id?, name?, bundle}`。id が既存なら更新、無ければ新規作成。
-fn handle_bundle_save(mut request: Request, state: &State) {
+/// Body: `{id?, name?, recipe}`。id が既存なら更新、無ければ新規作成。
+fn handle_saved_recipe_save(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
         Err(e) => {
@@ -822,11 +866,11 @@ fn handle_bundle_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(bundle_raw) = parsed.get("bundle") else {
-        respond_json(request, 400, json!({"error": "missing `bundle`"}));
+    let Some(recipe_raw) = parsed.get("recipe") else {
+        respond_json(request, 400, json!({"error": "missing `recipe`"}));
         return;
     };
-    let bundle = match validate_bundle(bundle_raw) {
+    let recipe = match validate_recipe(recipe_raw) {
         Ok(b) => b,
         Err(e) => {
             respond_json(request, 400, json!({"error": e}));
@@ -834,7 +878,7 @@ fn handle_bundle_save(mut request: Request, state: &State) {
         }
     };
     let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
-    let name = bundle_display_name(&bundle, name_hint);
+    let name = recipe_display_name(&recipe, name_hint);
     let now = now_unix();
     let saved = {
         let mut store = state.store.lock().unwrap();
@@ -843,10 +887,10 @@ fn handle_bundle_save(mut request: Request, state: &State) {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
         {
-            Some(existing) if store.bundles.iter().any(|b| b.id == existing) => existing.to_owned(),
-            _ => new_id(state, "bundle"),
+            Some(existing) if store.recipes.iter().any(|b| b.id == existing) => existing.to_owned(),
+            _ => new_id(state, "recipe"),
         };
-        let saved = store.upsert_bundle(id, name, bundle, now);
+        let saved = store.upsert_recipe(id, name, recipe, now);
         save_store_locked(state, &store);
         saved
     };
@@ -862,26 +906,491 @@ fn handle_bundle_save(mut request: Request, state: &State) {
     );
 }
 
-fn handle_bundle_get(request: Request, state: &State, id: &str) {
+fn handle_saved_recipe_get(request: Request, state: &State, id: &str) {
     let id = percent_decode(id);
     let store = state.store.lock().unwrap();
-    match store.bundles.iter().find(|b| b.id == id) {
-        Some(b) => respond_json(request, 200, GenerateStore::bundle_to_json(b)),
-        None => respond_json(request, 404, json!({"error": "bundle not found"})),
+    match store.recipes.iter().find(|b| b.id == id) {
+        Some(b) => respond_json(request, 200, GenerateStore::recipe_to_json(b)),
+        None => respond_json(request, 404, json!({"error": "recipe not found"})),
     }
 }
 
-fn handle_bundle_delete(request: Request, state: &State, id: &str) {
+fn handle_saved_recipe_delete(request: Request, state: &State, id: &str) {
     let id = percent_decode(id);
     let mut store = state.store.lock().unwrap();
-    let before = store.bundles.len();
-    store.bundles.retain(|b| b.id != id);
-    if store.bundles.len() == before {
-        respond_json(request, 404, json!({"error": "bundle not found"}));
+    let before = store.recipes.len();
+    store.recipes.retain(|b| b.id != id);
+    if store.recipes.len() == before {
+        respond_json(request, 404, json!({"error": "recipe not found"}));
         return;
     }
     save_store_locked(state, &store);
     respond_json(request, 200, json!({"deleted": true, "id": id}));
+}
+
+// ---------------------------------------------------------------------------
+// API: generate の Recipe ツリー (ディレクトリ管理)
+// ---------------------------------------------------------------------------
+//
+// Recipe は `--recipe-dir` / `$COMFYC_RECIPE_DIR` の各探索ルート配下を
+// 再帰走査して見つける。`*.chanpuru` を直下に持つディレクトリが置き場で、
+// その相対パスがツリーの階層 (カテゴリ) になり、各 `*.chanpuru` が1 Recipe
+// (エントリはそのファイルの最初の `pub graph`)。置き場の `README.md` が
+// その階層の説明、`examples/<stem>-<label>.<ext>` +
+// `<stem>-<label>.values.json` のペアが生成例になる。Recipe の正本は
+// `.chanpuru` で、サーバが発見のたびにコンパイルするため、同梱の
+// `<stem>.recipe.json` は配布用の派生物に過ぎない。
+// Recipe の id は相対パス + stem を `/` でつないだもの (例: `image/sdxl/txt2img`)。
+
+fn handle_recipes_list(request: Request, state: &State) {
+    let recipes = discover_recipes(state);
+    respond_json(
+        request,
+        200,
+        json!({
+            "recipes": recipes,
+            "recipeDirs": state.recipe_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+    );
+}
+
+/// `/api/generate/recipes/<recipeId>` (本体) と
+/// `/api/generate/recipes/<recipeId>/examples/<filename>` (生成例) の振り分け。
+/// recipeId は URL エンコードされて届く (`/` を含むため、まず全体をデコードする)。
+fn handle_recipe_subpath(request: Request, state: &State, rest: &str) {
+    let rest = percent_decode(rest);
+    let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 2 && segs[segs.len() - 2] == "examples" {
+        let recipe_id = segs[..segs.len() - 2].join("/");
+        let filename = segs[segs.len() - 1];
+        handle_recipe_example(request, state, &recipe_id, filename);
+    } else if !segs.is_empty() {
+        let recipe_id = segs.join("/");
+        handle_recipe_get(request, state, &recipe_id);
+    } else {
+        respond_json(request, 404, json!({"error": "recipe subpath not found"}));
+    }
+}
+
+fn handle_recipe_get(request: Request, state: &State, recipe_id: &str) {
+    let segs: Vec<&str> = recipe_id.split('/').collect();
+    let Some(stem) = segs.last().and_then(|s| sanitize_recipe_segment(s)) else {
+        respond_json(request, 400, json!({"error": "invalid recipe id"}));
+        return;
+    };
+    let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
+    let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
+        respond_json(request, 404, json!({"error": "recipe not found"}));
+        return;
+    };
+    let Some(schema) = current_schema(state) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "no node schema loaded (use Sync nodes or pass --schema)"}),
+        );
+        return;
+    };
+    let lib_paths = recipe_lib_paths(state);
+    match compile_recipe_entry(&recipe_dir, &stem, &schema, &lib_paths) {
+        Ok((name, recipe)) => respond_json(
+            request,
+            200,
+            json!({
+                "id": recipe_id,
+                "name": name,
+                "stem": stem,
+                "recipe": recipe,
+            }),
+        ),
+        Err(e) => respond_json(request, 400, json!({"error": e})),
+    }
+}
+
+fn handle_recipe_example(request: Request, state: &State, recipe_id: &str, filename: &str) {
+    // ベース名だけ受け付ける (パストラバーサル防止)。拡張子はメディアのみ。
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
+    if base.is_empty()
+        || base == ".."
+        || !matches!(
+            media_kind_of_filename(base),
+            Some("image" | "video" | "audio")
+        )
+    {
+        respond_json(request, 400, json!({"error": "invalid example filename"}));
+        return;
+    }
+    let container_rel = recipe_id
+        .rsplit_once('/')
+        .map(|(dir, _)| dir.to_owned())
+        .unwrap_or_default();
+    let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
+        respond_json(request, 404, json!({"error": "recipe not found"}));
+        return;
+    };
+    let path = recipe_dir.join("examples").join(base);
+    let Ok(bytes) = std::fs::read(&path) else {
+        respond_json(request, 404, json!({"error": "example not found"}));
+        return;
+    };
+    if bytes.len() > 64 * 1024 * 1024 {
+        respond_json(request, 413, json!({"error": "example too large"}));
+        return;
+    }
+    let header = Header::from_bytes(&b"Content-Type"[..], content_type_for(base).as_bytes()).unwrap();
+    let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
+    let resp = Response::from_data(bytes)
+        .with_header(header)
+        .with_header(close)
+        .with_chunked_threshold(usize::MAX);
+    let _ = request.respond(resp);
+}
+
+/// Recipe パス要素の検証 (単一セグメント・`.`/`..` 禁止)。
+fn sanitize_recipe_segment(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() || s == "." || s == ".." || s.contains('/') || s.contains('\\') {
+        return None;
+    }
+    Some(s.to_owned())
+}
+
+/// 探索ルートからの相対パス (空 = ルート直下) で Recipe の置き場ディレクトリを探す。
+fn find_recipe_dir(state: &State, container_rel: &str) -> Option<PathBuf> {
+    let mut rel = PathBuf::new();
+    if !container_rel.is_empty() {
+        for seg in container_rel.split('/') {
+            rel.push(sanitize_recipe_segment(seg)?);
+        }
+    }
+    for root in &state.recipe_dirs {
+        let candidate = root.join(&rel);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn recipe_lib_paths(state: &State) -> Vec<PathBuf> {
+    state.project.lock().unwrap().lib_paths.clone()
+}
+
+/// Recipe の置き場にある1エントリ (`.chanpuru`) をコンパイルして Recipe JSON にする。
+/// モジュール解決は置き場ディレクトリ内 (と lib-path) を見る。
+fn compile_recipe_entry(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    schema: &comfyc_schema::SchemaSet,
+    lib_paths: &[PathBuf],
+) -> Result<(String, Value), String> {
+    let filename = format!("{stem}.chanpuru");
+    let entry_path = recipe_dir.join(&filename);
+    let text = std::fs::read_to_string(&entry_path)
+        .map_err(|e| format!("cannot read {}: {e}", entry_path.display()))?;
+    let ctx = ProjectContext {
+        dir: Some(recipe_dir.to_path_buf()),
+        lib_paths: lib_paths.to_vec(),
+        filename: Some(filename),
+    };
+    let ok = compile_source(&text, schema, None, false, true, &ctx).map_err(|diags| {
+        diags
+            .first()
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .unwrap_or_else(|| "compile failed".to_owned())
+    })?;
+    let recipe = ok.recipe.ok_or_else(|| "recipe emit produced nothing".to_owned())?;
+    Ok((ok.graph_name, recipe))
+}
+
+/// 探索ルート配下を再帰走査し、見つけた全 Recipe を一覧用 JSON にする。
+/// コンパイルできない Recipe は `error` つきで残し、一覧全体を落とさない。
+/// 同じ id が複数ルートで見つかった場合は先勝ち。
+fn discover_recipes(state: &State) -> Vec<Value> {
+    let schema = current_schema(state);
+    let lib_paths = recipe_lib_paths(state);
+    let mut recipes: Vec<Value> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_roots: Vec<PathBuf> = Vec::new();
+    for root in &state.recipe_dirs {
+        if seen_roots.contains(root) {
+            continue;
+        }
+        seen_roots.push(root.clone());
+        let mut containers: Vec<(Vec<String>, PathBuf)> = Vec::new();
+        collect_recipe_containers(root, Vec::new(), &mut containers);
+        containers.sort();
+        for (segs, dir) in containers {
+            recipes.extend(discover_recipe_dir(
+                &dir,
+                &segs,
+                schema.as_deref(),
+                &lib_paths,
+                &mut seen_ids,
+            ));
+        }
+    }
+    recipes.sort_by(|a, b| {
+        a.get("id")
+            .and_then(Value::as_str)
+            .cmp(&b.get("id").and_then(Value::as_str))
+    });
+    recipes
+}
+
+/// `*.chanpuru` を直下に持つディレクトリを Recipe の置き場として集める。
+/// `examples` と隠しディレクトリは辿らず、深さは8階層までに制限する。
+fn collect_recipe_containers(
+    dir: &std::path::Path,
+    segs: Vec<String>,
+    out: &mut Vec<(Vec<String>, PathBuf)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    let mut has_chanpuru = false;
+    for e in entries.filter_map(|e| e.ok()) {
+        let p = e.path();
+        if p.is_file()
+            && p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("chanpuru"))
+        {
+            has_chanpuru = true;
+        } else if p.is_dir() {
+            subdirs.push(p);
+        }
+    }
+    if has_chanpuru {
+        out.push((segs.clone(), dir.to_path_buf()));
+    }
+    if segs.len() >= 8 {
+        return;
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        let Some(name) = sub.file_name().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if name == "examples" || name.starts_with('.') || name == "target" {
+            continue;
+        }
+        let mut child = segs.clone();
+        child.push(name);
+        collect_recipe_containers(&sub, child, out);
+    }
+}
+
+fn discover_recipe_dir(
+    recipe_dir: &std::path::Path,
+    path_segs: &[String],
+    schema: Option<&comfyc_schema::SchemaSet>,
+    lib_paths: &[PathBuf],
+    seen_ids: &mut HashSet<String>,
+) -> Vec<Value> {
+    // README: 説明文 (先頭段落) と全文 (UI 表示用に上限つき)。
+    let readme = std::fs::read_to_string(recipe_dir.join("README.md"))
+        .ok()
+        .map(|t| truncate_chars(&t, 32_768))
+        .unwrap_or_default();
+    let dir_description = readme_summary(&readme);
+
+    // 直下の *.chanpuru が Recipe (名前順)。
+    let mut entry_files: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(recipe_dir) {
+        for e in entries.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_file()
+                && p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("chanpuru"))
+            {
+                entry_files.push(p);
+            }
+        }
+    }
+    entry_files.sort();
+
+    let mut recipes: Vec<Value> = Vec::new();
+    for entry in &entry_files {
+        let stem = entry
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let entry_name = entry
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let recipe_id = {
+            let mut parts = path_segs.to_vec();
+            parts.push(stem.clone());
+            parts.join("/")
+        };
+        if !seen_ids.insert(recipe_id.clone()) {
+            continue;
+        }
+        let examples = recipe_entry_examples(recipe_dir, &recipe_id, &stem);
+        let (name, prof_desc, param_count, error) = match schema {
+            None => (
+                stem.clone(),
+                String::new(),
+                0,
+                Some("no node schema loaded".to_owned()),
+            ),
+            Some(schema) => match compile_recipe_entry(recipe_dir, &stem, schema, lib_paths) {
+                Ok((graph_name, recipe)) => {
+                    let param_count = recipe
+                        .get("params")
+                        .and_then(Value::as_array)
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let meta_name = recipe
+                        .pointer("/meta/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let meta_desc = recipe
+                        .pointer("/meta/description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    (
+                        if meta_name.is_empty() {
+                            graph_name
+                        } else {
+                            meta_name
+                        },
+                        meta_desc,
+                        param_count,
+                        None,
+                    )
+                }
+                Err(e) => (stem.clone(), String::new(), 0, Some(e)),
+            },
+        };
+        recipes.push(json!({
+            "id": recipe_id,
+            "path": path_segs,
+            "stem": stem,
+            "name": name,
+            "entry": entry_name,
+            "description": prof_desc,
+            "dirDescription": dir_description,
+            "readme": readme,
+            "paramCount": param_count,
+            "examples": examples,
+            "error": error,
+        }));
+    }
+
+    recipes
+}
+
+/// `examples/<stem>-<label>` のペア (画像 + values.json) を集める。
+/// 画像だけ／values だけでも1件として数える (values のみは名前つきプリセット)。
+fn recipe_entry_examples(
+    recipe_dir: &std::path::Path,
+    recipe_id: &str,
+    stem: &str,
+) -> Vec<Value> {
+    let examples_dir = recipe_dir.join("examples");
+    let Ok(entries) = std::fs::read_dir(&examples_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+
+    // ベース名 (画像の stem / values.json を剥がした名前) ごとにまとめる。
+    let mut bases: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut push_base = |base: &str, image: Option<String>, values_file: Option<String>| {
+        if let Some(slot) = bases.iter_mut().find(|(b, _, _)| b == base) {
+            if slot.1.is_none() {
+                slot.1 = image;
+            }
+            if slot.2.is_none() {
+                slot.2 = values_file;
+            }
+        } else {
+            bases.push((base.to_owned(), image, values_file));
+        }
+    };
+    for name in &names {
+        if let Some(base) = name.strip_suffix(".values.json") {
+            push_base(base, None, Some(name.clone()));
+        } else if path_is_media(name) {
+            let base = name
+                .rsplit_once('.')
+                .map(|(b, _)| b.to_owned())
+                .unwrap_or_else(|| name.clone());
+            push_base(&base, Some(name.clone()), None);
+        }
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    for (base, image, values_file) in bases {
+        // `<stem>-<label>` または `<stem>` そのものだけをこの Recipe の例にする。
+        if base != stem && !base.strip_prefix(stem).is_some_and(|r| r.starts_with('-')) {
+            continue;
+        }
+        let values = match &values_file {
+            Some(f) => std::fs::read_to_string(examples_dir.join(f))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok()),
+            None => None,
+        };
+        let image_url = image.as_ref().map(|f| {
+            format!(
+                "/api/generate/recipes/{}/examples/{}",
+                percent_encode(recipe_id),
+                percent_encode(f)
+            )
+        });
+        out.push(json!({
+            "name": base,
+            "image": image,
+            "imageUrl": image_url,
+            "hasValues": values.is_some(),
+            "values": values,
+        }));
+    }
+    out.sort_by(|a, b| {
+        a.get("name")
+            .and_then(Value::as_str)
+            .cmp(&b.get("name").and_then(Value::as_str))
+    });
+    out
+}
+
+fn path_is_media(name: &str) -> bool {
+    media_kind_of_filename(name).is_some()
+}
+
+/// README の先頭段落 (見出し行を除く) を要約にする。
+fn readme_summary(readme: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for line in readme.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            if !parts.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if t.starts_with('#') {
+            continue;
+        }
+        parts.push(t.to_owned());
+    }
+    parts.join(" ")
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    s.chars().take(max).collect()
 }
 
 fn handle_history_list(request: Request, state: &State) {
@@ -924,7 +1433,7 @@ fn handle_history_clear(request: Request, state: &State) {
     respond_json(request, 200, json!({"cleared": cleared}));
 }
 
-/// editor → generate の引き継ぎ保存。Body: `{bundle, server?, name?}` → `{id, url}`。
+/// editor → generate の引き継ぎ保存。Body: `{recipe, server?, name?}` → `{id, url}`。
 fn handle_handoff_save(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
@@ -933,11 +1442,11 @@ fn handle_handoff_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(bundle_raw) = parsed.get("bundle") else {
-        respond_json(request, 400, json!({"error": "missing `bundle`"}));
+    let Some(recipe_raw) = parsed.get("recipe") else {
+        respond_json(request, 400, json!({"error": "missing `recipe`"}));
         return;
     };
-    let bundle = match validate_bundle(bundle_raw) {
+    let recipe = match validate_recipe(recipe_raw) {
         Ok(b) => b,
         Err(e) => {
             respond_json(request, 400, json!({"error": e}));
@@ -945,7 +1454,7 @@ fn handle_handoff_save(mut request: Request, state: &State) {
         }
     };
     let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
-    let name = bundle_display_name(&bundle, name_hint);
+    let name = recipe_display_name(&recipe, name_hint);
     let server = parsed
         .get("server")
         .and_then(Value::as_str)
@@ -967,7 +1476,7 @@ fn handle_handoff_save(mut request: Request, state: &State) {
         handoffs.insert(
             id.clone(),
             Handoff {
-                bundle,
+                recipe,
                 server,
                 name,
                 created_at: now_unix(),
@@ -990,7 +1499,7 @@ fn handle_handoff_get(request: Request, state: &State, id: &str) {
             request,
             200,
             json!({
-                "bundle": h.bundle,
+                "recipe": h.recipe,
                 "server": h.server,
                 "name": h.name,
                 "createdAt": h.created_at,
@@ -1547,7 +2056,7 @@ fn has_errors(diags: &[comfyc_syntax::Diagnostic]) -> bool {
 struct CompileOk {
     prompt: Value,
     workflow: Option<Value>,
-    bundle: Option<Value>,
+    recipe: Option<Value>,
     graph_name: String,
     warnings: Vec<WebDiag>,
 }
@@ -1560,7 +2069,7 @@ fn compile_source(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_bundle: bool,
+    want_recipe: bool,
     ctx: &ProjectContext,
 ) -> Result<CompileOk, Vec<WebDiag>> {
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
@@ -1576,13 +2085,13 @@ fn compile_source(
                 schema,
                 graph_name,
                 want_workflow,
-                want_bundle,
+                want_recipe,
                 ctx,
                 dir,
             );
         }
     }
-    compile_source_single(source, schema, graph_name, want_workflow, want_bundle)
+    compile_source_single(source, schema, graph_name, want_workflow, want_recipe)
 }
 
 /// 編集バッファをエントリとして依存モジュールを読み込みコンパイルする。
@@ -1593,7 +2102,7 @@ fn compile_project(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_bundle: bool,
+    want_recipe: bool,
     ctx: &ProjectContext,
     dir: &std::path::Path,
 ) -> Result<CompileOk, Vec<WebDiag>> {
@@ -1660,10 +2169,10 @@ fn compile_project(
     } else {
         None
     };
-    let bundle = if want_bundle {
+    let recipe = if want_recipe {
         Some(
-            comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
-                .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?,
+            comfyc_emit::to_recipe_json_with_source(&graph, schema, &decl_name, Some(embed))
+                .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?,
         )
     } else {
         None
@@ -1671,7 +2180,7 @@ fn compile_project(
     Ok(CompileOk {
         prompt,
         workflow,
-        bundle,
+        recipe,
         graph_name: decl_name,
         warnings: lower_web,
     })
@@ -1682,7 +2191,7 @@ fn compile_source_single(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_bundle: bool,
+    want_recipe: bool,
 ) -> Result<CompileOk, Vec<WebDiag>> {
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
     let parse_diags = prepare_diags(parse_diags);
@@ -1695,7 +2204,7 @@ fn compile_source_single(
         return Err(buffer_diags(&type_diags, source));
     }
 
-    // graph 名の解決 (bundle の meta 用) — CLI と同じ規則
+    // graph 名の解決 (recipe の meta 用) — CLI と同じ規則
     let decl_name = ast
         .items
         .iter()
@@ -1720,7 +2229,7 @@ fn compile_source_single(
     let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
         .map_err(|e| vec![emit_web_diag(format!("emit failed: {e}"), source)])?;
 
-    // エディタのソース全文を workflow/bundle に同梱する (CLI と同じ既定動作)。
+    // エディタのソース全文を workflow/recipe に同梱する (CLI と同じ既定動作)。
     // ファイル名はエディタに無いため graph 名から導出する。
     let embed_filename = format!("{decl_name}.chanpuru");
     let embed = comfyc_emit::SourceEmbed {
@@ -1739,10 +2248,10 @@ fn compile_source_single(
         None
     };
 
-    let bundle = if want_bundle {
+    let recipe = if want_recipe {
         Some(
-            comfyc_emit::to_bundle_json_with_source(&graph, schema, &decl_name, Some(embed))
-                .map_err(|e| vec![emit_web_diag(format!("bundle emit failed: {e}"), source)])?,
+            comfyc_emit::to_recipe_json_with_source(&graph, schema, &decl_name, Some(embed))
+                .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?,
         )
     } else {
         None
@@ -1751,7 +2260,7 @@ fn compile_source_single(
     Ok(CompileOk {
         prompt,
         workflow,
-        bundle,
+        recipe,
         graph_name: decl_name,
         warnings: buffer_diags(&lower_diags, source),
     })
@@ -1829,8 +2338,8 @@ fn handle_compile(mut request: Request, state: &State) {
         .get("workflow")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let want_bundle = parsed
-        .get("bundle")
+    let want_recipe = parsed
+        .get("recipe")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
@@ -1852,7 +2361,7 @@ fn handle_compile(mut request: Request, state: &State) {
         &schema,
         graph_name,
         want_workflow,
-        want_bundle,
+        want_recipe,
         &ctx,
     ) {
         Ok(ok) => {
@@ -1864,8 +2373,8 @@ fn handle_compile(mut request: Request, state: &State) {
             if let Some(w) = ok.workflow {
                 body["workflow"] = w;
             }
-            if let Some(b) = ok.bundle {
-                body["bundle"] = b;
+            if let Some(b) = ok.recipe {
+                body["recipe"] = b;
             }
             respond_json(request, 200, body);
         }
@@ -2049,19 +2558,19 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/helpers.chanpuru"),
     ),
     (
-        "bundle 入力カタログ (param 型・範囲・seed)",
-        "bundle_params.chanpuru",
-        include_str!("../../../examples/bundle_params.chanpuru"),
+        "recipe 入力カタログ (param 型・範囲・seed)",
+        "recipe_params.chanpuru",
+        include_str!("../../../examples/recipe_params.chanpuru"),
     ),
     (
         "複数の画像入力 (DynamicEnum)",
-        "bundle_images.chanpuru",
-        include_str!("../../../examples/bundle_images.chanpuru"),
+        "recipe_images.chanpuru",
+        include_str!("../../../examples/recipe_images.chanpuru"),
     ),
     (
         "widget (色・checkbox・bool-enum)",
-        "bundle_widgets.chanpuru",
-        include_str!("../../../examples/bundle_widgets.chanpuru"),
+        "recipe_widgets.chanpuru",
+        include_str!("../../../examples/recipe_widgets.chanpuru"),
     ),
     (
         "UI確認用ショーケース (全コントロール種別)",
@@ -2069,9 +2578,9 @@ const SAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/ui_showcase.chanpuru"),
     ),
     (
-        "bool トグル分岐 (if → bundle variants)",
-        "bundle_toggle.chanpuru",
-        include_str!("../../../examples/bundle_toggle.chanpuru"),
+        "bool トグル分岐 (if → recipe variants)",
+        "recipe_toggle.chanpuru",
+        include_str!("../../../examples/recipe_toggle.chanpuru"),
     ),
 ];
 
@@ -2809,7 +3318,7 @@ struct HistoryCtx {
 
 /// generate ページ用: 既存 prompt JSON をそのまま ComfyUI へ投入する。
 /// Body: `{prompt, server, timeoutSecs?, meta?}`。
-/// `meta` (`{bundleName?, bundleId?, label?, values?}`) があれば成功時に
+/// `meta` (`{recipeName?, recipeId?, label?, values?}`) があれば成功時に
 /// その内容で生成履歴を1件記録する (generate ギャラリー用)。
 fn handle_submit(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
@@ -2948,12 +3457,12 @@ fn run_job(
                         created_at: now_unix(),
                         server: server.clone(),
                         prompt_id: job_pid.or_else(|| pid_from_entry.clone()),
-                        bundle_id: meta
-                            .get("bundleId")
+                        recipe_id: meta
+                            .get("recipeId")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
-                        bundle_name: meta
-                            .get("bundleName")
+                        recipe_name: meta
+                            .get("recipeName")
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned(),

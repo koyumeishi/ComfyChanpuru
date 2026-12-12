@@ -78,6 +78,7 @@ pub enum SyntaxKind {
     FieldExpr,
     CallExpr,
     ListExpr,
+    RecordExpr,
     ParenExpr,
     ArgList,
     Arg,
@@ -1032,6 +1033,48 @@ impl Builder {
                         self.err("CCP0101", span, "expected ',' or ']' in list literal");
                         break;
                     }
+                }
+                self.finish();
+            }
+            Some(SyntaxKind::LBrace) => {
+                // レコードリテラル `{field: expr, ...}` (fn の複数戻り値など)。
+                self.start(SyntaxKind::RecordExpr);
+                self.bump();
+                loop {
+                    if self.eat(SyntaxKind::RBrace) {
+                        break;
+                    }
+                    if self.at_eof() {
+                        let span = self.cur_span();
+                        self.err("CCP0102", span, "missing closing '}' in record literal");
+                        break;
+                    }
+                    if !self.at_name() {
+                        let span = self.cur_span();
+                        self.err("CCP0101", span, "expected field name in record literal");
+                        break;
+                    }
+                    self.bump();
+                    if !self.eat(SyntaxKind::Colon) {
+                        let span = self.cur_span();
+                        self.err("CCP0101", span, "expected ':' after field name in record literal");
+                        break;
+                    }
+                    self.expr(0);
+                    if self.eat(SyntaxKind::Comma) {
+                        continue;
+                    }
+                    if self.at(SyntaxKind::RBrace) {
+                        continue;
+                    }
+                    if self.at_eof() {
+                        let span = self.cur_span();
+                        self.err("CCP0102", span, "missing closing '}' in record literal");
+                        break;
+                    }
+                    let span = self.cur_span();
+                    self.err("CCP0101", span, "expected ',' or '}' in record literal");
+                    break;
                 }
                 self.finish();
             }

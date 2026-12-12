@@ -16,7 +16,7 @@
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
   .card { background: #1e222b; border: 1px solid #2b303c; border-radius: 10px; padding: .55rem .7rem; margin-top: .7rem; }
   .card:first-child { margin-top: 0; }
-  /* ---------- 現在の bundle バナー (何が入っているか一目で分かる) ---------- */
+  /* ---------- 現在の recipe バナー (何が入っているか一目で分かる) ---------- */
   .banner { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; background: #1e222b; border: 1px solid #2b303c; border-left: 6px solid #3a4050; border-radius: 8px; padding: .4rem .65rem; margin-top: 0; }
   .banner.loaded { border-left-color: #4f7cff; background: #1d2434; }
   .banner.fresh { border-left-color: #2ea043; animation: bannerPulse 1.2s ease-in-out 2; }
@@ -28,6 +28,19 @@
   .srcChip { font-size: .72rem; font-weight: 700; border-radius: 9px; padding: .08rem .55rem; background: #3a4050; color: #cdd3dd; }
   .srcChip.src-editor { background: #238636; color: #fff; }
   .srcChip.src-library { background: #4f7cff; color: #fff; }
+  .srcChip.src-recipe { background: #8a5cf6; color: #fff; }
+  #recipeExamples:empty { display: none; }
+  .recipeExamplesRow { display: flex; gap: .6rem; flex-wrap: wrap; margin: .2rem 0 .8rem; }
+  .recipeExample { text-align: center; max-width: 160px; }
+  .recipeExample img { height: 96px; max-width: 160px; border-radius: 6px; border: 1px solid #3a4050; display: block; }
+  .recipeExample .recipeExampleName { font-size: .75rem; color: #b9bec7; word-break: break-all; }
+  #recipeInfo { white-space: pre-wrap; }
+  .recipeTree { max-height: 260px; overflow: auto; border: 1px solid #3a4050; border-radius: 6px; background: #22262f; padding: .35rem .5rem; font-size: .88rem; }
+  .recipeTree details { margin-left: .9rem; }
+  .recipeTree > details { margin-left: 0; }
+  .recipeTree summary { cursor: pointer; padding: .12rem 0; color: #d6deeb; }
+  .recipeTreeLeaf { display: block; width: 100%; text-align: left; margin: .12rem 0 .12rem .9rem; padding: .22rem .5rem; }
+  .recipeTreeLeaf:disabled { opacity: .45; cursor: not-allowed; }
   #bannerNote { margin-top: .25rem; }
   .bannerSave { display: flex; gap: .5rem; align-items: end; flex: none; flex-wrap: wrap; }
   .bannerSave label { margin: 0 0 .15rem; }
@@ -90,6 +103,10 @@
   /* ---------- lightbox ---------- */
   #lightbox { position: fixed; inset: 0; background: rgba(8,9,12,.92); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
   #lightbox.hidden { display: none; }
+  #paramChooser { position: fixed; inset: 0; background: rgba(8,9,12,.72); z-index: 120; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  #paramChooser.hidden { display: none; }
+  .paramChooserCard { background: #1b1f29; border: 1px solid #3a4050; border-radius: 10px; padding: 1rem; max-width: 520px; width: 100%; }
+  .paramChooserBtn { display: block; width: 100%; text-align: left; margin: .45rem 0; }
   #lightboxStage { max-width: 100%; max-height: calc(100vh - 170px); overflow: auto; text-align: center; }
   #lightboxImg { max-width: 100%; max-height: calc(100vh - 170px); border-radius: 8px; cursor: zoom-in; }
   #lightboxImg.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
@@ -121,6 +138,10 @@
   .colorModeBtns { display: flex; gap: .3rem; margin: .5rem 0; }
   .colorModeBtns button { margin: 0; padding: .25rem .6rem; font-size: .8rem; background: #2b303c; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; color: #e8eaed; flex: 1; }
   .colorModeBtns button.active { background: #2f5fd0; border-color: #4f7cff; }
+  .colorSurfaceBtns { display: flex; gap: .3rem; margin: 0 0 .5rem; }
+  .colorSurfaceBtns button { margin: 0; padding: .25rem .6rem; font-size: .8rem; background: #2b303c; border: 1px solid #3a4050; border-radius: 6px; cursor: pointer; color: #e8eaed; flex: 1; }
+  .colorSurfaceBtns button.active { background: #2f5fd0; border-color: #4f7cff; }
+  #colorPopWheel { flex: 1; min-width: 0; height: auto; }
   .colorFieldRow { display: flex; align-items: center; gap: .4rem; margin: .25rem 0; }
   .colorFieldRow label { width: 46px; flex: none; font-size: .8rem; color: #b9bec7; }
   .colorFieldRow input[type=range] { flex: 1; min-width: 60px; -webkit-appearance: none; appearance: none; height: 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); padding: 0; margin: 0; cursor: pointer; }
@@ -149,31 +170,31 @@
   .listItemRow { display: flex; gap: .4rem; align-items: center; }
   .listItemRow input { flex: 1; }
   .listItemRow button { flex: none; margin-top: 0; }
-  /* ---------- bundle 一括り / 履歴折りたたみ / Last output ---------- */
-  .bundledBanner { margin-top: 0; margin-bottom: .7rem; }
-  /* ---------- 上段 bundle / 右 output + 履歴オーバーレイ ---------- */
-  .bundleTopCard { margin-top: .6rem; padding: .45rem .7rem; }
-  .bundleTopRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
-  .bundleTopRow #bundleBanner { flex: 1 1 400px; margin: 0; }
-  .bundleTopControls { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
-  .bundleTopField { flex: 1; min-width: 170px; }
-  .bundleTopField label { margin-top: 0; font-size: .78rem; }
-  .bundleTopCard #meta { font-size: .78rem; }
-  .bundleTopCard #bannerNote { font-size: .78rem; }
-  .bundleTopControls button { margin-top: 0; }
-  .bundlePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
+  /* ---------- recipe 一括り / 履歴折りたたみ / Last output ---------- */
+  .recipeBanner { margin-top: 0; margin-bottom: .7rem; }
+  /* ---------- 上段 recipe / 右 output + 履歴オーバーレイ ---------- */
+  .recipeTopCard { margin-top: .6rem; padding: .45rem .7rem; }
+  .recipeTopRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
+  .recipeTopRow #recipeBanner { flex: 1 1 400px; margin: 0; }
+  .recipeTopControls { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
+  .recipeTopField { flex: 1; min-width: 170px; }
+  .recipeTopField label { margin-top: 0; font-size: .78rem; }
+  .recipeTopCard #meta { font-size: .78rem; }
+  .recipeTopCard #bannerNote { font-size: .78rem; }
+  .recipeTopControls button { margin-top: 0; }
+  .recipePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
   .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 470px); gap: .45rem; align-items: start; margin-top: .8rem; }
   @media (max-width: 980px) { .genMain { grid-template-columns: 1fr; } .splitHandle { display: none; } }
   .splitHandle { cursor: col-resize; touch-action: none; position: relative; min-height: 40px; }
   .splitHandle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: #2b303c; border-radius: 1px; }
   .splitHandle:hover::after, .splitHandle.dragging::after { background: #4f7cff; }
   .splitHandle:focus-visible { outline: 2px solid #4f7cff; outline-offset: -2px; }
-  .bundleSummary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; list-style: none; font-weight: 600; font-size: .92rem; padding: .1rem 0; }
-  .bundleSummary::-webkit-details-marker { display: none; }
-  .bundleSummary::before { content: '▾'; color: #9fb4ff; font-size: .8rem; }
-  details.bundleTopCard:not([open]) .bundleSummary::before { content: '▸'; }
-  details.bundleTopCard:not([open]) { padding-top: .4rem; padding-bottom: .4rem; }
-  .bundleTopRow { margin-top: .5rem; }
+  .recipeSummary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; list-style: none; font-weight: 600; font-size: .92rem; padding: .1rem 0; }
+  .recipeSummary::-webkit-details-marker { display: none; }
+  .recipeSummary::before { content: '▾'; color: #9fb4ff; font-size: .8rem; }
+  details.recipeTopCard:not([open]) .recipeSummary::before { content: '▸'; }
+  details.recipeTopCard:not([open]) { padding-top: .4rem; padding-bottom: .4rem; }
+  .recipeTopRow { margin-top: .5rem; }
   .colOutput { position: relative; }
   #lastOutputCard { margin-top: 0; }
   .cardHeadRow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
@@ -213,7 +234,7 @@
     html, body { height: 100%; }
     body { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; margin: 0 auto; padding: .6rem .8rem .7rem; }
     header.topbar { flex: none; }
-    .bundleTopCard { flex: none; }
+    .recipeTopCard { flex: none; }
     .genMain { flex: 1; min-height: 0; align-items: stretch; margin-top: .6rem; }
     .colMain { overflow-y: auto; min-height: 0; padding-right: .2rem; }
     .colMain .card { margin-top: 0; }
@@ -235,39 +256,47 @@
   </div>
 </header>
 
-<details class="card bundleTopCard" id="bundlePanel" open>
-  <summary class="bundleSummary" title="Bundle の選択・保存・読み込み (クリックで開閉)"><span id="bundleSummaryName">No bundle loaded</span><span id="bundleSummaryMeta" class="muted"></span></summary>
-  <div class="bundleTopRow">
-    <div id="bundleBanner" class="banner bundledBanner">
+<details class="card recipeTopCard" id="recipePanel" open>
+  <summary class="recipeSummary" title="Recipe の選択・保存・読み込み (クリックで開閉)"><span id="recipeSummaryName">No recipe loaded</span><span id="recipeSummaryMeta" class="muted"></span></summary>
+  <div class="recipeTopRow">
+    <div id="recipeBanner" class="banner recipeBanner">
       <div class="bannerMain">
-        <div id="bannerName">No bundle loaded</div>
-        <div class="bannerSub"><span id="bannerSource" class="srcChip">no bundle</span></div>
+        <div id="bannerName">No recipe loaded</div>
+        <div class="bannerSub"><span id="bannerSource" class="srcChip">no recipe</span></div>
         <div id="meta"></div>
-        <div id="bannerNote" class="muted">Pick a saved bundle below, open a .bundle.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
+        <div id="bannerNote" class="muted">Pick a saved recipe below, open a .recipe.json file, paste JSON — or use “Send to Generate ↗” in the Editor.</div>
       </div>
       <div class="bannerSave">
         <div>
           <label for="saveName">Save as</label>
-          <input type="text" id="saveName" placeholder="(bundle name)" spellcheck="false">
+          <input type="text" id="saveName" placeholder="(recipe name)" spellcheck="false">
         </div>
-        <button id="saveBundleBtn" class="secondary" disabled>Save to library</button>
+        <button id="saveRecipeBtn" class="secondary" disabled>Save to library</button>
       </div>
     </div>
-    <div class="bundleTopControls">
-      <div class="bundleTopField">
-        <label for="bundleSelect">Saved bundles (library)</label>
-        <select id="bundleSelect"><option value="">— select a saved bundle —</option></select>
+    <div class="recipeTopControls">
+      <div class="recipeTopField">
+        <label>Recipes</label>
+        <div id="recipeTree" class="recipeTree"><div class="muted">Loading recipes…</div></div>
       </div>
-      <button id="deleteBundleBtn" class="secondary" disabled>Delete selected</button>
-      <div class="bundleTopField">
-        <label for="bundleFile">Open a bundle file (.bundle.json)</label>
-        <input type="file" id="bundleFile" accept=".json,application/json">
-      </div>
-      <details class="bundlePasteDetails">
-        <summary>Paste bundle JSON (or a prompt JSON)</summary>
-        <label for="bundlePaste">Bundle JSON — you can also paste anywhere on this page, or drop a .json file</label>
-        <textarea id="bundlePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
-        <button id="loadPasteBtn" class="secondary">Load pasted bundle</button>
+      <div id="recipeInfo" class="muted"></div>
+      <details id="libraryDetails" class="recipePasteDetails">
+        <summary>Saved library / open a file / paste</summary>
+        <div class="recipeTopField">
+          <label for="recipeSelect">Saved recipes (library)</label>
+          <select id="recipeSelect"><option value="">— select a saved recipe —</option></select>
+        </div>
+        <button id="deleteRecipeBtn" class="secondary" disabled>Delete selected</button>
+        <div class="recipeTopField">
+          <label for="recipeFile">Open a recipe file (.recipe.json)</label>
+          <input type="file" id="recipeFile" accept=".json,application/json">
+        </div>
+        <details class="recipePasteDetails">
+          <summary>Paste recipe JSON (or a prompt JSON)</summary>
+          <label for="recipePaste">Recipe JSON — you can also paste anywhere on this page, or drop a .json file</label>
+          <textarea id="recipePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
+          <button id="loadPasteBtn" class="secondary">Load pasted recipe</button>
+        </details>
       </details>
     </div>
   </div>
@@ -286,7 +315,8 @@
         <div id="progressWrap"><div id="progressBar"></div></div>
         <div id="status"></div>
       </div>
-      <form id="params"><div class="muted">No bundle loaded yet — the parameter form will appear here.</div></form>
+      <div id="recipeExamples"></div>
+      <form id="params"><div class="muted">No recipe loaded yet — the parameter form will appear here.</div></form>
       <details id="batchPanel">
         <summary>Batch / sweep / auto-generate</summary>
         <div class="batchBody">
@@ -395,7 +425,7 @@
       </details>
       <div class="presetRow">
         <div>
-          <label for="presetSelect">Presets (per bundle)</label>
+          <label for="presetSelect">Presets (per recipe)</label>
           <select id="presetSelect"><option value="">— no preset —</option></select>
         </div>
         <div>
@@ -433,7 +463,7 @@
       <div class="histTools" style="margin-top:.6rem">
         <div>
           <label for="historySearch" style="margin-top:0">Filter history</label>
-          <input type="text" id="historySearch" placeholder="bundle name / values / filename…" spellcheck="false">
+          <input type="text" id="historySearch" placeholder="recipe name / values / filename…" spellcheck="false">
         </div>
         <button id="refreshHistoryBtn" class="secondary">Refresh</button>
         <button id="clearHistoryBtn" class="secondary danger">Clear all</button>
@@ -461,13 +491,21 @@
   </div>
 </div>
 
+<div id="paramChooser" class="hidden" role="dialog" aria-label="choose target parameter">
+  <div class="paramChooserCard">
+    <div id="paramChooserTitle">Send to which parameter?</div>
+    <div id="paramChooserList"></div>
+    <button id="paramChooserCancel" class="secondary" type="button">Cancel</button>
+  </div>
+</div>
+
 <div id="lightbox" class="hidden" role="dialog" aria-label="image viewer">
   <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
   <div id="lightboxCaption"></div>
   <div id="lightboxMeta"></div>
   <div class="lbTools">
     <button id="lbPrev" class="secondary">← Prev</button>
-    <button id="lbUseInput" class="secondary" title="Copy this image into the ComfyUI input folder and set it as the current bundle's image parameter">Use as input image</button>
+    <button id="lbUseInput" class="secondary" title="Copy this image into the ComfyUI input folder and set it as the current recipe's image parameter">Use as input image</button>
     <button id="lbDownload" class="secondary">Download</button>
     <button id="lbNext" class="secondary">Next →</button>
     <button id="lbClose" class="secondary">Close (Esc)</button>
@@ -475,10 +513,11 @@
 </div>
 
 <script>
-let bundle = null;
+let recipe = null;
 let currentLibraryId = null;
-let currentBundleLabel = '';
+let currentRecipeLabel = '';
 let libraryCache = [];
+let recipesCache = [];
 let historyEntries = [];
 let detailCache = {};
 let flatImages = [];
@@ -499,14 +538,14 @@ function randomSeedValue() {
   }
 }
 function paramByName(name) {
-  return ((bundle && bundle.params) || []).find(p => p.name === name) || null;
+  return ((recipe && recipe.params) || []).find(p => p.name === name) || null;
 }
 function paramTypeOf(p) { return (p && p.type) || {}; }
 function firstUsage(p) {
   const paths = (typeof paramPathsList === 'function') ? paramPathsList(p) : [];
   const path = paths.find(x => Array.isArray(x) && x.length >= 3);
-  if (!path || !bundle || !bundle.graph) return null;
-  const node = bundle.graph[path[0]];
+  if (!path || !recipe || !recipe.graph) return null;
+  const node = recipe.graph[path[0]];
   return { class: (node && node.class_type) || path[0], input: path[2], nodeId: path[0] };
 }
 // slider を出す範囲 (seed と巨大範囲は除外)。descriptor の min/max/step 由来。
@@ -748,6 +787,125 @@ function drawColorPlaneAndHue() {
     ctx.fillRect(0, hy - 1.5, strip.width, 3);
   }
 }
+// ---------- hue wheel + saturation/value triangle (HSV surface) ----------
+// 円環で色相、内側の三角で彩度・明度を選ぶ面。Oklch 面とはポップオーバー内の
+// 切替ボタンで切り替える (選択は localStorage に記憶)。値は既存の
+// applyColorRgb 経由で hex として書き戻されるため、形式 (hex/rgb/...) は不変。
+const COLOR_WHEEL_R_OUT = 112;
+const COLOR_WHEEL_R_RING = 78;
+const COLOR_WHEEL_R_TRI = 68;
+const COLOR_WHEEL_SURFACE_KEY = 'comfyc-generate-color-surface';
+function storedColorSurface() {
+  try { return localStorage.getItem(COLOR_WHEEL_SURFACE_KEY); } catch (e) { return null; }
+}
+let colorWheelCache = { hue: -1, canvas: null };
+function wheelTriPoints() {
+  const c = COLOR_PLANE / 2;
+  const pt = (deg) => {
+    const rad = deg * Math.PI / 180;
+    return [c + COLOR_WHEEL_R_TRI * Math.cos(rad), c + COLOR_WHEEL_R_TRI * Math.sin(rad)];
+  };
+  return { white: pt(-90), black: pt(150), pure: pt(30) };
+}
+function wheelBarycentric(px, py) {
+  const { white: w, black: b, pure: p } = wheelTriPoints();
+  const den = (b[1] - p[1]) * (w[0] - p[0]) + (p[0] - b[0]) * (w[1] - p[1]);
+  const a = ((b[1] - p[1]) * (px - p[0]) + (p[0] - b[0]) * (py - p[1])) / den;
+  const bb = ((p[1] - w[1]) * (px - p[0]) + (w[0] - p[0]) * (py - p[1])) / den;
+  const cc = 1 - a - bb;
+  return { white: a, black: bb, pure: cc };
+}
+function wheelSVFromWeights(wts) {
+  // 白 (v=1,s=0) / 黒 (v=0) / 純色 (v=1,s=1) の混色として読む: v=a+c, s=c/v。
+  let { white: a, black: b, pure: c } = wts;
+  a = Math.max(0, a); b = Math.max(0, b); c = Math.max(0, c);
+  const sum = a + b + c;
+  if (sum <= 0) return { s: 0, v: 0 };
+  a /= sum; c /= sum;
+  const v = a + c;
+  return { s: v > 0 ? c / v : 0, v };
+}
+function wheelWeightsFromSV(s, v) {
+  return { white: v * (1 - s), black: 1 - v, pure: v * s };
+}
+function renderWheelTriangle(hue) {
+  const key = Math.round(hue * 2);
+  if (colorWheelCache.hue === key && colorWheelCache.canvas) return colorWheelCache.canvas;
+  const off = document.createElement('canvas');
+  off.width = COLOR_PLANE; off.height = COLOR_PLANE;
+  const ctx = off.getContext('2d');
+  const img = ctx.createImageData(COLOR_PLANE, COLOR_PLANE);
+  for (let y = 0; y < COLOR_PLANE; y++) {
+    for (let x = 0; x < COLOR_PLANE; x++) {
+      const w = wheelBarycentric(x + 0.5, y + 0.5);
+      if (w.white < -0.001 || w.black < -0.001 || w.pure < -0.001) continue;
+      const { s, v } = wheelSVFromWeights(w);
+      const rgb = hsvToRgb(hue, s, v);
+      const i = (y * COLOR_PLANE + x) * 4;
+      img.data[i] = rgb.r; img.data[i + 1] = rgb.g; img.data[i + 2] = rgb.b; img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  colorWheelCache = { hue: key, canvas: off };
+  return off;
+}
+function drawColorWheel() {
+  if (!colorPopState) return;
+  const wheel = document.getElementById('colorPopWheel');
+  if (!wheel) return;
+  const ctx = wheel.getContext('2d');
+  const c = COLOR_PLANE / 2;
+  const hsv = rgbToHsvObj(colorPopState.rgb);
+  ctx.clearRect(0, 0, COLOR_PLANE, COLOR_PLANE);
+  // 円環 (色相): 1度ごとの弧を線で描く。
+  const rMid = (COLOR_WHEEL_R_OUT + COLOR_WHEEL_R_RING) / 2;
+  ctx.lineWidth = COLOR_WHEEL_R_OUT - COLOR_WHEEL_R_RING;
+  for (let h = 0; h < 360; h++) {
+    const a0 = (h - 90) * Math.PI / 180;
+    const a1 = (h - 89) * Math.PI / 180;
+    const rgb = hsvToRgb(h, 1, 1);
+    ctx.strokeStyle = hexOf(rgb.r, rgb.g, rgb.b);
+    ctx.beginPath();
+    ctx.arc(c, c, rMid, a0, a1 + 0.02);
+    ctx.stroke();
+  }
+  // 三角 (彩度 × 明度)。
+  ctx.drawImage(renderWheelTriangle(hsv.h), 0, 0);
+  const tri = wheelTriPoints();
+  ctx.beginPath();
+  ctx.moveTo(tri.white[0], tri.white[1]);
+  ctx.lineTo(tri.black[0], tri.black[1]);
+  ctx.lineTo(tri.pure[0], tri.pure[1]);
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(255,255,255,.75)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // ハンドル: 円環上の色相位置と三角内の現在位置。
+  const ha = (hsv.h - 90) * Math.PI / 180;
+  ctx.beginPath();
+  ctx.arc(c + rMid * Math.cos(ha), c + rMid * Math.sin(ha), 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+  const wts = wheelWeightsFromSV(hsv.s, hsv.v);
+  const mx = wts.white * tri.white[0] + wts.black * tri.black[0] + wts.pure * tri.pure[0];
+  const my = wts.white * tri.white[1] + wts.black * tri.black[1] + wts.pure * tri.pure[1];
+  ctx.beginPath();
+  ctx.arc(mx, my, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+}
+function applyColorSurface() {
+  const surface = (colorPopState && colorPopState.surface) || 'oklch';
+  const plane = document.getElementById('colorPopPlane');
+  const strip = document.getElementById('colorPopHue');
+  const wheel = document.getElementById('colorPopWheel');
+  if (plane) plane.style.display = surface === 'wheel' ? 'none' : '';
+  if (strip) strip.style.display = surface === 'wheel' ? 'none' : '';
+  if (wheel) wheel.style.display = surface === 'wheel' ? '' : 'none';
+  document.querySelectorAll('#colorPop .colorSurfaceBtn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.colorSurface === surface);
+  });
+}
 function colorModeFieldDefs(mode) {
   if (mode === 'rgb') return [
     { key: 'r', label: 'R', min: 0, max: 255, step: 1, digits: 0 },
@@ -856,6 +1014,7 @@ function refreshColorModeFields() {
 function refreshColorPop(fire) {
   if (!colorPopState) return;
   drawColorPlaneAndHue();
+  drawColorWheel();
   const hex = hexWithAlpha(colorPopState.rgb, colorPopState.a);
   const prev = document.getElementById('colorPopPreview');
   if (prev) prev.style.background = hex;
@@ -875,6 +1034,21 @@ function ensureColorPicker() {
   const pop = document.createElement('div');
   pop.id = 'colorPop';
   pop.hidden = true;
+  const surfaces = document.createElement('div');
+  surfaces.className = 'colorSurfaceBtns';
+  for (const [s, label] of [['oklch', '▭ Oklch plane'], ['wheel', '◯△ Hue wheel']]) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'colorSurfaceBtn'; b.dataset.colorSurface = s; b.textContent = label;
+    b.addEventListener('click', () => {
+      if (!colorPopState) return;
+      colorPopState.surface = s;
+      try { localStorage.setItem(COLOR_WHEEL_SURFACE_KEY, s); } catch (e) {}
+      applyColorSurface();
+      refreshColorPop(false);
+    });
+    surfaces.appendChild(b);
+  }
+  pop.appendChild(surfaces);
   const top = document.createElement('div');
   top.className = 'colorPopTop';
   const plane = document.createElement('canvas');
@@ -883,7 +1057,11 @@ function ensureColorPicker() {
   const strip = document.createElement('canvas');
   strip.id = 'colorPopHue'; strip.width = 18; strip.height = COLOR_PLANE;
   strip.tabIndex = 0; strip.title = 'Hue (Oklch)';
-  top.appendChild(plane); top.appendChild(strip);
+  const wheel = document.createElement('canvas');
+  wheel.id = 'colorPopWheel'; wheel.width = COLOR_PLANE; wheel.height = COLOR_PLANE;
+  wheel.tabIndex = 0; wheel.title = 'Hue wheel (ring) + saturation/value triangle (HSV). Arrow keys: ←/→ hue, ↑/↓ value (Alt: saturation).';
+  wheel.style.display = 'none';
+  top.appendChild(plane); top.appendChild(strip); top.appendChild(wheel);
   pop.appendChild(top);
   const modes = document.createElement('div');
   modes.className = 'colorModeBtns';
@@ -999,6 +1177,56 @@ function ensureColorPicker() {
   plane.addEventListener('pointercancel', endDrag);
   strip.addEventListener('pointerup', endDrag);
   strip.addEventListener('pointercancel', endDrag);
+  const applyWheelPoint = (clientX, clientY) => {
+    if (!colorPopState) return;
+    const r = wheel.getBoundingClientRect();
+    const px = (clientX - r.left) * COLOR_PLANE / r.width;
+    const py = (clientY - r.top) * COLOR_PLANE / r.height;
+    const c = COLOR_PLANE / 2;
+    const dx = px - c, dy = py - c;
+    const dist = Math.hypot(dx, dy);
+    const cur = rgbToHsvObj(colorPopState.rgb);
+    if (colorPopState.dragging === 'wheel-hue' || dist >= COLOR_WHEEL_R_RING - 4) {
+      let h = Math.atan2(dy, dx) * 180 / Math.PI + 90;
+      h = ((h % 360) + 360) % 360;
+      applyColorRgb(hsvToRgb(h, cur.s, cur.v), true);
+    } else {
+      const { s, v } = wheelSVFromWeights(wheelBarycentric(px, py));
+      applyColorRgb(hsvToRgb(cur.h, s, v), true);
+    }
+  };
+  wheel.addEventListener('pointerdown', (e) => {
+    if (!colorPopState) return;
+    const r = wheel.getBoundingClientRect();
+    const px = (e.clientX - r.left) * COLOR_PLANE / r.width;
+    const py = (e.clientY - r.top) * COLOR_PLANE / r.height;
+    const c = COLOR_PLANE / 2;
+    const dist = Math.hypot(px - c, py - c);
+    colorPopState.dragging = dist >= COLOR_WHEEL_R_RING - 4 ? 'wheel-hue' : 'wheel-sv';
+    wheel.setPointerCapture(e.pointerId);
+    applyWheelPoint(e.clientX, e.clientY);
+    e.preventDefault();
+  });
+  wheel.addEventListener('pointermove', (e) => {
+    if (colorPopState && (colorPopState.dragging === 'wheel-hue' || colorPopState.dragging === 'wheel-sv')) {
+      applyWheelPoint(e.clientX, e.clientY);
+    }
+  });
+  wheel.addEventListener('pointerup', endDrag);
+  wheel.addEventListener('pointercancel', endDrag);
+  wheel.addEventListener('keydown', (e) => {
+    if (!colorPopState) return;
+    const cur = rgbToHsvObj(colorPopState.rgb);
+    let used = true;
+    if (e.key === 'ArrowLeft') applyColorRgb(hsvToRgb(cur.h - (e.shiftKey ? 1 : 5), cur.s, cur.v), true);
+    else if (e.key === 'ArrowRight') applyColorRgb(hsvToRgb(cur.h + (e.shiftKey ? 1 : 5), cur.s, cur.v), true);
+    else if (e.key === 'ArrowUp' && e.altKey) applyColorRgb(hsvToRgb(cur.h, Math.min(1, cur.s + 0.02), cur.v), true);
+    else if (e.key === 'ArrowDown' && e.altKey) applyColorRgb(hsvToRgb(cur.h, Math.max(0, cur.s - 0.02), cur.v), true);
+    else if (e.key === 'ArrowUp') applyColorRgb(hsvToRgb(cur.h, cur.s, Math.min(1, cur.v + 0.02)), true);
+    else if (e.key === 'ArrowDown') applyColorRgb(hsvToRgb(cur.h, cur.s, Math.max(0, cur.v - 0.02)), true);
+    else used = false;
+    if (used) e.preventDefault();
+  });
   plane.addEventListener('keydown', (e) => {
     if (!colorPopState) return;
     const cur = rgbToOklch(colorPopState.rgb);
@@ -1037,9 +1265,12 @@ function openColorPicker(anchor, value, onPick) {
     rgb: { r: parsed.r, g: parsed.g, b: parsed.b },
     a: parsed.a !== undefined ? parsed.a : 1,
     mode: colorPopState ? colorPopState.mode : 'oklch',
+    surface: (colorPopState && colorPopState.surface)
+      || storedColorSurface() || 'oklch',
     onPick, anchor, dragging: null,
   };
   pop.hidden = false;
+  applyColorSurface();
   const rect = anchor.getBoundingClientRect();
   const pw = 300, ph = 560;
   pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pw - 8)) + 'px';
@@ -1070,11 +1301,11 @@ try {
 } catch (e) {}
 $('server').addEventListener('change', () => {
   try { localStorage.setItem('comfyc-generate-server', $('server').value); } catch (e) {}
-  if (bundle) populateFileSelects();
+  if (recipe) populateFileSelects();
 });
 
-// ---------- bundle loading ----------
-function normalizeBundle(obj) {
+// ---------- recipe loading ----------
+function normalizeRecipe(obj) {
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
     if (obj.graph && typeof obj.graph === 'object' && !Array.isArray(obj.graph)) {
       if (!Array.isArray(obj.params)) obj = {...obj, params: []};
@@ -1086,79 +1317,83 @@ function normalizeBundle(obj) {
       return {graph: obj, params: [], meta: {name: 'pasted prompt'}};
     }
   }
-  throw new Error('not a bundle — expected {"graph": {...}, "params": [...]} (.bundle.json) or a prompt object');
+  throw new Error('not a recipe — expected {"graph": {...}, "params": [...]} (.recipe.json) or a prompt object');
 }
 
-function bundleValuesKey() {
+function recipeValuesKey() {
   if (currentLibraryId) return 'lib:' + currentLibraryId;
-  // transient な bundle は内容の簡易ハッシュでキーを作る (再読込時の値復元用)
+  // transient な recipe は内容の簡易ハッシュでキーを作る (再読込時の値復元用)
   let h = 5381;
-  const s = JSON.stringify(bundle || {});
+  const s = JSON.stringify(recipe || {});
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
   return 'hash:' + h.toString(36);
 }
 function loadStoredValues() {
   try {
-    const raw = localStorage.getItem('comfyc-generate-values:' + bundleValuesKey());
+    const raw = localStorage.getItem('comfyc-generate-values:' + recipeValuesKey());
     return raw ? JSON.parse(raw) : null;
   } catch (e) { return null; }
 }
 function storeValues(values) {
-  try { localStorage.setItem('comfyc-generate-values:' + bundleValuesKey(), JSON.stringify(values)); } catch (e) {}
+  try { localStorage.setItem('comfyc-generate-values:' + recipeValuesKey(), JSON.stringify(values)); } catch (e) {}
 }
 function scheduleStoreValues() {
   clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => { if (bundle) storeValues(collectRawValues()); }, 300);
+  persistTimer = setTimeout(() => { if (recipe) storeValues(collectRawValues()); }, 300);
 }
 
-function loadBundleObject(obj, sourceLabel, libraryId) {
-  bundle = normalizeBundle(obj);
+function loadRecipeObject(obj, sourceLabel, libraryId) {
+  recipe = normalizeRecipe(obj);
   currentLibraryId = libraryId || null;
-  currentBundleLabel = (bundle.meta && bundle.meta.name) || '';
+  currentRecipeLabel = (recipe.meta && recipe.meta.name) || '';
   buildForm(loadStoredValues());
   $('generate').disabled = false;
   $('batchRun').disabled = false;
   $('resetParamsBtn').disabled = false;
   $('previewBtn').disabled = false;
-  $('saveBundleBtn').disabled = false;
-  if (!currentBundleLabel) currentBundleLabel = sourceLabel;
-  $('saveName').value = currentBundleLabel;
-  const nUnused = (bundle.params || []).filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
-  const nVariants = Array.isArray(bundle.variants) ? bundle.variants.length : 0;
+  $('saveRecipeBtn').disabled = false;
+  if (!currentRecipeLabel) currentRecipeLabel = sourceLabel;
+  $('saveName').value = currentRecipeLabel;
+  const nUnused = (recipe.params || []).filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
+  const nVariants = Array.isArray(recipe.variants) ? recipe.variants.length : 0;
+  const metaDesc = (recipe.meta && recipe.meta.description) || '';
   $('meta').textContent =
-    'bundle: ' + (bundle.meta?.name || '(unnamed)') +
-    ' / params: ' + (bundle.params || []).length +
+    'recipe: ' + (recipe.meta?.name || '(unnamed)') +
+    ' / params: ' + (recipe.params || []).length +
     (nUnused ? ' (' + nUnused + ' unused — no effect)' : '') +
     (nVariants ? ' / graph toggles: ' + nVariants + ' variant' + (nVariants === 1 ? '' : 's') : '') +
-    ' / source: ' + sourceLabel;
+    ' / source: ' + sourceLabel +
+    (metaDesc ? '\n' + metaDesc : '');
+  // 生成例は Recipe 由来のときだけ残す (renderRecipeExamples が後から埋める)。
+  if (!String(sourceLabel).startsWith('recipe:')) clearRecipeExamples();
   if (libraryId) {
-    try { localStorage.setItem('comfyc-generate-last-bundle-id', libraryId); } catch (e) {}
+    try { localStorage.setItem('comfyc-generate-last-recipe-id', libraryId); } catch (e) {}
   }
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
-  // 読み込み直後は bundle パネルを畳んで、widget 領域を広く使う。
-  setBundlePanelOpen(false);
-  status('bundle loaded (' + sourceLabel + ')');
+  // 読み込み直後は recipe パネルを畳んで、widget 領域を広く使う。
+  setRecipePanelOpen(false);
+  status('recipe loaded (' + sourceLabel + ')');
   populateFileSelects();
 }
 
-// bundle パネルの折りたたみ (上部領域を widget のために空ける)。
-// 折りたたみ時はサマリ行だけが見え、bundle 名と meta がそこに表示される。
-const BUNDLE_PANEL_KEY = 'comfyc-generate-bundle-panel';
-function setBundlePanelOpen(open) {
-  const panel = $('bundlePanel');
+// recipe パネルの折りたたみ (上部領域を widget のために空ける)。
+// 折りたたみ時はサマリ行だけが見え、recipe 名と meta がそこに表示される。
+const RECIPE_PANEL_KEY = 'comfyc-generate-recipe-panel';
+function setRecipePanelOpen(open) {
+  const panel = $('recipePanel');
   if (!panel) return;
   panel.open = !!open;
-  try { localStorage.setItem(BUNDLE_PANEL_KEY, open ? 'open' : 'closed'); } catch (e) {}
+  try { localStorage.setItem(RECIPE_PANEL_KEY, open ? 'open' : 'closed'); } catch (e) {}
 }
-function initBundlePanel() {
-  const panel = $('bundlePanel');
+function initRecipePanel() {
+  const panel = $('recipePanel');
   if (!panel) return;
   panel.addEventListener('toggle', () => {
-    try { localStorage.setItem(BUNDLE_PANEL_KEY, panel.open ? 'open' : 'closed'); } catch (e) {}
+    try { localStorage.setItem(RECIPE_PANEL_KEY, panel.open ? 'open' : 'closed'); } catch (e) {}
   });
   let pref = null;
-  try { pref = localStorage.getItem(BUNDLE_PANEL_KEY); } catch (e) {}
+  try { pref = localStorage.getItem(RECIPE_PANEL_KEY); } catch (e) {}
   if (pref === 'closed') panel.open = false;
 }
 
@@ -1240,10 +1475,10 @@ function initSplitHandle() {
   });
 }
 
-// 現在の bundle をバナーに大きく表示する (どの bundle が入っているか一目で分かるように)
+// 現在の recipe をバナーに大きく表示する (どの recipe が入っているか一目で分かるように)
 function updateBanner(sourceLabel) {
-  const banner = $('bundleBanner');
-  const displayName = currentBundleLabel || (bundle.meta && bundle.meta.name) || '(unnamed bundle)';
+  const banner = $('recipeBanner');
+  const displayName = currentRecipeLabel || (recipe.meta && recipe.meta.name) || '(unnamed recipe)';
   banner.classList.remove('empty');
   banner.classList.add('loaded');
   $('bannerName').textContent = '✓ ' + displayName;
@@ -1258,19 +1493,23 @@ function updateBanner(sourceLabel) {
   } else if (sourceLabel.startsWith('library')) {
     chip.classList.add('src-library');
     banner.classList.remove('fresh');
-    note.textContent = 'Loaded from your library. Parameter values are remembered for this bundle.';
+    note.textContent = 'Loaded from your library. Parameter values are remembered for this recipe.';
+  } else if (sourceLabel.startsWith('recipe:')) {
+    chip.classList.add('src-recipe');
+    banner.classList.remove('fresh');
+    note.textContent = 'Loaded from the recipe tree. Click a generation example below to apply its values, or Save to library to keep an editable copy.';
   } else {
     banner.classList.remove('fresh');
     note.textContent = 'Loaded from ' + sourceLabel + ' — Save to library to reuse it from the list.';
   }
-  $('saveBundleBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
+  $('saveRecipeBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
   document.title = displayName + ' — Generate';
-  const sumName = $('bundleSummaryName');
+  const sumName = $('recipeSummaryName');
   if (sumName) sumName.textContent = '✓ ' + displayName;
-  const sumMeta = $('bundleSummaryMeta');
+  const sumMeta = $('recipeSummaryMeta');
   if (sumMeta) {
-    const nVariants = Array.isArray(bundle.variants) ? bundle.variants.length : 0;
-    sumMeta.textContent = sourceLabel + ((bundle.params || []).length ? ' · ' + bundle.params.length + ' params' : '')
+    const nVariants = Array.isArray(recipe.variants) ? recipe.variants.length : 0;
+    sumMeta.textContent = sourceLabel + ((recipe.params || []).length ? ' · ' + recipe.params.length + ' params' : '')
       + (nVariants ? ' · ' + nVariants + ' variants' : '');
   }
 }
@@ -1282,47 +1521,52 @@ function hasPaths(p) {
 // (例: `if` の枝の中だけで使う param)。全バリアントで使用先が無いときだけ unused。
 function hasAnyPaths(p) {
   if (hasPaths(p)) return true;
-  const variants = (bundle && Array.isArray(bundle.variants)) ? bundle.variants : [];
+  const variants = (recipe && Array.isArray(recipe.variants)) ? recipe.variants : [];
   return variants.some(v => ((v.params || []).some(q => q.name === p.name && hasPaths(q))));
 }
 function isToggleParam(p) {
   return !!(p && p.toggle);
 }
 
-function parseBundleText(text, sourceLabel, libraryId) {
+function parseRecipeText(text, sourceLabel, libraryId) {
   const obj = JSON.parse(text);
-  loadBundleObject(obj, sourceLabel, libraryId || null);
+  loadRecipeObject(obj, sourceLabel, libraryId || null);
 }
 
-$('bundleFile').addEventListener('change', async (e) => {
+$('recipeFile').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   try {
-    parseBundleText(await file.text(), 'file: ' + file.name, null);
+    parseRecipeText(await file.text(), 'file: ' + file.name, null);
   } catch (err) {
-    status('error: failed to load bundle file ' + file.name + ': ' + err.message);
+    status('error: failed to load recipe file ' + file.name + ': ' + err.message);
   }
 });
 
 $('loadPasteBtn').addEventListener('click', () => {
-  const text = $('bundlePaste').value.trim();
+  const text = $('recipePaste').value.trim();
   if (!text) { status('error: paste area is empty'); return; }
   try {
-    parseBundleText(text, 'paste', null);
+    parseRecipeText(text, 'paste', null);
   } catch (err) {
-    status('error: failed to parse pasted bundle: ' + err.message);
+    status('error: failed to parse pasted recipe: ' + err.message);
   }
 });
 
-// ページ上ならどこに貼っても bundle として読み込む (入力欄への貼り付けは通常動作)
+// ページ上ならどこに貼っても recipe として読み込む (入力欄への貼り付けは通常動作)
 // メディアファイルが貼られた場合はファイルパラメータへのアップロードとして扱う。
-document.addEventListener('paste', (e) => {
+document.addEventListener('paste', async (e) => {
   const file = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0];
   if (file && fileMatchesMediaKind(file, null)) {
-    const target = pickFileParamFor(file);
+    const target = await pickFileParamInteractive(file);
     if (target) {
       e.preventDefault();
       uploadImageFileToParam(target, file, 'clipboard paste');
+      return;
+    }
+    if (fileParamCandidates(mediaKindOfFilename(file.name)).length) {
+      e.preventDefault();
+      status('upload cancelled');
       return;
     }
   }
@@ -1331,9 +1575,9 @@ document.addEventListener('paste', (e) => {
   const text = e.clipboardData && e.clipboardData.getData('text');
   if (!text || !text.trim().startsWith('{')) return;
   try {
-    parseBundleText(text, 'paste', null);
+    parseRecipeText(text, 'paste', null);
     e.preventDefault();
-  } catch (err) { /* bundle でなければ無視する */ }
+  } catch (err) { /* recipe でなければ無視する */ }
 });
 
 // .json ファイルのドラッグ&ドロップ (メディアファイルはファイルパラメータへ)
@@ -1343,13 +1587,17 @@ window.addEventListener('drop', async (e) => {
   const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
   if (!file) return;
   if (fileMatchesMediaKind(file, null)) {
-    const target = pickFileParamFor(file);
+    const target = await pickFileParamInteractive(file);
     if (target) { uploadImageFileToParam(target, file, 'drop'); return; }
-    status('error: load a bundle with a media file parameter first, then drop a media file onto it');
+    if (fileParamCandidates(mediaKindOfFilename(file.name)).length) {
+      status('upload cancelled');
+      return;
+    }
+    status('error: load a recipe with a media file parameter first, then drop a media file onto it');
     return;
   }
   try {
-    parseBundleText(await file.text(), 'drop: ' + file.name, null);
+    parseRecipeText(await file.text(), 'drop: ' + file.name, null);
   } catch (err) {
     status('error: failed to load dropped file ' + file.name + ': ' + err.message);
   }
@@ -1359,18 +1607,18 @@ window.addEventListener('drop', async (e) => {
 async function loadLibrary(selectId) {
   let data;
   try {
-    const resp = await fetch('/api/generate/bundles');
+    const resp = await fetch('/api/generate/library');
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     data = await resp.json();
   } catch (e) {
-    status('error: failed to load bundle library: ' + e.message);
+    status('error: failed to load recipe library: ' + e.message);
     return;
   }
-  libraryCache = data.bundles || [];
-  const sel = $('bundleSelect');
+  libraryCache = data.recipes || [];
+  const sel = $('recipeSelect');
   sel.innerHTML = '';
   const ph = document.createElement('option');
-  ph.value = ''; ph.textContent = '— select a saved bundle —';
+  ph.value = ''; ph.textContent = '— select a saved recipe —';
   sel.appendChild(ph);
   for (const b of libraryCache) {
     const opt = document.createElement('option');
@@ -1380,42 +1628,42 @@ async function loadLibrary(selectId) {
     sel.appendChild(opt);
   }
   if (selectId) sel.value = selectId;
-  $('deleteBundleBtn').disabled = !sel.value;
+  $('deleteRecipeBtn').disabled = !sel.value;
 }
 
-async function loadLibraryBundle(id) {
-  const resp = await fetch('/api/generate/bundles/' + encodeURIComponent(id));
+async function loadLibraryRecipe(id) {
+  const resp = await fetch('/api/generate/library/' + encodeURIComponent(id));
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   const data = await resp.json();
-  loadBundleObject(data.bundle, 'library: ' + data.name, data.id);
+  loadRecipeObject(data.recipe, 'library: ' + data.name, data.id);
   $('saveName').value = data.name;
-  currentBundleLabel = data.name;
+  currentRecipeLabel = data.name;
   updateBanner('library: ' + data.name);
-  $('bundleSelect').value = data.id;
-  $('deleteBundleBtn').disabled = false;
+  $('recipeSelect').value = data.id;
+  $('deleteRecipeBtn').disabled = false;
 }
 
-$('bundleSelect').addEventListener('change', async (e) => {
+$('recipeSelect').addEventListener('change', async (e) => {
   const id = e.target.value;
-  $('deleteBundleBtn').disabled = !id;
+  $('deleteRecipeBtn').disabled = !id;
   if (!id) return;
   try {
-    await loadLibraryBundle(id);
+    await loadLibraryRecipe(id);
   } catch (err) {
-    status('error: failed to load saved bundle: ' + err.message);
+    status('error: failed to load saved recipe: ' + err.message);
   }
 });
 
-$('saveBundleBtn').addEventListener('click', async () => {
-  if (!bundle) return;
+$('saveRecipeBtn').addEventListener('click', async () => {
+  if (!recipe) return;
   const name = $('saveName').value.trim();
-  const body = {bundle};
+  const body = {recipe};
   if (currentLibraryId) body.id = currentLibraryId;
   if (name) body.name = name;
-  const btn = $('saveBundleBtn');
+  const btn = $('saveRecipeBtn');
   btn.disabled = true;
   try {
-    const resp = await fetch('/api/generate/bundles', {
+    const resp = await fetch('/api/generate/library', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
@@ -1423,41 +1671,177 @@ $('saveBundleBtn').addEventListener('click', async () => {
     if (!resp.ok) throw new Error(await resp.text());
     const data = await resp.json();
     currentLibraryId = data.id;
-    currentBundleLabel = data.name || currentBundleLabel;
+    currentRecipeLabel = data.name || currentRecipeLabel;
     await loadLibrary(data.id);
-    $('saveBundleBtn').textContent = 'Update in library';
-    $('bannerName').textContent = '✓ ' + currentBundleLabel;
+    $('saveRecipeBtn').textContent = 'Update in library';
+    $('bannerName').textContent = '✓ ' + currentRecipeLabel;
     const chip = $('bannerSource');
-    chip.textContent = 'library: ' + currentBundleLabel;
+    chip.textContent = 'library: ' + currentRecipeLabel;
     chip.className = 'srcChip src-library';
-    $('bundleBanner').classList.remove('fresh');
+    $('recipeBanner').classList.remove('fresh');
     $('bannerNote').textContent = 'Saved to your library — it now appears in the list and will be restored next visit.';
-    $('deleteBundleBtn').disabled = false;
+    $('deleteRecipeBtn').disabled = false;
     storeValues(collectRawValues());
     status('saved to library: ' + (data.name || data.id));
   } catch (err) {
-    status('error: failed to save bundle: ' + err.message);
+    status('error: failed to save recipe: ' + err.message);
   } finally {
     btn.disabled = false;
   }
 });
 
-$('deleteBundleBtn').addEventListener('click', async () => {
-  const id = $('bundleSelect').value;
+$('deleteRecipeBtn').addEventListener('click', async () => {
+  const id = $('recipeSelect').value;
   if (!id) return;
   const entry = libraryCache.find(b => b.id === id);
-  if (!confirm('Delete saved bundle "' + (entry ? entry.name : id) + '" from the library?')) return;
+  if (!confirm('Delete saved recipe "' + (entry ? entry.name : id) + '" from the library?')) return;
   try {
-    const resp = await fetch('/api/generate/bundles/' + encodeURIComponent(id), {method: 'DELETE'});
+    const resp = await fetch('/api/generate/library/' + encodeURIComponent(id), {method: 'DELETE'});
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
     if (currentLibraryId === id) currentLibraryId = null;
     await loadLibrary();
-    status('deleted saved bundle: ' + (entry ? entry.name : id));
+    status('deleted saved recipe: ' + (entry ? entry.name : id));
   } catch (err) {
-    status('error: failed to delete bundle: ' + err.message);
+    status('error: failed to delete recipe: ' + err.message);
   }
 });
+
+// ---------- recipes (directory tree + generation examples) ----------
+function clearRecipeExamples() {
+  const box = $('recipeExamples');
+  if (box) box.innerHTML = '';
+}
+
+function renderRecipeExamples(recipeEntry) {
+  const box = $('recipeExamples');
+  if (!box) return;
+  box.innerHTML = '';
+  const examples = (recipeEntry && recipeEntry.examples) || [];
+  if (!examples.length) return;
+  const head = document.createElement('div');
+  head.className = 'muted';
+  head.textContent = 'Generation examples — click to apply values:';
+  box.appendChild(head);
+  const row = document.createElement('div');
+  row.className = 'recipeExamplesRow';
+  for (const ex of examples) {
+    const fig = document.createElement('figure');
+    fig.className = 'recipeExample';
+    fig.style.margin = '0';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary';
+    btn.title = ex.name + (ex.hasValues ? ' (apply values)' : ' (no saved values)');
+    btn.addEventListener('click', () => {
+      if (ex.values) {
+        applyValues(ex.values);
+        scheduleStoreValues();
+        status('example values applied: ' + ex.name);
+      } else {
+        status('example has no saved values: ' + ex.name);
+      }
+    });
+    if (ex.imageUrl) {
+      const img = document.createElement('img');
+      img.src = ex.imageUrl;
+      img.alt = ex.name;
+      img.loading = 'lazy';
+      btn.appendChild(img);
+    } else {
+      btn.textContent = ex.name;
+    }
+    const cap = document.createElement('figcaption');
+    cap.className = 'recipeExampleName';
+    cap.textContent = ex.name;
+    fig.appendChild(btn);
+    fig.appendChild(cap);
+    row.appendChild(fig);
+  }
+  box.appendChild(row);
+}
+
+async function loadRecipeEntry(entry) {
+  if (!entry || entry.error) return;
+  try {
+    const resp = await fetch('/api/generate/recipes/' + encodeURIComponent(entry.id));
+    if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + (await resp.text()));
+    const data = await resp.json();
+    loadRecipeObject(data.recipe, 'recipe: ' + data.id, null);
+    currentRecipeLabel = data.name || currentRecipeLabel;
+    $('saveName').value = currentRecipeLabel;
+    updateBanner('recipe: ' + data.id);
+    $('recipeInfo').textContent = entry.description || entry.dirDescription || '';
+    renderRecipeExamples(entry);
+  } catch (err) {
+    status('error: failed to load recipe: ' + err.message);
+  }
+}
+
+// recipe の path 配列から階層ツリーを組み立てる (カテゴリは <details>、葉は recipe)。
+function renderRecipeTreeLevel(prefix, recipes, container) {
+  const keyOf = (r) => (r.path || []).join('/');
+  const here = recipes.filter(r => keyOf(r) === prefix.join('/'));
+  for (const entry of here) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary recipeTreeLeaf';
+    btn.textContent = entry.name + ' (' + (entry.paramCount || 0) + ' params' + (entry.error ? ' · unavailable' : '') + ')';
+    btn.title = entry.error || entry.description || entry.entry;
+    btn.disabled = !!entry.error;
+    btn.addEventListener('click', () => loadRecipeEntry(entry));
+    container.appendChild(btn);
+  }
+  const childSegs = [...new Set(
+    recipes
+      .map(r => (r.path || [])[prefix.length])
+      .filter(s => s !== undefined)
+  )].sort();
+  for (const seg of childSegs) {
+    const childPrefix = [...prefix, seg];
+    const below = recipes.filter(r => (r.path || []).length > prefix.length && (r.path || [])[prefix.length] === seg);
+    const details = document.createElement('details');
+    details.open = true;
+    const summary = document.createElement('summary');
+    const dirEntry = below.find(r => keyOf(r) === childPrefix.join('/'));
+    summary.textContent = seg + ' (' + below.length + ')';
+    if (dirEntry && dirEntry.dirDescription) summary.title = dirEntry.dirDescription;
+    summary.addEventListener('click', () => {
+      $('recipeInfo').textContent = dirEntry ? (dirEntry.dirDescription || '') : '';
+    });
+    details.appendChild(summary);
+    renderRecipeTreeLevel(childPrefix, below, details);
+    container.appendChild(details);
+  }
+}
+
+function renderRecipeTree(recipes) {
+  const box = $('recipeTree');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!recipes.length) {
+    const div = document.createElement('div');
+    div.className = 'muted';
+    div.textContent = 'No recipes found (check --recipe-dir / ./recipes)';
+    box.appendChild(div);
+    return;
+  }
+  renderRecipeTreeLevel([], recipes, box);
+}
+
+async function loadRecipes() {
+  let data;
+  try {
+    const resp = await fetch('/api/generate/recipes');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    data = await resp.json();
+  } catch (e) {
+    status('error: failed to load recipes: ' + e.message);
+    return;
+  }
+  recipesCache = data.recipes || [];
+  renderRecipeTree(recipesCache);
+}
 
 // ---------- param form ----------
 // 画像ファイルを受け取るパラメータか (名前・既定値・使用先ノードから判定する)
@@ -1593,11 +1977,11 @@ function syncListFileRow(name, idx) {
 }
 
 // ファイルパラメータ (enum / str) の選択肢を ComfyUI サーバから取得し直して最新化する。
-// bundle に埋め込まれた選択肢はコンパイル時点のものなので、サーバの入力ファイル一覧で置き換える。
+// recipe に埋め込まれた選択肢はコンパイル時点のものなので、サーバの入力ファイル一覧で置き換える。
 async function populateFileSelects() {
-  if (!bundle) return;
+  if (!recipe) return;
   const byKind = new Map();
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     const el = $('param-' + p.name);
     if (el && el.dataset.fileParam) {
       const kind = mediaKindOfParam(p);
@@ -1652,7 +2036,7 @@ function refreshAllFileCandidates() {
 function buildForm(restoreValues) {
   const form = $('params');
   form.innerHTML = '';
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
     if (!hasAnyPaths(p) && !isToggleParam(p)) wrap.classList.add('unused');
@@ -2072,15 +2456,66 @@ function pickFileParamFor(file) {
   if (lastFileParamName && paramByName(lastFileParamName) && matches(paramByName(lastFileParamName))) {
     return lastFileParamName;
   }
-  const found = ((bundle && bundle.params) || []).find(
+  const found = ((recipe && recipe.params) || []).find(
     p => (isFileParam(p) || isFileListParam(p)) && matches(p));
   return found ? found.name : firstFileParamName();
 }
+// ファイル/画像を受け取れるパラメータ候補 (kind に合うもの。kind 省略時は全て)。
+function fileParamCandidates(kind) {
+  return ((recipe && recipe.params) || []).filter(p => {
+    if (!(isFileParam(p) || isFileListParam(p) || (paramTypeOf(p) && paramTypeOf(p).upload))) return false;
+    const k = mediaKindOfParam(p);
+    return !kind || k === 'file' || k === kind;
+  });
+}
+let paramChooserResolve = null;
+function closeParamChooser(name) {
+  $('paramChooser').classList.add('hidden');
+  const resolve = paramChooserResolve;
+  paramChooserResolve = null;
+  if (resolve) resolve(name);
+}
+$('paramChooserCancel').addEventListener('click', () => closeParamChooser(null));
+// 複数の投入先があるときだけ選んでもらう (0件は null、1件はそのまま返す)。
+function chooseFileParam(candidates, label) {
+  if (!candidates.length) return Promise.resolve(null);
+  if (candidates.length === 1) return Promise.resolve(candidates[0].name);
+  return new Promise((resolve) => {
+    paramChooserResolve = resolve;
+    const list = $('paramChooserList');
+    list.innerHTML = '';
+    $('paramChooserTitle').textContent = (label || 'Send file') + ' — choose target parameter:';
+    for (const p of candidates) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary paramChooserBtn';
+      const curEl = $('param-' + p.name);
+      const cur = curEl ? curEl.value : '';
+      const usage = firstUsage(p);
+      btn.textContent = p.name
+        + (p.name === lastFileParamName ? ' (last used)' : '')
+        + (usage ? ' — ' + usage.class + '.' + usage.input : '')
+        + (cur ? ' · current: ' + cur : '');
+      btn.addEventListener('click', () => closeParamChooser(p.name));
+      list.appendChild(btn);
+    }
+    $('paramChooser').classList.remove('hidden');
+  });
+}
+// 貼り付け/ドロップされたファイルの投入先を決める (複数候補があれば選択UI)。
+async function pickFileParamInteractive(file) {
+  const fk = mediaKindOfFilename(file && file.name)
+    || (((file && file.type) || '').split('/')[0] || null);
+  const candidates = fileParamCandidates(fk);
+  if (!candidates.length) return firstFileParamName();
+  return chooseFileParam(candidates, 'Upload ' + ((file && file.name) || 'file'));
+}
 function firstFileParamName() {
-  const p = ((bundle && bundle.params) || []).find(x => isFileParam(x) || paramTypeOf(x).upload || isFileListParam(x));
+  const p = ((recipe && recipe.params) || []).find(x => isFileParam(x) || paramTypeOf(x).upload || isFileListParam(x));
   return p ? p.name : null;
 }
 function setFileParamValue(name, value) {
+  lastFileParamName = name;
   const p = paramByName(name);
   // 画像リストパラメータへは要素として追加する。
   if (p && isFileListParam(p)) {
@@ -2181,11 +2616,17 @@ async function useAsInputForParam(name, refBody) {
     status('error: failed to use output as input: ' + e.message);
   }
 }
-function useAsInputForEntry(entry, imageIndex) {
-  const target = (lastFileParamName && paramByName(lastFileParamName))
-    ? lastFileParamName : firstFileParamName();
+async function useAsInputForEntry(entry, imageIndex) {
+  const img = ((entry && entry.images) || [])[imageIndex || 0];
+  const kind = (img && mediaKindOfFilename(img.filename || '')) || 'image';
+  const candidates = fileParamCandidates(kind);
+  if (!candidates.length) {
+    status('error: load a recipe with an image parameter first, then use a generated output as its input');
+    return;
+  }
+  const target = await chooseFileParam(candidates, 'Use output as input');
   if (!target) {
-    status('error: load a bundle with an image parameter first, then use a generated output as its input');
+    status('use as input cancelled');
     return;
   }
   useAsInputForParam(target, { historyId: entry.id, imageIndex: imageIndex || 0 });
@@ -2251,8 +2692,8 @@ function paramCurrentStringValue(p) {
   return el.value;
 }
 function applyVariantVisibility() {
-  if (!bundle) return;
-  for (const p of bundle.params || []) {
+  if (!recipe) return;
+  for (const p of recipe.params || []) {
     const v = p.variant;
     if (!v || !v.param) continue;
     const parent = paramByName(v.param);
@@ -2265,7 +2706,7 @@ function applyVariantVisibility() {
   }
 }
 function applyValues(values) {
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     if (!(p.name in values)) continue;
     const el = $('param-' + p.name);
     if (!el) continue;
@@ -2277,7 +2718,7 @@ function applyValues(values) {
   applyVariantVisibility();
 }
 function validateValues(values) {
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     const el = $('param-' + p.name);
     if (el) el.classList.remove('invalid');
     const t = paramTypeOf(p);
@@ -2305,7 +2746,7 @@ function collectListValue(el) {
 // 実際に投げる値 (seed randomize を実値化する)。生成時は必ず1回だけ呼んで共有する。
 function collectValues() {
   const values = {};
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     const el = $('param-' + p.name);
     if (!el) continue;
     const kind = el.dataset.kind;
@@ -2329,7 +2770,7 @@ function collectValues() {
 // 保存用 (randomize の実値を焼き込まない入力そのものの値)
 function collectRawValues() {
   const values = {};
-  for (const p of (bundle && bundle.params) || []) {
+  for (const p of (recipe && recipe.params) || []) {
     const el = $('param-' + p.name);
     if (!el) continue;
     const kind = el.dataset.kind;
@@ -2349,7 +2790,7 @@ function collectRawValues() {
 }
 // randomize で振った seed は入力へ書き戻す (再現できるように)
 function writeBackRandomSeeds(values) {
-  for (const p of (bundle && bundle.params) || []) {
+  for (const p of (recipe && recipe.params) || []) {
     if (paramTypeOf(p).kind !== 'seed') continue;
     const rnd = $('param-' + p.name + '-random');
     const el = $('param-' + p.name);
@@ -2477,9 +2918,9 @@ $('params').addEventListener('click', (e) => {
 });
 
 $('resetParamsBtn').addEventListener('click', () => {
-  try { localStorage.removeItem('comfyc-generate-values:' + bundleValuesKey()); } catch (e) {}
+  try { localStorage.removeItem('comfyc-generate-values:' + recipeValuesKey()); } catch (e) {}
   buildForm(null);
-  status('params reset to bundle defaults');
+  status('params reset to recipe defaults');
 });
 
 // ---------- generate ----------
@@ -2492,14 +2933,14 @@ async function patchPrompt(values) {
   const resp = await fetch('/api/patch', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({bundle, values}),
+    body: JSON.stringify({recipe, values}),
   });
   if (!resp.ok) throw new Error('patch failed: ' + (await resp.text()));
   return resp.json();
 }
 
 $('previewBtn').addEventListener('click', async () => {
-  if (!bundle) return;
+  if (!recipe) return;
   try {
     const prompt = await patchPrompt(collectValues());
     const pre = $('promptPreview');
@@ -2557,9 +2998,9 @@ async function runOne(overrides, metaExtra, runLabel) {
   status((runLabel ? runLabel + ' — ' : '') + 'patching params...');
   const prompt = await patchPrompt(values);
   const meta = {
-    bundleName: currentBundleLabel,
-    bundleId: currentLibraryId,
-    label: currentBundleLabel,
+    recipeName: currentRecipeLabel,
+    recipeId: currentLibraryId,
+    label: currentRecipeLabel,
     values,
     ...(metaExtra || {}),
   };
@@ -2575,9 +3016,9 @@ async function runOne(overrides, metaExtra, runLabel) {
       createdAt: Math.floor(Date.now() / 1000),
       server: $('server').value.replace(/\/+$/, ''),
       promptId: job.promptId || null,
-      bundleId: currentLibraryId,
-      bundleName: currentBundleLabel,
-      label: currentBundleLabel,
+      recipeId: currentLibraryId,
+      recipeName: currentRecipeLabel,
+      label: currentRecipeLabel,
       values,
       prompt,
       batch: (metaExtra && metaExtra.batch) || null,
@@ -2614,13 +3055,13 @@ document.addEventListener('keydown', (e) => {
 // ---------- batch / sweep / auto ----------
 function setBatchRunning(on) {
   batchRunning = on;
-  $('batchRun').disabled = on || !bundle;
+  $('batchRun').disabled = on || !recipe;
   $('batchStop').disabled = !on;
   $('generate').disabled = on || generating;
 }
 function seedOverrides() {
   const overrides = {};
-  for (const p of bundle.params || []) {
+  for (const p of recipe.params || []) {
     if (paramTypeOf(p).kind === 'seed') overrides[p.name] = randomSeedValue();
   }
   return overrides;
@@ -2703,7 +3144,7 @@ function buildBatchRuns() {
   return runs;
 }
 async function runBatch() {
-  if (!bundle || batchRunning || generating) return;
+  if (!recipe || batchRunning || generating) return;
   const mode = $('batchMode').value;
   if (mode === 'auto') { await runAuto(); return; }
   let runs;
@@ -2831,7 +3272,7 @@ function fillBatchParamSelects() {
     sel.innerHTML = '';
     if (!params.length) {
       const o = document.createElement('option');
-      o.value = ''; o.textContent = '(none in this bundle)';
+      o.value = ''; o.textContent = '(none in this recipe)';
       sel.appendChild(o);
       return;
     }
@@ -2842,15 +3283,15 @@ function fillBatchParamSelects() {
     }
     if (params.some(p => p.name === prev)) sel.value = prev;
   };
-  const all = (bundle && bundle.params) || [];
+  const all = (recipe && recipe.params) || [];
   fill('sweepParamNum', all.filter(p => ['int', 'float'].includes(paramTypeOf(p).kind)));
   fill('sweepParamEnum', all.filter(p => paramTypeOf(p).kind === 'enum'));
   fill('sweepParamList', all.filter(p => ['str', 'list'].includes(paramTypeOf(p).kind)));
   fill('sweepParamBool', all.filter(p => paramTypeOf(p).kind === 'bool'));
 }
 
-// ---------- presets (per bundle, localStorage) ----------
-function presetsKey() { return 'comfyc-generate-presets:' + bundleValuesKey(); }
+// ---------- presets (per recipe, localStorage) ----------
+function presetsKey() { return 'comfyc-generate-presets:' + recipeValuesKey(); }
 function readPresets() {
   try {
     const raw = localStorage.getItem(presetsKey());
@@ -2863,7 +3304,7 @@ function writePresets(presets) {
 }
 function loadPresets(selectName) {
   const sel = $('presetSelect');
-  if (!sel || !bundle) return;
+  if (!sel || !recipe) return;
   const prev = selectName || sel.value;
   const presets = readPresets();
   sel.innerHTML = '';
@@ -2879,7 +3320,7 @@ function loadPresets(selectName) {
   $('deletePresetBtn').disabled = !sel.value;
 }
 $('savePresetBtn').addEventListener('click', () => {
-  if (!bundle) return;
+  if (!recipe) return;
   const name = $('presetName').value.trim() || $('presetSelect').value;
   if (!name) { status('error: type a preset name first'); return; }
   const presets = readPresets();
@@ -2909,22 +3350,24 @@ $('deletePresetBtn').addEventListener('click', () => {
   loadPresets();
   status('preset deleted: ' + name);
 });
-$('copyValuesBtn').addEventListener('click', async () => {
-  if (!bundle) return;
+$('copyValuesBtn').addEventListener('click', async (e) => {
+  if (!recipe) return;
   try {
     await navigator.clipboard.writeText(JSON.stringify(collectRawValues(), null, 2));
+    flashCopyButton(e.currentTarget, true);
     status('values copied to clipboard');
-  } catch (e) {
-    status('error: clipboard write failed: ' + e.message);
+  } catch (err) {
+    flashCopyButton(e.currentTarget, false);
+    status('error: clipboard write failed: ' + err.message);
   }
 });
 $('pasteValuesBtn').addEventListener('click', async () => {
-  if (!bundle) return;
+  if (!recipe) return;
   try {
     const text = await navigator.clipboard.readText();
     const obj = JSON.parse(text);
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('expected a JSON object of param values');
-    const known = new Set((bundle.params || []).map(p => p.name));
+    const known = new Set((recipe.params || []).map(p => p.name));
     const unknown = Object.keys(obj).filter(k => !known.has(k));
     applyValues(obj);
     scheduleStoreValues();
@@ -2975,18 +3418,25 @@ function detailStatus(msg) {
   const el = $('histDetailStatus');
   if (el) el.textContent = msg;
 }
+// コピー成功/失敗をボタン自体に一時表示する (無言で終わらないようにする)。
+function flashCopyButton(btn, ok) {
+  if (!btn) return;
+  if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+  btn.textContent = ok ? 'Copied ✓' : 'Copy failed';
+  btn.disabled = true;
+  clearTimeout(btn._copyFlashTimer);
+  btn._copyFlashTimer = setTimeout(() => {
+    btn.textContent = btn.dataset.origText;
+    btn.disabled = false;
+  }, 1400);
+}
 async function copyInputValue(text, label, btn) {
   try {
     await navigator.clipboard.writeText(text);
     const msg = 'copied "' + label + '" to clipboard';
     status(msg);
     detailStatus(msg);
-    if (btn) {
-      const orig = btn.textContent;
-      btn.textContent = 'Copied ✓';
-      btn.disabled = true;
-      setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1200);
-    }
+    flashCopyButton(btn, true);
   } catch (e) {
     const msg = 'error: clipboard write failed: ' + e.message;
     status(msg);
@@ -2998,7 +3448,7 @@ function closeHistoryDetail() {
 }
 async function openHistoryDetail(entry) {
   $('historyDetail').classList.remove('hidden');
-  $('histDetailTitle').textContent = entry.bundleName || entry.label || '(generation)';
+  $('histDetailTitle').textContent = entry.recipeName || entry.label || '(generation)';
   $('histDetailMeta').textContent = 'loading…';
   $('histDetailImages').innerHTML = '';
   $('histDetailInputs').textContent = 'loading…';
@@ -3016,9 +3466,9 @@ function renderHistoryDetail(detail, fallbackEntry) {
   const entry = fallbackEntry || detail;
   const values = detail.values || entry.values || {};
   const images = detail.images || entry.images || [];
-  const bundleId = detail.bundleId || entry.bundleId || null;
-  const bundleName = detail.bundleName || entry.bundleName || '';
-  $('histDetailTitle').textContent = bundleName || detail.label || entry.label || '(generation)';
+  const recipeId = detail.recipeId || entry.recipeId || null;
+  const recipeName = detail.recipeName || entry.recipeName || '';
+  $('histDetailTitle').textContent = recipeName || detail.label || entry.label || '(generation)';
   $('histDetailMeta').textContent = [
     fmtDate(detail.createdAt || entry.createdAt),
     detail.promptId ? 'prompt ' + detail.promptId : (entry.promptId ? 'prompt ' + entry.promptId : ''),
@@ -3090,9 +3540,9 @@ function renderHistoryDetail(detail, fallbackEntry) {
   };
   actions.appendChild(mkDetailBtn('Copy all values (JSON)', (e) => copyInputValue(JSON.stringify(values, null, 2), 'all values', e.currentTarget)));
   actions.appendChild(mkDetailBtn('Re-run', () => rerunEntry(entry)));
-  const inLibrary = bundleId && libraryCache.some(b => b.id === bundleId);
+  const inLibrary = recipeId && libraryCache.some(b => b.id === recipeId);
   actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(entry), {
-    disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs',
+    disabled: !inLibrary, title: 'this recipe is not in the library — save it to the library to reuse its inputs',
   }));
   actions.appendChild(mkDetailBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
@@ -3132,9 +3582,9 @@ async function rerunEntry(entry) {
     const detail = await fetchHistoryDetail(entry);
     if (!detail.prompt) throw new Error('the submitted prompt is not stored for this entry');
     await submitAndWait(detail.prompt, {
-      bundleName: entry.bundleName || currentBundleLabel,
-      bundleId: entry.bundleId || currentLibraryId,
-      label: entry.label || entry.bundleName || '',
+      recipeName: entry.recipeName || currentRecipeLabel,
+      recipeId: entry.recipeId || currentLibraryId,
+      label: entry.label || entry.recipeName || '',
       values: entry.values || {},
     }, 're-run');
     await refreshHistory();
@@ -3149,10 +3599,10 @@ async function rerunEntry(entry) {
 async function reuseEntryInputs(entry) {
   closeHistoryDetail();
   try {
-    await loadLibraryBundle(entry.bundleId);
+    await loadLibraryRecipe(entry.recipeId);
     applyValues(entry.values || {});
     storeValues(collectRawValues());
-    status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.bundleName || 'generation') + ')');
+    status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.recipeName || 'generation') + ')');
     window.scrollTo({top: 0, behavior: 'smooth'});
   } catch (e) {
     status('error: failed to reuse inputs: ' + e.message);
@@ -3180,7 +3630,7 @@ function renderHistory() {
   const filtered = historyEntries.filter(entry => {
     if (!tokens.length) return true;
     const hay = [
-      entry.bundleName, entry.label, entry.promptId, entry.server,
+      entry.recipeName, entry.label, entry.promptId, entry.server,
       JSON.stringify(entry.values || {}),
       (entry.images || []).map(i => i.filename).join(' '),
     ].join(' ').toLowerCase();
@@ -3224,7 +3674,7 @@ function renderHistory() {
 
     const title = document.createElement('div');
     title.className = 'histTitle';
-    title.textContent = entry.bundleName || entry.label || '(generation)';
+    title.textContent = entry.recipeName || entry.label || '(generation)';
     title.title = 'Open detail — inputs and per-input copy buttons';
     title.style.cursor = 'pointer';
     title.addEventListener('click', () => openHistoryDetail(entry));
@@ -3253,7 +3703,7 @@ function renderHistory() {
     if ((entry.images || []).length) {
       actions.appendChild(mkBtn('Expand', () => openLightbox(entry.id, 0)));
       actions.appendChild(mkBtn('Use as input', () => useAsInputForEntry(entry, 0), {
-        title: 'Copy this image into the ComfyUI input folder and set it as the current bundle\'s image parameter',
+        title: 'Copy this image into the ComfyUI input folder and set it as the current recipe\'s image parameter',
       }));
       actions.appendChild(mkBtn('Download', () => {
         const img = entry.images[0];
@@ -3273,9 +3723,9 @@ function renderHistory() {
 
     actions.appendChild(mkBtn('Re-run', () => rerunEntry(entry)));
 
-    const inLibrary = entry.bundleId && libraryCache.some(b => b.id === entry.bundleId);
+    const inLibrary = entry.recipeId && libraryCache.some(b => b.id === entry.recipeId);
     actions.appendChild(mkBtn('Reuse inputs', () => reuseEntryInputs(entry),
-      {disabled: !inLibrary, title: 'this bundle is not in the library — save it to the library to reuse its inputs'}));
+      {disabled: !inLibrary, title: 'this recipe is not in the library — save it to the library to reuse its inputs'}));
 
     actions.appendChild(mkBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
@@ -3317,7 +3767,7 @@ function renderLastOutput() {
 
   const meta = document.createElement('div');
   meta.className = 'lastMeta';
-  meta.textContent = [entry.bundleName || entry.label || '(generation)', fmtDate(entry.createdAt),
+  meta.textContent = [entry.recipeName || entry.label || '(generation)', fmtDate(entry.createdAt),
     entry.promptId ? 'prompt ' + entry.promptId : '']
     .filter(Boolean).join(' · ');
   host.appendChild(meta);
@@ -3419,7 +3869,7 @@ function showLightbox(idx) {
   imageEl.alt = img.filename;
   imageEl.classList.remove('zoomed');
   $('lightboxCaption').textContent =
-    img.filename + ' — ' + (entry.bundleName || entry.label || '(generation)') +
+    img.filename + ' — ' + (entry.recipeName || entry.label || '(generation)') +
     (entry.createdAt ? ' · ' + fmtDate(entry.createdAt) : '') +
     ' (' + (lightboxIdx + 1) + ' / ' + flatImages.length + ')';
   const vs = Object.entries(entry.values || {}).slice(0, 5)
@@ -3469,12 +3919,13 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') showLightbox(lightboxIdx + 1);
 });
 
-// ---------- init: handoff (?handoff=) / direct (?bundle=) / last library bundle ----------
+// ---------- init: handoff (?handoff=) / direct (?recipe=) / last library recipe ----------
 (async function init() {
-  initBundlePanel();
+  initRecipePanel();
   initSplitHandle();
   setHistoryPaneOpen(historyPaneOpen());
   await loadLibrary();
+  await loadRecipes();
   const params = new URLSearchParams(location.search);
   const handoffId = params.get('handoff');
   if (handoffId) {
@@ -3486,23 +3937,23 @@ document.addEventListener('keydown', (e) => {
         $('server').value = data.server;
         try { localStorage.setItem('comfyc-generate-server', data.server); } catch (e) {}
       }
-      loadBundleObject(data.bundle, 'editor', null);
-      if (data.name) { currentBundleLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
-      status('bundle received from the editor — Save to library to keep it');
+      loadRecipeObject(data.recipe, 'editor', null);
+      if (data.name) { currentRecipeLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
+      status('recipe received from the editor — Save to library to keep it');
     } catch (e) {
-      status('error: failed to receive bundle from the editor: ' + e.message);
+      status('error: failed to receive recipe from the editor: ' + e.message);
     }
     history.replaceState(null, '', location.pathname);
     await refreshHistory();
     return;
   }
-  const bundleId = params.get('bundle');
-  let targetId = bundleId;
+  const recipeId = params.get('recipe');
+  let targetId = recipeId;
   if (!targetId) {
-    try { targetId = localStorage.getItem('comfyc-generate-last-bundle-id'); } catch (e) {}
+    try { targetId = localStorage.getItem('comfyc-generate-last-recipe-id'); } catch (e) {}
   }
   if (targetId && libraryCache.some(b => b.id === targetId)) {
-    try { await loadLibraryBundle(targetId); } catch (e) { /* fall through with an empty form */ }
+    try { await loadLibraryRecipe(targetId); } catch (e) { /* fall through with an empty form */ }
   }
   await refreshHistory();
 })();

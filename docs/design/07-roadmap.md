@@ -65,7 +65,7 @@
 
 - [x] `comfyc-graph`: HIR → GraphIR (ノード発行、インライン展開、DCE) — AST直通の `lower` モジュールで先行実装
 - [x] `comfyc-graph`: 到達可能性検査 (CCP0402) — 剪定 + 警告
-- [x] `comfyc-emit`: API 形式 / UI 形式 (bundle は M5)
+- [x] `comfyc-emit`: API 形式 / UI 形式 (recipe は M5)
 - [x] `comfyc-cli compile` (prompt.json + `--workflow`)
 - [x] `comfyc-fmt` — ASTプリンタによる整形 (コメント保持は rowan CST 移行時に)
 - [x] 往復テスト基盤 (02 §9.1 の意味的同値比較) — **廃止済み** (一方向化で撤去し、compile のゴールデン比較に置換)
@@ -110,11 +110,11 @@ Typing 中に 100ms 以内に診断が出ること。
 
 ---
 
-## M5: bundle と生成アプリ (2〜3 週間相当)
+## M5: recipe と生成アプリ (2〜3 週間相当)
 
-- [x] `comfyc-emit`: bundle.json (params + json_path + outputs)
+- [x] `comfyc-emit`: recipe.json (params + json_path + outputs)
 - [x] `comfyc-client`: `/prompt`, `/history`, `/view` のクライアント
-- [x] アプリ: bundle からパラメータフォーム自動生成 (`comfyc-web` Web版 v0)
+- [x] アプリ: recipe からパラメータフォーム自動生成 (`comfyc-web` Web版 v0)
 - [x] アプリ: 進捗表示 (WS の `executing` 等。`comfyc run` に実装、未接続時はポーリングへフォールバック)
 - [x] アプリ: ギャラリー (生成結果グリッド。永続化は将来)
 - [ ] アプリ: seed の `control_after_generate` (fixed/randomize/increment/decrement)

@@ -1,12 +1,12 @@
 use comfy.std as n;
 
 // bool トグル例: `if` 条件の bool param は、コンパイル時は宣言既定値で
-// 決定的に1グラフへ低下し、bundle には両分岐のバリアントが同梱される。
+// 決定的に1グラフへ低下し、recipe には両分岐のバリアントが同梱される。
 // generate 画面では `hires` / `second_pass` がトグルスイッチになり、
 // ON/OFF でグラフ自体 (ここでは LatentUpscaleBy の有無) が切り替わる。
 // トグル param には既定値が必須 (無いと CCP0314)。
 // 最大4つまで (全組み合わせを同梱するため)。
-pub graph bundle_toggle(
+pub graph recipe_toggle(
     prompt: str = "a cat sitting on a roof",
     hires: bool = true,
     @ui(toggle) second_pass: bool = false,
@@ -35,6 +35,6 @@ pub graph bundle_toggle(
         denoise = 0.85,
     );
     let image = n.VAEDecode(samples = sampled, vae = ckpt.vae);
-    n.SaveImage(images = image, filename_prefix = "bundle_toggle");
+    n.SaveImage(images = image, filename_prefix = "recipe_toggle");
     image
 }

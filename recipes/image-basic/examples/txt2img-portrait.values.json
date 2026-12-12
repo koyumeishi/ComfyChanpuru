@@ -1,0 +1,6 @@
+{
+  "prompt": "portrait of a young woman, soft window light, film photography",
+  "negative_prompt": "blurry, low quality, deformed hands",
+  "steps": 28,
+  "cfg": 7.5
+}

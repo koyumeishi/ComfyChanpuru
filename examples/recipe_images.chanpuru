@@ -3,13 +3,13 @@ use comfy.std as n;
 // 複数の画像入力 (DynamicEnum) の例です。
 // generate ではパラメータごとに画像ファイルの候補選択とプレビューが付きます。
 // 画像ファイルは ComfyUI の input フォルダにあるファイル名を指定します。
-pub graph bundle_images(
+pub graph recipe_images(
     image_a: DynamicEnum = "cfl_test.png",
     image_b: DynamicEnum = "cfl_test.png",
 ) -> Image {
     let a = n.LoadImage(image = image_a);
     let b = n.LoadImage(image = image_b);
-    n.SaveImage(images = a.image, filename_prefix = "bundle_a");
-    n.SaveImage(images = b.image, filename_prefix = "bundle_b");
+    n.SaveImage(images = a.image, filename_prefix = "recipe_a");
+    n.SaveImage(images = b.image, filename_prefix = "recipe_b");
     a.image
 }

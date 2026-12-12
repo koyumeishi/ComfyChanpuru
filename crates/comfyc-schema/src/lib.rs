@@ -310,7 +310,7 @@ impl SchemaSet {
     ///
     /// 02 §4.1 の定義 `sha256(sorted(class_name + input 構造))` に対応する。
     /// `BTreeMap` の順序と serde の決定的シリアライズにより、
-    /// 同一スキーマからは常に同一値が得られ、bundle の `schema_fingerprint`
+    /// 同一スキーマからは常に同一値が得られ、recipe の `schema_fingerprint`
     /// やサーバ同期時の差分検出に使う (02 §4.4)。
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};

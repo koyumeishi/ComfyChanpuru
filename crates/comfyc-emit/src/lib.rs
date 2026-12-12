@@ -5,10 +5,10 @@
 //! - リテラルの list 値は `{"__value__": [...]}` で包む (素の配列はリンクを意味するため)
 //! - `Defaulted` 入力は出力しない (サーバ側デフォルトが使われる)
 //! - Param 入力は宣言済み既定値があればそれを、無ければ省略する
-//!   (bundle.json での差し替えは M5。M0 では既定値省略を許容する)
+//!   (recipe.json での差し替えは M5。M0 では既定値省略を許容する)
 //! - hidden 入力は IR に存在しない前提 (正規化時に除外済み) ため自動的に出ない
 //! - コンパイル前ソース (`.chanpuru`) の同梱は workflow.json (フロントエンド専用
-//!   `Note` ノード + `extra`) と bundle.json (`source` フィールド) のみ。
+//!   `Note` ノード + `extra`) と recipe.json (`source` フィールド) のみ。
 //!   prompt.json には **入れない** (未知クラスはサーバ検証で落ちるため)。
 //!   詳細は `docs/design/03-json-format.md` §3.3/§4。
 
@@ -56,10 +56,10 @@ impl From<CycleError> for EmitError {
 }
 
 /// 同梱ソース形式の識別子。workflow の `extra.comfyc.source` / `Note` ノードの
-/// `properties.comfyc_source`、bundle の `source` で共通に使う。
+/// `properties.comfyc_source`、recipe の `source` で共通に使う。
 pub const SOURCE_FORMAT: &str = "comfyc-source/1";
 
-/// bundle の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
+/// recipe の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
 pub const COMFYC_VERSION: &str = "0.1.0";
 
 /// 複数ファイルプロジェクトの依存モジュール1件分の同梱情報。
@@ -143,9 +143,9 @@ pub fn source_sha256(text: &str) -> String {
     out
 }
 
-/// workflow.json / bundle.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
+/// workflow.json / recipe.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
 ///
-/// 優先順位: bundle の `source` → workflow の `extra.comfyc.source` →
+/// 優先順位: recipe の `source` → workflow の `extra.comfyc.source` →
 /// `properties.comfyc_source` を持つ `Note`/`MarkdownNote` ノードのウィジェット値 →
 /// `pub graph` を含む `Note`/`MarkdownNote` がちょうど1件だけある場合のウィジェット値
 /// (GUI 経由で保存され `extra` が落ちたファイルからの復旧口)。
@@ -874,22 +874,68 @@ fn link_type(
     "*".to_owned()
 }
 
-/// グラフを bundle.json (アプリ用: グラフ + param スキーマ) に変換する (03 §4)。
+/// `pub graph <name>` 宣言の直前にある連続コメント行 (`//` / `///`) を
+/// ドキュメントとして集める (recipe の `meta.description` 用、03 §4)。
+///
+/// 宣言までの間にある属性行 (`@...`) は読み飛ばす。空行やコード行で
+/// 連続が途切れたらそこで打ち切る (宣言と無関係なコメントを拾わない)。
+/// 見つからなければ空文字列。
+pub fn graph_doc_comment(text: &str, graph: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let decl_idx = lines.iter().position(|line| {
+        let t = line.trim();
+        let Some(rest) = t.strip_prefix("pub graph") else {
+            return false;
+        };
+        // `pub graphfoo` のような別語を弾き、直後の名前が目的のグラフかを見る。
+        if !rest.starts_with(|c: char| c.is_whitespace()) {
+            return false;
+        }
+        let name: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        name == graph
+    });
+    let Some(idx) = decl_idx else {
+        return String::new();
+    };
+    let mut collected: Vec<&str> = Vec::new();
+    for line in lines[..idx].iter().rev() {
+        let t = line.trim();
+        if t.starts_with('@') {
+            continue;
+        }
+        let body = if let Some(b) = t.strip_prefix("///") {
+            b
+        } else if let Some(b) = t.strip_prefix("//") {
+            b
+        } else {
+            break;
+        };
+        collected.push(body.strip_prefix(' ').unwrap_or(body).trim_end());
+    }
+    collected.reverse();
+    collected.join("\n").trim().to_owned()
+}
+
+/// グラフを recipe.json (アプリ用: グラフ + param スキーマ) に変換する (03 §4)。
 ///
 /// - `graph` は prompt.json と同内容 (param は宣言既定値で埋める)
 /// - 各 param の使用箇所 (widget 入力) を `json_path` / `json_paths` に記録し、
 ///   アプリは JSON をパッチするだけで値を差し替えられる (再コンパイル不要)
 /// - seed 型 param は `control: "randomize"` を付け、生成時の採番をアプリ側に委ねる
-pub fn to_bundle_json(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
-    to_bundle_json_with_source(graph, schema, name, None)
+pub fn to_recipe_json(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
+    to_recipe_json_with_source(graph, schema, name, None)
 }
 
-/// [`to_bundle_json`] + コンパイル前ソースの同梱 (03 §4)。
+/// [`to_recipe_json`] + コンパイル前ソースの同梱 (03 §4)。
 ///
 /// ソースは `graph` (API 形式 prompt) には入れず、`source` フィールドと
 /// `meta` の要約 (format / filename / sha256) に入れる。実行経路
 /// (`apply_params` の graph パッチ) は `source` を無視するため影響しない。
-pub fn to_bundle_json_with_source(
+pub fn to_recipe_json_with_source(
     graph: &Graph,
     schema: &SchemaSet,
     name: &str,
@@ -903,21 +949,27 @@ pub fn to_bundle_json_with_source(
         .iter()
         .flat_map(|v| v.when.iter().map(|(index, _)| *index))
         .collect();
-    let params = bundle_params(graph, schema, &toggle_indices);
-    let outputs = bundle_outputs(graph, schema);
+    let params = recipe_params(graph, schema, &toggle_indices);
+    let outputs = recipe_outputs(graph, schema);
 
     let fingerprint = schema.fingerprint();
+    // 宣言直前コメントを説明文にする (同梱しない場合は空)。
+    let description = source
+        .as_ref()
+        .filter(|s| s.is_active())
+        .map(|s| graph_doc_comment(s.text, name))
+        .unwrap_or_default();
     let embed_json = source
         .filter(|s| s.is_active())
         .map(|s| s.to_json(&fingerprint));
-    let mut meta = json!({ "name": name, "description": "" });
+    let mut meta = json!({ "name": name, "description": description });
     if let Some(embed) = &embed_json {
         meta["source_format"] = json!(SOURCE_FORMAT);
         meta["source_filename"] = embed["filename"].clone();
         meta["source_sha256"] = embed["source_sha256"].clone();
     }
 
-    let mut bundle = json!({
+    let mut recipe = json!({
         "comfyc_version": COMFYC_VERSION,
         "schema_fingerprint": fingerprint,
         "graph": prompt,
@@ -942,19 +994,19 @@ pub fn to_bundle_json_with_source(
             variant_values.push(json!({
                 "when": when,
                 "graph": variant_prompt,
-                "params": bundle_params(&variant.graph, schema, &toggle_indices),
-                "outputs": bundle_outputs(&variant.graph, schema),
+                "params": recipe_params(&variant.graph, schema, &toggle_indices),
+                "outputs": recipe_outputs(&variant.graph, schema),
             }));
         }
-        bundle["variants"] = json!(variant_values);
+        recipe["variants"] = json!(variant_values);
     }
     if let Some(embed) = embed_json {
-        bundle["source"] = embed;
+        recipe["source"] = embed;
     }
-    Ok(bundle)
+    Ok(recipe)
 }
 
-/// bundle の `params` 配列を1グラフ分作る。
+/// recipe の `params` 配列を1グラフ分作る。
 ///
 /// param 使用箇所 (index → [[node_id, "inputs", input_name], ...]) を集め、
 /// `json_path` は prompt ルートからの完全パスとして記録する (patch が単純になる)。
@@ -962,7 +1014,7 @@ pub fn to_bundle_json_with_source(
 /// widget 判定 (media 等) のためにクラス名も一緒に保持する。
 /// `toggle_indices` に含まれる param には `"toggle": true` を付ける
 /// (`if` 条件の bool param = 生成アプリでグラフ自体を切り替えるトグル)。
-fn bundle_params(
+fn recipe_params(
     graph: &Graph,
     schema: &SchemaSet,
     toggle_indices: &std::collections::HashSet<u32>,
@@ -981,7 +1033,7 @@ fn bundle_params(
                     .entry(*index)
                     .or_default()
                     .push((node.id.clone(), input_name.clone()));
-                if let Some(spec) = bundle_spec_for(schema, &node.class, input_name) {
+                if let Some(spec) = recipe_spec_for(schema, &node.class, input_name) {
                     param_specs
                         .entry(*index)
                         .or_default()
@@ -1026,9 +1078,9 @@ fn bundle_params(
         .collect()
 }
 
-/// bundle 用に入力仕様を解決する。ドット名 (`size_mode.width`、
+/// recipe 用に入力仕様を解決する。ドット名 (`size_mode.width`、
 /// `loras.0.strength`) は DYNAMICCOMBO/DYNAMICGROUP のサブ仕様を返す。
-fn bundle_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
+fn recipe_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
     let ns = schema.get(class)?;
     let direct = |name: &str| {
         ns.inputs_required
@@ -1128,8 +1180,8 @@ fn param_variant_condition(
     cond.map(|(param, values)| json!({"param": param, "values": values}))
 }
 
-/// bundle の `outputs` 配列を1グラフ分作る。
-fn bundle_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
+/// recipe の `outputs` 配列を1グラフ分作る。
+fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
     graph
         .outputs
         .iter()
@@ -1144,7 +1196,7 @@ fn bundle_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
         .collect()
 }
 
-/// param の型記述子 (bundle の `type`)。
+/// param の型記述子 (recipe の `type`)。
 ///
 /// enum widget へ刺さる場合は enum 記述子になる (宣言型によらない)。
 /// 数値型には使用先 widget の範囲と宣言型の絞り込みを交差させた
@@ -1385,7 +1437,7 @@ fn output_kind(outputs: &[String]) -> String {
     "value".to_owned()
 }
 
-/// bundle の出力種別。出力型から決めるが、SaveImage のような出力型なしの
+/// recipe の出力種別。出力型から決めるが、SaveImage のような出力型なしの
 /// 出力ノードは入力ソケットから推定する。
 fn node_output_kind(ns: &NodeSchema) -> String {
     let kind = output_kind(&ns.outputs);
@@ -1839,7 +1891,7 @@ mod tests {
     }
 
     #[test]
-    fn bundle_records_param_paths_outputs_and_fingerprint() {
+    fn recipe_records_param_paths_outputs_and_fingerprint() {
         let schema = workflow_fixture_schema();
         let mut graph = txt2img_graph();
         // seed param を追加し KSampler.seed に差す (index 1)
@@ -1897,12 +1949,12 @@ mod tests {
             },
         ));
 
-        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
-        assert_eq!(bundle["comfyc_version"], "0.1.0");
-        assert_eq!(bundle["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
-        assert_eq!(bundle["meta"]["name"], "txt2img");
+        let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+        assert_eq!(recipe["comfyc_version"], "0.1.0");
+        assert_eq!(recipe["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
+        assert_eq!(recipe["meta"]["name"], "txt2img");
 
-        let params = bundle["params"].as_array().expect("params");
+        let params = recipe["params"].as_array().expect("params");
         assert_eq!(params.len(), 3, "params: {params:?}");
         let prompt_param = &params[0];
         assert_eq!(prompt_param["name"], "prompt");
@@ -1924,20 +1976,20 @@ mod tests {
             .iter()
             .any(|o| o == "euler"));
 
-        let outputs = bundle["outputs"].as_array().expect("outputs");
+        let outputs = recipe["outputs"].as_array().expect("outputs");
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0]["node"], "save");
         assert_eq!(outputs[0]["kind"], "image");
 
         // graph 本体は prompt.json と同内容 (param 既定値で埋まる)
         assert_eq!(
-            bundle["graph"]["txt2img/ksampler#0"]["class_type"],
+            recipe["graph"]["txt2img/ksampler#0"]["class_type"],
             "KSampler"
         );
     }
 
     #[test]
-    fn bundle_emits_toggle_variants_and_marks_param() {
+    fn recipe_emits_toggle_variants_and_marks_param() {
         // bool トグルのバリアントは `variants` に同梱され、param には "toggle" が付く。
         let schema = workflow_fixture_schema();
         let mut graph = txt2img_graph();
@@ -1969,8 +2021,8 @@ mod tests {
             graph: Box::new(variant_graph),
         });
 
-        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
-        let variants = bundle["variants"].as_array().expect("variants");
+        let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+        let variants = recipe["variants"].as_array().expect("variants");
         assert_eq!(variants.len(), 1);
         assert_eq!(variants[0]["when"]["hires"], json!(false));
         assert_eq!(
@@ -1979,15 +2031,15 @@ mod tests {
             "variant graph must carry the toggled-off shape: {variants:?}"
         );
         assert_eq!(
-            bundle["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
+            recipe["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
             json!(20),
             "default graph stays deterministic on the declared default"
         );
-        let hires = &bundle["params"].as_array().expect("params")[1];
+        let hires = &recipe["params"].as_array().expect("params")[1];
         assert_eq!(hires["name"], "hires");
         assert_eq!(hires["toggle"], json!(true));
         assert_eq!(hires["type"]["kind"], "bool");
-        let prompt_param = &bundle["params"].as_array().expect("params")[0];
+        let prompt_param = &recipe["params"].as_array().expect("params")[0];
         assert!(prompt_param.get("toggle").is_none());
         let variant_hires = &variants[0]["params"].as_array().expect("variant params")[1];
         assert_eq!(variant_hires["toggle"], json!(true));
@@ -1995,12 +2047,12 @@ mod tests {
         // バリアントが無いグラフでは `variants` キー自体を出さない (旧形式のまま)。
         let mut plain = txt2img_graph();
         plain.variants.clear();
-        let plain_bundle = to_bundle_json(&plain, &schema, "txt2img").expect("bundle");
-        assert!(plain_bundle.get("variants").is_none());
+        let plain_recipe = to_recipe_json(&plain, &schema, "txt2img").expect("recipe");
+        assert!(plain_recipe.get("variants").is_none());
     }
 
     #[test]
-    fn bundle_dynamic_enum_param_kind_follows_usage() {
+    fn recipe_dynamic_enum_param_kind_follows_usage() {
         // DynamicEnum param: enum widget 使用先では enum、STRING widget では str。
         let schema = workflow_fixture_schema();
         let mut graph = txt2img_graph();
@@ -2042,8 +2094,8 @@ mod tests {
             },
         );
 
-        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
-        let params = bundle["params"].as_array().expect("params");
+        let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+        let params = recipe["params"].as_array().expect("params");
         let by_name = |name: &str| {
             params
                 .iter()
@@ -2055,7 +2107,7 @@ mod tests {
     }
 
     #[test]
-    fn bundle_dynamiccombo_sub_param_gets_variant_condition() {
+    fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
         // 親 param (DynamicEnum) で選択肢が決まるサブ入力 param には
         // `variant` 条件が付き、生成フォームが表示を切り替えられる。
         let schema = comfyc_schema::normalize_object_info(&json!({
@@ -2117,8 +2169,8 @@ mod tests {
             outputs: vec!["g/shader#0".into()],
             variants: vec![],
         };
-        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
-        let params = bundle["params"].as_array().expect("params");
+        let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+        let params = recipe["params"].as_array().expect("params");
         let by_name = |name: &str| {
             params
                 .iter()
@@ -2138,7 +2190,7 @@ mod tests {
     }
 
     #[test]
-    fn bundle_merges_widget_and_declared_ranges() {
+    fn recipe_merges_widget_and_declared_ranges() {
         let schema = workflow_fixture_schema();
         let mut graph = txt2img_graph();
         // steps: widget 1..=10000 × 宣言 5..=20000 → 5..=10000
@@ -2187,8 +2239,8 @@ mod tests {
             },
         );
 
-        let bundle = to_bundle_json(&graph, &schema, "txt2img").expect("bundle");
-        let params = bundle["params"].as_array().expect("params");
+        let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+        let params = recipe["params"].as_array().expect("params");
         let steps = params
             .iter()
             .find(|p| p["name"] == "steps")
@@ -2209,6 +2261,8 @@ mod tests {
 
     const SAMPLE_SOURCE: &str = r#"use comfy.std as n;
 
+// SDXL txt2img のサンプル。
+/// 2行目。
 pub graph txt2img() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
 }
@@ -2295,22 +2349,27 @@ pub graph txt2img() {
     }
 
     #[test]
-    fn bundle_with_source_keeps_graph_prompt_pure() {
+    fn recipe_with_source_keeps_graph_prompt_pure() {
         let schema = workflow_fixture_schema();
-        let bundle =
-            to_bundle_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
-                .expect("bundle");
-        assert_eq!(bundle["source"]["format"], SOURCE_FORMAT);
-        assert_eq!(bundle["source"]["text"], SAMPLE_SOURCE);
-        assert_eq!(bundle["source"]["filename"], "txt2img.chanpuru");
-        assert_eq!(bundle["meta"]["source_format"], SOURCE_FORMAT);
-        assert_eq!(bundle["meta"]["source_filename"], "txt2img.chanpuru");
+        let recipe =
+            to_recipe_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+                .expect("recipe");
+        assert_eq!(recipe["source"]["format"], SOURCE_FORMAT);
+        assert_eq!(recipe["source"]["text"], SAMPLE_SOURCE);
+        assert_eq!(recipe["source"]["filename"], "txt2img.chanpuru");
+        assert_eq!(recipe["meta"]["source_format"], SOURCE_FORMAT);
+        assert_eq!(recipe["meta"]["source_filename"], "txt2img.chanpuru");
         assert_eq!(
-            bundle["meta"]["source_sha256"],
+            recipe["meta"]["source_sha256"],
             source_sha256(SAMPLE_SOURCE)
         );
+        // 宣言直前コメントが meta.description になる。
+        assert_eq!(
+            recipe["meta"]["description"],
+            "SDXL txt2img のサンプル。\n2行目。"
+        );
         // graph 本体には Note もソース全文も入らない (実行経路の純度)。
-        let graph_text = bundle["graph"].to_string();
+        let graph_text = recipe["graph"].to_string();
         assert!(
             !graph_text.contains("Note"),
             "graph must not contain Note: {graph_text}"
@@ -2320,19 +2379,42 @@ pub graph txt2img() {
             "graph must not contain source text: {graph_text}"
         );
         let prompt = to_prompt_json(&txt2img_graph()).expect("prompt");
-        assert_eq!(bundle["graph"], prompt);
+        assert_eq!(recipe["graph"], prompt);
     }
 
     #[test]
-    fn bundle_without_source_has_no_source_key() {
+    fn graph_doc_comment_rules() {
+        // 空行で途切れるコメントは拾わない。
+        assert_eq!(graph_doc_comment("// detached\n\npub graph g() {}\n", "g"), "");
+        // 他のグラフ名へのコメントは拾わない。
+        assert_eq!(
+            graph_doc_comment("// for g\npub graph g() {}\npub graph h() {}\n", "h"),
+            ""
+        );
+        // 属性行を挟んでも拾う。
+        assert_eq!(
+            graph_doc_comment("// doc\n@some_attr\npub graph g() {}\n", "g"),
+            "doc"
+        );
+        // `pub graphfoo` は別語として弾く。
+        assert_eq!(
+            graph_doc_comment("// doc\npub graphfoo() {}\n", "graphfoo"),
+            ""
+        );
+        assert_eq!(graph_doc_comment("pub graph g() {}\n", "g"), "");
+    }
+
+    #[test]
+    fn recipe_without_source_has_no_source_key() {
         let schema = workflow_fixture_schema();
-        let bundle = to_bundle_json(&txt2img_graph(), &schema, "txt2img").expect("bundle");
-        assert!(bundle.get("source").is_none(), "bundle: {bundle}");
-        assert!(bundle["meta"].get("source_format").is_none());
+        let recipe = to_recipe_json(&txt2img_graph(), &schema, "txt2img").expect("recipe");
+        assert!(recipe.get("source").is_none(), "recipe: {recipe}");
+        assert!(recipe["meta"].get("source_format").is_none());
+        assert_eq!(recipe["meta"]["description"], "");
     }
 
     #[test]
-    fn extract_roundtrips_workflow_and_bundle() {
+    fn extract_roundtrips_workflow_and_recipe() {
         let schema = workflow_fixture_schema();
         let workflow =
             to_workflow_json_with_source(&workflow_graph(), &schema, Some(sample_embed()))
@@ -2342,10 +2424,10 @@ pub graph txt2img() {
         assert_eq!(got["filename"], "txt2img.chanpuru");
         assert_eq!(got["source_sha256"], source_sha256(SAMPLE_SOURCE));
 
-        let bundle =
-            to_bundle_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
-                .expect("bundle");
-        let got = extract_embedded_source(&bundle).expect("extract bundle");
+        let recipe =
+            to_recipe_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+                .expect("recipe");
+        let got = extract_embedded_source(&recipe).expect("extract recipe");
         assert_eq!(got["text"], SAMPLE_SOURCE);
 
         // prompt.json や通常 workflow には無い。
@@ -2441,7 +2523,7 @@ pub graph txt2img() {
     }
 
     #[test]
-    fn bundle_descriptor_marks_checkbox_color_file_and_color_chart() {
+    fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
         let schema = widget_fixture_schema();
         let graph = Graph {
             nodes: vec![
@@ -2522,9 +2604,9 @@ pub graph txt2img() {
             outputs: vec!["g/enum".into()],
             variants: vec![],
         };
-        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
+        let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
         let by_name = |n: &str| {
-            bundle["params"]
+            recipe["params"]
                 .as_array()
                 .expect("params")
                 .iter()
@@ -2532,21 +2614,21 @@ pub graph txt2img() {
                 .unwrap_or_else(|| panic!("param {n}"))
                 .clone()
         };
-        // checkbox + on/off (bool-enum) と、変換済み既定値 (bundle graph)
+        // checkbox + on/off (bool-enum) と、変換済み既定値 (recipe graph)
         let preview = by_name("preview");
         assert_eq!(preview["type"]["kind"], "bool");
         assert_eq!(preview["type"]["widget"], "checkbox");
         assert_eq!(preview["type"]["on"], "enable");
         assert_eq!(preview["type"]["off"], "disable");
         assert_eq!(
-            bundle["graph"]["g/enum"]["inputs"]["enable_preview"],
+            recipe["graph"]["g/enum"]["inputs"]["enable_preview"],
             "disable"
         );
         // BOOLEAN widget は checkbox のみで on/off は載らない
         let flag = by_name("flag");
         assert_eq!(flag["type"]["widget"], "checkbox");
         assert!(flag["type"].get("on").is_none(), "flag type: {flag}");
-        assert_eq!(bundle["graph"]["g/flag"]["inputs"]["flag"], true);
+        assert_eq!(recipe["graph"]["g/flag"]["inputs"]["flag"], true);
         // COLOR widget は widget: color
         let bg = by_name("bg");
         assert_eq!(bg["type"]["widget"], "color");
@@ -2561,7 +2643,7 @@ pub graph txt2img() {
         assert_eq!(palette["type"]["widget"], "list");
         assert_eq!(palette["type"]["element_widget"], "color");
         assert_eq!(
-            bundle["graph"]["g/list"]["inputs"]["items"],
+            recipe["graph"]["g/list"]["inputs"]["items"],
             json!({ "__value__": ["#ff0000", "#00ff00"] })
         );
         // 明示なしは画像 widget でも select (種別からの推定はしない)
@@ -2668,9 +2750,9 @@ pub graph txt2img() {
             outputs: vec!["g/list".into()],
             variants: vec![],
         };
-        let bundle = to_bundle_json(&graph, &schema, "g").expect("bundle");
+        let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
         let by_name = |n: &str| {
-            bundle["params"]
+            recipe["params"]
                 .as_array()
                 .expect("params")
                 .iter()

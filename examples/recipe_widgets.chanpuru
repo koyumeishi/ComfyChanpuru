@@ -7,7 +7,7 @@ use comfy.std as n;
 //   @ui(checkbox) add_noise: bool    → checkbox (prompt では "enable"/"disable")
 // 値は宣言型のまま使います (`.get()` のようなラッパーはありません)。
 // 色の出力形式は `.to_str(fmt = ...)` で使用箇所ごとに決めます。
-pub graph bundle_widgets(
+pub graph recipe_widgets(
     prompt: str = "a cat sitting on a roof",
     caption: str = "ComfyChanpuru",
     tint: color = "#ffffff",
@@ -44,6 +44,6 @@ pub graph bundle_widgets(
         align = "left",
         outline = outline,
     );
-    n.SaveImage(images = overlay, filename_prefix = "bundle_widgets");
+    n.SaveImage(images = overlay, filename_prefix = "recipe_widgets");
     overlay
 }

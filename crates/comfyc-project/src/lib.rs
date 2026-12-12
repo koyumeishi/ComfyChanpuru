@@ -660,6 +660,11 @@ impl<'a> RewriteCtx<'a> {
                     self.rewrite_expr(&mut a.value);
                 }
             }
+            ExprKind::Record(fields) => {
+                for (_, _, value) in fields.iter_mut() {
+                    self.rewrite_expr(value);
+                }
+            }
             ExprKind::Ident(_) => {
                 // 変数参照は書き換えない (裸呼び出しは Call 分岐で処理する)。
             }
@@ -788,6 +793,12 @@ fn shift_expr(e: &mut Expr, base: usize) {
         ExprKind::List(items) => {
             for it in items.iter_mut() {
                 shift_expr(it, base);
+            }
+        }
+        ExprKind::Record(fields) => {
+            for (_, name_span, value) in fields.iter_mut() {
+                shift(name_span, base);
+                shift_expr(value, base);
             }
         }
         ExprKind::Range { start, end, .. } => {

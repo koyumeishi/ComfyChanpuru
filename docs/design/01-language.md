@@ -71,7 +71,7 @@ AST ──(build-time eval)──► グラフ IR (ノード列 + エッジ + �
    │                                  │
    │                                  ├─► prompt.json        (API / 実行用)
    │                                  ├─► workflow.json      (UI 形式 / 目視確認用)
-   │                                  └─► bundle.json        (アプリ用: グラフ + param schema)
+   │                                  └─► recipe.json        (アプリ用: グラフ + param schema)
    ▼
 型検査 (静的) — eval と同時に、または eval 前に HIR 上で
 ```

@@ -199,6 +199,11 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<CallRef>) {
                 collect_calls_expr(it, out);
             }
         }
+        ExprKind::Record(fields) => {
+            for (_, _, value) in fields {
+                collect_calls_expr(value, out);
+            }
+        }
         ExprKind::Range { start, end, .. } => {
             collect_calls_expr(start, out);
             collect_calls_expr(end, out);
@@ -355,6 +360,9 @@ fn expr_has_output(
         ExprKind::List(items) => items
             .iter()
             .any(|it| expr_has_output(it, decls, schema, visited)),
+        ExprKind::Record(fields) => fields
+            .iter()
+            .any(|(_, _, value)| expr_has_output(value, decls, schema, visited)),
         ExprKind::Range { start, end, .. } => {
             expr_has_output(start, decls, schema, visited)
                 || expr_has_output(end, decls, schema, visited)
@@ -1315,7 +1323,7 @@ impl<'a> Checker<'a> {
                     Some(ConstValue::Bool(false)) => (false, true),
                     _ => {
                         if ct.konst.is_none() && self.in_graph() {
-                            // 既定値つき bool param の論理式は bundle トグルとして
+                            // 既定値つき bool param の論理式は recipe トグルとして
                             // 許可する (コンパイルは既定値で決定的、generate で切替)。
                             let mut missing: Vec<String> = Vec::new();
                             let is_toggle = self.toggle_formula(cond, env, &mut missing);
@@ -1326,7 +1334,7 @@ impl<'a> Checker<'a> {
                                     format!(
                                         "bool parameter {} used in an `if` condition needs a \
                                          default value: compile is deterministic on the declared \
-                                         default, and the generate toggle switches bundle variants",
+                                         default, and the generate toggle switches recipe variants",
                                         missing
                                             .iter()
                                             .map(|n| format!("`{n}`"))
@@ -1501,6 +1509,24 @@ impl<'a> Checker<'a> {
                         None
                     },
                 }
+            }
+            ExprKind::Record(fields) => {
+                // レコードリテラル: フィールド名順に型を集めて Ty::Record にする。
+                let mut seen: HashSet<String> = HashSet::new();
+                let mut tys: Vec<(String, Ty)> = Vec::new();
+                for (name, name_span, value) in fields {
+                    // 大文字小文字無視で重複を見る (フィールド参照と同じ規則)。
+                    if !seen.insert(name.to_ascii_lowercase()) {
+                        self.diag(
+                            "CCP0206",
+                            *name_span,
+                            format!("duplicate field `{name}` in record literal"),
+                        );
+                    }
+                    let t = self.check_expr(value, env);
+                    tys.push((name.clone(), t.ty));
+                }
+                Typed::new(Ty::Record(tys))
             }
             ExprKind::Unary { op, expr: inner } => {
                 let t = self.check_expr(inner, env);
@@ -2484,6 +2510,17 @@ impl<'a> Checker<'a> {
                 } else {
                     PureEval::Value(ConstValue::List(items))
                 }
+            }
+            ExprKind::Record(fields) => {
+                // レコードは ConstValue に表現が無いため、フィールドが全て定数でも
+                // ランタイム値として扱う (Blocked / Failed は伝播させる)。
+                for (_, _, value) in fields {
+                    match self.eval_pure(value, env, depth) {
+                        PureEval::Value(_) | PureEval::Runtime => {}
+                        other => return other,
+                    }
+                }
+                PureEval::Runtime
             }
             ExprKind::Range {
                 start,
@@ -4531,6 +4568,57 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     #[test]
     fn valid_txt2img_is_clean() {
         assert_clean(VALID);
+    }
+
+    #[test]
+    fn fn_record_literal_multi_return_is_clean() {
+        // fn の複数戻り値: レコード型注釈 + レコードリテラル + フィールドアクセス。
+        let src = r#"use comfy.std as n;
+
+pub fn pair(f: DynamicEnum) -> {image: IMAGE, path: str} {
+    let r = n.LoadImage(image = f);
+    {image: r.image, path: f}
+}
+
+pub graph g(p: DynamicEnum = "test.png") -> Image {
+    let loaded = pair(f = p);
+    n.SaveImage(images = loaded.image, filename_prefix = "x");
+    loaded.image
+}
+"#;
+        assert_clean(src);
+    }
+
+    #[test]
+    fn record_literal_duplicate_field_is_ccp0206() {
+        let src = r#"use comfy.std as n;
+
+pub fn pair(f: DynamicEnum) -> {image: IMAGE, image2: IMAGE} {
+    let r = n.LoadImage(image = f);
+    {image: r.image, IMAGE: r.image}
+}
+
+pub graph g(p: DynamicEnum = "test.png") -> Image {
+    pair(f = p).image
+}
+"#;
+        assert_has(src, "CCP0206");
+    }
+
+    #[test]
+    fn record_literal_unknown_field_is_ccp0313() {
+        let src = r#"use comfy.std as n;
+
+pub fn pair(f: DynamicEnum) -> {image: IMAGE, path: str} {
+    let r = n.LoadImage(image = f);
+    {image: r.image, path: f}
+}
+
+pub graph g(p: DynamicEnum = "test.png") -> Image {
+    pair(f = p).nope
+}
+"#;
+        assert_has(src, "CCP0313");
     }
 
     #[test]

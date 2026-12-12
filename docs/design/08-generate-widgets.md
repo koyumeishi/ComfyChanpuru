@@ -2,26 +2,26 @@
 
 > **v2.0 以降、言語側の明示指定は `widget.*` 型ではなく `@ui(...)` ヒント +
 > プリミティブ型 `color` である (規範: [`../spec/language.md`](../spec/language.md) §7)。
-> 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor (bundle) の
+> 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor (recipe) の
 > 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である。**
 >
 > ステータス: 実装済み（明示 widget 型による決定的指定 + generate の
 > checkbox / list / image / color / color chart 対応。推定は撤去済み）。
-> 前提資料: [`03-json-format.md`](03-json-format.md) §4 (bundle)、
+> 前提資料: [`03-json-format.md`](03-json-format.md) §4 (recipe)、
 > [`02-architecture.md`](02-architecture.md) §7.2 (param が UI 生成の唯一の情報源)。
 
 ---
 
 ## 1. 背景と課題
 
-`/generate` ページは bundle の `params` からフォームを自動生成する。従来は
+`/generate` ページは recipe の `params` からフォームを自動生成する。従来は
 `type.kind`（str / int / enum / …）から JS がウィジェットを推定し、色・画像に
 ついては**パラメータ名・既定値・使用先入力名の heuristic**（色は名前や既定値の
 パース、画像は拡張子・クラス名・入力名）に頼っていた。問題点:
 
 1. **推定が名前依存** — `bg: str = "#000000"`（使用先は COLOR widget）のような
    本来色であるはずの欄が、名前が `color` を含まないと色 UI にならない。
-2. **checkbox / list の prompt 形状が壊れる** — bundle の `graph` 既定値は
+2. **checkbox / list の prompt 形状が壊れる** — recipe の `graph` 既定値は
    正しくても、`apply_params` が素の値を patch すると:
    - list: ComfyUI API では素の配列は「リンク `[id, slot]`」を意味するため、
      リテラル list は `{"__value__": [...]}` ラップが必須（03 §2.2-7）。
@@ -39,7 +39,7 @@
 
 名前・既定値・使用先クラス名などからの推定は撤去した。コントロール種別は
 (a) 明示 widget 型（§6）が最優先、(b) 無ければ宣言型（kind）からの写像だけで
-決まる。bundle param の `type` 記述子はそれをそのまま伝える:
+決まる。recipe param の `type` 記述子はそれをそのまま伝える:
 
 | フィールド | 意味 |
 |---|---|
@@ -89,7 +89,7 @@ JS は descriptor の `widget` / `media` / `element_widget` だけを見て表�
 prompt への変換責任:
 
 - **コンパイル時** (`comfyc-emit`): schema を持つ emit 経路
-  （`to_prompt_json_with_schema` / bundle 生成）が、使用先 widget の
+  （`to_prompt_json_with_schema` / recipe 生成）が、使用先 widget の
   `bool_map` を見て param 既定値を on/off 文字列へ変換する。list は従来通り
   `__value__` で包む。
 - **generate 実行時** (`comfyc-client::apply_params`): descriptor の
@@ -122,7 +122,7 @@ prompt への変換責任:
 ## 5. 互換性について
 
 本プロジェクトは未リリースの開発段階であり、後方互換性のための
-フォールバック（旧 bundle 向け heuristic、旧 JS 向けの冗長フィールド等）は
+フォールバック（旧 recipe 向け heuristic、旧 JS 向けの冗長フィールド等）は
 持たない。descriptor のフィールドは現行仕様のみを書き、値は宣言から
 決定的に導かれる。
 
@@ -186,7 +186,7 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
   （`Param.format`）に記録する。同一パラメータを異なる形式で使う場合は
   CCP0317（曖昧な宣言を許さない）。
 - generate の色ピッカーは正規化済み hex を編集するだけであり、変換は
-  emit（bundle 既定値）と `apply_params`（実行時値）が descriptor の
+  emit（recipe 既定値）と `apply_params`（実行時値）が descriptor の
   `format` に従って行う（宣言由来の決定的変換）。
 - workflow.json の `widgets_values` にはフロントエンドの COLOR widget が
   期待する正規化済み hex を出す（`.to_str` の形式は prompt 専用）。

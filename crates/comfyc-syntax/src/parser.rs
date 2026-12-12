@@ -735,6 +735,35 @@ impl Lowerer {
                     args,
                 }
             }
+            SyntaxKind::RecordExpr => {
+                // `{` (名前 `:` 式 (`,` ...)* `)?` `}` — トークン列から組を取り出す。
+                let mut fields: Vec<(String, Span, Expr)> = Vec::new();
+                let mut i = 0;
+                while i < elems.len() {
+                    match token_kind(&elems[i]) {
+                        Some(SyntaxKind::LBrace) | Some(SyntaxKind::RBrace) | Some(SyntaxKind::Comma) => {
+                            i += 1;
+                        }
+                        _ => {
+                            let (name, name_span) = match &elems[i] {
+                                NodeOrToken::Token(t) => (t.text().to_owned(), token_span(t)),
+                                _ => (String::new(), span),
+                            };
+                            i += 1;
+                            if i < elems.len() && token_kind(&elems[i]) == Some(SyntaxKind::Colon) {
+                                i += 1;
+                            }
+                            let value = elems
+                                .get(i)
+                                .map(|e| self.expr(e.clone()))
+                                .unwrap_or(self.dummy_expr(span));
+                            i += 1;
+                            fields.push((name, name_span, value));
+                        }
+                    }
+                }
+                ExprKind::Record(fields)
+            }
             SyntaxKind::ListExpr => {
                 let items = elems
                     .iter()
@@ -1404,5 +1433,24 @@ pub graph g() {
         assert!(
             matches!(&decl.params[3].ty.kind, TypeKind::Refined { base, refinement: Refinement::LenCmp { op: CmpOp::Ge, value: NumLit::Int(1) } } if base == "str")
         );
+    }
+
+    #[test]
+    fn parses_record_literal_expression() {
+        let (file, diags) = crate::parse_source(
+            "pub fn pair() -> {image: IMAGE, path: str} { let r = load(); {image: r.image, path: \"x.png\",} }",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let decl = the_decl(&file);
+        let trailing = decl.body.trailing.as_ref().expect("trailing record literal");
+        match &trailing.kind {
+            ExprKind::Record(fields) => {
+                assert_eq!(fields.len(), 2);
+                assert_eq!(fields[0].0, "image");
+                assert_eq!(fields[1].0, "path");
+                assert!(matches!(&fields[1].2.kind, ExprKind::Str(s) if s == "x.png"));
+            }
+            other => panic!("expected record literal, got {other:?}"),
+        }
     }
 }

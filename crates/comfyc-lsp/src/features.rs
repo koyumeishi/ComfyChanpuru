@@ -1163,6 +1163,19 @@ fn infer_typed(
                 .and_then(|e| infer_typed(e, bindings, file, schema, aliases, depth + 1, seen));
             Some(Ty::List(Box::new(elem.unwrap_or(Ty::Unknown))))
         }
+        ExprKind::Record(fields) => {
+            let tys = fields
+                .iter()
+                .map(|(name, _, value)| {
+                    (
+                        name.clone(),
+                        infer_typed(value, bindings, file, schema, aliases, depth + 1, seen)
+                            .unwrap_or(Ty::Unknown),
+                    )
+                })
+                .collect();
+            Some(Ty::Record(tys))
+        }
         ExprKind::Range { start, .. } => {
             let is_float = matches!(
                 infer_typed(start, bindings, file, schema, aliases, depth + 1, seen),
@@ -2373,7 +2386,7 @@ fn decl_signature_hover(source: &str, d: &Decl) -> String {
         ret
     );
     if d.kind == DeclKind::Graph {
-        value.push_str("\n\nparameters become the bundle/generate form fields");
+        value.push_str("\n\nparameters become the recipe/generate form fields");
     }
     value
 }
@@ -2662,6 +2675,17 @@ fn infer_ty(
                 Some(t) => format!("list<{t}>"),
                 None => "list".to_owned(),
             })
+        }
+        ExprKind::Record(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(name, _, value)| {
+                    let t = infer_ty(value, bindings, file, schema, aliases, depth + 1, seen)
+                        .unwrap_or_else(|| "?".to_owned());
+                    format!("{name}: {t}")
+                })
+                .collect();
+            Some(format!("{{{}}}", parts.join(", ")))
         }
         ExprKind::Range { start, .. } => {
             match infer_ty(start, bindings, file, schema, aliases, depth + 1, seen).as_deref() {

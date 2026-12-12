@@ -70,7 +70,7 @@ crates/
   comfyc-hir/         AST → HIR (名前解決)
   comfyc-typeck/      型検査 + 定数評価 + 診断
   comfyc-graph/       HIR → GraphIR (ノード発行, DCE, トポロジカル整列, id 決定)
-  comfyc-emit/        GraphIR → prompt.json / workflow.json / bundle.json
+  comfyc-emit/        GraphIR → prompt.json / workflow.json / recipe.json
   comfyc-fmt/         フォーマッタ
   comfyc-cli/         `comfyc` バイナリ
   comfyc-lsp/         LSP サーババイナリ

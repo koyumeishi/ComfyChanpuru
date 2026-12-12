@@ -1,6 +1,6 @@
 //! `comfyc-web` の統合テスト: 起動して HTTP を叩く。
 //!
-//! - `/` は ComfyChanpuru Editor、` /generate` は bundle 生成ページ
+//! - `/` は ComfyChanpuru Editor、` /generate` は recipe 生成ページ
 //! - `/api/check` / `/api/compile` / `/api/format` は実コンパイラで検証する
 //! - `/api/run` はモック ComfyUI (HTTP) に対してジョブ実行まで確認する
 //!   (WebSocket ハンドシェイクには応答せず切断 → ポーリングへフォールバック)
@@ -47,19 +47,35 @@ impl App {
     }
 
     fn spawn_with_data_dir(data_dir: &std::path::Path) -> App {
+        Self::spawn_inner(data_dir, &[])
+    }
+
+    fn spawn_with_recipe_dir(data_dir: &std::path::Path, recipe_dir: &std::path::Path) -> App {
+        Self::spawn_inner(
+            data_dir,
+            &[
+                "--recipe-dir".to_owned(),
+                recipe_dir.to_string_lossy().into_owned(),
+            ],
+        )
+    }
+
+    fn spawn_inner(data_dir: &std::path::Path, extra_args: &[String]) -> App {
         let schema = format!(
             "{}/../../docs/research/fixtures/object_info.json",
             env!("CARGO_MANIFEST_DIR")
         );
+        let mut args: Vec<String> = vec![
+            "--port".to_owned(),
+            "0".to_owned(),
+            "--schema".to_owned(),
+            schema,
+            "--data-dir".to_owned(),
+            data_dir.to_string_lossy().into_owned(),
+        ];
+        args.extend(extra_args.iter().cloned());
         let mut child = Command::new(env!("CARGO_BIN_EXE_comfyc-web"))
-            .args([
-                "--port",
-                "0",
-                "--schema",
-                &schema,
-                "--data-dir",
-                &data_dir.to_string_lossy(),
-            ])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -151,7 +167,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "editor must have a Send-to-Generate button: {editor}"
     );
     // Send to Generate / Run は常に最新ソースを自動コンパイルしてから送る/実行する
-    // (編集済みの古い bundle を送らない。Run は compile(false) でタブを奪わない)。
+    // (編集済みの古い recipe を送らない。Run は compile(false) でタブを奪わない)。
     for needle in ["await compile(false)", "const data = await compile();"] {
         assert!(
             editor.contains(needle),
@@ -160,8 +176,15 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     }
     assert!(
         editor.contains("/api/generate/handoff"),
-        "editor must hand bundles off to /generate: {editor}"
+        "editor must hand recipes off to /generate: {editor}"
     );
+    // Output の Copy は成功/失敗をボタンに表示する (無言で終わらない)
+    for needle in ["id=\"copyOutBtn\"", "flashCopyButton", "Copied ✓"] {
+        assert!(
+            editor.contains(needle),
+            "editor copy must give feedback ({needle}): {editor}"
+        );
+    }
     // ハイライト overlay + hover (型/定義情報) + Ctrl+click ジャンプ
     for needle in [
         "id=\"hlCode\"",
@@ -194,18 +217,25 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         );
     }
 
-    // `/generate` は bundle 生成ページ (file / paste / library / 履歴ギャラリー)
+    // `/generate` は recipe 生成ページ (file / paste / library / 履歴ギャラリー)
     let generate = app.get("/generate");
     assert!(generate.contains("200"), "generate response: {generate}");
     for needle in [
-        "bundleFile",    // file から開く (従来)
-        "bundlePaste",   // paste で入力
+        "recipeFile",    // file から開く (従来)
+        "recipePaste",   // paste で入力
         "loadPasteBtn",  // paste 読み込みボタン
-        "bundleSelect",  // 保存済み bundle の切り替え
-        "saveBundleBtn", // ライブラリへ保存
+        "recipeSelect",  // 保存済み recipe の切り替え
+        "flashCopyButton", // コピー成否のボタン表示
+        "paramChooser",     // 画像投入先の選択ダイアログ
+        "chooseFileParam",  // 複数候補時の投入先選択
+        "recipeTree",     // Recipe ツリー (階層表示)
+        "renderRecipeTree", // ツリー描画
+        "recipeExamples",   // 生成例ストリップ
+        "/api/generate/recipes",
+        "saveRecipeBtn", // ライブラリへ保存
         "historySearch", // 履歴の絞り込み
         "lightbox",      // 画像拡大表示
-        "/api/generate/bundles",
+        "/api/generate/library",
         "/api/generate/history",
         "/api/generate/input-files",
         "populateFileSelects",
@@ -220,6 +250,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sliderFor",
         "colorInput",
         "colorPickerFor",
+        "colorPopWheel",    // 円環+三角 (HSV) ピッカー面
+        "drawColorWheel",   // 円環+三角の描画
+        "Hue wheel",        // 面切替ボタン
         // descriptor の widget 明示 (08-generate-widgets.md): color chart /
         // list bool checkbox / bool-enum の on/off ラベル
         "element_widget",
@@ -234,10 +267,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "presetSelect",
         "Use as input",
         "Re-run",
-        // bundle 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
+        // recipe 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
-        "id=\"bundleBanner\"",
-        "bundleTopCard",
+        "id=\"recipeBanner\"",
+        "recipeTopCard",
         "genMain",
         "id=\"historyToggle\"",
         "id=\"historyPane\"",
@@ -279,12 +312,12 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "isToggleParam",
         "hasAnyPaths",
         "graph toggle",
-        "bundle.variants",
-        // bundle パネルの折りたたみ (読み込み後は畳んで widget 領域を空ける)
-        "id=\"bundlePanel\"",
-        "id=\"bundleSummaryName\"",
-        "setBundlePanelOpen",
-        "initBundlePanel",
+        "recipe.variants",
+        // recipe パネルの折りたたみ (読み込み後は畳んで widget 領域を空ける)
+        "id=\"recipePanel\"",
+        "id=\"recipeSummaryName\"",
+        "setRecipePanelOpen",
+        "initRecipePanel",
         // 入力/出力ペインの境界ドラッグ (localStorage に幅を保存)
         "id=\"splitHandle\"",
         "initSplitHandle",
@@ -317,7 +350,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     assert!(schema.contains("\"loaded\":true"), "schema info: {schema}");
 
     // `/api/patch` (既存互換)
-    let body = r#"{"bundle":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
+    let body = r#"{"recipe":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
     let resp = app.post_json("/api/patch", body);
     assert!(resp.contains("200"), "patch response: {resp}");
     assert!(
@@ -359,9 +392,9 @@ fn app_check_compile_format_endpoints() {
         "errors counted: {b}"
     );
 
-    // compile: prompt / workflow / bundle が出る
+    // compile: prompt / workflow / recipe が出る
     let body = format!(
-        "{{\"source\":{},\"workflow\":true,\"bundle\":true}}",
+        "{{\"source\":{},\"workflow\":true,\"recipe\":true}}",
         serde_json::to_string(EXAMPLE_SOURCE).unwrap()
     );
     let resp = app.post_json("/api/compile", &body);
@@ -387,7 +420,7 @@ fn app_check_compile_format_endpoints() {
         b.contains("\"graphName\":\"classical_upscale\""),
         "graph name: {b}"
     );
-    // ソース同梱: workflow に Note ノード、bundle に source フィールドが入る。
+    // ソース同梱: workflow に Note ノード、recipe に source フィールドが入る。
     assert!(
         b.contains("\"type\":\"Note\""),
         "workflow must embed a source Note: {b}"
@@ -588,10 +621,10 @@ fn app_samples_completion_and_node_detail_endpoints() {
         "txt2img.chanpuru",
         "img2img.chanpuru",
         "helpers.chanpuru",
-        "bundle_params.chanpuru",
-        "bundle_images.chanpuru",
-        "bundle_widgets.chanpuru",
-        "bundle_toggle.chanpuru",
+        "recipe_params.chanpuru",
+        "recipe_images.chanpuru",
+        "recipe_widgets.chanpuru",
+        "recipe_toggle.chanpuru",
     ] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
@@ -599,7 +632,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         let compile_body = serde_json::json!({
             "source": s["source"].as_str().unwrap(),
             "workflow": true,
-            "bundle": true,
+            "recipe": true,
         })
         .to_string();
         let resp = app.post_json("/api/compile", &compile_body);
@@ -701,8 +734,8 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
     app.stop();
 }
 
-/// generate 用の最小 bundle (KSampler の seed だけ param 化)。
-fn sample_bundle() -> serde_json::Value {
+/// generate 用の最小 recipe (KSampler の seed だけ param 化)。
+fn sample_recipe() -> serde_json::Value {
     serde_json::json!({
         "graph": {"n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}},
         "params": [
@@ -715,30 +748,30 @@ fn sample_bundle() -> serde_json::Value {
 }
 
 #[test]
-fn app_generate_bundle_library_and_handoff() {
+fn app_generate_recipe_library_and_handoff() {
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_data_dir(&data_dir);
 
     // 初期状態: ライブラリは空
-    let resp = app.get("/api/generate/bundles");
-    assert!(resp.contains("200"), "bundles list: {resp}");
+    let resp = app.get("/api/generate/library");
+    assert!(resp.contains("200"), "recipes list: {resp}");
     assert!(
-        json_body(&resp).contains("\"bundles\":[]"),
+        json_body(&resp).contains("\"recipes\":[]"),
         "initially empty: {resp}"
     );
 
     // 保存 (新規)
-    let body = serde_json::json!({"name": "my txt2img", "bundle": sample_bundle()}).to_string();
-    let resp = app.post_json("/api/generate/bundles", &body);
-    assert!(resp.contains("200"), "save bundle: {resp}");
-    let bundle_id = extract_string(json_body(&resp), "id").expect("bundle id");
+    let body = serde_json::json!({"name": "my txt2img", "recipe": sample_recipe()}).to_string();
+    let resp = app.post_json("/api/generate/library", &body);
+    assert!(resp.contains("200"), "save recipe: {resp}");
+    let recipe_id = extract_string(json_body(&resp), "id").expect("recipe id");
     assert!(
-        bundle_id.starts_with("bundle-"),
-        "bundle id prefix: {bundle_id}"
+        recipe_id.starts_with("recipe-"),
+        "recipe id prefix: {recipe_id}"
     );
 
     // 一覧に載る (param 件数付き)
-    let resp = app.get("/api/generate/bundles");
+    let resp = app.get("/api/generate/library");
     let b = json_body(&resp);
     assert!(
         b.contains("\"name\":\"my txt2img\""),
@@ -746,35 +779,35 @@ fn app_generate_bundle_library_and_handoff() {
     );
     assert!(b.contains("\"paramCount\":1"), "param count: {b}");
 
-    // 個別取得で bundle 本体が返る
-    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
+    // 個別取得で recipe 本体が返る
+    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
     let b = json_body(&resp);
-    assert!(resp.contains("200"), "get bundle: {resp}");
+    assert!(resp.contains("200"), "get recipe: {resp}");
     assert!(
         b.contains("\"class_type\":\"KSampler\""),
-        "bundle graph returned: {b}"
+        "recipe graph returned: {b}"
     );
 
     // 同一 id で更新できる (名前も差し替わる)
     let body = serde_json::json!({
-        "id": bundle_id, "name": "renamed txt2img", "bundle": sample_bundle(),
+        "id": recipe_id, "name": "renamed txt2img", "recipe": sample_recipe(),
     })
     .to_string();
-    let resp = app.post_json("/api/generate/bundles", &body);
-    assert!(resp.contains("200"), "update bundle: {resp}");
-    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
+    let resp = app.post_json("/api/generate/library", &body);
+    assert!(resp.contains("200"), "update recipe: {resp}");
+    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
     assert!(
         json_body(&resp).contains("\"name\":\"renamed txt2img\""),
         "updated name: {resp}"
     );
 
-    // 不正な bundle は 400
-    let resp = app.post_json("/api/generate/bundles", r#"{"bundle":{"nope":1}}"#);
-    assert!(resp.contains("400"), "invalid bundle must be 400: {resp}");
+    // 不正な recipe は 400
+    let resp = app.post_json("/api/generate/library", r#"{"recipe":{"nope":1}}"#);
+    assert!(resp.contains("400"), "invalid recipe must be 400: {resp}");
 
     // editor → generate handoff: 保存 → 1回だけ取得 → 再取得は 404
     let body = serde_json::json!({
-        "bundle": sample_bundle(),
+        "recipe": sample_recipe(),
         "server": "http://127.0.0.1:8188",
     })
     .to_string();
@@ -800,21 +833,112 @@ fn app_generate_bundle_library_and_handoff() {
     // 再起動してもライブラリが残る (ファイル永続化)
     app.stop_keep();
     let mut app = App::spawn_with_data_dir(&data_dir);
-    let resp = app.get("/api/generate/bundles");
+    let resp = app.get("/api/generate/library");
     assert!(
         json_body(&resp).contains("\"name\":\"renamed txt2img\""),
         "library persists across restart: {resp}"
     );
 
     // 削除できる / 以後は 404
-    let resp = app.delete(&format!("/api/generate/bundles/{bundle_id}"));
-    assert!(resp.contains("200"), "delete bundle: {resp}");
-    let resp = app.get(&format!("/api/generate/bundles/{bundle_id}"));
-    assert!(resp.contains("404"), "deleted bundle must be 404: {resp}");
-    let resp = app.delete(&format!("/api/generate/bundles/{bundle_id}"));
+    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
+    assert!(resp.contains("200"), "delete recipe: {resp}");
+    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    assert!(resp.contains("404"), "deleted recipe must be 404: {resp}");
+    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
     assert!(resp.contains("404"), "double delete must be 404: {resp}");
 
     app.stop();
+}
+
+#[test]
+fn app_generate_recipes_tree_discovery_examples_and_recipe() {
+    // Recipe ルート (実server の --recipe-dir) を一時ディレクトリに組む。
+    // カテゴリ階層 (category/testpack) の下に置き場を作り、再帰走査を確認する。
+    let recipe_root = unique_data_dir();
+    let recipe_dir = recipe_root.join("category").join("testpack");
+    let examples_dir = recipe_dir.join("examples");
+    std::fs::create_dir_all(&examples_dir).expect("create recipe dirs");
+    std::fs::write(
+        recipe_dir.join("README.md"),
+        "# Test Category\n\n動画用のテストカテゴリーです。\n",
+    )
+    .expect("write README");
+    std::fs::write(
+        recipe_dir.join("txt2img.chanpuru"),
+        "use comfy.std as n;\n\n// テスト用グラフ。\n// 2行目の説明。\npub graph txt2img(scale: float = 2.0) -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = scale);\n    n.SaveImage(images = up, filename_prefix = \"testpack\");\n    up\n}\n",
+    )
+    .expect("write txt2img");
+    // コンパイルできないエントリも一覧から落とさず error つきで残る。
+    std::fs::write(recipe_dir.join("broken.chanpuru"), "pub graph broken( {\n")
+        .expect("write broken");
+    std::fs::write(
+        examples_dir.join("txt2img-wide.values.json"),
+        r#"{"scale": 3.0}"#,
+    )
+    .expect("write values");
+    std::fs::write(examples_dir.join("txt2img-wide.png"), "fake-png-bytes")
+        .expect("write example image");
+    // 別 recipe の例は混ざらない。
+    std::fs::write(examples_dir.join("other-01.values.json"), r#"{}"#)
+        .expect("write other values");
+
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
+
+    let resp = app.get("/api/generate/recipes");
+    assert!(resp.contains("200"), "recipes list: {resp}");
+    let body = json_body(&resp);
+    assert!(
+        body.contains("\"path\":[\"category\",\"testpack\"]"),
+        "recipe tree path: {body}"
+    );
+    assert!(
+        body.contains("動画用のテストカテゴリーです"),
+        "dir description from README: {body}"
+    );
+    assert!(
+        body.contains("\"id\":\"category/testpack/txt2img\""),
+        "recipe id: {body}"
+    );
+    assert!(body.contains("\"paramCount\":1"), "param count: {body}");
+    assert!(body.contains("テスト用グラフ"), "recipe description: {body}");
+    assert!(body.contains("\"name\":\"txt2img-wide\""), "example: {body}");
+    assert!(body.contains("\"hasValues\":true"), "example values: {body}");
+    assert!(
+        body.contains("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png"),
+        "example image url: {body}"
+    );
+    assert!(
+        !body.contains("other-01"),
+        "other recipe example must not leak: {body}"
+    );
+    assert!(
+        body.contains("\"stem\":\"broken\""),
+        "broken entry listed: {body}"
+    );
+
+    // Recipe 本体は .chanpuru からその場でコンパイルされる。
+    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img");
+    assert!(resp.contains("200"), "recipe get: {resp}");
+    let body = json_body(&resp);
+    assert!(body.contains("\"graph\""), "compiled recipe graph: {body}");
+    assert!(body.contains("テスト用グラフ"), "meta description: {body}");
+    assert!(body.contains("2行目の説明"), "meta description line2: {body}");
+
+    // 生成例画像の配信 (拡張子ベースの Content-Type)。
+    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
+    assert!(resp.contains("200"), "example image: {resp}");
+    assert!(resp.contains("image/png"), "example content type: {resp}");
+    assert!(resp.contains("fake-png-bytes"), "example bytes: {resp}");
+
+    // パストラバーサルや未知 stem は弾く。
+    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
+    assert!(resp.contains("404"), "traversal must be 404: {resp}");
+    let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Fnope");
+    assert!(resp.contains("400"), "missing recipe entry must be 400: {resp}");
+
+    app.stop();
+    let _ = std::fs::remove_dir_all(&recipe_root);
 }
 
 #[test]
@@ -822,14 +946,14 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     let mut app = App::spawn();
     let comfy = spawn_mock_comfyui();
 
-    // generate 経路: meta (bundleName / values) 付きで投入する
+    // generate 経路: meta (recipeName / values) 付きで投入する
     let body = serde_json::json!({
         "prompt": {"1": {"class_type": "SaveImage", "inputs": {}}},
         "server": comfy,
         "timeoutSecs": 30,
         "meta": {
-            "bundleName": "txt2img",
-            "bundleId": "bundle-x",
+            "recipeName": "txt2img",
+            "recipeId": "recipe-x",
             "values": {"seed": 777, "prompt": "hello cat"},
         },
     })
@@ -859,7 +983,7 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     let entries = history["entries"].as_array().expect("entries array");
     assert_eq!(entries.len(), 1, "one history entry expected: {entries:?}");
     let entry = &entries[0];
-    assert_eq!(entry["bundleName"], "txt2img");
+    assert_eq!(entry["recipeName"], "txt2img");
     assert_eq!(entry["values"]["seed"], 777);
     assert_eq!(entry["values"]["prompt"], "hello cat");
     assert_eq!(entry["images"][0]["filename"], "o_00001_.png");
@@ -1162,7 +1286,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     assert_eq!(checked["hasProject"], true, "{checked}");
 
     // compile: ライブラリのノードが入り、依存モジュールが同梱される。
-    let body = serde_json::json!({ "source": entry, "workflow": true, "bundle": true }).to_string();
+    let body = serde_json::json!({ "source": entry, "workflow": true, "recipe": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
     assert!(resp.contains("200"), "compile with project: {resp}");
     let compiled: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
@@ -1175,9 +1299,9 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
         prompt_text.contains("app/ImageScaleBy"),
         "node ids from entry graph: {prompt_text}"
     );
-    let modules = compiled["bundle"]["source"]["modules"]
+    let modules = compiled["recipe"]["source"]["modules"]
         .as_array()
-        .expect("bundle source.modules");
+        .expect("recipe source.modules");
     assert_eq!(modules.len(), 1, "{compiled}");
     assert_eq!(modules[0]["path"], "image_ops.chanpuru");
 

@@ -1,7 +1,7 @@
 use comfy.std as n;
 
 // テキストから画像を生成する基本グラフ。
-// 宣言パラメータは bundle.json の param となり、generate ページの
+// 宣言パラメータは recipe.json の param となり、generate ページの
 // 入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。
 pub graph txt2img(
     prompt: str,

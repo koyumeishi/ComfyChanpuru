@@ -1,7 +1,7 @@
 use comfy.std as n;
 
 // UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。
-// コンパイル成果物 (ui_showcase.bundle.json) を generate に読み込むと、
+// コンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、
 // 下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):
 //   - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox
 //   - select (DynamicEnum) / seed (randomize・fixed)

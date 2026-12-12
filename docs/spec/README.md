@@ -66,7 +66,7 @@ lossless CST (rowan) ── 字句・構文診断 (CCP01xx)
 型検査 + 定数評価 (comfyc-typeck) ── 型・名前・グラフ診断 (CCP02xx〜CCP06xx)
   │ グラフ低下 (インライン展開・CSE・剪定)
   ▼
-Graph IR ──► prompt.json / workflow.json / bundle.json (comfyc-emit)
+Graph IR ──► prompt.json / workflow.json / recipe.json (comfyc-emit)
 ```
 
 用語:
@@ -75,6 +75,6 @@ Graph IR ──► prompt.json / workflow.json / bundle.json (comfyc-emit)
 |---|---|
 | 定数 (const) | コンパイル時に値が確定する式の値 |
 | 実行時値 (runtime) | グラフパラメータへの参照、またはノード出力へのリンク |
-| パラメータ (param) | `graph` 宣言の引数。bundle の穴になる |
+| パラメータ (param) | `graph` 宣言の引数。recipe の穴になる |
 | ノード呼び出し | スキーマ上のクラス (`object_info`) への呼び出し |
 | 出力ノード | スキーマで `output_node` のノード。呼び出しがグラフの根になる |

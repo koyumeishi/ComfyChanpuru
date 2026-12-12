@@ -57,14 +57,14 @@ cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema do
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
-  --schema docs/research/fixtures/object_info.json --workflow --bundle
+  --schema docs/research/fixtures/object_info.json --workflow --recipe
 cargo run -p comfyc-cli -- run examples/classical_upscale.prompt.json --server http://127.0.0.1:8188
 ```
 
 ## 2. パラメータを穴にする
 
 `graph` の引数は「後から差し替えられる穴」です。既定値を持つ引数は
-`bundle.json` の `params` として記録され、生成アプリがフォームを自動生成します。
+`recipe.json` の `params` として記録され、生成アプリがフォームを自動生成します。
 
 ```chanpuru
 use comfy.std as n;
@@ -246,13 +246,13 @@ pub graph g(
   また `bool` パラメータは `@ui(toggle)` でスイッチ表示にもできます。
 - `@ui` と型が合わない組み合わせや、色でない既定値、媒体と拡張子の不一致は CCP0317 です。
 
-完全な例は [examples/bundle_widgets.chanpuru](../../examples/bundle_widgets.chanpuru) です。
+完全な例は [examples/recipe_widgets.chanpuru](../../examples/recipe_widgets.chanpuru) です。
 
 ## 10. 整形・LSP・デバッグ
 
 ```powershell
 cargo run -p comfyc-cli -- fmt examples/txt2img.chanpuru
-cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/research/fixtures/object_info.json --bundle --debug-map
+cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/research/fixtures/object_info.json --recipe --debug-map
 ```
 
 - `comfyc fmt` は決定的に整形します (文末の `;`、引数の折り返し、コメント保持)。
@@ -309,7 +309,7 @@ pub graph app(factor: float = 2.0) -> Image {
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
-  --schema docs/research/fixtures/object_info.json --workflow --bundle
+  --schema docs/research/fixtures/object_info.json --workflow --recipe
 ```
 
 - 呼び出しは修飾形のみです (`ops.scale_by(...)`、引数は名前付き)。
@@ -323,13 +323,13 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   [examples/shared_lib/](../../examples/shared_lib/) を参照してください。
 - ライブラリ内の `pub graph` は、エントリからヘルパとして呼ぶことも、
   そのファイルを `--graph <name>` で直接コンパイルすることもできます。
-- `--workflow` / `--bundle` には依存モジュールも同梱され、
+- `--workflow` / `--recipe` には依存モジュールも同梱され、
   `comfyc extract` でファイルツリーごと復元できます。
 - Web エディタでもプロジェクトディレクトリを決めればモジュールを読めます
   (Editor の **Project** 入力にサーバ上のディレクトリパスを書くか、起動時に
   `--project-dir <dir>` を渡します)。LSP は開いたファイルの場所から自動で解決します。
   どちらも未指定の場合は CCP0204 で案内されます。
 
-次は [examples/](../../examples/) の他の例 (`bundle_params`、`bundle_images`) を読むと、
+次は [examples/](../../examples/) の他の例 (`recipe_params`、`recipe_images`) を読むと、
 パラメータ公開と画像リストの扱いが分かります。言語の詳細は
 [文法](grammar.md) と [言語仕様](language.md) が規範です。

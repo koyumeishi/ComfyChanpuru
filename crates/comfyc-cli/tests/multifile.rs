@@ -127,7 +127,7 @@ fn compile_multifile_transitive_embeds_modules() {
         "--out-dir",
         out_dir.to_str().unwrap(),
         "--workflow",
-        "--bundle",
+        "--recipe",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
 
@@ -155,11 +155,11 @@ fn compile_multifile_transitive_embeds_modules() {
         );
     }
 
-    // bundle: 依存モジュールが相対パス付きで同梱される。
-    let bundle: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.bundle.json")).unwrap())
+    // recipe: 依存モジュールが相対パス付きで同梱される。
+    let recipe: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.recipe.json")).unwrap())
             .unwrap();
-    let modules = bundle["source"]["modules"]
+    let modules = recipe["source"]["modules"]
         .as_array()
         .expect("source.modules");
     let paths: Vec<&str> = modules.iter().filter_map(|m| m["path"].as_str()).collect();
@@ -171,8 +171,8 @@ fn compile_multifile_transitive_embeds_modules() {
         .and_then(|m| m["text"].as_str())
         .expect("image_ops text");
     assert_eq!(image_ops_text, IMAGE_OPS);
-    // エントリの params は従来どおり bundle に載る。
-    let params = bundle["params"].as_array().expect("params");
+    // エントリの params は従来どおり recipe に載る。
+    let params = recipe["params"].as_array().expect("params");
     let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
     assert_eq!(names, ["path", "factor"]);
 
@@ -199,14 +199,14 @@ fn extract_restores_tree_and_recompiles() {
         schema.to_str().unwrap(),
         "--out-dir",
         out_dir.to_str().unwrap(),
-        "--bundle",
+        "--recipe",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     let restored_entry = dir.join("restored/app.chanpuru");
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
         "extract",
-        out_dir.join("app.bundle.json").to_str().unwrap(),
+        out_dir.join("app.recipe.json").to_str().unwrap(),
         "--out",
         restored_entry.to_str().unwrap(),
     ]));
@@ -379,7 +379,7 @@ fn committed_multifile_samples_compile() {
         "--out-dir",
         dir.join("out").to_str().unwrap(),
         "--workflow",
-        "--bundle",
+        "--recipe",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
     assert!(dir.join("out/app.prompt.json").exists());

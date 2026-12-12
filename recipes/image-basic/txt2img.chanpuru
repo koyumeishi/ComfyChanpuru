@@ -1,0 +1,32 @@
+use comfy.std as n;
+
+// テキストから画像を生成する基本グラフ (image-basic)。
+// 宣言パラメータは recipe.json の param となり、generate ページの
+// 入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。
+pub graph txt2img(
+    prompt: str,
+    negative_prompt: str = "blurry, low quality",
+    steps: int = 20,
+    cfg: float = 7.0,
+    seed: seed = random,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = steps,
+        cfg = cfg,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "txt2img");
+    image
+}

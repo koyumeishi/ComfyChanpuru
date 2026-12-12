@@ -8,7 +8,7 @@
 
 ComfyUI のノードグラフ（workflow.json）を、型付きプログラミング言語 `.chanpuru`
 で記述し、LSP で型検査しながら `prompt.json` / `workflow.json` /
-`bundle.json` へコンパイルするツールチェーン。
+`recipe.json` へコンパイルするツールチェーン。
 
 - 言語名: **ComfyChanpuru**、拡張子 `.chanpuru`、CLI `comfyc`
   （2026-12-10 改名。旧 ComfyFlow / `.cfl` / `cfl`。LSP は `comfyc-lsp`、
@@ -30,12 +30,12 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `comfyc-syntax` | lexer / rowan CST / AST 低下、範囲式 `a..b`、raw string |
 | `comfyc-typeck` | 型検査＋定数評価（単一パス）、診断コード CCP0xxx |
 | `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定）、autogrow 展開 |
-| `comfyc-emit` | prompt.json / workflow.json / bundle.json 出力 |
+| `comfyc-emit` | prompt.json / workflow.json / recipe.json 出力 |
 | `comfyc-fmt` | AST プリンタによる整形（冪等） |
 | `comfyc-cli` | `comfyc` バイナリ（check/compile/run/fmt/nodes sync） |
 | `comfyc-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
 | `comfyc-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
-| `comfyc-web` | Web UI（ComfyChanpuru エディタ＋ComfyUI 実行 `/`、bundle 生成フォーム `/generate`） |
+| `comfyc-web` | Web UI（ComfyChanpuru エディタ＋ComfyUI 実行 `/`、recipe 生成フォーム `/generate`） |
 | `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性） |
 
 フィクスチャ:
@@ -88,7 +88,7 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 - **DYNAMICCOMBO / DYNAMICGROUP のサブ入力はドット付き引数名で表現可能。**
   `size_mode.width = 512`、`loras.0.strength = 0.8` の形で書け、必須サブ入力の
   欠落は CCP0508/CCP0511（`@allow` で抑制可能）、既定値のあるサブ入力は emit 時に
-  補完される。bundle ではサブ入力 param に `variant` 条件が付き、生成フォームは
+  補完される。recipe ではサブ入力 param に `variant` 条件が付き、生成フォームは
   親 param の選択肢で表示を切り替える。MATCHTYPE 出力は連携入力の型に追随する。
 - **AUTOGROW の検証は GLSLShader 中心。** フィクスチャ全体で 60 ノード以上に
   AUTOGROW/DYNAMICCOMBO が現れるが、明示的に検証しているのは
@@ -109,16 +109,16 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 ビルド不要の単一 HTML を Rust バイナリに埋め込み配信する構成）。
 
 - `/` — エディタ: 編集 → `/api/check` で debounced 型検査（診断クリックでジャンプ）、
-  `/api/compile` で prompt/workflow/bundle プレビュー、`/api/format` で整形、
+  `/api/compile` で prompt/workflow/recipe プレビュー、`/api/format` で整形、
   **Run** は `/api/run` がサーバ側でコンパイル→`comfyc-client` で投入し、
   ジョブ (`GET /api/jobs/<id>`) の進捗と結果画像を表示する。**Open ComfyUI ↗**
   で ComfyUI サーバを別タブで開ける。
-- `/generate` — bundle 生成フォーム（`/api/patch`）。投入は `/api/submit`
+- `/generate` — recipe 生成フォーム（`/api/patch`）。投入は `/api/submit`
   経由のサーバ側ジョブ（結果画像も `/api/view` プロキシ）に統一し、
   ブラウザ直叩きで発生する ComfyUI の Origin/Host チェック 403 を回避する。
-  bundle はライブラリとして保存して切り替えられ（file / paste（ページ上への
+  recipe はライブラリとして保存して切り替えられ（file / paste（ページ上への
   Ctrl+V・drop）/ Editor の **Send to Generate ↗** からの handoff で投入可）、
-  前回 bundle と bundle ごとの入力値は自動復元される。生成成功時は入力値・
+  前回 recipe と recipe ごとの入力値は自動復元される。生成成功時は入力値・
   prompt・画像参照が履歴に残り、ギャラリーで拡大表示・入力確認・再利用ができる
   （画像実体は保持せず ComfyUI の `/view` を都度取得。ストアは
   `--data-dir` / `$COMFYC_WEB_DATA_DIR` / `./.comfyc-web/generate-store.json`）。
@@ -140,7 +140,7 @@ Round 29 では、実在 workflow フィクスチャ 15 件
 
 ## Web エディタ / generate 改善（2026-12-10 追加）
 
-subagent 2件との検討（editor: overlay ハイライト＋hover、bundle: 実ユーザーの
+subagent 2件との検討（editor: overlay ハイライト＋hover、recipe: 実ユーザーの
 ワークフロー想定）の結果を採用し、以下を実装した。
 
 - **エディタのシンタックスハイライト**: 透明 textarea＋overlay `<pre>` 方式。
@@ -152,7 +152,7 @@ subagent 2件との検討（editor: overlay ハイライト＋hover、bundle: �
   初期化式）、`ckpt.model` 等のフィールド出力型、fn/graph シグネチャ、
   use エイリアスにも対応。**Ctrl+クリック / F12** で定義ジャンプ
   （`POST /api/definition`）。座標変換は mirror レイアウト方式。
-- **bundle の範囲情報**: `comfyc-graph::Param` が宣言の絞り込み範囲
+- **recipe の範囲情報**: `comfyc-graph::Param` が宣言の絞り込み範囲
   （`int<64..=2048>` 等）と `list<T>` 要素型を保持し、emit が widget 側の
   `min`/`max`/`step`（全使用箇所で交差）・`tooltip`・`multiline`（従来常時
   false だった bug を修正）・`upload` を descriptor に載せる。
@@ -164,7 +164,7 @@ subagent 2件との検討（editor: overlay ハイライト＋hover、bundle: �
 - **Batch / sweep / 自動生成**: 単発生成を `runOne` に切り出し、繰り返し
   （seed 毎回変更）・数値/enum/文字列の sweep（リスト指定または範囲ステップ）・
   上限付き自動生成を逐次実行するキューを実装。履歴には batch 情報を記録。
-  bundle ごとのプリセット（localStorage）と値の Copy/Paste JSON も追加。
+  recipe ごとのプリセット（localStorage）と値の Copy/Paste JSON も追加。
 
 ## 定数四則演算の整備（2026-12-10 追加）
 
@@ -233,7 +233,7 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
   `token_at` を半開区間優先 (末尾はフォールバック) に直し、クラス名・引数名の
   頭位置でも詳細が返るようにした (LSP / Web エディタ共通)。
 - **generate 画面**:
-  - 現在の bundle バナーと bundle 選択カードを1つのカードに統合。
+  - 現在の recipe バナーと recipe 選択カードを1つのカードに統合。
   - 履歴を折りたたみ可能なサイドペインにした (開閉状態は localStorage に保持)。
     最新の生成結果は履歴とは別枠の **Last output** カードにも表示される
     (履歴にも従来通り残る)。複数画像出力は全てサムネイル表示される
@@ -246,7 +246,7 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
 
 ## generate レイアウト再構成・editor 改善（2026-12-10 追加）
 
-- **generate レイアウト**: bundle 関連（現在バナー＋ライブラリ選択＋ファイル/貼付）を
+- **generate レイアウト**: recipe 関連（現在バナー＋ライブラリ選択＋ファイル/貼付）を
   画面上段フル幅のコンパクトな1行に統合。出力（Last output）は右側カラムに置き、
   履歴はその上に重なるオーバーレイ（History ボタンで開閉、状態を保存）になった。
   パラメータは個別カードとして表示する。
@@ -261,8 +261,8 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
 - **vim モード（部分集合）**: トグル付きで提供。Esc/i・hjkl・w/b/e・0/$/^・
   gg/G・x/dd/yy/p/u に対応し、補完ポップアップ表示中と Ctrl/Meta 組み合わせは
   従来ショートカットに委ねる。状態は localStorage に保存。
-- **サンプル追加**: `examples/bundle_params.chanpuru`（param 型カタログ）と
-  `examples/bundle_images.chanpuru`（Raw\<str\> 複数画像入力）を追加し、
+- **サンプル追加**: `examples/recipe_params.chanpuru`（param 型カタログ）と
+  `examples/recipe_images.chanpuru`（Raw\<str\> 複数画像入力）を追加し、
   Samples メニューに登録した。
 
 ## DynamicEnum / Unchecked\<T\> の導入（2026-12-10 追加）
@@ -271,7 +271,7 @@ let tall = math.div(a = 40, b = 2)      // 定数 → 20 に折り込み
 
 - **`DynamicEnum`**（新設）: graph 引数として enum widget（ファイルパス系 COMBO や
   sampler 等の列挙）へ接続するための型。候補集合はコンパイル時に閉じず、
-  bundle では enum プルダウンになる。従来の `Raw<str>` 引数の主用途を置き換える。
+  recipe では enum プルダウンになる。従来の `Raw<str>` 引数の主用途を置き換える。
 - **`Unchecked<T>`**: 汎用の値検査バイパス（数値範囲の逸脱など）の正規名。
   旧名 `Raw<T>` は別名として引き続き受理する（表示名は Unchecked に統一）。
 
@@ -295,27 +295,27 @@ generate のファイルパラメータ判定・候補取得・アップロー�
 
 ## コンパイル前ソースの同梱と復元（2026-12-11 追加）
 
-`comfyc compile --workflow/--bundle` が既定でコンパイル元の `.chanpuru` 全文と
+`comfyc compile --workflow/--recipe` が既定でコンパイル元の `.chanpuru` 全文と
 メタ情報（ベース名・graph 名・スキーマ fingerprint・全文 sha256・バイト数）を
 実行に影響しない場所へ同梱する（形式 `comfyc-source/1`、03 §3.3/§4）。
 
 - workflow: フロントエンド専用 `Note` ノード（`isVirtualNode` のため prompt
   変換で除外される。GUI で目視可能）＋ `extra.comfyc.source` の正本の二重化。
   `properties.comfyc_source` にはメタのみを載せる。
-- bundle: `source` フィールド＋ `meta.source_*`。`graph` 自体は prompt と同一に保つ。
+- recipe: `source` フィールド＋ `meta.source_*`。`graph` 自体は prompt と同一に保つ。
 - `prompt.json` には入れない（未知クラスはサーバ検証で落ちる）。
   JSON へのコメント埋め込み（JSONC 化）も不採用: ComfyUI フロントエンドは
   素の `JSON.parse` で読み込むためコメントは構文エラーになる
   （`parseJsonWithNonFinite` のフォールバックもコメント除去はしない）。
-  bundle 側の消費系もすべて厳格 JSON。
-- 省略は `compile --no-embed-source`。復元は `comfyc extract <workflow|bundle.json>`
+  recipe 側の消費系もすべて厳格 JSON。
+- 省略は `compile --no-embed-source`。復元は `comfyc extract <workflow|recipe.json>`
   （既定の出力先はメタの filename、既存ファイルは `--force` 無しに上書きしない。
   sha256 不一致時は警告）。GUI 保存で `extra` が落ちた場合は `Note` ウィジェットからも復元できる。
-- Web エディタの compile 応答（workflow/bundle）にも同じ同梱を行う。
+- Web エディタの compile 応答（workflow/recipe）にも同じ同梱を行う。
 
 ## generate 用 input widget の明示化（2026-12-11 追加）
 
-bundle descriptor に `widget`（checkbox / color / file / select / slider /
+recipe descriptor に `widget`（checkbox / color / file / select / slider /
 number / text / seed / list）と `on`/`off`・`media`・`element_widget` を
 コンパイラ側で明示し、generate が名前・拡張子 heuristic ではなく使用先
 widget の仕様からコントロールを選ぶようにした（設計:
@@ -334,7 +334,7 @@ widget の仕様からコントロールを選ぶようにした（設計:
   list 要素のファイル選択も `element_widget:"file"` で明示される。
 - **list**: `list<bool>` は要素ごとに checkbox。実行時の patch は
   `apply_params` が list 値を `{"__value__": [...]}` で包むようになり、
-  素の配列がリンクとして解釈される問題も修正（旧 bundle にも効く）。
+  素の配列がリンクとして解釈される問題も修正（旧 recipe にも効く）。
 - workflow.json との互換性: `widgets_values` は位置依存のため、generate の
   ウィジェットは「1 param = 1 widget 入力」の表示形式に限定し、要素数・順序は
   変えない。CURVE 等のオブジェクト widget は位置を空けて占める既存方針のまま
@@ -352,7 +352,7 @@ widget の仕様からコントロールを選ぶようにした（設計:
 - 値は内側の型として透過的に使え、`.get()` も恒等として受理する。
   種別と内側の型・既定値の不一致は CCP0317 でコンパイル時に弾く。
 - lowering が種別を `Param.widget` に記録し、emit は推定より優先して
-  descriptor を決める。推定は明示の無いパラメータと旧 bundle のフォールバック。
+  descriptor を決める。推定は明示の無いパラメータと旧 recipe のフォールバック。
 
 ## 推定の撤廃と色形式の chanpuru 側決定（2026-12-11 追加）
 
@@ -404,7 +404,7 @@ widget の仕様からコントロールを選ぶようにした（設計:
 - **`widget.*` 型を廃止**: 型は素の型に戻し、UI 種別は `@ui(...)` ヒント
   (slider/number/checkbox/text/color/color_chart/select/file/file_list) に分離した。
   `.get()` は削除。色はプリミティブ型 `color` となり、`.to_str(fmt = ...)` が唯一の変換点。
-  bundle descriptor の形式は不変で、`Param.widget` はヒントから合成される。
+  recipe descriptor の形式は不変で、`Param.widget` はヒントから合成される。
 - **二重仕様の解消**: 属性は `@attr(args)` 一形式 (`#[...]` 廃止)、真理値は
   `true`/`false` のみ、`Raw[T]` 別名と `DynamicEnum<...>` 綴りを廃止、
   ドット区切り型名を廃止。未知の型コンストラクタは CCP0318、未知の属性は CCP0209。
@@ -430,13 +430,13 @@ widget の仕様からコントロールを選ぶようにした（設計:
 - **UI確認用サンプル `examples/ui_showcase.chanpuru` を追加**: 全コントロール種別
   (slider/number/checkbox/bool-enum/select/seed/色・数値色/ファイル/画像リスト/
   色見本/list\<bool\>) を宣言する総合例。コンパイル成果物
-  (`.prompt.json` / `.workflow.json` / `.bundle.json`) を同梱し、Web エディタの
+  (`.prompt.json` / `.workflow.json` / `.recipe.json`) を同梱し、Web エディタの
   Samples 一覧にも登録した。ブラウザで /generate に読み込み、ピッカーの
   表示・HSL/Oklab 切替・hex 反映を実機確認済み。
 
 ## generate 画面の改善と bool トグル分岐（2026-12-11 追加）
 
-- **generate レイアウト**: bundle 領域を折りたたみ可能なパネルにした
+- **generate レイアウト**: recipe 領域を折りたたみ可能なパネルにした
   （読み込み後は1行サマリに畳まれ、widget 領域が最大になる。開閉状態は保存）。
   左の入力欄を独立にスクロールする pane にし、右の Last output / History とは
   独立にスクロールする（デスクトップ幅のみ。モバイルは従来の縦積み）。
@@ -444,19 +444,19 @@ widget の仕様からコントロールを選ぶようにした（設計:
   入力/出力の境界はドラッグ（キーボード ←/→、ダブルクリックでリセット）で
   調整でき、幅は保存される。dice ボタンは seed 専用にした。
 - **editor の自動コンパイル**: Send to Generate は常に最新ソースを
-  コンパイルしてから送り（編集済みの古い bundle を送らない）、Run も
+  コンパイルしてから送り（編集済みの古い recipe を送らない）、Run も
   先にコンパイルして Output / 診断を最新化する（失敗時は実行しない）。
 - **batch の説明**: モードごとに何をするかの動的ヘルプ（`#batchModeHelp`）と、
   実行モデル（逐次実行・History 消費・Stop の意味・各モードの詳細）を
   batch パネル下部の固定文にした。あわせて bool の ON/OFF を比較する
   「Sweep bool」モードを追加した。
 - **bool トグル分岐（`if` 条件の bool param）**: 既定値つき bool param の
-  `if` 条件を bundle トグルとして許可した。コンパイルは宣言既定値で
-  決定的に1グラフを生成し、bundle に `variants`（トグル値ごとの
+  `if` 条件を recipe トグルとして許可した。コンパイルは宣言既定値で
+  決定的に1グラフを生成し、recipe に `variants`（トグル値ごとの
   graph/params/outputs）を同梱する。`apply_params` がトグル値に一致する
   バリアントを選んでパッチし、generate ではトグル param がスイッチ表示になる。
   既定値なしは CCP0314（案内付き）、トグルは最大4つ。サンプル
-  `examples/bundle_toggle.chanpuru` を追加。
+  `examples/recipe_toggle.chanpuru` を追加。
 
 ## 複数ファイルと共有ライブラリ（2026-12-12 追加）
 
@@ -476,7 +476,7 @@ widget の仕様からコントロールを選ぶようにした（設計:
   CLI の `check` / `compile` / `run` が `--lib-path`（繰り返し可）に対応し、
   診断はファイルごとに描画される。推移依存・循環読み込み・
   ライブラリ内 `pub graph` の `--graph` 直接コンパイルにも対応。
-- **同梱と復元**: workflow/bundle の `comfyc-source/1` に依存モジュールも
+- **同梱と復元**: workflow/recipe の `comfyc-source/1` に依存モジュールも
   相対パス付きで同梱し、`comfyc extract` がツリーごと書き戻す
   （復元後にそのまま再コンパイル可能）。`extract` の出力先親ディレクトリも自動作成するようになった。
 - **サンプル**: `examples/multi_file/`（app → pipeline → image_ops の推移依存と
@@ -499,16 +499,46 @@ widget の仕様からコントロールを選ぶようにした（設計:
   `load_project_from_source` を使用）。探索パスは `--lib-path` /
   `$COMFYC_LIB_PATH` / `libPaths` で追加可。診断は依存ファイル側にも
   ファイル名つき（`external: true`）で返り、バッファの行には付けない。
-  workflow/bundle への依存モジュール同梱も CLI と同形式。
+  workflow/recipe への依存モジュール同梱も CLI と同形式。
 - **LSP**: ドキュメントの実パスをエントリとして解決し、診断を各ファイルの
   URI へ公開する（依存が外れたら空診断で消去）。探索ルートはドキュメントの
   ディレクトリ・ワークスペースルート・`$COMFYC_LIB_PATH`。
   補完・hover・定義ジャンプは単一ファイル解析のまま。
 
+## bundle → recipe への改名と Recipe ツリー管理（2026-12-12 追加）
+
+生成アプリ用の成果物を `bundle` から **recipe** へ改名した（未リリースのため
+旧形式の互換受けはしない）。運用は Pack/Profile の2段セレクトを廃し、
+ディレクトリ階層をそのままツリー表示する形にした。
+
+- **Recipe**: 旧 `*.bundle.json` → `*.recipe.json`（`comfyc compile --recipe`、
+  `to_recipe_json`、API は `/api/generate/recipes`、履歴・ストアの項目も
+  `recipeId` / `recipeName` へ）。サーバ側ストアの保存・読み込みは
+  `/api/generate/library` に分離した。`pub graph` 直前の連続コメント行が
+  `meta.description` になる
+- **Recipe ツリー**: モデル・用途ごとに階層フォルダへ recipe 群＋`README.md`＋
+  生成例（`examples/<stem>-<label>.<画像>` + `.values.json`）を置く。
+  `comfyc-web --recipe-dir` / `$COMFYC_RECIPE_DIR`（既定 `./recipes`）配下を
+  再帰走査し、`/generate` のツリーから葉を選んで生成例も適用できる。
+  サンプルは `recipes/image-basic/`
+- **Preset**: recipe ごとの入力値セット（従来どおり。生成例の values も同じ形式）
+
+## レコードリテラルと Generate UX 改善（2026-12-12 追加）
+
+- **レコードリテラル**: `{field: 式, ...}` の式を新設。`fn` はレコード型を注釈して
+  複数の値を返せるようになった（例: `-> {image: IMAGE, path: str}`）。
+  重複フィールドは CCP0206、未知フィールド参照は CCP0313
+- **コピー表示**: Editor の Output Copy と Generate の Copy 系ボタンで、
+  成功時にボタンへ「Copied ✓」、失敗時に「Copy failed」と一時表示する
+- **画像の投入先選択**: 履歴からの Use as input やファイルの貼り付け/ドロップで、
+  画像パラメータが複数ある場合は投入先を選ぶダイアログを出す
+- **カラーピッカー**: Oklch 面に加えて円環＋三角（HSV）面を切替で選べるようにした
+  （選択は localStorage に記憶）
+
 ## 次の作業順序（提案）
 
 1. （完了）DYNAMICCOMBO/DYNAMICGROUP のサブ入力表現を取り込んだ
-   （ドット付き引数名＋`@allow`＋bundle variant 条件＋MATCHTYPE 型追随）。
+   （ドット付き引数名＋`@allow`＋recipe variant 条件＋MATCHTYPE 型追随）。
    残りは実サーバでの実行検証のみ。
 2. 実行可能 workflow をさらに収集し、20 本規模でコンパイル＋実行同値を検証する。
 3. M3 仕上げ（salsa 増分・code action）とアプリ永続化へ進む。

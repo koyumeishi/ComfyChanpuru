@@ -12,7 +12,7 @@
 |---|---|---|
 | `*.prompt.json` | `POST /prompt` に投げる本体 | API 形式 |
 | `*.workflow.json` | 目視確認 / GUI に読み込ませる | UI 形式 |
-| `*.bundle.json` | 生成アプリ用 (グラフ + param schema) | 独自 |
+| `*.recipe.json` | 生成アプリ用 (グラフ + param schema) | 独自 |
 
 ---
 
@@ -66,7 +66,7 @@
 8. サーバは `int()/float()/str()/bool()` で値を変換するが、我々は
    静的型検査で先に弾く (float→int の暗黙切り捨て等を LSP で警告)。
 9. **コンパイル前ソースは同梱しない** (§3.3)。API 形式に未知クラス
-   (`Note` 等) を入れるとサーバ検証で落ちるため、同梱は workflow/bundle のみ。
+   (`Note` 等) を入れるとサーバ検証で落ちるため、同梱は workflow/recipe のみ。
 
 ### 2.3 id 生成
 
@@ -159,7 +159,7 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
    `properties.comfyc_source` がメタ情報 (全文は含まない)。
 2. **`extra.comfyc.source`**: 機械可読な正本。GUI で `Note` を編集・削除しても残る。
 
-同梱オブジェクトの形式 (bundle の `source` も同形式):
+同梱オブジェクトの形式 (recipe の `source` も同形式):
 
 ```json
 {
@@ -184,13 +184,13 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   復元 (`comfyc extract`) はエントリと各モジュールを相対配置で書き戻す
   (パスは `..` / 絶対成分を採用せず、既存ファイルは `--force` 無しに上書きしない)。
 - 復元は `comfyc extract <workflow.json>`。探索優先順位は
-  bundle `source` → `extra.comfyc.source` → `properties.comfyc_source` 付き
+  recipe `source` → `extra.comfyc.source` → `properties.comfyc_source` 付き
   `Note` → `pub graph` を含む `Note` が1件だけの場合 (GUI 保存で `extra` が
   落ちたファイル向け)。
 
 ---
 
-## 4. bundle.json (アプリ用)
+## 4. recipe.json (アプリ用)
 
 ```json
 {
@@ -230,11 +230,13 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
 - `json_path` は prompt ルートからの完全パス (`["<id>", "inputs", "<name>"]`)。
   実行時は **JSON をパッチするだけ**でパラメータを反映できる (再コンパイル不要)。
   複数箇所で使う param は `json_paths` に全パスを列挙する。
+- `meta.description` は `pub graph` 宣言の直前にある連続コメント行 (`//` / `///`、
+  属性行は読み飛ばす) を集めたもの。同梱ソースが無い場合は空文字列になる。
 - 列挙型 widget に刺さる param の `type` は `{"kind": "enum", "options": [...]}` になる。
 - `type` には generate のコントロール指定 `widget`（`checkbox` / `color` /
   `file` / `select` / `slider` / `number` / `text` / `seed` / `list`）と、
   `on`/`off`（bool-enum）、`media`（file）、`element_widget`（list 要素）を
-  additive に載せる。UI はこれを優先し、旧 bundle では名前・拡張子の
+  additive に載せる。UI はこれを優先し、旧 recipe では名前・拡張子の
   heuristic にフォールバックする。詳細は
   [`08-generate-widgets.md`](08-generate-widgets.md)。
 - パラメータがエッジ (リンク) に刺さる場合は `json_path` が
@@ -248,13 +250,47 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   (コンパイルは決定的)、トグル param 自体には `"toggle": true` が付く。
   `apply_params` は現在のトグル値 (値が無ければ param 既定値) に一致する
   バリアントを選んでパッチする。バリアントが無ければこのキーは出ない。
-- コンパイル前ソース (`comfyc compile --bundle` の既定動作でも同梱) は
+- コンパイル前ソース (`comfyc compile --recipe` の既定動作でも同梱) は
   `graph` には入れず、最上位の `source` と `meta.source_*` に入る (§3.3)。
   実行は `apply_params` が `graph` だけをパッチするため影響しない。
-  `comfyc extract <bundle.json>` で `.chanpuru` に戻せる。
-  省略は `--no-embed-source`。なお bundle も厳格 JSON とする
+  `comfyc extract <recipe.json>` で `.chanpuru` に戻せる。
+  省略は `--no-embed-source`。なお recipe も厳格 JSON とする
   (コメントを入れる JSONC 化は、生成画面の `JSON.parse` や
   `serde_json` の消費側・汎用 JSON ツールとの互換を壊すため行わない)。
+
+### 4.1 Recipe ツリー (ディレクトリ階層による管理)
+
+recipe 単体は §4 の JSON ファイルだが、generate の運用単位としては
+「動画用」「あのモデル用」「i2i 用」のようなモデル・用途ごとの階層フォルダに
+`.chanpuru` 群を置いてツリーで管理する。中身は規約で決める
+(manifest ファイルは不要):
+
+```text
+<recipe-root>/<カテゴリ階層...>/
+  README.md                  # この置き場の説明 (先頭段落がツリーの要約になる)
+  <stem>.chanpuru            # Recipe の正本 (直下の各 *.chanpuru が1 Recipe)
+  <stem>.recipe.json         # コンパイル生成物 (配布用。サーバは .chanpuru から都度コンパイル)
+  examples/
+    <stem>-<label>.<ext>          # 生成画像などの出力例
+    <stem>-<label>.values.json    # その入力値 (preset と同じ形式)
+```
+
+- 探索ルートは `comfyc-web --recipe-dir` (繰り返し可) / `$COMFYC_RECIPE_DIR`、
+  既定は `./recipes`。配下を再帰走査し、`*.chanpuru` を直下に持つディレクトリが
+  Recipe の置き場になる (階層の深さは8まで、`examples` と隠しディレクトリは辿らない)。
+  Recipe の id はルートからの相対パスと stem をつないだもの (例: `image/sdxl/txt2img`)
+- Web サーバが `GET /api/generate/recipes` で発見・コンパイルし、
+  `GET /api/generate/recipes/<id>` で Recipe 本体、
+  `GET /api/generate/recipes/<id>/examples/<file>` で生成例を配信する。
+  コンパイルできないエントリは一覧に `error` つきで残し、一覧全体は落とさない。
+  サーバ側ストアへの保存 (ライブラリ) は別系統で `/api/generate/library` が担う
+- 生成例は `<stem>-<label>` ベース名で Recipe に紐づく。画像なしの
+  `.values.json` だけのエントリは名前つきプリセットとして扱う
+- モジュール参照 (`use`) は置き場ディレクトリ内と `--lib-path` から解決する
+  (複数ファイルプロジェクト §11 と同じ規則)
+- Recipe は都度コンパイルが正本なので、同梱の `<stem>.recipe.json` と
+  差分が出ても `.chanpuru` が勝つ。単体配布したい場合は `.recipe.json` 1ファイルを
+  そのまま generate へ渡せる (§4 の形式は単体で完結する)
 
 ---
 

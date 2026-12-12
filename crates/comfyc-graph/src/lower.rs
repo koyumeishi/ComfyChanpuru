@@ -12,7 +12,7 @@
 //! - bool-enum 吸収済み widget (`bool_map`) はこの段階で文字列へ変換する
 //!   (emit 層がスキーマ非依存でいられるようにする)
 //! - `seed` 値: `random` → 入力省略、`fixed(n)` / `increment(from)` → 定数化。
-//!   ランタイムでの変化は bundle / アプリ側の責務 (M5)
+//!   ランタイムでの変化は recipe / アプリ側の責務 (M5)
 //! - `@bypass(if = …)` は同型の入力を素通しし、`@mute(if = …)` はノードを消す
 //!   (条件はコンパイル時定数のみ評価。非定数は CCP0314)
 
@@ -25,8 +25,8 @@ use crate::{topological_order, ConstValue, Graph, GraphVariant, InputValue, Node
 
 const DEFAULT_UNROLL_LIMIT: usize = 256;
 const MAX_CALL_DEPTH: usize = 64;
-/// bundle toggle バリアントの上限 (`if` 条件に使える bool param の数)。
-/// 全組み合わせ (2^n) を bundle に同梱するため小さく抑える。
+/// recipe toggle バリアントの上限 (`if` 条件に使える bool param の数)。
+/// 全組み合わせ (2^n) を recipe に同梱するため小さく抑える。
 pub const MAX_TOGGLE_PARAMS: usize = 4;
 
 /// ファイル内の graph 宣言を1つ選び、低下して GraphIR にする。
@@ -518,7 +518,7 @@ impl<'a> Builder<'a> {
                 "CCP0314",
                 decl.name_span,
                 format!(
-                    "too many bool parameters used in `if` conditions for bundle toggle variants \
+                    "too many bool parameters used in `if` conditions for recipe toggle variants \
                      (found {}, max {MAX_TOGGLE_PARAMS})",
                     self.toggle_params.len()
                 ),
@@ -715,7 +715,7 @@ impl<'a> Builder<'a> {
                 format!(
                     "bool parameter {} used in an `if` condition needs a default value: \
                      compile is deterministic on the declared default, and the generate \
-                     toggle switches bundle variants",
+                     toggle switches recipe variants",
                     names.join(", ")
                 ),
             );
@@ -778,7 +778,7 @@ impl<'a> Builder<'a> {
                 then_block,
                 else_block,
             } => {
-                // bool param (既定値つき) の論理式は bundle トグルとして扱う:
+                // bool param (既定値つき) の論理式は recipe トグルとして扱う:
                 // コンパイル (既定グラフ) の枝は宣言既定値で決定的に決め、
                 // param index を記録してバリアント生成に使う。
                 let (take_then, take_else) = match self.bool_formula_branch(cond, env) {
@@ -879,6 +879,23 @@ impl<'a> Builder<'a> {
                     // 通常の位置では CCP0314 にせず、emit_node_call 側で診断する。
                     Value::Handles(values)
                 }
+            }
+            ExprKind::Record(fields) => {
+                // レコードリテラル: フィールドごとに評価して Value::Record にする
+                // (ノード複数出力と同じ形。フィールドアクセスは大文字小文字無視)。
+                let mut out: Vec<(String, Value)> = Vec::new();
+                for (name, name_span, value_expr) in fields {
+                    if out.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                        self.diag(
+                            "CCP0206",
+                            *name_span,
+                            format!("duplicate field `{name}` in record literal"),
+                        );
+                    }
+                    let v = self.eval_expr(value_expr, env, None);
+                    out.push((name.clone(), v));
+                }
+                Value::Record(out)
             }
             ExprKind::Unary { op, expr: inner } => {
                 let v = self.eval_expr(inner, env, None);
@@ -1876,7 +1893,7 @@ fn param_is_seed(ty: &TypeExpr) -> bool {
     matches!(&ty.kind, TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
 }
 
-/// `@ui(...)` ヒントから bundle descriptor 用の widget 種別名を合成する。
+/// `@ui(...)` ヒントから recipe descriptor 用の widget 種別名を合成する。
 /// ヒントは型ではなく提示情報であり、生成元はここに集約される (仕様 language §7.4)。
 /// 不正なヒントは型検査で CCP0317 として診断済みなので、ここでは無視してよい。
 fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
@@ -2307,7 +2324,7 @@ pub graph g(
 
     #[test]
     fn unchecked_param_ty_string_unwraps_inner_type() {
-        // Unchecked<T> は内側の型名で bundle へ記録される。
+        // Unchecked<T> は内側の型名で recipe へ記録される。
         let src = r#"use comfy.std as n;
 
 pub graph g(steps: Unchecked<int> = 0, scale: Unchecked<float> = 1.5) -> Image {

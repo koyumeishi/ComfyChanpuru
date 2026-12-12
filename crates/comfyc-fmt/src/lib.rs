@@ -529,6 +529,27 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 s
             }
         }
+        ExprKind::Record(fields) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(name, _, value)| format!("{name}: {}", fmt_expr(value, indent)))
+                .collect();
+            let inline = format!("{{{}}}", parts.join(", "));
+            if indent + inline.chars().count() <= MAX_LINE && !inline.contains('\n') {
+                inline
+            } else {
+                let mut s = "{".to_owned();
+                for (name, _, value) in fields {
+                    s.push('\n');
+                    s.push_str(&spaces(indent + INDENT));
+                    s.push_str(&format!("{name}: {},", fmt_expr(value, indent + INDENT)));
+                }
+                s.push('\n');
+                s.push_str(&spaces(indent));
+                s.push('}');
+                s
+            }
+        }
         ExprKind::Range {
             start,
             end,
@@ -729,6 +750,14 @@ mod tests {
 
     fn fmt(src: &str) -> String {
         format_source(src).unwrap_or_else(|d| panic!("must format: {d:?}"))
+    }
+
+    #[test]
+    fn record_literal_formats_inline() {
+        let src = "pub fn pair() -> {image: IMAGE, path: str} {\n    {image: img, path: \"x.png\"}\n}\n";
+        let expected = "pub fn pair() -> {image: IMAGE, path: str} {\n    {image: img, path: \"x.png\"}\n}\n";
+        assert_eq!(fmt(src), expected);
+        assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
     }
 
     #[test]

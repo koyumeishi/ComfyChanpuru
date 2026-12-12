@@ -371,27 +371,27 @@ pub fn sanitize_upload_filename(name: &str) -> String {
     }
 }
 
-/// bundle のトグルバリアント選択。
+/// recipe のトグルバリアント選択。
 ///
 /// `variants` (bool param の `if` 条件に対する代替グラフ) がある場合、
 /// `when` の全エントリが現在の値 (渡された値、無ければ param 既定値) と
 /// 一致するバリアントを選ぶ。一致しなければトップレベルの既定グラフを使う。
 /// 戻り値は (選ばれたグラフ, そのグラフ用の params)。
-fn select_bundle_variant(
-    bundle: &Value,
+fn select_recipe_variant(
+    recipe: &Value,
     values: &serde_json::Map<String, Value>,
 ) -> Result<(Value, Vec<Value>), String> {
-    let graph = bundle
+    let graph = recipe
         .get("graph")
         .cloned()
-        .ok_or_else(|| "bundle has no `graph`".to_owned())?;
-    let params = bundle
+        .ok_or_else(|| "recipe has no `graph`".to_owned())?;
+    let params = recipe
         .get("params")
         .and_then(Value::as_array)
-        .ok_or_else(|| "bundle has no `params`".to_owned())?
+        .ok_or_else(|| "recipe has no `params`".to_owned())?
         .clone();
 
-    let Some(variants) = bundle.get("variants").and_then(Value::as_array) else {
+    let Some(variants) = recipe.get("variants").and_then(Value::as_array) else {
         return Ok((graph, params));
     };
     if variants.is_empty() {
@@ -430,18 +430,18 @@ fn select_bundle_variant(
     Ok((graph, params))
 }
 
-/// bundle にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
+/// recipe にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
 ///
 /// 各 param の `json_paths` (無ければ `json_path`) の各パスへ値をセットする。
 /// パスは prompt ルートからのキー列 (例: `["<node>", "inputs", "<name>"]`)。
 /// 値が渡されない param はグラフ既定値のまま残る。
-/// bundle に `variants` がある場合、bool トグル値に一致する
-/// バリアントグラフへパッチする ([`select_bundle_variant`])。
+/// recipe に `variants` がある場合、bool トグル値に一致する
+/// バリアントグラフへパッチする ([`select_recipe_variant`])。
 pub fn apply_params(
-    bundle: &Value,
+    recipe: &Value,
     values: &serde_json::Map<String, Value>,
 ) -> Result<Value, String> {
-    let (mut prompt, selected_params) = select_bundle_variant(bundle, values)?;
+    let (mut prompt, selected_params) = select_recipe_variant(recipe, values)?;
     let params: &[Value] = &selected_params;
     for param in params {
         let Some(name) = param.get("name").and_then(Value::as_str) else {
@@ -849,7 +849,7 @@ mod tests {
 
     #[test]
     fn apply_params_patches_all_usage_paths() {
-        let bundle = json!({
+        let recipe = json!({
             "graph": {
                 "n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}},
                 "n2": {"class_type": "KSampler", "inputs": {"seed": 0}}
@@ -862,7 +862,7 @@ mod tests {
         });
         let values: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"seed": 42})).unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["seed"], 42);
         assert_eq!(prompt["n2"]["inputs"]["seed"], 42);
         // 値が無い param は既定値のまま
@@ -873,7 +873,7 @@ mod tests {
     fn apply_params_selects_toggle_variant_graph() {
         // bool トグル: 値でバリアントグラフを選び、その params でパッチする。
         // 既定 (true) はトップレベルグラフ、false は variants[0]。
-        let bundle = json!({
+        let recipe = json!({
             "graph": {
                 "n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}
             },
@@ -905,7 +905,7 @@ mod tests {
         // トグルOFF: バリアント形状 + バリアント限定 param のパッチが効く。
         let values: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"hires": false, "seed": 7, "only_off": "y"})).unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["steps"], 33);
         assert_eq!(prompt["n1"]["inputs"]["seed"], 7);
         assert_eq!(prompt["n1"]["inputs"]["extra_param"], "y");
@@ -913,13 +913,13 @@ mod tests {
         // トグルON (明示): 既定グラフ。
         let values: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"hires": true, "seed": 7})).unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
 
         // トグル値なし: param 既定値 (true) で既定グラフ。
         let values: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"seed": 7})).unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["steps"], 20);
     }
 
@@ -927,7 +927,7 @@ mod tests {
     fn apply_params_inserts_missing_input_key() {
         // 既定値なしの宣言パラメータ (prompt: str) は emit 時に inputs から
         // 省略される。patch は欠落キーを挿入できなければならない。
-        let bundle = json!({
+        let recipe = json!({
             "graph": {
                 "n1": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["n0", 1]}},
                 "n2": {"class_type": "KSampler", "inputs": {"steps": 20}}
@@ -941,13 +941,13 @@ mod tests {
         });
         let values: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"prompt": "a cute cat", "seed": 42})).unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["text"], "a cute cat");
         assert_eq!(prompt["n2"]["inputs"]["seed"], 42);
     }
 
     #[test]
-    fn apply_params_rejects_malformed_bundle() {
+    fn apply_params_rejects_malformed_recipe() {
         let values = serde_json::Map::new();
         assert!(apply_params(&json!({}), &values).is_err());
         assert!(apply_params(&json!({"graph": {}}), &values).is_err());
@@ -957,7 +957,7 @@ mod tests {
     fn apply_params_converts_checkbox_and_list_widget_values() {
         // 08-generate-widgets.md §3: checkbox の bool は bool-enum の on/off
         // 文字列へ、list の配列は {"__value__": [...]} へ変換して patch する。
-        let bundle = json!({
+        let recipe = json!({
             "graph": {
                 "n1": {"class_type": "BoolEnumNode", "inputs": {"enable_preview": "disable"}},
                 "n2": {"class_type": "ListNode", "inputs": {"items": {"__value__": []}}}
@@ -976,7 +976,7 @@ mod tests {
             "palette": ["#ff0000", "#00ff00"]
         }))
         .unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["enable_preview"], "enable");
         assert_eq!(
             prompt["n2"]["inputs"]["items"],
@@ -985,7 +985,7 @@ mod tests {
         // 値が既に {"__value__": ...} 形式でも二重に包まない。
         let values2: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"palette": {"__value__": [1, 2]}})).unwrap();
-        let prompt2 = apply_params(&bundle, &values2).expect("apply");
+        let prompt2 = apply_params(&recipe, &values2).expect("apply");
         assert_eq!(
             prompt2["n2"]["inputs"]["items"],
             json!({ "__value__": [1, 2] })
@@ -996,7 +996,7 @@ mod tests {
     fn apply_params_converts_color_format_from_descriptor() {
         // `.to_str(fmt = ...)` の指定は descriptor の format に記録され、
         // apply_params が正規化 hex をその形式へ変換する (推定ではない)。
-        let bundle = json!({
+        let recipe = json!({
             "graph": {
                 "n1": {"class_type": "TextNode", "inputs": {"color": "0xff0000"}},
                 "n2": {"class_type": "TextNode", "inputs": {"color": "#ff0000"}},
@@ -1018,7 +1018,7 @@ mod tests {
             json!({"tint0x": "#00ff00", "tintHsv": "rgb(255, 0, 0)", "tintInt": "#00ff00"}),
         )
         .unwrap();
-        let prompt = apply_params(&bundle, &values).expect("apply");
+        let prompt = apply_params(&recipe, &values).expect("apply");
         assert_eq!(prompt["n1"]["inputs"]["color"], "0x00ff00");
         assert_eq!(prompt["n2"]["inputs"]["color"], "hsv(0, 100%, 100%)");
         // `.to_int(fmt = "rgba32")` は数値 JSON として出力される。
@@ -1026,7 +1026,7 @@ mod tests {
         // 解釈できない色値はエラーにする
         let bad: serde_json::Map<String, Value> =
             serde_json::from_value(json!({"tint0x": "banana"})).unwrap();
-        assert!(apply_params(&bundle, &bad).is_err());
+        assert!(apply_params(&recipe, &bad).is_err());
     }
 
     #[test]

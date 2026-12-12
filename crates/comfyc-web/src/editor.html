@@ -143,7 +143,7 @@
 <body>
 <header>
   <h1>ComfyChanpuru — Editor</h1>
-  <nav><a href="/generate">Generate app (bundle) →</a></nav>
+  <nav><a href="/generate">Generate app (recipe) →</a></nav>
   <div class="toolbar">
     <label class="filelab" for="openFile">Open .chanpuru</label>
     <input type="file" id="openFile" accept=".chanpuru,text/plain" class="hidden">
@@ -204,7 +204,7 @@
       <span class="spacer"></span>
       <span class="tabActions">
         <button id="compileBtn" class="primary" title="Compile source → show Output tab">Compile</button>
-        <button id="sendGenBtn" class="gen" title="Compile the current source, hand the fresh bundle to the Generate page and open it there">Send to Generate ↗</button>
+        <button id="sendGenBtn" class="gen" title="Compile the current source, hand the fresh recipe to the Generate page and open it there">Send to Generate ↗</button>
         <button id="openComfyBtn" title="Open the ComfyUI server (header URL) in a new tab">Open ComfyUI ↗</button>
       </span>
     </div>
@@ -213,7 +213,7 @@
       <div class="outtools">
         <button data-out="prompt" class="outtab primary">prompt.json</button>
         <button data-out="workflow" class="outtab">workflow.json</button>
-        <button data-out="bundle" class="outtab">bundle.json</button>
+        <button data-out="recipe" class="outtab">recipe.json</button>
         <span class="spacer"></span>
         <button id="copyOutBtn">Copy</button>
         <button id="downloadOutBtn">Download</button>
@@ -253,7 +253,7 @@ const SAMPLE = [
 ].join('\n');
 
 let currentDiags = [];
-let outputs = { prompt: null, workflow: null, bundle: null };
+let outputs = { prompt: null, workflow: null, recipe: null };
 let outputStale = false;
 let currentOut = 'prompt';
 let checkTimer = null;
@@ -740,18 +740,18 @@ document.querySelectorAll('.outtab').forEach(b => {
 });
 
 // コンパイルは安いので、Run / Send to Generate の前にも必ず最新ソースで行う
-// (古い outputs.bundle を送ってしまう事故を防ぐ)。
+// (古い outputs.recipe を送ってしまう事故を防ぐ)。
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
 async function compile(showOutput) {
   const { ok, data } = await postJson('/api/compile', {
-    source: sourceEl.value, workflow: true, bundle: true, ...projectFields(),
+    source: sourceEl.value, workflow: true, recipe: true, ...projectFields(),
   });
   if (data && data.diagnostics) renderDiags(data.diagnostics);
   if (!ok) {
     showTab('diags');
     return null;
   }
-  outputs = { prompt: data.prompt, workflow: data.workflow, bundle: data.bundle };
+  outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
   outputStale = false;
   $('compileBtn').classList.remove('stale');
   $('compileBtn').textContent = 'Compile';
@@ -1796,9 +1796,41 @@ $('compileBtn').addEventListener('click', compile);
 $('runBtn').addEventListener('click', run);
 $('server').addEventListener('change', saveLocal);
 
-$('copyOutBtn').addEventListener('click', async () => {
+// コピー成功/失敗をボタン自体に一時表示する (無言で終わらないようにする)。
+function flashCopyButton(btn, ok) {
+  if (!btn) return;
+  if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+  btn.textContent = ok ? 'Copied ✓' : 'Copy failed';
+  clearTimeout(btn._copyFlashTimer);
+  btn._copyFlashTimer = setTimeout(() => { btn.textContent = btn.dataset.origText; }, 1600);
+}
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    if (!document.execCommand('copy')) throw new Error('copy command refused');
+  } finally {
+    ta.remove();
+  }
+}
+$('copyOutBtn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
   const v = outputs[currentOut];
-  if (v) { try { await navigator.clipboard.writeText(JSON.stringify(v, null, 2)); } catch (e) {} }
+  if (!v) { flashCopyButton(btn, false); return; }
+  try {
+    await copyTextToClipboard(JSON.stringify(v, null, 2));
+    flashCopyButton(btn, true);
+  } catch (err) {
+    flashCopyButton(btn, false);
+  }
 });
 $('downloadOutBtn').addEventListener('click', () => {
   const v = outputs[currentOut];
@@ -1807,23 +1839,23 @@ $('downloadOutBtn').addEventListener('click', () => {
 
 // editor → generate へのリダイレクト: 常に最新ソースをコンパイルしてから
 // サーバ側の handoff に預け、Generate ページ (別タブ) で受け取る。
-// (編集後にコンパイルし直していない古い bundle を送らないため「変わってない」を防ぐ。)
+// (編集後にコンパイルし直していない古い recipe を送らないため「変わってない」を防ぐ。)
 $('sendGenBtn').addEventListener('click', async () => {
   const server = $('server').value.replace(/\/+$/, '');
   const btn = $('sendGenBtn');
   btn.disabled = true;
   const data = await compile();
-  if (!data || !data.bundle) { btn.disabled = false; return; } // compile() が診断タブを開いて理由を表示済み
-  const b = data.bundle;
+  if (!data || !data.recipe) { btn.disabled = false; return; } // compile() が診断タブを開いて理由を表示済み
+  const b = data.recipe;
   try {
-    const { ok, data } = await postJson('/api/generate/handoff', { bundle: b, server });
+    const { ok, data } = await postJson('/api/generate/handoff', { recipe: b, server });
     if (!ok || !data || !data.url) {
       throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
     }
     window.open(data.url, '_blank');
   } catch (e) {
     showTab('output');
-    $('outView').textContent = 'failed to send bundle to Generate: ' + e.message;
+    $('outView').textContent = 'failed to send recipe to Generate: ' + e.message;
   } finally {
     btn.disabled = false;
   }

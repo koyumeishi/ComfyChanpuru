@@ -60,16 +60,16 @@ enum Command {
         /// UI 形式の workflow.json も出力する
         #[arg(long = "workflow")]
         workflow: bool,
-        /// bundle.json (グラフ + param スキーマ) も出力する
-        #[arg(long = "bundle")]
-        bundle: bool,
+        /// recipe.json (グラフ + param スキーマ) も出力する
+        #[arg(long = "recipe")]
+        recipe: bool,
         /// 疑似 step 実行用の対応表を `<stem>.debug-map.json` に出す
         #[arg(long = "debug-map")]
         debug_map: bool,
         /// コンパイル対象の graph 名 (省略時は最初の graph 宣言)
         #[arg(long = "graph")]
         graph: Option<String>,
-        /// workflow.json / bundle.json への `.chanpuru` ソース同梱を省略する
+        /// workflow.json / recipe.json への `.chanpuru` ソース同梱を省略する
         /// (既定: 同梱する。prompt.json には入らない。03 §3.3/§4)
         #[arg(long = "no-embed-source")]
         no_embed_source: bool,
@@ -78,9 +78,9 @@ enum Command {
         #[arg(long = "lib-path")]
         lib_path: Vec<PathBuf>,
     },
-    /// workflow.json / bundle.json に同梱された `.chanpuru` ソースを取り出す
+    /// workflow.json / recipe.json に同梱された `.chanpuru` ソースを取り出す
     Extract {
-        /// 入力 JSON (workflow.json / bundle.json)
+        /// 入力 JSON (workflow.json / recipe.json)
         file: PathBuf,
         /// 出力先 `.chanpuru` (省略時は同梱メタの filename、無ければ入力名から導出)
         #[arg(long = "out")]
@@ -155,7 +155,7 @@ fn main() -> ExitCode {
             schema,
             out_dir,
             workflow,
-            bundle,
+            recipe,
             debug_map,
             graph,
             no_embed_source,
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
             schema.as_deref(),
             out_dir.as_deref(),
             workflow,
-            bundle,
+            recipe,
             debug_map,
             graph.as_deref(),
             no_embed_source,
@@ -307,18 +307,18 @@ fn run_check(file: &Path, schema_arg: Option<&Path>, lib_path: &[PathBuf]) -> u8
 /// プロジェクト読み込み → 型検査 → lowering の結果一式。
 struct BuiltGraph {
     graph: comfyc_graph::Graph,
-    /// 選択した graph 宣言の元の名前 (bundle meta 用)。
+    /// 選択した graph 宣言の元の名前 (recipe meta 用)。
     decl_name: String,
     /// debug-map 用のソース呼び出し列。
     bindings: Vec<SourceCall>,
-    /// エントリファイルの全文 (workflow/bundle 同梱用)。
+    /// エントリファイルの全文 (workflow/recipe 同梱用)。
     source_text: String,
     /// 依存モジュール (エントリからの相対パス, 全文) の列 (同梱用)。
     modules: Vec<(String, String)>,
 }
 
 /// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名、ソース全文を返す。
-/// ソース全文は workflow/bundle への同梱 (`SourceEmbed`) 用。
+/// ソース全文は workflow/recipe への同梱 (`SourceEmbed`) 用。
 /// 診断は描画済みで、エラー時は終了コードを Err で返す。
 type SourceCall = (String, Option<String>);
 
@@ -672,7 +672,7 @@ fn run_compile(
     schema_arg: Option<&Path>,
     out_dir_arg: Option<&Path>,
     workflow: bool,
-    bundle: bool,
+    recipe: bool,
     debug_map: bool,
     graph_name: Option<&str>,
     no_embed_source: bool,
@@ -693,7 +693,7 @@ fn run_compile(
         source_text,
         modules,
     } = &built;
-    // ソース同梱 (既定): workflow/bundle にだけ入れる。prompt.json には入れない。
+    // ソース同梱 (既定): workflow/recipe にだけ入れる。prompt.json には入れない。
     // 複数ファイルプロジェクトでは依存モジュールも相対パス付きで同梱する。
     let source_filename = file
         .file_name()
@@ -771,17 +771,17 @@ fn run_compile(
         print!("{}", debug_map_text(&map));
     }
 
-    if bundle {
-        match comfyc_emit::to_bundle_json_with_source(graph, &schema, decl_name, embed) {
+    if recipe {
+        match comfyc_emit::to_recipe_json_with_source(graph, &schema, decl_name, embed) {
             Ok(v) => {
-                let bundle_path = out_dir.join(format!("{stem}.bundle.json"));
-                if let Err(code) = write_json(&bundle_path, &v) {
+                let recipe_path = out_dir.join(format!("{stem}.recipe.json"));
+                if let Err(code) = write_json(&recipe_path, &v) {
                     return code;
                 }
-                println!("{}", bundle_path.display());
+                println!("{}", recipe_path.display());
             }
             Err(e) => {
-                eprintln!("error: bundle emit failed: {e}");
+                eprintln!("error: recipe emit failed: {e}");
                 return 2;
             }
         }
@@ -789,7 +789,7 @@ fn run_compile(
     0
 }
 
-/// workflow.json / bundle.json から同梱された `.chanpuru` を取り出す。
+/// workflow.json / recipe.json から同梱された `.chanpuru` を取り出す。
 ///
 /// 優先順位と形式は `comfyc_emit::extract_embedded_source` (03 §3.3/§4)。
 /// 出力先は `--out`、無ければ同梱メタの filename (ベース名のみ)、
@@ -813,7 +813,7 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
     let Some(embed) = comfyc_emit::extract_embedded_source(&value) else {
         eprintln!(
             "error: no embedded ComfyChanpuru source found in {} \
-             (expected comfyc-source/1 in bundle `source`, workflow \
+             (expected comfyc-source/1 in recipe `source`, workflow \
              `extra.comfyc.source`, or a `Note` node)",
             file.display()
         );
@@ -849,7 +849,7 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
                         .unwrap_or_else(|| "workflow".to_owned());
                     let stem = stem
                         .strip_suffix(".workflow")
-                        .or_else(|| stem.strip_suffix(".bundle"))
+                        .or_else(|| stem.strip_suffix(".recipe"))
                         .unwrap_or(&stem);
                     format!("{stem}.chanpuru")
                 });
