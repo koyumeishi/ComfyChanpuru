@@ -328,11 +328,32 @@ LSP 起動時に `--server` が指定されていれば:
     {"name": "seed",   "type": "seed", "default": "random", "control": "randomize"},
     {"name": "sampler_name", "type": "enum", "options": ["euler", "dpmpp_2m"], "default": "euler"}
   ],
-  "outputs": [{"node": "txt2img/SaveImage#0", "kind": "image"}]
+  "outputs": [{"node": "txt2img/SaveImage#0", "kind": "image", "type": "IMAGE"}]
 }
 ```
 
 → アプリ側はこの JSON からフォームを自動生成できる。型情報がそのまま UI になる。
+
+`outputs` はグラフの戻り値ノードと、出力ノード（`output_node` の `SaveImage` 等）の
+呼び出しごとに1件ずつ入ります。`kind` はノードの出力型（`type` に生型を保持）からの
+対応付けで、対応表は次のとおりです。
+
+| kind | 対応する出力型 | 実行結果の扱い |
+|---|---|---|
+| `image` | `IMAGE` | 画像ファイルとして表示 |
+| `mask` | `MASK` | （単独ではファイル化されず、画像変換ノード経由で `image` になるのが通常） |
+| `audio` | `AUDIO` | 音声ファイルとして表示・再生 |
+| `video` | `VIDEO` | 動画ファイルとして表示・再生 |
+| `text` | `TEXT` / `STRING` | テキストファイルへのリンクとして表示 |
+| `int` / `float` / `bool` | `INT` / `FLOAT` / `BOOLEAN` | スカラー値（ファイル出力なし） |
+| `latent` | `LATENT` | 内部配線用の値（ファイル出力なし） |
+| `model` / `clip` / `vae` / `conditioning` / `controlnet` | `MODEL` / `CLIP` / `VAE` / `CONDITIONING` / `CONTROL_NET` | 内部配線用の値（ファイル出力なし） |
+| `value` | 上記以外 | `type` フィールドで生型を参照 |
+
+実行時にファイルが生成される出力（画像・動画・音声・テキスト）は、履歴エントリの
+`images` 配列に `{filename, kind, url, ...}` として収集されます（キー名は互換のため
+`images` のまま、`kind` で区別します）。複合出力ノード（例: チェックポイント
+ローダの `MODEL/CLIP/VAE`）の戻り値は、参照したスロットの型で種別が決まります。
 
 ### 7.3 実行時のパラメータ埋め込み
 

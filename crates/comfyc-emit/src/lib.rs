@@ -223,7 +223,17 @@ pub(crate) fn output_kind(outputs: &[String]) -> String {
             "IMAGE" => return "image".to_owned(),
             "MASK" => return "mask".to_owned(),
             "AUDIO" => return "audio".to_owned(),
+            "VIDEO" => return "video".to_owned(),
             "LATENT" => return "latent".to_owned(),
+            "TEXT" | "STRING" => return "text".to_owned(),
+            "INT" => return "int".to_owned(),
+            "FLOAT" => return "float".to_owned(),
+            "BOOLEAN" | "BOOL" => return "bool".to_owned(),
+            "MODEL" => return "model".to_owned(),
+            "CLIP" => return "clip".to_owned(),
+            "VAE" => return "vae".to_owned(),
+            "CONDITIONING" => return "conditioning".to_owned(),
+            "CONTROL_NET" => return "controlnet".to_owned(),
             _ => {}
         }
     }
@@ -243,6 +253,9 @@ pub(crate) fn node_output_kind(ns: &NodeSchema) -> String {
                 "IMAGE" => return "image".to_owned(),
                 "MASK" => return "mask".to_owned(),
                 "AUDIO" => return "audio".to_owned(),
+                "VIDEO" => return "video".to_owned(),
+                "LATENT" => return "latent".to_owned(),
+                "STRING" | "TEXT" => return "text".to_owned(),
                 _ => {}
             }
         }

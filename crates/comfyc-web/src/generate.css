@@ -61,6 +61,7 @@
   .recipeSearchRow { padding: .35rem 0 .45rem; }
   .recipeSearchRow input { width: 100%; }
   .recipeTreeLeaf.active { background: var(--selected); border-color: var(--accent); color: var(--text); }
+  .outputFileLink { color: var(--accent-hover); font-size: .82rem; word-break: break-all; }
   .layout { display: grid; grid-template-columns: minmax(370px, 520px) 1fr; gap: 1rem; align-items: start; margin-top: .8rem; }
   @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--border-soft); border-radius: 6px; padding: .55rem .7rem; margin-top: .7rem; }

@@ -703,14 +703,26 @@ async function run() {
         setBackendStatus('ok');
         logConsole('Run done' + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
         for (const img of job.images || []) {
-          const el = document.createElement('img');
-          el.src = img.url;
-          el.alt = img.filename;
+          let el;
+          if (img.kind === 'video') {
+            el = document.createElement('video');
+            el.src = img.url; el.controls = true; el.preload = 'metadata';
+          } else if (img.kind === 'audio') {
+            el = document.createElement('audio');
+            el.src = img.url; el.controls = true;
+          } else if (img.kind === 'text' || img.kind === 'file') {
+            el = document.createElement('a');
+            el.href = img.url; el.download = img.filename;
+            el.textContent = '📄 ' + img.filename;
+          } else {
+            el = document.createElement('img');
+            el.src = img.url; el.alt = img.filename;
+          }
           el.title = img.filename;
           $('gallery').prepend(el);
         }
         if (!(job.images || []).length) {
-          $('runStatus').textContent += ' (no image outputs)';
+          $('runStatus').textContent += ' (no file outputs)';
         }
         break;
       }

@@ -562,10 +562,43 @@ mod tests {
         let v = job_to_json("job-1", &job);
         assert_eq!(v["status"], "succeeded");
         assert_eq!(v["images"][0]["filename"], "a 1.png");
+        assert_eq!(v["images"][0]["kind"], "image");
         assert_eq!(
             v["images"][0]["url"],
             "/api/view?job=job-1&filename=a%201.png&subfolder=sub&type=output"
         );
+    }
+
+    #[test]
+    fn job_json_collects_non_image_outputs_with_kinds() {
+        // 動画 (gifs) / 音声 (audio) / テキスト (text) も収集され kind が付く。
+        let job = Job {
+            status: "succeeded",
+            message: "done".to_owned(),
+            prompt_id: Some("p1".to_owned()),
+            progress: None,
+            entry: Some(json!({
+                "outputs": {
+                    "v1": {"gifs": [{"filename": "clip.mp4", "subfolder": "", "type": "output"}]},
+                    "a1": {"audio": [{"filename": "voice.wav", "subfolder": "", "type": "output"}]},
+                    "t1": {"text": [{"filename": "note.txt", "subfolder": "", "type": "output"}]}
+                }
+            })),
+            error: None,
+            server: "http://127.0.0.1:8188/".to_owned(),
+            meta: None,
+        };
+        let v = job_to_json("job-1", &job);
+        let kinds: Vec<&str> = v["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds.len(), 3, "images: {}", v["images"]);
+        assert!(kinds.contains(&"video"), "kinds: {kinds:?}");
+        assert!(kinds.contains(&"audio"), "kinds: {kinds:?}");
+        assert!(kinds.contains(&"text"), "kinds: {kinds:?}");
     }
 
     #[test]

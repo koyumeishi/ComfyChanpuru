@@ -438,6 +438,18 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
     assert_eq!(outputs[0]["node"], "save");
     assert_eq!(outputs[0]["kind"], "image");
 
+    // 出力種別の対応表 (image 以外も判別できること)
+    assert_eq!(output_kind(&["VIDEO".into()]), "video");
+    assert_eq!(output_kind(&["AUDIO".into()]), "audio");
+    assert_eq!(output_kind(&["STRING".into()]), "text");
+    assert_eq!(output_kind(&["INT".into()]), "int");
+    assert_eq!(output_kind(&["FLOAT".into()]), "float");
+    assert_eq!(output_kind(&["BOOLEAN".into()]), "bool");
+    assert_eq!(output_kind(&["LATENT".into()]), "latent");
+    assert_eq!(output_kind(&["MASK".into()]), "mask");
+    assert_eq!(output_kind(&["MODEL".into(), "CLIP".into()]), "model");
+    assert_eq!(output_kind(&["SOMETHING_ELSE".into()]), "value");
+
     // graph 本体は prompt.json と同内容 (param 既定値で埋まる)
     assert_eq!(
         recipe["graph"]["txt2img/ksampler#0"]["class_type"],

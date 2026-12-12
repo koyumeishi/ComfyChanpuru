@@ -309,12 +309,14 @@ fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
         .outputs
         .iter()
         .map(|id| {
-            let kind = graph
-                .node(id)
-                .and_then(|n| schema.get(&n.class))
+            let ns = graph.node(id).and_then(|n| schema.get(&n.class));
+            let kind = ns
                 .map(node_output_kind)
                 .unwrap_or_else(|| "value".to_owned());
-            json!({ "node": id, "kind": kind, "json_id": id })
+            // 生の出力型 (例: "IMAGE" / "VIDEO" / "INT") も残し、kind の対応表に
+            // 無い型でも消費側が判別できるようにする。
+            let ty = ns.and_then(|s| s.outputs.first().cloned());
+            json!({ "node": id, "kind": kind, "type": ty, "json_id": id })
         })
         .collect()
 }

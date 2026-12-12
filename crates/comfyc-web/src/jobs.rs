@@ -318,26 +318,56 @@ pub(crate) fn run_job(
     }
 }
 
-/// 履歴エントリの `outputs` から画像参照の一覧を取り出す (filename 必須)。
-/// 返却要素は `{filename, subfolder, type, node}` で url は付けない (呼び出し側で組む)。
+/// ファイル拡張子から出力の種別を決める (image / video / audio / text / file)。
+fn output_file_kind(filename: &str) -> &'static str {
+    let lower = filename.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" => "image",
+        "mp4" | "webm" | "mov" | "mkv" | "avi" | "m4v" => "video",
+        "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" => "audio",
+        "txt" | "json" | "md" | "csv" | "srt" | "vtt" => "text",
+        _ => "file",
+    }
+}
+
+/// 履歴エントリの `outputs` からファイル出力の参照一覧を取り出す (filename 必須)。
+/// 画像だけでなく gifs (動画) / audio / files / text の各配列も対象にする。
+/// 返却要素は `{filename, subfolder, type, node, kind}` で url は付けない。
+/// (関数名と JSON キー "images" は互換のため維持。kind で種別を区別する。)
 pub(crate) fn images_from_entry(entry: &Value) -> Vec<Value> {
     let mut images = Vec::new();
+    let mut seen: Vec<(String, String, String)> = Vec::new();
     if let Some(outputs) = entry.get("outputs").and_then(Value::as_object) {
         for (node, node_out) in outputs {
-            let Some(list) = node_out.get("images").and_then(Value::as_array) else {
-                continue;
-            };
-            for image in list {
-                let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
-                if filename.is_empty() {
+            for key in ["images", "gifs", "audio", "files", "text", "videos"] {
+                let Some(list) = node_out.get(key).and_then(Value::as_array) else {
                     continue;
+                };
+                for image in list {
+                    let filename = image.get("filename").and_then(Value::as_str).unwrap_or("");
+                    if filename.is_empty() {
+                        continue;
+                    }
+                    let subfolder = image.get("subfolder").and_then(Value::as_str).unwrap_or("");
+                    let dedupe = (node.clone(), filename.to_owned(), subfolder.to_owned());
+                    if seen.contains(&dedupe) {
+                        continue;
+                    }
+                    seen.push(dedupe);
+                    let kind = match key {
+                        "gifs" | "videos" => "video",
+                        "audio" => "audio",
+                        _ => output_file_kind(filename),
+                    };
+                    images.push(json!({
+                        "filename": filename,
+                        "subfolder": subfolder,
+                        "type": image.get("type").and_then(Value::as_str).unwrap_or("output"),
+                        "node": node,
+                        "kind": kind,
+                    }));
                 }
-                images.push(json!({
-                    "filename": filename,
-                    "subfolder": image.get("subfolder").and_then(Value::as_str).unwrap_or(""),
-                    "type": image.get("type").and_then(Value::as_str).unwrap_or("output"),
-                    "node": node,
-                }));
             }
         }
     }
@@ -368,6 +398,7 @@ pub(crate) fn job_to_json(job_id: &str, job: &Job) -> Value {
                 "subfolder": subfolder,
                 "type": ty,
                 "node": image.get("node").cloned().unwrap_or(Value::Null),
+                "kind": image.get("kind").cloned().unwrap_or_else(|| json!("image")),
                 "url": url,
             }));
         }

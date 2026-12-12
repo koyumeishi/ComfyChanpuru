@@ -1508,6 +1508,45 @@ function thumbTagMatches(el, kind) {
     || (kind === 'audio' && el.tagName === 'AUDIO')
     || (kind === 'video' && el.tagName === 'VIDEO');
 }
+// グラフ出力ファイル (画像/動画/音声/テキスト) のサムネイル要素を作る。
+// kind はサーバの収集結果 (item.kind) を優先し、無ければ拡張子で判定する。
+function outputKindOfItem(item) {
+  if (item && item.kind) return item.kind;
+  const byExt = mediaKindOfFilename((item && item.filename) || '');
+  if (byExt) return byExt;
+  if (item && /\.(txt|json|md|csv|srt|vtt)$/i.test(item.filename || '')) return 'text';
+  return 'image';
+}
+function outputThumbElement(item, onOpen) {
+  const kind = outputKindOfItem(item);
+  if (kind === 'video') {
+    const el = document.createElement('video');
+    el.src = item.url; el.controls = true; el.preload = 'metadata';
+    el.title = item.filename; el.loading = 'lazy';
+    return el;
+  }
+  if (kind === 'audio') {
+    const el = document.createElement('audio');
+    el.src = item.url; el.controls = true;
+    el.title = item.filename;
+    return el;
+  }
+  if (kind === 'text' || kind === 'file') {
+    const a = document.createElement('a');
+    a.href = item.url; a.download = item.filename;
+    a.textContent = '📄 ' + item.filename;
+    a.title = item.filename;
+    a.className = 'outputFileLink';
+    return a;
+  }
+  const el = document.createElement('img');
+  el.src = item.url; el.alt = item.filename;
+  el.title = item.filename + ' — click to enlarge';
+  el.loading = 'lazy';
+  el.addEventListener('error', () => el.classList.add('broken'));
+  if (onOpen) el.addEventListener('click', onOpen);
+  return el;
+}
 function fillListFileSelect(sel, files, currentValue) {
   const current = currentValue !== undefined ? currentValue : sel.value;
   sel.innerHTML = '';
@@ -3066,14 +3105,7 @@ function renderHistoryDetail(detail, fallbackEntry) {
   const imagesHost = $('histDetailImages');
   imagesHost.innerHTML = '';
   images.forEach((img, imgIdx) => {
-    const el = document.createElement('img');
-    el.src = img.url;
-    el.alt = img.filename;
-    el.title = img.filename + ' — click to enlarge';
-    el.loading = 'lazy';
-    el.addEventListener('error', () => el.classList.add('broken'));
-    el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
-    imagesHost.appendChild(el);
+    imagesHost.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
   });
 
   // 各 input を1行ずつ表示し、それぞれに Copy ボタンを付ける。
@@ -3239,22 +3271,12 @@ function renderHistory() {
     const thumbs = document.createElement('div');
     thumbs.className = 'histThumbs';
     (entry.images || []).forEach((img, imgIdx) => {
-      const el = document.createElement('img');
-      el.src = img.url;
-      el.alt = img.filename;
-      el.title = img.filename + ' — click to enlarge';
-      el.loading = 'lazy';
-      el.addEventListener('error', () => {
-        el.classList.add('broken');
-        el.title = img.filename + ' (could not load from the ComfyUI server — file may have moved)';
-      });
-      el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
-      thumbs.appendChild(el);
+      thumbs.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
     });
     if (!(entry.images || []).length) {
       const none = document.createElement('div');
       none.className = 'muted';
-      none.textContent = '(no image outputs)';
+      none.textContent = '(no file outputs)';
       thumbs.appendChild(none);
     }
     card.appendChild(thumbs);
@@ -3338,17 +3360,7 @@ function renderLastOutput() {
   const thumbs = document.createElement('div');
   thumbs.className = 'lastThumbs';
   (entry.images || []).forEach((img, imgIdx) => {
-    const el = document.createElement('img');
-    el.src = img.url;
-    el.alt = img.filename;
-    el.title = img.filename + ' — click to enlarge';
-    el.loading = 'lazy';
-    el.addEventListener('error', () => {
-      el.classList.add('broken');
-      el.title = img.filename + ' (could not load from the ComfyUI server)';
-    });
-    el.addEventListener('click', () => openLightbox(entry.id, imgIdx));
-    thumbs.appendChild(el);
+    thumbs.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
   });
   host.appendChild(thumbs);
 
