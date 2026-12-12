@@ -1,0 +1,479 @@
+use super::*;
+use crate::compile::{compile_source, current_schema, ProjectContext};
+use crate::generate_api::media_kind_of_filename;
+use crate::http::{content_type_for, percent_decode, percent_encode, respond_json};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use tiny_http::{Header, Request, Response};
+
+// ---------------------------------------------------------------------------
+// API: generate の Recipe ツリー (ディレクトリ管理)
+// ---------------------------------------------------------------------------
+//
+// Recipe は `--recipe-dir` / `$COMFYC_RECIPE_DIR` の各探索ルート配下を
+// 再帰走査して見つける。`*.chanpuru` を直下に持つディレクトリが置き場で、
+// その相対パスがツリーの階層 (カテゴリ) になり、各 `*.chanpuru` が1 Recipe
+// (エントリはそのファイルの最初の `pub graph`)。置き場の `README.md` が
+// その階層の説明、`examples/<stem>-<label>.<ext>` +
+// `<stem>-<label>.values.json` のペアが生成例になる。Recipe の正本は
+// `.chanpuru` で、サーバが発見のたびにコンパイルするため、同梱の
+// `<stem>.recipe.json` は配布用の派生物に過ぎない。
+// Recipe の id は相対パス + stem を `/` でつないだもの (例: `image/sdxl/txt2img`)。
+
+pub(crate) fn handle_recipes_list(request: Request, state: &State) {
+    let recipes = discover_recipes(state);
+    respond_json(
+        request,
+        200,
+        json!({
+            "recipes": recipes,
+            "recipeDirs": state.recipe_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+    );
+}
+
+/// `/api/generate/recipes/<recipeId>` (本体) と
+/// `/api/generate/recipes/<recipeId>/examples/<filename>` (生成例) の振り分け。
+/// recipeId は URL エンコードされて届く (`/` を含むため、まず全体をデコードする)。
+pub(crate) fn handle_recipe_subpath(request: Request, state: &State, rest: &str) {
+    let rest = percent_decode(rest);
+    let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 2 && segs[segs.len() - 2] == "examples" {
+        let recipe_id = segs[..segs.len() - 2].join("/");
+        let filename = segs[segs.len() - 1];
+        handle_recipe_example(request, state, &recipe_id, filename);
+    } else if !segs.is_empty() {
+        let recipe_id = segs.join("/");
+        handle_recipe_get(request, state, &recipe_id);
+    } else {
+        respond_json(request, 404, json!({"error": "recipe subpath not found"}));
+    }
+}
+
+pub(crate) fn handle_recipe_get(request: Request, state: &State, recipe_id: &str) {
+    let segs: Vec<&str> = recipe_id.split('/').collect();
+    let Some(stem) = segs.last().and_then(|s| sanitize_recipe_segment(s)) else {
+        respond_json(request, 400, json!({"error": "invalid recipe id"}));
+        return;
+    };
+    let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
+    let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
+        respond_json(request, 404, json!({"error": "recipe not found"}));
+        return;
+    };
+    let Some(schema) = current_schema(state) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "no node schema loaded (use Sync nodes or pass --schema)"}),
+        );
+        return;
+    };
+    let lib_paths = recipe_lib_paths(state);
+    match compile_recipe_entry(&recipe_dir, &stem, &schema, &lib_paths) {
+        Ok((name, recipe)) => respond_json(
+            request,
+            200,
+            json!({
+                "id": recipe_id,
+                "name": name,
+                "stem": stem,
+                "recipe": recipe,
+            }),
+        ),
+        Err(e) => respond_json(request, 400, json!({"error": e})),
+    }
+}
+
+pub(crate) fn handle_recipe_example(request: Request, state: &State, recipe_id: &str, filename: &str) {
+    // ベース名だけ受け付ける (パストラバーサル防止)。拡張子はメディアのみ。
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
+    if base.is_empty()
+        || base == ".."
+        || !matches!(
+            media_kind_of_filename(base),
+            Some("image" | "video" | "audio")
+        )
+    {
+        respond_json(request, 400, json!({"error": "invalid example filename"}));
+        return;
+    }
+    let container_rel = recipe_id
+        .rsplit_once('/')
+        .map(|(dir, _)| dir.to_owned())
+        .unwrap_or_default();
+    let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
+        respond_json(request, 404, json!({"error": "recipe not found"}));
+        return;
+    };
+    let path = recipe_dir.join("examples").join(base);
+    let Ok(bytes) = std::fs::read(&path) else {
+        respond_json(request, 404, json!({"error": "example not found"}));
+        return;
+    };
+    if bytes.len() > 64 * 1024 * 1024 {
+        respond_json(request, 413, json!({"error": "example too large"}));
+        return;
+    }
+    let header = Header::from_bytes(&b"Content-Type"[..], content_type_for(base).as_bytes()).unwrap();
+    let close = Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap();
+    let resp = Response::from_data(bytes)
+        .with_header(header)
+        .with_header(close)
+        .with_chunked_threshold(usize::MAX);
+    let _ = request.respond(resp);
+}
+
+/// Recipe パス要素の検証 (単一セグメント・`.`/`..` 禁止)。
+pub(crate) fn sanitize_recipe_segment(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() || s == "." || s == ".." || s.contains('/') || s.contains('\\') {
+        return None;
+    }
+    Some(s.to_owned())
+}
+
+/// 探索ルートからの相対パス (空 = ルート直下) で Recipe の置き場ディレクトリを探す。
+pub(crate) fn find_recipe_dir(state: &State, container_rel: &str) -> Option<PathBuf> {
+    let mut rel = PathBuf::new();
+    if !container_rel.is_empty() {
+        for seg in container_rel.split('/') {
+            rel.push(sanitize_recipe_segment(seg)?);
+        }
+    }
+    for root in &state.recipe_dirs {
+        let candidate = root.join(&rel);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub(crate) fn recipe_lib_paths(state: &State) -> Vec<PathBuf> {
+    state.project.lock().unwrap().lib_paths.clone()
+}
+
+/// Recipe の置き場にある1エントリ (`.chanpuru`) をコンパイルして Recipe JSON にする。
+/// モジュール解決は置き場ディレクトリ内 (と lib-path) を見る。
+pub(crate) fn compile_recipe_entry(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    schema: &comfyc_schema::SchemaSet,
+    lib_paths: &[PathBuf],
+) -> Result<(String, Value), String> {
+    let filename = format!("{stem}.chanpuru");
+    let entry_path = recipe_dir.join(&filename);
+    let text = std::fs::read_to_string(&entry_path)
+        .map_err(|e| format!("cannot read {}: {e}", entry_path.display()))?;
+    let ctx = ProjectContext {
+        dir: Some(recipe_dir.to_path_buf()),
+        lib_paths: lib_paths.to_vec(),
+        filename: Some(filename),
+    };
+    let ok = compile_source(&text, schema, None, false, true, &ctx).map_err(|diags| {
+        diags
+            .first()
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .unwrap_or_else(|| "compile failed".to_owned())
+    })?;
+    let recipe = ok.recipe.ok_or_else(|| "recipe emit produced nothing".to_owned())?;
+    Ok((ok.graph_name, recipe))
+}
+
+/// 探索ルート配下を再帰走査し、見つけた全 Recipe を一覧用 JSON にする。
+/// コンパイルできない Recipe は `error` つきで残し、一覧全体を落とさない。
+/// 同じ id が複数ルートで見つかった場合は先勝ち。
+pub(crate) fn discover_recipes(state: &State) -> Vec<Value> {
+    let schema = current_schema(state);
+    let lib_paths = recipe_lib_paths(state);
+    let mut recipes: Vec<Value> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_roots: Vec<PathBuf> = Vec::new();
+    for root in &state.recipe_dirs {
+        if seen_roots.contains(root) {
+            continue;
+        }
+        seen_roots.push(root.clone());
+        let mut containers: Vec<(Vec<String>, PathBuf)> = Vec::new();
+        collect_recipe_containers(root, Vec::new(), &mut containers);
+        containers.sort();
+        for (segs, dir) in containers {
+            recipes.extend(discover_recipe_dir(
+                &dir,
+                &segs,
+                schema.as_deref(),
+                &lib_paths,
+                &mut seen_ids,
+            ));
+        }
+    }
+    recipes.sort_by(|a, b| {
+        a.get("id")
+            .and_then(Value::as_str)
+            .cmp(&b.get("id").and_then(Value::as_str))
+    });
+    recipes
+}
+
+/// `*.chanpuru` を直下に持つディレクトリを Recipe の置き場として集める。
+/// `examples` と隠しディレクトリは辿らず、深さは8階層までに制限する。
+pub(crate) fn collect_recipe_containers(
+    dir: &std::path::Path,
+    segs: Vec<String>,
+    out: &mut Vec<(Vec<String>, PathBuf)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    let mut has_chanpuru = false;
+    for e in entries.filter_map(|e| e.ok()) {
+        let p = e.path();
+        if p.is_file()
+            && p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("chanpuru"))
+        {
+            has_chanpuru = true;
+        } else if p.is_dir() {
+            subdirs.push(p);
+        }
+    }
+    if has_chanpuru {
+        out.push((segs.clone(), dir.to_path_buf()));
+    }
+    if segs.len() >= 8 {
+        return;
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        let Some(name) = sub.file_name().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if name == "examples" || name.starts_with('.') || name == "target" {
+            continue;
+        }
+        let mut child = segs.clone();
+        child.push(name);
+        collect_recipe_containers(&sub, child, out);
+    }
+}
+
+pub(crate) fn discover_recipe_dir(
+    recipe_dir: &std::path::Path,
+    path_segs: &[String],
+    schema: Option<&comfyc_schema::SchemaSet>,
+    lib_paths: &[PathBuf],
+    seen_ids: &mut HashSet<String>,
+) -> Vec<Value> {
+    // README: 説明文 (先頭段落) と全文 (UI 表示用に上限つき)。
+    let readme = std::fs::read_to_string(recipe_dir.join("README.md"))
+        .ok()
+        .map(|t| truncate_chars(&t, 32_768))
+        .unwrap_or_default();
+    let dir_description = readme_summary(&readme);
+
+    // 直下の *.chanpuru が Recipe (名前順)。
+    let mut entry_files: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(recipe_dir) {
+        for e in entries.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_file()
+                && p.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("chanpuru"))
+            {
+                entry_files.push(p);
+            }
+        }
+    }
+    entry_files.sort();
+
+    let mut recipes: Vec<Value> = Vec::new();
+    for entry in &entry_files {
+        let stem = entry
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let entry_name = entry
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let recipe_id = {
+            let mut parts = path_segs.to_vec();
+            parts.push(stem.clone());
+            parts.join("/")
+        };
+        if !seen_ids.insert(recipe_id.clone()) {
+            continue;
+        }
+        let examples = recipe_entry_examples(recipe_dir, &recipe_id, &stem);
+        let (name, prof_desc, param_count, error) = match schema {
+            None => (
+                stem.clone(),
+                String::new(),
+                0,
+                Some("no node schema loaded".to_owned()),
+            ),
+            Some(schema) => match compile_recipe_entry(recipe_dir, &stem, schema, lib_paths) {
+                Ok((graph_name, recipe)) => {
+                    let param_count = recipe
+                        .get("params")
+                        .and_then(Value::as_array)
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let meta_name = recipe
+                        .pointer("/meta/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let meta_desc = recipe
+                        .pointer("/meta/description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    (
+                        if meta_name.is_empty() {
+                            graph_name
+                        } else {
+                            meta_name
+                        },
+                        meta_desc,
+                        param_count,
+                        None,
+                    )
+                }
+                Err(e) => (stem.clone(), String::new(), 0, Some(e)),
+            },
+        };
+        recipes.push(json!({
+            "id": recipe_id,
+            "path": path_segs,
+            "stem": stem,
+            "name": name,
+            "entry": entry_name,
+            "description": prof_desc,
+            "dirDescription": dir_description,
+            "readme": readme,
+            "paramCount": param_count,
+            "examples": examples,
+            "error": error,
+        }));
+    }
+
+    recipes
+}
+
+/// `examples/<stem>-<label>` のペア (画像 + values.json) を集める。
+/// 画像だけ／values だけでも1件として数える (values のみは名前つきプリセット)。
+pub(crate) fn recipe_entry_examples(
+    recipe_dir: &std::path::Path,
+    recipe_id: &str,
+    stem: &str,
+) -> Vec<Value> {
+    let examples_dir = recipe_dir.join("examples");
+    let Ok(entries) = std::fs::read_dir(&examples_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+
+    // ベース名 (画像の stem / values.json を剥がした名前) ごとにまとめる。
+    let mut bases: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut push_base = |base: &str, image: Option<String>, values_file: Option<String>| {
+        if let Some(slot) = bases.iter_mut().find(|(b, _, _)| b == base) {
+            if slot.1.is_none() {
+                slot.1 = image;
+            }
+            if slot.2.is_none() {
+                slot.2 = values_file;
+            }
+        } else {
+            bases.push((base.to_owned(), image, values_file));
+        }
+    };
+    for name in &names {
+        if let Some(base) = name.strip_suffix(".values.json") {
+            push_base(base, None, Some(name.clone()));
+        } else if path_is_media(name) {
+            let base = name
+                .rsplit_once('.')
+                .map(|(b, _)| b.to_owned())
+                .unwrap_or_else(|| name.clone());
+            push_base(&base, Some(name.clone()), None);
+        }
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    for (base, image, values_file) in bases {
+        // `<stem>-<label>` または `<stem>` そのものだけをこの Recipe の例にする。
+        if base != stem && !base.strip_prefix(stem).is_some_and(|r| r.starts_with('-')) {
+            continue;
+        }
+        let values = match &values_file {
+            Some(f) => std::fs::read_to_string(examples_dir.join(f))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok()),
+            None => None,
+        };
+        let image_url = image.as_ref().map(|f| {
+            format!(
+                "/api/generate/recipes/{}/examples/{}",
+                percent_encode(recipe_id),
+                percent_encode(f)
+            )
+        });
+        out.push(json!({
+            "name": base,
+            "image": image,
+            "imageUrl": image_url,
+            "hasValues": values.is_some(),
+            "values": values,
+        }));
+    }
+    out.sort_by(|a, b| {
+        a.get("name")
+            .and_then(Value::as_str)
+            .cmp(&b.get("name").and_then(Value::as_str))
+    });
+    out
+}
+
+pub(crate) fn path_is_media(name: &str) -> bool {
+    media_kind_of_filename(name).is_some()
+}
+
+/// README の先頭段落 (見出し行を除く) を要約にする。
+pub(crate) fn readme_summary(readme: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for line in readme.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            if !parts.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if t.starts_with('#') {
+            continue;
+        }
+        parts.push(t.to_owned());
+    }
+    parts.join(" ")
+}
+
+pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    s.chars().take(max).collect()
+}
+
+
+pub(crate) fn upload_extension_ok(filename: &str) -> bool {
+    media_kind_of_filename(filename).is_some()
+}
+

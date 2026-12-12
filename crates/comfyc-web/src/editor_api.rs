@@ -1,0 +1,439 @@
+use super::*;
+use crate::compile::current_schema;
+use crate::generate_api::input_spec_json;
+use crate::http::{percent_decode, read_json, respond_json};
+use serde_json::{json, Value};
+use tiny_http::Request;
+
+// ---------------------------------------------------------------------------
+// API: schema (info / upload / sync)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn handle_schema_info(request: Request, state: &State) {
+    match current_schema(state) {
+        Some(set) => respond_json(
+            request,
+            200,
+            json!({
+                "loaded": true,
+                "classes": set.len(),
+                "fingerprint": set.fingerprint(),
+                "path": state.schema_path.as_ref().map(|p| p.display().to_string()),
+                "names": set.nodes.keys().collect::<Vec<_>>(),
+            }),
+        ),
+        None => respond_json(
+            request,
+            200,
+            json!({"loaded": false, "classes": 0, "fingerprint": null, "path": null, "names": []}),
+        ),
+    }
+}
+
+pub(crate) fn handle_schema_upload(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e, "loaded": false}));
+            return;
+        }
+    };
+    // {object_info: {...}} 形式と object_info そのものの両方を受ける
+    let object_info = parsed.get("object_info").unwrap_or(&parsed);
+    let set = comfyc_schema::normalize_object_info(object_info);
+    if set.is_empty() {
+        respond_json(
+            request,
+            400,
+            json!({"error": "no node classes found in object_info", "loaded": false}),
+        );
+        return;
+    }
+    let fingerprint = set.fingerprint();
+    *state.schema.lock().unwrap() = Some(Arc::new(set.clone()));
+    respond_json(
+        request,
+        200,
+        json!({"loaded": true, "classes": set.len(), "fingerprint": fingerprint}),
+    );
+}
+
+pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e, "loaded": false}));
+            return;
+        }
+    };
+    let server = parsed
+        .get("server")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_owned();
+    if server.is_empty() {
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing `server`", "loaded": false}),
+        );
+        return;
+    }
+    let url = format!("{server}/object_info");
+    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let value: Value = match resp {
+        Ok(r) => match r.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                respond_json(
+                    request,
+                    400,
+                    json!({"error": format!("invalid object_info JSON: {e}"), "loaded": false}),
+                );
+                return;
+            }
+        },
+        Err(e) => {
+            respond_json(
+                request,
+                400,
+                json!({"error": format!("failed to fetch {url}: {e}"), "loaded": false}),
+            );
+            return;
+        }
+    };
+    let set = comfyc_schema::normalize_object_info(&value);
+    if set.is_empty() {
+        respond_json(
+            request,
+            400,
+            json!({"error": "server returned no node classes", "loaded": false}),
+        );
+        return;
+    }
+    let fingerprint = set.fingerprint();
+    *state.schema.lock().unwrap() = Some(Arc::new(set.clone()));
+    respond_json(
+        request,
+        200,
+        json!({"loaded": true, "classes": set.len(), "fingerprint": fingerprint}),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// API: completion (LSP ロジック再利用) / node 詳細 / samples
+// ---------------------------------------------------------------------------
+
+pub(crate) const SAMPLES: &[(&str, &str, &str)] = &[
+    (
+        "古典的アップスケール (CPU・モデル不要)",
+        "classical_upscale.chanpuru",
+        include_str!("../../../examples/classical_upscale.chanpuru"),
+    ),
+    (
+        "txt2img (param → generate フォーム)",
+        "txt2img.chanpuru",
+        include_str!("../../../examples/txt2img.chanpuru"),
+    ),
+    (
+        "img2img (denoise 調整)",
+        "img2img.chanpuru",
+        include_str!("../../../examples/img2img.chanpuru"),
+    ),
+    (
+        "ヘルパー fn と for 展開",
+        "helpers.chanpuru",
+        include_str!("../../../examples/helpers.chanpuru"),
+    ),
+    (
+        "recipe 入力カタログ (param 型・範囲・seed)",
+        "recipe_params.chanpuru",
+        include_str!("../../../examples/recipe_params.chanpuru"),
+    ),
+    (
+        "複数の画像入力 (DynamicEnum)",
+        "recipe_images.chanpuru",
+        include_str!("../../../examples/recipe_images.chanpuru"),
+    ),
+    (
+        "widget (色・checkbox・bool-enum)",
+        "recipe_widgets.chanpuru",
+        include_str!("../../../examples/recipe_widgets.chanpuru"),
+    ),
+    (
+        "UI確認用ショーケース (全コントロール種別)",
+        "ui_showcase.chanpuru",
+        include_str!("../../../examples/ui_showcase.chanpuru"),
+    ),
+    (
+        "bool トグル分岐 (if → recipe variants)",
+        "recipe_toggle.chanpuru",
+        include_str!("../../../examples/recipe_toggle.chanpuru"),
+    ),
+];
+
+pub(crate) fn handle_samples(request: Request) {
+    let samples: Vec<Value> = SAMPLES
+        .iter()
+        .map(|(name, file, source)| json!({"name": name, "file": file, "source": source}))
+        .collect();
+    respond_json(request, 200, json!({"samples": samples}));
+}
+
+pub(crate) fn completion_kind_name(n: u64) -> &'static str {
+    match n {
+        1 => "text",
+        2 => "method",
+        3 => "function",
+        4 => "constructor",
+        5 => "field",
+        6 => "variable",
+        7 => "class",
+        8 => "interface",
+        9 => "module",
+        10 => "property",
+        11 => "unit",
+        12 => "value",
+        13 => "enum",
+        14 => "keyword",
+        15 => "snippet",
+        16 => "color",
+        17 => "file",
+        18 => "reference",
+        19 => "folder",
+        20 => "enum-member",
+        21 => "constant",
+        22 => "struct",
+        23 => "event",
+        24 => "operator",
+        25 => "type-parameter",
+        _ => "item",
+    }
+}
+
+pub(crate) fn handle_completion(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let schema = current_schema(state);
+    // LSP サーバ (comfyc-lsp) と同一の補完ロジックをライブラリ経由で呼ぶ
+    let items = comfyc_lsp::features::completion_items(source, offset, schema.as_deref());
+    let items: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let v = serde_json::to_value(item).unwrap_or(Value::Null);
+            let kind = v
+                .get("kind")
+                .and_then(Value::as_u64)
+                .map(completion_kind_name)
+                .unwrap_or("item");
+            let documentation = match v.get("documentation") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Object(o)) => o
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                _ => String::new(),
+            };
+            json!({
+                "label": v.get("label").cloned().unwrap_or(Value::Null),
+                "kind": kind,
+                "detail": v.get("detail").cloned().unwrap_or(Value::Null),
+                "documentation": documentation,
+            })
+        })
+        .collect();
+    respond_json(request, 200, json!({"items": items}));
+}
+
+/// `POST /api/hover` `{source, offset}` — LSP の hover_at を再利用する。
+/// ついでに定義位置も返す (Ctrl+click 用。追加のパースは1回だけ)。
+pub(crate) fn handle_hover(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let schema = current_schema(state);
+    let hover = comfyc_lsp::features::hover_at(source, offset, schema.as_deref());
+    let Some(hover) = hover else {
+        respond_json(request, 200, json!({"found": false}));
+        return;
+    };
+    // HoverContents は tower-lsp-server 型なので、クロス依存を増やさず
+    // JSON 化して (completion と同じ方式) markdown 文字列を取り出す。
+    let hover_json = serde_json::to_value(&hover).unwrap_or(Value::Null);
+    let marked_text = |v: &Value| -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Object(_) => v
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            _ => String::new(),
+        }
+    };
+    let markdown = match &hover_json["contents"] {
+        Value::Array(items) => items
+            .iter()
+            .map(marked_text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        other => marked_text(other),
+    };
+    let (range_start, range_end) = match &hover.range {
+        Some(r) => (
+            comfyc_lsp::features::offset_at(source, r.start),
+            comfyc_lsp::features::offset_at(source, r.end),
+        ),
+        None => (offset, offset),
+    };
+    let definition = comfyc_lsp::features::definition_at(source, offset)
+        .map(|(s, e)| json!({"start": s, "end": e}));
+    respond_json(
+        request,
+        200,
+        json!({
+            "found": true,
+            "markdown": markdown,
+            "rangeStart": range_start,
+            "rangeEnd": range_end,
+            "definition": definition,
+        }),
+    );
+}
+
+/// `POST /api/definition` `{source, offset}` — LSP の definition_at を再利用する。
+pub(crate) fn handle_definition(mut request: Request, state: &State) {
+    let _ = state;
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+    let offset = parsed.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let definition = comfyc_lsp::features::definition_at(source, offset)
+        .map(|(s, e)| json!({"start": s, "end": e}));
+    respond_json(request, 200, json!({"definition": definition}));
+}
+
+/// upload 応答 JSON を組み立てる: ComfyUI の {name, subfolder, type} +
+/// フォームへそのまま入れる `value` (subfolder/name 形式) と size。
+pub(crate) fn upload_response(uploaded: &Value, size: usize) -> Value {
+    let name = uploaded
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let subfolder = uploaded
+        .get("subfolder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let value = if subfolder.is_empty() {
+        name.clone()
+    } else {
+        format!("{subfolder}/{name}")
+    };
+    json!({
+        "name": name,
+        "subfolder": subfolder,
+        "type": uploaded.get("type").cloned().unwrap_or(json!("input")),
+        "value": value,
+        "size": size,
+    })
+}
+
+
+/// Node Library 用: 全クラスの概要 (名前・表示名・カテゴリ・提供元) を返す。
+/// サイドバーはこれを Category (スラッシュ階層) / Provider (ドット階層) に
+/// グルーピングしてツリー表示する。
+pub(crate) fn handle_library(request: Request, state: &State) {
+    let Some(schema) = current_schema(state) else {
+        respond_json(request, 200, json!({"loaded": false, "nodes": []}));
+        return;
+    };
+    let nodes: Vec<Value> = schema
+        .nodes
+        .values()
+        .map(|ns| {
+            json!({
+                "name": ns.class,
+                "displayName": ns.display_name,
+                "category": ns.category,
+                "provider": ns.python_module,
+            })
+        })
+        .collect();
+    respond_json(request, 200, json!({"loaded": true, "nodes": nodes}));
+}
+
+pub(crate) fn handle_node_detail(request: Request, state: &State, query: &str) {
+    let name = query
+        .split('&')
+        .find_map(|kv| kv.split_once('='))
+        .filter(|(k, _)| *k == "name")
+        .map(|(_, v)| percent_decode(v))
+        .unwrap_or_default();
+    let Some(schema) = current_schema(state) else {
+        respond_json(request, 400, json!({"error": "no node schema loaded"}));
+        return;
+    };
+    let Some(ns) = schema.get(&name) else {
+        respond_json(
+            request,
+            404,
+            json!({"error": format!("unknown node class: {name}")}),
+        );
+        return;
+    };
+    let mut inputs: Vec<Value> = ns
+        .inputs_required
+        .iter()
+        .map(|s| input_spec_json(s, true))
+        .collect();
+    inputs.extend(ns.inputs_optional.iter().map(|s| input_spec_json(s, false)));
+    let outputs: Vec<Value> = ns
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| {
+            json!({
+                "name": ns.output_names.get(i).cloned().unwrap_or_else(|| ty.clone()),
+                "type": ty,
+            })
+        })
+        .collect();
+    respond_json(
+        request,
+        200,
+        json!({
+            "name": ns.class,
+            "displayName": ns.display_name,
+            "category": ns.category,
+            "provider": ns.python_module,
+            "description": ns.description,
+            "outputNode": ns.output_node,
+            "deprecated": ns.deprecated,
+            "inputs": inputs,
+            "outputs": outputs,
+        }),
+    );
+}
+
