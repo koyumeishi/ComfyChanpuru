@@ -790,6 +790,34 @@ $('server').addEventListener('change', () => {
   if (recipe) populateFileSelects();
 });
 
+// ---------- backend 接続状態 (GET /api/backend, 10秒ポーリング) ----------
+async function pollBackendStatus() {
+  const el = $('backendStatus');
+  if (!el) return;
+  const server = $('server').value.trim();
+  try {
+    const resp = await fetch('/api/backend?server=' + encodeURIComponent(server));
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    if (data.connected) {
+      el.textContent = 'Connected';
+      el.className = 'backendStatus ok';
+      el.title = server;
+    } else {
+      el.textContent = 'Disconnected';
+      el.className = 'backendStatus down';
+      el.title = data.error || server;
+    }
+  } catch (e) {
+    el.textContent = 'Disconnected';
+    el.className = 'backendStatus down';
+    el.title = e.message;
+  }
+}
+$('server').addEventListener('change', pollBackendStatus);
+pollBackendStatus();
+setInterval(pollBackendStatus, 10000);
+
 // ---------- recipe loading ----------
 function normalizeRecipe(obj) {
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
@@ -2440,8 +2468,12 @@ $('resetParamsBtn').addEventListener('click', () => {
 
 // ---------- generate ----------
 function setProgress(pct, show) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
   $('progressWrap').style.display = show ? 'block' : 'none';
-  $('progressBar').style.width = (pct || 0) + '%';
+  $('progressWrap').setAttribute('aria-valuenow', String(clamped));
+  $('progressBar').style.width = clamped + '%';
+  const pctEl = $('progressPct');
+  if (pctEl) pctEl.textContent = show ? clamped + '%' : '';
 }
 
 async function patchPrompt(values) {
