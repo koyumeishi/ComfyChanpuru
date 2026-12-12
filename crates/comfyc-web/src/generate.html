@@ -16,11 +16,30 @@ __COMFYC_CSS__
     <nav><a href="/">← ComfyChanpuru Editor</a></nav>
   </div>
   <div class="serverBox">
-    <label for="server">ComfyUI server</label>
-    <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
-    <span id="backendStatus" class="backendStatus" title="">Checking…</span>
+    <button id="backendStatus" class="backendStatus" type="button" title="ComfyUI server settings">Checking…</button>
+    <button id="genSettingsBtn" class="secondary" type="button" title="ComfyUI server settings">Settings</button>
   </div>
 </header>
+
+<div id="genSettingsModal" class="genSettingsOverlay hidden" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="genSettingsCard">
+    <div class="genSettingsHead">
+      <span>Settings</span>
+      <button id="genSettingsClose" class="secondary small" type="button" title="Close settings">×</button>
+    </div>
+    <div class="genSettingsBody">
+      <div class="genSettingsLabel">Backend — ComfyUI</div>
+      <div class="genSettingsRow">
+        <label for="server">ComfyUI server URL</label>
+        <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+      </div>
+      <p class="muted genSettingsHint">接続状態はトップバーに表示されます。URL を変更すると再接続確認します。</p>
+    </div>
+    <div class="genSettingsFoot">
+      <button id="genSettingsDone" class="primaryBtn" type="button">Done</button>
+    </div>
+  </div>
+</div>
 
 <details class="card recipeTopCard" id="recipePanel" open>
   <summary class="recipeSummary" title="Recipe の選択・保存・読み込み (クリックで開閉)"><span id="recipeSummaryName">No recipe loaded</span><span id="recipeSummaryMeta" class="muted"></span></summary>
@@ -46,6 +65,9 @@ __COMFYC_CSS__
 <div class="genLayout">
   <aside id="recipeSidebar" aria-label="Recipe library">
     <div class="sbHead"><span>Recipes</span><button id="sidebarFold" class="miniBtn" type="button" title="Fold sidebar">‹</button></div>
+    <div class="recipeSearchRow">
+      <input type="text" id="recipeSearch" placeholder="Search recipes… (name / folder)" spellcheck="false">
+    </div>
     <div id="recipeTree" class="recipeTree"><div class="muted">Loading recipes…</div></div>
     <div id="recipeInfo" class="muted"></div>
     <div class="sbSection">Library</div>

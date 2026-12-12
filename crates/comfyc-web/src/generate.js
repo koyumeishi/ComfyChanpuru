@@ -3,6 +3,8 @@ let currentLibraryId = null;
 let currentRecipeLabel = '';
 let libraryCache = [];
 let recipesCache = [];
+let recipeSearchQuery = '';
+let currentEntryId = null;
 let selectedSavedId = null;
 let historyEntries = [];
 let detailCache = {};
@@ -818,6 +820,22 @@ $('server').addEventListener('change', pollBackendStatus);
 pollBackendStatus();
 setInterval(pollBackendStatus, 10000);
 
+// ---------- Settings モーダル (ComfyUI URL はここに収める) ----------
+function setGenSettingsOpen(open) {
+  $('genSettingsModal').classList.toggle('hidden', !open);
+  if (open) $('server').focus();
+}
+$('genSettingsBtn').addEventListener('click', () => setGenSettingsOpen(true));
+$('backendStatus').addEventListener('click', () => setGenSettingsOpen(true));
+$('genSettingsClose').addEventListener('click', () => setGenSettingsOpen(false));
+$('genSettingsDone').addEventListener('click', () => setGenSettingsOpen(false));
+$('genSettingsModal').addEventListener('click', (e) => {
+  if (e.target === $('genSettingsModal')) setGenSettingsOpen(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('genSettingsModal').classList.contains('hidden')) setGenSettingsOpen(false);
+});
+
 // ---------- recipe loading ----------
 function normalizeRecipe(obj) {
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
@@ -1161,7 +1179,13 @@ function renderSavedList(selectId) {
     $('deleteRecipeBtn').disabled = true;
     return;
   }
-  for (const b of libraryCache) {
+  const q = recipeSearchQuery;
+  const items = q ? libraryCache.filter(b => (b.name || '').toLowerCase().includes(q)) : libraryCache;
+  if (q && !items.length) {
+    box.innerHTML = '<div class="muted">No saved recipes match "' + q + '"</div>';
+    return;
+  }
+  for (const b of items) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'secondary savedItem' + (b.id === activeId ? ' active' : '');
@@ -1311,6 +1335,8 @@ async function loadRecipeEntry(entry) {
     if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + (await resp.text()));
     const data = await resp.json();
     loadRecipeObject(data.recipe, 'recipe: ' + data.id, null);
+    currentEntryId = entry.id;
+    renderRecipeTree(recipesCache);
     currentRecipeLabel = data.name || currentRecipeLabel;
     $('saveName').value = currentRecipeLabel;
     updateBanner('recipe: ' + data.id);
@@ -1328,7 +1354,7 @@ function renderRecipeTreeLevel(prefix, recipes, container) {
   for (const entry of here) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'secondary recipeTreeLeaf';
+    btn.className = 'secondary recipeTreeLeaf' + (entry.id === currentEntryId ? ' active' : '');
     btn.textContent = entry.name + ' (' + (entry.paramCount || 0) + ' params' + (entry.error ? ' · unavailable' : '') + ')';
     btn.title = entry.error || entry.description || entry.entry;
     btn.disabled = !!entry.error;
@@ -1362,14 +1388,20 @@ function renderRecipeTree(recipes) {
   const box = $('recipeTree');
   if (!box) return;
   box.innerHTML = '';
-  if (!recipes.length) {
+  const q = recipeSearchQuery;
+  const filtered = q
+    ? recipes.filter(r => ((r.name || '') + ' ' + (r.path || []).join('/') + ' ' + (r.description || '') + ' ' + (r.id || '')).toLowerCase().includes(q))
+    : recipes;
+  if (!filtered.length) {
     const div = document.createElement('div');
     div.className = 'muted';
-    div.textContent = 'No recipes found (check --recipe-dir / ./recipes)';
+    div.textContent = q
+      ? 'No recipes match "' + q + '"'
+      : 'No recipes found (check --recipe-dir / ./recipes)';
     box.appendChild(div);
     return;
   }
-  renderRecipeTreeLevel([], recipes, box);
+  renderRecipeTreeLevel([], filtered, box);
 }
 
 async function loadRecipes() {
@@ -1385,6 +1417,13 @@ async function loadRecipes() {
   recipesCache = data.recipes || [];
   renderRecipeTree(recipesCache);
 }
+
+// Recipe 検索 (ツリーと保存済みライブラリを絞り込む)
+$('recipeSearch').addEventListener('input', (e) => {
+  recipeSearchQuery = (e.target.value || '').trim().toLowerCase();
+  renderRecipeTree(recipesCache);
+  renderSavedList(selectedSavedId);
+});
 
 // ---------- param form ----------
 // 画像ファイルを受け取るパラメータか (名前・既定値・使用先ノードから判定する)
@@ -2461,6 +2500,7 @@ $('params').addEventListener('click', (e) => {
 });
 
 $('resetParamsBtn').addEventListener('click', () => {
+  if (!confirm('Reset to recipe defaults?\n現在の入力値と、このレシピ向けに保存済みの値は破棄されます。')) return;
   try { localStorage.removeItem('comfyc-generate-values:' + recipeValuesKey()); } catch (e) {}
   buildForm(null);
   status('params reset to recipe defaults');
@@ -3467,13 +3507,19 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- init: handoff (?handoff=) / direct (?recipe=) / last library recipe ----------
+// handoff の Recipe 表示を最優先する。ライブラリ/ツリー/履歴の読み込みは
+// フォーム表示をブロックしないよう裏で走らせる (従来はツリー探索のコンパイル
+// 完了まで数秒フォームが出なかった)。
 (async function init() {
   initRecipePanel();
   initSidebar();
   initSplitHandle();
   setHistoryPaneOpen(historyPaneOpen());
-  await loadLibrary();
-  await loadRecipes();
+  const bg = [
+    loadLibrary().catch(() => {}),
+    loadRecipes().catch(() => {}),
+    refreshHistory().catch(() => {}),
+  ];
   const params = new URLSearchParams(location.search);
   const handoffId = params.get('handoff');
   if (handoffId) {
@@ -3484,6 +3530,7 @@ document.addEventListener('keydown', (e) => {
       if (data.server) {
         $('server').value = data.server;
         try { localStorage.setItem('comfyc-generate-server', data.server); } catch (e) {}
+        pollBackendStatus();
       }
       loadRecipeObject(data.recipe, 'editor', null);
       if (data.name) { currentRecipeLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
@@ -3492,7 +3539,7 @@ document.addEventListener('keydown', (e) => {
       status('error: failed to receive recipe from the editor: ' + e.message);
     }
     history.replaceState(null, '', location.pathname);
-    await refreshHistory();
+    await Promise.allSettled(bg);
     return;
   }
   const recipeId = params.get('recipe');
@@ -3500,8 +3547,11 @@ document.addEventListener('keydown', (e) => {
   if (!targetId) {
     try { targetId = localStorage.getItem('comfyc-generate-last-recipe-id'); } catch (e) {}
   }
-  if (targetId && libraryCache.some(b => b.id === targetId)) {
-    try { await loadLibraryRecipe(targetId); } catch (e) { /* fall through with an empty form */ }
+  if (targetId) {
+    await loadLibrary();
+    if (libraryCache.some(b => b.id === targetId)) {
+      try { await loadLibraryRecipe(targetId); } catch (e) { /* fall through with an empty form */ }
+    }
   }
-  await refreshHistory();
+  await Promise.allSettled(bg);
 })();
