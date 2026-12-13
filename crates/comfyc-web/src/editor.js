@@ -606,6 +606,14 @@ document.querySelectorAll('.expArtifact').forEach(b => {
   b.addEventListener('click', () => { currentOut = b.dataset.art; renderOutput(); showTab('artifacts'); });
 });
 
+// サンプル/ファイルの読み込みなど、プログラム的にソースを差し替えたときも
+// ビルド済み成果物は古いものとして扱う (input イベントを経ないため)。
+function markSourceReplaced() {
+  if (outputs.prompt && !outputStale) {
+    outputStale = true;
+    setBuildStale(true);
+  }
+}
 function setBuildStale(stale) {
   const cb = $('compileBtn');
   cb.classList.toggle('stale', stale);
@@ -1084,6 +1092,7 @@ $('sampleSelect').addEventListener('change', (e) => {
   if (!s) return;
   sourceEl.value = s.source;
   setCurrentFileName(s.file);
+  markSourceReplaced();
   saveLocal();
   updateGutter();
   hlDiagRanges = [];
@@ -1689,6 +1698,7 @@ $('openFile').addEventListener('change', async (e) => {
   if (!f) return;
   sourceEl.value = await f.text();
   setCurrentFileName(f.name);
+  markSourceReplaced();
   saveLocal();
   updateGutter();
   hlDiagRanges = [];

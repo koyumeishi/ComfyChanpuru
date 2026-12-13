@@ -76,6 +76,13 @@
   }
   button.iconBtn:hover { background: var(--hover); color: var(--text); }
   button.iconBtn.small { padding: .1rem .45rem; font-size: 1rem; }
+  a.navLink {
+    display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap;
+    padding: .34rem .7rem; color: var(--muted); border-radius: 5px;
+    text-decoration: none; font-size: .83rem; line-height: 1.2;
+  }
+  a.navLink:hover { background: var(--hover); color: var(--text); }
+  a.navLink svg { width: 15px; height: 15px; flex: none; }
   button.stale { box-shadow: 0 0 0 2px var(--warn); }
   .linkBtn {
     background: none; border: 0; padding: 0; color: var(--accent);

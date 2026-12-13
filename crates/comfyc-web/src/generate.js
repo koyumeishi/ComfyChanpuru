@@ -932,11 +932,14 @@ function initRecipePanel() {
 
 // ---------- recipe sidebar (foldable) ----------
 const SIDEBAR_KEY = 'comfyc-generate-sidebar';
+const ICON_PANEL_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m14 9 3 3-3 3"/></svg><span>Recipes</span>';
+const ICON_PANEL_CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m17 9-3 3 3 3"/></svg>';
 function setSidebarFolded(folded) {
   document.body.classList.toggle('sbFolded', folded);
   try { localStorage.setItem(SIDEBAR_KEY, folded ? 'closed' : 'open'); } catch (e) {}
   const toggle = $('sidebarToggle');
-  if (toggle) toggle.textContent = folded ? '☰ Recipes' : '☰';
+  // 閉じているときは「開く」アイコン+ラベル、開いているときは「閉じる」アイコン。
+  if (toggle) toggle.innerHTML = folded ? ICON_PANEL_OPEN : ICON_PANEL_CLOSE;
 }
 function initSidebar() {
   let pref = null;
