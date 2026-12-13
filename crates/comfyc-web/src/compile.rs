@@ -666,7 +666,7 @@ pub(crate) fn handle_check(mut request: Request, state: &State) {
 /// プロジェクトディレクトリ (とライブラリ探索パス) 配下の `*.chanpuru` の
 /// 内容指紋。エントリ以外の依存ファイルが変わってもキャッシュが効かない
 /// ようにする。読めない/大きすぎる場合は None (キャッシュしない)。
-fn project_files_fingerprint(dirs: &[&std::path::Path]) -> Option<u64> {
+pub(crate) fn project_files_fingerprint(dirs: &[&std::path::Path]) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<PathBuf> = dirs.iter().map(|d| d.to_path_buf()).collect();

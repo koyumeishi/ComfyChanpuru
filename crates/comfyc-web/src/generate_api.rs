@@ -8,7 +8,55 @@ use crate::store::{
     recipe_display_name, save_store_locked, validate_recipe, GenerateStore, MAX_HANDOFFS,
 };
 use serde_json::{json, Value};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tiny_http::Request;
+
+/// `/object_info` の取得キャッシュ (サーバURL → (取得時刻, JSON))。
+/// ComfyUI の初回 object_info 生成は数秒〜十数秒かかることがあり、種別ごとに
+/// 毎回叩くとレシピ切替の体感が数秒単位で遅くなる。15秒だけ保持し、
+/// ファイルのアップロード/取り込み成功時に無効化する。
+const OBJECT_INFO_TTL: Duration = Duration::from_secs(15);
+
+fn object_info_cache() -> &'static Mutex<std::collections::HashMap<String, (Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, (Instant, Value)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn invalidate_object_info(server: &str) {
+    let key = server.trim_end_matches('/').to_owned();
+    if let Ok(mut cache) = object_info_cache().lock() {
+        cache.remove(&key);
+    }
+}
+
+/// キャッシュ付きで `/object_info` を取得する。失敗時はメッセージを返す。
+fn fetch_object_info_cached(server: &str) -> Result<Value, String> {
+    let key = server.trim_end_matches('/').to_owned();
+    if let Ok(cache) = object_info_cache().lock() {
+        if let Some((at, value)) = cache.get(&key) {
+            if at.elapsed() < OBJECT_INFO_TTL {
+                return Ok(value.clone());
+            }
+        }
+    }
+    let url = format!("{key}/object_info");
+    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let value: Value = match resp {
+        Ok(r) => r
+            .into_json()
+            .map_err(|e| format!("invalid object_info JSON: {e}"))?,
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(format!("failed to fetch {url}: HTTP {code}"))
+        }
+        Err(e) => return Err(format!("failed to fetch {url}: {e}")),
+    };
+    if let Ok(mut cache) = object_info_cache().lock() {
+        cache.insert(key, (Instant::now(), value.clone()));
+    }
+    Ok(value)
+}
 
 // ---------------------------------------------------------------------------
 // 既存 API: recipe への param 適用
@@ -365,26 +413,10 @@ pub(crate) fn handle_input_files(request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "invalid server url"}));
         return;
     }
-    let url = format!("{server}/object_info");
-    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
-    let value: Value = match resp {
-        Ok(r) => match r.into_json() {
-            Ok(v) => v,
-            Err(e) => {
-                respond_json(
-                    request,
-                    502,
-                    json!({"error": format!("invalid object_info JSON: {e}")}),
-                );
-                return;
-            }
-        },
+    let value = match fetch_object_info_cached(&server) {
+        Ok(v) => v,
         Err(e) => {
-            respond_json(
-                request,
-                502,
-                json!({"error": format!("failed to fetch {url}: {e}")}),
-            );
+            respond_json(request, 502, json!({"error": e}));
             return;
         }
     };
@@ -437,9 +469,10 @@ pub(crate) fn handle_upload_image(mut request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "empty image body"}));
         return;
     }
-    let client = comfyc_client::Client::new(server);
+    let client = comfyc_client::Client::new(server.clone());
     match client.upload_image(&filename, &bytes, "", true) {
         Ok(uploaded) => {
+            invalidate_object_info(&server);
             let size = bytes.len();
             respond_json(request, 200, upload_response(&uploaded, size));
         }
@@ -528,7 +561,7 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
         respond_json(request, 400, json!({"error": "missing `filename`"}));
         return;
     }
-    let client = comfyc_client::Client::new(server);
+    let client = comfyc_client::Client::new(server.clone());
     let bytes = match client.download_view(&filename, &subfolder, &ty) {
         Ok(b) => b,
         Err(e) => {
@@ -546,7 +579,10 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
     );
     let size = bytes.len();
     match client.upload_image(&chained_name, &bytes, "", true) {
-        Ok(uploaded) => respond_json(request, 200, upload_response(&uploaded, size)),
+        Ok(uploaded) => {
+            invalidate_object_info(&server);
+            respond_json(request, 200, upload_response(&uploaded, size))
+        }
         Err(e) => respond_json(request, 502, json!({"error": e.to_string()})),
     }
 }
@@ -569,26 +605,10 @@ pub(crate) fn handle_combo_options(request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "missing `class` or `input`"}));
         return;
     }
-    let url = format!("{server}/object_info");
-    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
-    let value: Value = match resp {
-        Ok(r) => match r.into_json() {
-            Ok(v) => v,
-            Err(e) => {
-                respond_json(
-                    request,
-                    502,
-                    json!({"error": format!("invalid object_info JSON: {e}")}),
-                );
-                return;
-            }
-        },
+    let value = match fetch_object_info_cached(&server) {
+        Ok(v) => v,
         Err(e) => {
-            respond_json(
-                request,
-                502,
-                json!({"error": format!("failed to fetch {url}: {e}")}),
-            );
+            respond_json(request, 502, json!({"error": e}));
             return;
         }
     };

@@ -161,6 +161,39 @@ pub(crate) fn recipe_lib_paths(state: &State) -> Vec<PathBuf> {
     state.project.lock().unwrap().lib_paths.clone()
 }
 
+/// コンパイル済み Recipe のキャッシュ (キー = エントリ+依存ファイル群+スキーマの指紋)。
+/// 一覧探索のたびに全件コンパイルするとレシピ数に比例して遅くなるため、
+/// 内容が変わらないエントリは再利用する。件数超過時は全消し。
+fn recipe_compile_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, Value)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (String, Value)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn recipe_entry_cache_key(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    schema: &comfyc_schema::SchemaSet,
+    lib_paths: &[PathBuf],
+) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let entry_path = recipe_dir.join(format!("{stem}.chanpuru"));
+    let meta = std::fs::metadata(&entry_path).ok()?;
+    let mut dirs: Vec<&std::path::Path> = vec![recipe_dir];
+    for d in lib_paths {
+        dirs.push(d.as_path());
+    }
+    let files_fp = crate::compile::project_files_fingerprint(&dirs)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entry_path.to_string_lossy().hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    files_fp.hash(&mut hasher);
+    schema.fingerprint().hash(&mut hasher);
+    Some(format!("{:016x}", hasher.finish()))
+}
+
 /// Recipe の置き場にある1エントリ (`.chanpuru`) をコンパイルして Recipe JSON にする。
 /// モジュール解決は置き場ディレクトリ内 (と lib-path) を見る。
 pub(crate) fn compile_recipe_entry(
@@ -169,6 +202,14 @@ pub(crate) fn compile_recipe_entry(
     schema: &comfyc_schema::SchemaSet,
     lib_paths: &[PathBuf],
 ) -> Result<(String, Value), String> {
+    let cache_key = recipe_entry_cache_key(recipe_dir, stem, schema, lib_paths);
+    if let Some(key) = &cache_key {
+        if let Ok(cache) = recipe_compile_cache().lock() {
+            if let Some(hit) = cache.get(key) {
+                return Ok(hit.clone());
+            }
+        }
+    }
     let filename = format!("{stem}.chanpuru");
     let entry_path = recipe_dir.join(&filename);
     let text = std::fs::read_to_string(&entry_path)
@@ -187,7 +228,16 @@ pub(crate) fn compile_recipe_entry(
     let recipe = ok
         .recipe
         .ok_or_else(|| "recipe emit produced nothing".to_owned())?;
-    Ok((ok.graph_name, recipe))
+    let result = (ok.graph_name, recipe);
+    if let Some(key) = &cache_key {
+        if let Ok(mut cache) = recipe_compile_cache().lock() {
+            if cache.len() > 256 {
+                cache.clear();
+            }
+            cache.insert(key.clone(), result.clone());
+        }
+    }
+    Ok(result)
 }
 
 /// 探索ルート配下を再帰走査し、見つけた全 Recipe を一覧用 JSON にする。

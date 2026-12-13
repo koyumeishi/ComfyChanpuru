@@ -906,7 +906,8 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   // 読み込み直後は recipe パネルを畳んで、widget 領域を広く使う。
   setRecipePanelOpen(false);
   status('recipe loaded (' + sourceLabel + ')');
-  populateFileSelects();
+  // フォームの描画を先に終えてからファイル候補の取得 (サーバ往復) を始める。
+  setTimeout(() => { if (recipe) populateFileSelects(); }, 0);
 }
 
 // recipe パネルの折りたたみ (上部領域を widget のために空ける)。
@@ -1612,8 +1613,11 @@ async function populateFileSelects() {
   }
   if (!byKind.size) return;
   let loaded = 0;
-  for (const [kind, names] of byKind) {
-    const files = await fetchInputFiles(kind);
+  // 種別ごとの取得は並列に行う (直列だと種別の数だけ /object_info の遅延が積み上がる)。
+  const fetched = await Promise.all(
+    [...byKind.entries()].map(async ([kind, names]) => ({ kind, names, files: await fetchInputFiles(kind) })),
+  );
+  for (const { kind, names, files } of fetched) {
     if (!files.length) continue; // 取れなければ元の入力 (テキスト / コンパイル時の選択肢) のまま
     loaded += files.length;
     for (const name of names) {
