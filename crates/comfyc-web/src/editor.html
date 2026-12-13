@@ -113,10 +113,8 @@ __COMFYC_CSS__
 
   <section id="centerColumn">
     <div id="editorTabs">
-      <div class="edtab active" title="Current DSL buffer">
-        <span class="edtabDot" aria-hidden="true"></span>
-        <span id="editorTabName">workflow.chanpuru</span>
-      </div>
+      <div id="tabList" class="tabList" role="tablist" aria-label="Open files"></div>
+      <button id="newTabBtn" class="ghostBtn small" title="New tab (untitled .chanpuru)">+ New</button>
       <div class="spacer"></div>
       <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
       <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>

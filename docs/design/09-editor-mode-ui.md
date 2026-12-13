@@ -32,7 +32,7 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 |---|---|---|
 | Header / Toolbar | プロジェクト情報と主要操作 | 常時 |
 | Activity Bar + Left Sidebar | Explorer / API Reference | API Reference を表示（切替・折畳み可） |
-| Main Editor | DSL 編集（最大領域） | 常時 |
+| Main Editor | DSL 編集（最大領域、複数ファイルをタブで同時編集。ファイルオープン／サンプル読込でタブが増える） | 常時 |
 | Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可） |
 | Status Bar | DSL / LSP / Backend 状態、カーソル位置 | 常時 |
 

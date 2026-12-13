@@ -239,6 +239,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "updateVimCursor",
         "id=\"buildBtn\"",
         "buildOnly",
+        "id=\"tabList\"",
+        "id=\"newTabBtn\"",
+        "comfyc-editor-tabs-v1",
+        "openTab",
         "ComfyUI Connected",
         "id=\"openComfyBtn\"",
     ] {

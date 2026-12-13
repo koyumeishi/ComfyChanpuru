@@ -84,27 +84,177 @@ function logConsole(msg, cls) {
   while (el.children.length > 400) el.removeChild(el.firstChild);
   el.scrollTop = el.scrollHeight;
 }
-function setCurrentFileName(name) {
-  if (!name) return;
-  currentFileName = name;
-  for (const id of ['fileName', 'expFileName', 'editorTabName']) {
+// ---------- tabs (multiple buffers) ----------
+const TABS_KEY = 'comfyc-editor-tabs-v1';
+let tabs = [];
+let activeTabId = null;
+let tabSeq = 0;
+function activeTab() {
+  return tabs.find(t => t.id === activeTabId) || null;
+}
+function isTabStale(t) {
+  if (!t || !outputs.prompt) return false;
+  if (t.builtSource !== null && t.builtSource !== undefined) return t.builtSource !== t.buffer;
+  return true; // 成果物はあるがこのタブでは未ビルド
+}
+function syncActiveTabBuffer() {
+  const t = activeTab();
+  if (t) {
+    t.buffer = sourceEl.value;
+    t.cursor = sourceEl.selectionStart || 0;
+  }
+}
+function refreshStaleForActive() {
+  outputStale = isTabStale(activeTab());
+  setBuildStale(outputStale);
+}
+function updateFileLabels() {
+  const t = activeTab();
+  const name = t ? t.name : currentFileName;
+  for (const id of ['fileName', 'expFileName']) {
     const el = $(id);
     if (el) el.textContent = name;
   }
 }
+function setCurrentFileName(name) {
+  if (!name) return;
+  currentFileName = name;
+  const t = activeTab();
+  if (t) t.name = name;
+  updateFileLabels();
+  renderTabs();
+}
+function persistTabs() {
+  try {
+    localStorage.setItem(TABS_KEY, JSON.stringify({ tabs, activeId: activeTabId, seq: tabSeq }));
+    const t = activeTab();
+    localStorage.setItem('comfyc-editor-source', t ? t.buffer : '');
+  } catch (e) {}
+}
+function renderTabs() {
+  const box = $('tabList');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const t of tabs) {
+    const el = document.createElement('div');
+    el.className = 'edtab' + (t.id === activeTabId ? ' active' : '') + (isTabStale(t) ? ' dirty' : '');
+    el.title = t.name;
+    el.setAttribute('role', 'tab');
+    el.setAttribute('aria-selected', t.id === activeTabId ? 'true' : 'false');
+    const dot = document.createElement('span');
+    dot.className = 'edtabDot';
+    dot.setAttribute('aria-hidden', 'true');
+    el.appendChild(dot);
+    const label = document.createElement('span');
+    label.textContent = t.name;
+    el.appendChild(label);
+    const close = document.createElement('span');
+    close.className = 'edtabClose';
+    close.textContent = '×';
+    close.title = 'Close tab';
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeTab(t.id); });
+    el.appendChild(close);
+    el.addEventListener('click', () => activateTab(t.id));
+    el.addEventListener('auxclick', (e) => { if (e.button === 1) closeTab(t.id); });
+    box.appendChild(el);
+  }
+}
+function activateTab(id) {
+  syncActiveTabBuffer();
+  const next = tabs.find(t => t.id === id);
+  if (!next) return;
+  activeTabId = id;
+  const t = activeTab();
+  currentFileName = t.name;
+  sourceEl.value = t.buffer || '';
+  hlDiagRanges = [];
+  updateFileLabels();
+  updateGutter();
+  scheduleHighlight();
+  try { sourceEl.setSelectionRange(t.cursor || 0, t.cursor || 0); } catch (e) {}
+  updateCursor();
+  refreshStaleForActive();
+  renderTabs();
+  persistTabs();
+  scheduleCheck();
+}
+function openTab(name, buffer) {
+  const existing = tabs.find(t => t.name === name);
+  if (existing) {
+    existing.buffer = buffer;
+    activateTab(existing.id);
+    return existing;
+  }
+  tabSeq += 1;
+  const t = { id: 'tab-' + tabSeq, name, buffer: buffer || '', builtSource: null, cursor: 0 };
+  tabs.push(t);
+  activateTab(t.id);
+  return t;
+}
+function closeTab(id) {
+  const idx = tabs.findIndex(t => t.id === id);
+  if (idx < 0) return;
+  const t = tabs[idx];
+  if (isTabStale(t) && !confirm('このタブにはビルド後に変更された内容があります。閉じますか？')) return;
+  const wasActive = id === activeTabId;
+  tabs.splice(idx, 1);
+  if (!tabs.length) {
+    tabSeq += 1;
+    tabs.push({ id: 'tab-' + tabSeq, name: 'untitled-' + tabSeq + '.chanpuru', buffer: '', builtSource: null, cursor: 0 });
+    activeTabId = tabs[0].id;
+    activateTab(activeTabId);
+    return;
+  }
+  if (wasActive) {
+    activateTab(tabs[Math.min(idx, tabs.length - 1)].id);
+  } else {
+    renderTabs();
+    persistTabs();
+  }
+}
+function newUntitledTab() {
+  tabSeq += 1;
+  let n = tabSeq;
+  let name = 'untitled-' + n + '.chanpuru';
+  while (tabs.some(t => t.name === name)) { n += 1; name = 'untitled-' + n + '.chanpuru'; }
+  const t = { id: 'tab-' + tabSeq, name, buffer: '', builtSource: null, cursor: 0 };
+  tabs.push(t);
+  activateTab(t.id);
+  sourceEl.focus();
+}
+function restoreTabs() {
+  try {
+    const raw = localStorage.getItem(TABS_KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (data && Array.isArray(data.tabs) && data.tabs.length) {
+        tabs = data.tabs;
+        tabSeq = data.seq || tabs.length;
+        activeTabId = data.activeId;
+        if (!activeTab()) activeTabId = tabs[0].id;
+        return;
+      }
+    }
+  } catch (e) {}
+  let initial = '';
+  try { initial = localStorage.getItem('comfyc-editor-source') || ''; } catch (e) {}
+  tabSeq = 1;
+  const t = { id: 'tab-1', name: 'workflow.chanpuru', buffer: initial || SAMPLE, builtSource: null, cursor: 0 };
+  tabs = [t];
+  activeTabId = t.id;
+}
 
 // ---------- persistence ----------
 function saveLocal() {
+  syncActiveTabBuffer();
+  persistTabs();
   try {
-    localStorage.setItem('comfyc-editor-source', sourceEl.value);
     localStorage.setItem('comfyc-editor-server', $('server').value);
     localStorage.setItem('comfyc-editor-project', $('projectDir').value);
   } catch (e) {}
 }
 function restoreLocal() {
   try {
-    const s = localStorage.getItem('comfyc-editor-source');
-    if (s !== null) sourceEl.value = s;
     const srv = localStorage.getItem('comfyc-editor-server');
     if (srv) $('server').value = srv;
     const prj = localStorage.getItem('comfyc-editor-project');
@@ -606,14 +756,6 @@ document.querySelectorAll('.expArtifact').forEach(b => {
   b.addEventListener('click', () => { currentOut = b.dataset.art; renderOutput(); showTab('artifacts'); });
 });
 
-// サンプル/ファイルの読み込みなど、プログラム的にソースを差し替えたときも
-// ビルド済み成果物は古いものとして扱う (input イベントを経ないため)。
-function markSourceReplaced() {
-  if (outputs.prompt && !outputStale) {
-    outputStale = true;
-    setBuildStale(true);
-  }
-}
 function setBuildStale(stale) {
   const cb = $('compileBtn');
   cb.classList.toggle('stale', stale);
@@ -628,10 +770,12 @@ function setBuildStale(stale) {
 // (古い outputs.recipe を送ってしまう事故を防ぐ)。
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
 async function compile(showOutput) {
+  const sentSource = sourceEl.value;
+  const sentTab = activeTab();
   let ok = false, data = null;
   try {
     ({ ok, data } = await postJson('/api/compile', {
-      source: sourceEl.value, workflow: true, recipe: true, ...projectFields(),
+      source: sentSource, workflow: true, recipe: true, ...projectFields(),
     }));
   } catch (e) {
     reportNetError(e);
@@ -645,8 +789,10 @@ async function compile(showOutput) {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
-  outputStale = false;
-  setBuildStale(false);
+  if (sentTab) sentTab.builtSource = sentSource;
+  refreshStaleForActive();
+  renderTabs();
+  persistTabs();
   renderOutput();
   if (showOutput !== false) showTab('artifacts');
   return data;
@@ -1090,14 +1236,7 @@ $('sampleSelect').addEventListener('change', (e) => {
   e.target.value = '';
   const s = samplesCache.find(x => x.file === file);
   if (!s) return;
-  sourceEl.value = s.source;
-  setCurrentFileName(s.file);
-  markSourceReplaced();
-  saveLocal();
-  updateGutter();
-  hlDiagRanges = [];
-  scheduleHighlight();
-  scheduleCheck();
+  openTab(s.file, s.source);
   sourceEl.focus();
 });
 
@@ -1383,11 +1522,9 @@ sourceEl.addEventListener('input', () => {
   hideHover();
   scheduleHighlight();
   scheduleCheck();
-  if (outputs.prompt && !outputStale) {
-    // ビルド後に編集されたら主ボタンを目立たせて再ビルドを促す
-    outputStale = true;
-    setBuildStale(true);
-  }
+  // ビルド後に編集されたら主ボタンとタブを目立たせて再ビルドを促す
+  refreshStaleForActive();
+  renderTabs();
   if (compSuppress) { compSuppress = false; }
   else if (completionWanted()) scheduleCompletion();
   else closeComp();
@@ -1696,16 +1833,10 @@ sourceEl.addEventListener('keydown', (e) => {
 $('openFile').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   if (!f) return;
-  sourceEl.value = await f.text();
-  setCurrentFileName(f.name);
-  markSourceReplaced();
-  saveLocal();
-  updateGutter();
-  hlDiagRanges = [];
-  scheduleHighlight();
-  scheduleCheck();
+  openTab(f.name, await f.text());
 });
 $('downloadBtn').addEventListener('click', () => downloadText(currentFileName, sourceEl.value));
+$('newTabBtn').addEventListener('click', newUntitledTab);
 
 $('formatBtn').addEventListener('click', async () => {
   let ok = false, data = null;
@@ -1719,6 +1850,8 @@ $('formatBtn').addEventListener('click', async () => {
   if (ok && data && typeof data.source === 'string') {
     sourceEl.value = data.source;
     saveLocal();
+    refreshStaleForActive();
+    renderTabs();
     updateGutter();
     hlDiagRanges = [];
     scheduleHighlight();
@@ -2033,7 +2166,11 @@ fetch('/api/project').then(r => r.json()).then(data => {
     scheduleCheck();
   }
 }).catch(() => {});
-if (!sourceEl.value) sourceEl.value = SAMPLE;
+restoreTabs();
+sourceEl.value = activeTab() ? activeTab().buffer : SAMPLE;
+if (activeTab()) currentFileName = activeTab().name;
+updateFileLabels();
+renderTabs();
 updateGutter();
 updateCursor();
 refreshSchemaInfo();
