@@ -1083,10 +1083,38 @@ fn infer_typed(
             }
             let bt = infer_typed(base, bindings, file, schema, aliases, depth + 1, seen)?;
             match bt.unraw().clone() {
-                Ty::Record(fields) => fields
-                    .iter()
-                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
-                    .map(|(_, t)| t.clone()),
+                Ty::Tuple(elems) => name
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|pos| elems.get(pos).cloned()),
+                Ty::Record(fields) => {
+                    if let Ok(pos) = name.parse::<usize>() {
+                        fields.get(pos).map(|(_, t)| t.clone())
+                    } else {
+                        fields
+                            .iter()
+                            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                            .map(|(_, t)| t.clone())
+                    }
+                }
+                _ => None,
+            }
+        }
+        ExprKind::Tuple(elems) => {
+            let mut tys = Vec::new();
+            for e in elems {
+                tys.push(infer_typed(e, bindings, file, schema, aliases, depth + 1, seen)?);
+            }
+            Some(Ty::Tuple(tys))
+        }
+        ExprKind::Index { base, index } => {
+            let bt = infer_typed(base, bindings, file, schema, aliases, depth + 1, seen)?;
+            match bt.unraw().clone() {
+                Ty::List(inner) => Some((*inner).clone()),
+                Ty::Tuple(elems) => match &index.kind {
+                    ExprKind::Int(i) if *i >= 0 => elems.get(*i as usize).cloned(),
+                    _ => None,
+                },
                 _ => None,
             }
         }
@@ -2549,6 +2577,12 @@ fn infer_field_ty(
     // ノード呼び出しの出力フィールド
     if let Some(class) = call_class_of(base, bindings, file, schema, aliases) {
         if let Some(ns) = schema.and_then(|s| s.get(&class)) {
+            // 位置アクセス `.0` / `.1` (出力順)。
+            if let Ok(pos) = field.parse::<usize>() {
+                if let Some(ty) = ns.outputs.get(pos) {
+                    return Some(ty.clone());
+                }
+            }
             if ns.outputs.len() == 1 {
                 if ns
                     .output_names
@@ -2686,6 +2720,31 @@ fn infer_ty(
                 })
                 .collect();
             Some(format!("{{{}}}", parts.join(", ")))
+        }
+        ExprKind::Tuple(elems) => {
+            let parts: Vec<String> = elems
+                .iter()
+                .map(|e| {
+                    infer_ty(e, bindings, file, schema, aliases, depth + 1, seen)
+                        .unwrap_or_else(|| "?".to_owned())
+                })
+                .collect();
+            Some(format!("({})", parts.join(", ")))
+        }
+        ExprKind::Index { base, index } => {
+            let bt = infer_ty(base, bindings, file, schema, aliases, depth + 1, seen)?;
+            if let Some(inner) = bt.strip_prefix("list<").and_then(|s| s.strip_suffix('>')) {
+                return Some(inner.to_owned());
+            }
+            if bt.starts_with('(') {
+                if let ExprKind::Int(i) = &index.kind {
+                    if *i >= 0 {
+                        let inner = bt.trim_start_matches('(').trim_end_matches(')');
+                        return inner.split(", ").nth(*i as usize).map(str::to_owned);
+                    }
+                }
+            }
+            None
         }
         ExprKind::Range { start, .. } => {
             match infer_ty(start, bindings, file, schema, aliases, depth + 1, seen).as_deref() {

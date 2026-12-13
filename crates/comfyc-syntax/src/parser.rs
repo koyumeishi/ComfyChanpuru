@@ -766,6 +766,44 @@ impl Lowerer {
                 }
                 ExprKind::Record(fields)
             }
+            SyntaxKind::TupleExpr => {
+                let items = elems
+                    .iter()
+                    .filter(|e| {
+                        !matches!(
+                            token_kind(e),
+                            Some(SyntaxKind::LParen)
+                                | Some(SyntaxKind::RParen)
+                                | Some(SyntaxKind::Comma)
+                        )
+                    })
+                    .map(|e| self.expr(e.clone()))
+                    .collect();
+                ExprKind::Tuple(items)
+            }
+            SyntaxKind::IndexExpr => {
+                let expr_elems: Vec<_> = elems
+                    .iter()
+                    .filter(|e| {
+                        !matches!(
+                            token_kind(e),
+                            Some(SyntaxKind::LBracket) | Some(SyntaxKind::RBracket)
+                        )
+                    })
+                    .collect();
+                let base = expr_elems
+                    .first()
+                    .map(|e| self.expr((*e).clone()))
+                    .unwrap_or_else(|| self.dummy_expr(span));
+                let index = expr_elems
+                    .get(1)
+                    .map(|e| self.expr((*e).clone()))
+                    .unwrap_or_else(|| self.dummy_expr(span));
+                ExprKind::Index {
+                    base: Box::new(base),
+                    index: Box::new(index),
+                }
+            }
             SyntaxKind::ListExpr => {
                 let items = elems
                     .iter()

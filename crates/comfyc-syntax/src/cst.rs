@@ -80,6 +80,8 @@ pub enum SyntaxKind {
     ListExpr,
     RecordExpr,
     ParenExpr,
+    TupleExpr,
+    IndexExpr,
     ArgList,
     Arg,
     Attr,
@@ -916,7 +918,8 @@ impl Builder {
         loop {
             if self.at(SyntaxKind::Dot) {
                 self.bump();
-                if self.at_name() {
+                // フィールド名に加えて tuple/record の位置アクセス `.0` も受ける。
+                if self.at_name() || self.at(SyntaxKind::Int) {
                     self.bump();
                     self.green
                         .start_node_at(checkpoint, raw_kind(SyntaxKind::FieldExpr));
@@ -926,6 +929,15 @@ impl Builder {
                 let span = self.cur_span();
                 self.err("CCP0101", span, "expected field name after '.'");
                 break;
+            }
+            if self.at(SyntaxKind::LBracket) {
+                self.bump();
+                self.expr(0);
+                let _ = self.expect(SyntaxKind::RBracket);
+                self.green
+                    .start_node_at(checkpoint, raw_kind(SyntaxKind::IndexExpr));
+                self.green.finish_node();
+                continue;
             }
             if self.at(SyntaxKind::LParen) {
                 self.arg_list();
@@ -995,11 +1007,30 @@ impl Builder {
                 self.bump();
             }
             Some(SyntaxKind::LParen) => {
-                self.start(SyntaxKind::ParenExpr);
+                // '(' expr ')' は括弧、カンマがあればタプルリテラル `(a, b)`。
+                let checkpoint = self.green.checkpoint();
                 self.bump();
                 self.expr(0);
-                let _ = self.expect(SyntaxKind::RParen);
-                self.finish();
+                if self.eat(SyntaxKind::Comma) {
+                    loop {
+                        if self.at(SyntaxKind::RParen) || self.at_eof() {
+                            break;
+                        }
+                        self.expr(0);
+                        if !self.eat(SyntaxKind::Comma) {
+                            break;
+                        }
+                    }
+                    let _ = self.expect(SyntaxKind::RParen);
+                    self.green
+                        .start_node_at(checkpoint, raw_kind(SyntaxKind::TupleExpr));
+                    self.green.finish_node();
+                } else {
+                    let _ = self.expect(SyntaxKind::RParen);
+                    self.green
+                        .start_node_at(checkpoint, raw_kind(SyntaxKind::ParenExpr));
+                    self.green.finish_node();
+                }
             }
             Some(SyntaxKind::LBracket) => {
                 self.start(SyntaxKind::ListExpr);

@@ -194,7 +194,11 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<CallRef>) {
             }
         }
         ExprKind::Field { base, .. } => collect_calls_expr(base, out),
-        ExprKind::List(items) => {
+        ExprKind::Index { base, index } => {
+            collect_calls_expr(base, out);
+            collect_calls_expr(index, out);
+        }
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
             for it in items {
                 collect_calls_expr(it, out);
             }
@@ -357,7 +361,11 @@ fn expr_has_output(
                 .any(|a| expr_has_output(&a.value, decls, schema, visited))
         }
         ExprKind::Field { base, .. } => expr_has_output(base, decls, schema, visited),
-        ExprKind::List(items) => items
+        ExprKind::Index { base, index } => {
+            expr_has_output(base, decls, schema, visited)
+                || expr_has_output(index, decls, schema, visited)
+        }
+        ExprKind::List(items) | ExprKind::Tuple(items) => items
             .iter()
             .any(|it| expr_has_output(it, decls, schema, visited)),
         ExprKind::Record(fields) => fields
@@ -1441,7 +1449,41 @@ impl<'a> Checker<'a> {
             } => {
                 let bt = self.check_expr(base, env);
                 match bt.ty.unraw().clone() {
+                    Ty::Tuple(elems) => {
+                        // tuple の位置アクセス `.0` / `.1` (Rust 流)。
+                        match name.parse::<usize>() {
+                            Ok(pos) if pos < elems.len() => Typed::new(elems[pos].clone()),
+                            _ => {
+                                self.diag(
+                                    "CCP0313",
+                                    *name_span,
+                                    format!(
+                                        "tuple has no element `{name}` (length {})",
+                                        elems.len()
+                                    ),
+                                );
+                                Typed::unknown()
+                            }
+                        }
+                    }
                     Ty::Record(fields) => {
+                        // 数値フィールドは宣言順の位置アクセス (`.0` = 先頭フィールド)。
+                        if let Ok(pos) = name.parse::<usize>() {
+                            return match fields.get(pos) {
+                                Some((_, fty)) => Typed::new(fty.clone()),
+                                None => {
+                                    self.diag(
+                                        "CCP0313",
+                                        *name_span,
+                                        format!(
+                                            "record has no field `{name}` ({} fields)",
+                                            fields.len()
+                                        ),
+                                    );
+                                    Typed::unknown()
+                                }
+                            };
+                        }
                         match fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
                             Some((_, fty)) => Typed::new(fty.clone()),
                             None => {
@@ -1550,6 +1592,84 @@ impl<'a> Checker<'a> {
                     tys.push((name.clone(), t.ty));
                 }
                 Typed::new(Ty::Record(tys))
+            }
+            ExprKind::Tuple(elems) => {
+                let tys: Vec<Ty> = elems.iter().map(|e| self.check_expr(e, env).ty).collect();
+                Typed::new(Ty::Tuple(tys))
+            }
+            ExprKind::Index { base, index } => {
+                let bt = self.check_expr(base, env);
+                let it = self.check_expr(index, env);
+                let idx_const = match &it.konst {
+                    Some(ConstValue::Int(i)) => Some(*i),
+                    _ => None,
+                };
+                if idx_const.is_none() && !matches!(it.ty.unraw(), Ty::Unknown) {
+                    self.diag(
+                        "CCP0314",
+                        index.span,
+                        "list/tuple index must be a constant integer".to_owned(),
+                    );
+                    return Typed::unknown();
+                }
+                match bt.ty.unraw().clone() {
+                    Ty::List(inner) => {
+                        if let Some(i) = idx_const {
+                            if i < 0 {
+                                self.diag(
+                                    "CCP0313",
+                                    index.span,
+                                    format!("list index {i} is out of range"),
+                                );
+                                return Typed::unknown();
+                            }
+                            if let Some(ConstValue::List(items)) = &bt.konst {
+                                if (i as usize) >= items.len() {
+                                    self.diag(
+                                        "CCP0313",
+                                        index.span,
+                                        format!(
+                                            "list index {i} is out of range (length {})",
+                                            items.len()
+                                        ),
+                                    );
+                                    return Typed::unknown();
+                                }
+                                return Typed::constant(
+                                    (*inner).clone(),
+                                    items[i as usize].clone(),
+                                );
+                            }
+                        }
+                        Typed::new(*inner)
+                    }
+                    Ty::Tuple(elems) => match idx_const {
+                        Some(i) if i >= 0 && (i as usize) < elems.len() => {
+                            Typed::new(elems[i as usize].clone())
+                        }
+                        Some(i) => {
+                            self.diag(
+                                "CCP0313",
+                                index.span,
+                                format!(
+                                    "tuple index {i} is out of range (length {})",
+                                    elems.len()
+                                ),
+                            );
+                            Typed::unknown()
+                        }
+                        None => Typed::unknown(),
+                    },
+                    Ty::Unknown => Typed::unknown(),
+                    other => {
+                        self.diag(
+                            "CCP0313",
+                            index.span,
+                            format!("`{other}` is not indexable (expected list or tuple)"),
+                        );
+                        Typed::unknown()
+                    }
+                }
             }
             ExprKind::Unary { op, expr: inner } => {
                 let t = self.check_expr(inner, env);
@@ -2544,6 +2664,36 @@ impl<'a> Checker<'a> {
                     }
                 }
                 PureEval::Runtime
+            }
+            ExprKind::Tuple(elems) => {
+                // タプルも ConstValue に表現が無いため Record と同じ扱い。
+                for e in elems {
+                    match self.eval_pure(e, env, depth) {
+                        PureEval::Value(_) | PureEval::Runtime => {}
+                        other => return other,
+                    }
+                }
+                PureEval::Runtime
+            }
+            ExprKind::Index { base, index } => {
+                let b = self.eval_pure(base, env, depth);
+                let i = self.eval_pure(index, env, depth);
+                match (b, i) {
+                    (PureEval::Value(ConstValue::List(items)), PureEval::Value(ConstValue::Int(n))) => {
+                        if n >= 0 {
+                            match items.get(n as usize) {
+                                Some(v) => PureEval::Value(v.clone()),
+                                None => PureEval::Runtime,
+                            }
+                        } else {
+                            PureEval::Runtime
+                        }
+                    }
+                    (PureEval::Failed(e), _) => PureEval::Failed(e),
+                    (_, PureEval::Failed(e)) => PureEval::Failed(e),
+                    (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
+                    _ => PureEval::Runtime,
+                }
             }
             ExprKind::Range {
                 start,

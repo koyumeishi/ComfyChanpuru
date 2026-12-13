@@ -271,6 +271,29 @@ pub graph g() {
 }
 
 #[test]
+fn tuple_positional_and_list_index_access() {
+    // tuple の `.0` と list の `[i]` で要素を取り出せる (どちらも IMAGE)。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let pair = (img, img);
+    let xs = [img, pair.1];
+    xs[0]
+}
+"#;
+    let diags = check(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.code != "CCP0401" && d.code != "CCP0313"),
+        "diags: {diags:?}"
+    );
+}
+
+#[test]
 fn return_latent_without_sink_is_ccp0401() {
     // 戻り値がファイル出力でない型なら従来どおり CCP0401。
     let src = r#"use comfy.std as n;

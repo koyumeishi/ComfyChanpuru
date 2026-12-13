@@ -485,6 +485,78 @@ pub graph g() {
 }
 
 #[test]
+fn tuple_positional_access_lowering() {
+    // `(a, b).0` は先頭要素を指す (Rust 流の位置アクセス)。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let pair = (img, n.ImageSharpen(image = img, sharpen_radius = 1));
+    pair.0
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let pv = node(&graph, "PreviewImage");
+    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    // pair.0 は img (VAEDecode) を指すので、Sharpen は到達不能として落ちる。
+    assert!(nodes_of(&graph, "ImageSharpen").is_empty());
+}
+
+#[test]
+fn tuple_return_gets_auto_preview_per_element() {
+    let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let up = n.ImageSharpen(image = img, sharpen_radius = 1);
+    (img, up)
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    assert_eq!(nodes_of(&graph, "PreviewImage").len(), 2);
+}
+
+#[test]
+fn list_index_lowering() {
+    // `xs[1]` はリストの2番目の要素を指す。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let xs = [img, n.ImageSharpen(image = img, sharpen_radius = 1)];
+    xs[1]
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let pv = node(&graph, "PreviewImage");
+    // Preview の入力は ImageSharpen (xs[1]) を指す。
+    match pv.inputs.get("images") {
+        Some(InputValue::Link { node, .. }) => {
+            assert!(node.contains("ImageSharpen"), "link: {node}");
+        }
+        other => panic!("unexpected preview input: {other:?}"),
+    }
+}
+
+#[test]
 fn unreachable_nodes_are_pruned_with_ccp0402() {
     let src = r#"use comfy.std as n;
 

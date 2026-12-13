@@ -205,6 +205,11 @@ pub(crate) const SAMPLES: &[(&str, &str, &str)] = &[
         "recipe_toggle.chanpuru",
         include_str!("../../../examples/recipe_toggle.chanpuru"),
     ),
+    (
+        "list とバッチの変換 (ImageBatch / ImageFromBatch)",
+        "batch_list.chanpuru",
+        include_str!("../../../examples/batch_list.chanpuru"),
+    ),
 ];
 
 pub(crate) fn handle_samples(request: Request) {

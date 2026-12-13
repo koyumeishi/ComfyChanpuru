@@ -550,6 +550,34 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 s
             }
         }
+        ExprKind::Tuple(items) => {
+            let parts: Vec<String> = items.iter().map(|e| fmt_expr(e, indent)).collect();
+            // 1要素タプルは末尾カンマが無いと括弧に戻るため必ず付ける。
+            let suffix = if items.len() == 1 { "," } else { "" };
+            let inline = format!("({}{suffix})", parts.join(", "));
+            if indent + inline.chars().count() <= MAX_LINE && !inline.contains('\n') {
+                inline
+            } else {
+                let mut s = "(".to_owned();
+                for e in items {
+                    s.push('\n');
+                    s.push_str(&spaces(indent + INDENT));
+                    s.push_str(&fmt_expr(e, indent + INDENT));
+                    s.push(',');
+                }
+                s.push('\n');
+                s.push_str(&spaces(indent));
+                s.push(')');
+                s
+            }
+        }
+        ExprKind::Index { base, index } => {
+            format!(
+                "{}[{}]",
+                fmt_operand(base, indent, 8, Side::Left),
+                fmt_expr(index, indent)
+            )
+        }
         ExprKind::Range {
             start,
             end,

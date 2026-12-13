@@ -187,6 +187,13 @@ pub enum ExprKind {
         args: Vec<Arg>,
     },
     List(Vec<Expr>),
+    /// タプルリテラル `(a, b)` (単独の `(a)` は括弧として消える)。
+    Tuple(Vec<Expr>),
+    /// 添字 `base[index]` (list / tuple の定数インデックス)。
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
     /// レコードリテラル `{field: expr, ...}` (`fn` の複数戻り値などに使う)。
     /// フィールド名・その Span・値式の組を宣言順に保持する。
     Record(Vec<(String, Span, Expr)>),

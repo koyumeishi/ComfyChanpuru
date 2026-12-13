@@ -227,6 +227,8 @@ enum Value {
     Record(Vec<(String, Value)>),
     /// list リテラル (autogrow 入力用)。定数だけの場合は Const(List) になる。
     Handles(Vec<Value>),
+    /// タプルリテラル `(a, b)` の値。
+    Tuple(Vec<Value>),
     /// graph の param (index は Param.index)
     Param(u32),
     /// color param (型 `color`)。`format` は `.to_str(fmt = ...)` の指定。
@@ -681,6 +683,11 @@ impl<'a> Builder<'a> {
                         collect(v, out);
                     }
                 }
+                Value::Tuple(items) => {
+                    for item in items {
+                        collect(item, out);
+                    }
+                }
                 _ => {}
             }
         }
@@ -953,7 +960,35 @@ impl<'a> Builder<'a> {
             } => {
                 let bv = self.eval_expr(base, env, None);
                 match bv {
+                    Value::Tuple(items) => {
+                        // tuple の位置アクセス `.0` / `.1` (Rust 流)。
+                        match name.parse::<usize>() {
+                            Ok(pos) if pos < items.len() => items[pos].clone(),
+                            _ => {
+                                self.diag(
+                                    "CCP0313",
+                                    *name_span,
+                                    format!("tuple has no element `{name}`"),
+                                );
+                                Value::Unit
+                            }
+                        }
+                    }
                     Value::Record(fields) => {
+                        // 数値フィールドは宣言順の位置アクセス。
+                        if let Ok(pos) = name.parse::<usize>() {
+                            return match fields.get(pos) {
+                                Some((_, v)) => v.clone(),
+                                None => {
+                                    self.diag(
+                                        "CCP0313",
+                                        *name_span,
+                                        format!("no field `{name}`"),
+                                    );
+                                    Value::Unit
+                                }
+                            };
+                        }
                         match fields.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
                             Some((_, v)) => v.clone(),
                             None => {
@@ -1015,6 +1050,79 @@ impl<'a> Builder<'a> {
                     out.push((name.clone(), v));
                 }
                 Value::Record(out)
+            }
+            ExprKind::Tuple(elems) => {
+                let items: Vec<Value> =
+                    elems.iter().map(|e| self.eval_expr(e, env, None)).collect();
+                Value::Tuple(items)
+            }
+            ExprKind::Index { base, index } => {
+                let bv = self.eval_expr(base, env, None);
+                let iv = self.eval_expr(index, env, None);
+                let pos = match &iv {
+                    Value::Const(ConstValue::Int(i)) => Some(*i),
+                    _ => None,
+                };
+                let Some(i) = pos else {
+                    self.diag(
+                        "CCP0314",
+                        index.span,
+                        "list/tuple index must be a constant integer".to_owned(),
+                    );
+                    return Value::Unit;
+                };
+                if i < 0 {
+                    self.diag(
+                        "CCP0313",
+                        index.span,
+                        format!("list index {i} is out of range"),
+                    );
+                    return Value::Unit;
+                }
+                let i = i as usize;
+                match bv {
+                    Value::Const(ConstValue::List(items)) => match items.get(i) {
+                        Some(c) => Value::Const(c.clone()),
+                        None => {
+                            self.diag(
+                                "CCP0313",
+                                index.span,
+                                format!("list index {i} is out of range (length {})", items.len()),
+                            );
+                            Value::Unit
+                        }
+                    },
+                    Value::Handles(items) | Value::Tuple(items) => match items.get(i) {
+                        Some(v) => v.clone(),
+                        None => {
+                            self.diag(
+                                "CCP0313",
+                                index.span,
+                                format!("index {i} is out of range (length {})", items.len()),
+                            );
+                            Value::Unit
+                        }
+                    },
+                    Value::Record(fields) => match fields.get(i) {
+                        Some((_, v)) => v.clone(),
+                        None => {
+                            self.diag(
+                                "CCP0313",
+                                index.span,
+                                format!("index {i} is out of range (length {})", fields.len()),
+                            );
+                            Value::Unit
+                        }
+                    },
+                    _ => {
+                        self.diag(
+                            "CCP0313",
+                            index.span,
+                            "value is not indexable (expected list or tuple)".to_owned(),
+                        );
+                        Value::Unit
+                    }
+                }
             }
             ExprKind::Unary { op, expr: inner } => {
                 let v = self.eval_expr(inner, env, None);
@@ -1889,7 +1997,9 @@ fn input_value_for(value: &Value, spec_kind: Option<&InputKind>) -> InputValue {
             node: node.clone(),
             slot: *slot,
         },
-        Value::Record(_) | Value::Unit | Value::Handles(_) => InputValue::Defaulted,
+        Value::Record(_) | Value::Unit | Value::Handles(_) | Value::Tuple(_) => {
+            InputValue::Defaulted
+        }
         Value::Param(i) => InputValue::Param {
             index: *i,
             format: None,
