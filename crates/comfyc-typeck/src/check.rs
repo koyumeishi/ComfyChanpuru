@@ -661,18 +661,19 @@ impl<'a> Checker<'a> {
         let trailing = self.check_block(&d.body, &mut env);
 
         if d.kind == DeclKind::Graph && self.output_count == 0 {
-            // 戻り値が IMAGE/AUDIO でシンク用 Preview ノードがスキーマにある場合は、
-            // 低下時に自動でシンクを合成するため診断しない (SaveImage の冗長呼び出しを不要にする)。
+            // 戻り値が IMAGE/AUDIO (またはその list) でシンク用 Preview ノードが
+            // スキーマにある場合は、低下時に自動でシンクを合成するため診断しない
+            // (SaveImage の冗長呼び出しを不要にする)。
+            let elem_sinkable = |ty: &Ty| match ty.unraw() {
+                Ty::Socket(name) if name == "IMAGE" => self.schema.get("PreviewImage").is_some(),
+                Ty::Socket(name) if name == "AUDIO" => self.schema.get("PreviewAudio").is_some(),
+                _ => false,
+            };
             let auto_sink = match &trailing {
-                Some((typed, _)) => match typed.ty.unraw() {
-                    Ty::Socket(name) if name == "IMAGE" => {
-                        self.schema.get("PreviewImage").is_some()
-                    }
-                    Ty::Socket(name) if name == "AUDIO" => {
-                        self.schema.get("PreviewAudio").is_some()
-                    }
-                    _ => false,
-                },
+                Some((typed, _)) => {
+                    elem_sinkable(&typed.ty)
+                        || matches!(typed.ty.unraw(), Ty::List(inner) if elem_sinkable(inner))
+                }
                 None => false,
             };
             if !auto_sink {

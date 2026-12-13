@@ -234,6 +234,25 @@ pub graph g() -> Image {
 }
 
 #[test]
+fn return_list_image_without_sink_is_not_ccp0401() {
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> list<Image> {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let up = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    [img, up]
+}
+"#;
+    let diags = check(src);
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0401"),
+        "unexpected CCP0401: {diags:?}"
+    );
+}
+
+#[test]
 fn return_latent_without_sink_is_ccp0401() {
     // 戻り値がファイル出力でない型なら従来どおり CCP0401。
     let src = r#"use comfy.std as n;

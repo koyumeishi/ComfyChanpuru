@@ -429,6 +429,31 @@ pub graph g() -> Image {
 }
 
 #[test]
+fn return_list_image_without_sink_gets_auto_preview_per_element() {
+    // `list<Image>` の戻り値は要素ごとに PreviewImage が合成され、複数画像の出力になる。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> list<Image> {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let up = n.ImageSharpen(image = img, sharpen_radius = 1);
+    [img, up]
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let previews = nodes_of(&graph, "PreviewImage");
+    assert_eq!(previews.len(), 2, "outputs: {:?}", graph.outputs);
+    for pv in &previews {
+        assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    }
+}
+
+#[test]
 fn unreachable_nodes_are_pruned_with_ccp0402() {
     let src = r#"use comfy.std as n;
 

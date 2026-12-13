@@ -659,39 +659,57 @@ impl<'a> Builder<'a> {
         (graph, std::mem::take(&mut self.diags))
     }
 
-    /// 出力ノード呼び出しが一切無く、戻り値が IMAGE/AUDIO のノード出力なら、
-    /// 対応する Preview ノードを合成してグラフのシンクにする。
+    /// 出力ノード呼び出しが一切無く、戻り値が IMAGE/AUDIO のノード出力
+    /// (またはその list) なら、要素ごとに Preview ノードを合成してグラフの
+    /// シンクにする (`list<Image>` は複数画像の出力になる)。
     /// (型検査 CCP0401 の抑制条件と対になる。VIDEO/TEXT 等は従来どおり明示シンクが必要。)
     fn auto_sink_return(&mut self, value: Option<Value>) {
         if !self.outputs.is_empty() {
             return;
         }
-        let Some(Value::Handle { node, slot }) = value else {
-            return;
-        };
-        let Some(ty) = self.resolved_output_type(&node, slot, 0) else {
-            return;
-        };
-        let (sink_class, input_name) = match ty.as_str() {
-            "IMAGE" => ("PreviewImage", "images"),
-            "AUDIO" => ("PreviewAudio", "audio"),
+        let mut handles: Vec<(String, u32)> = Vec::new();
+        match value {
+            Some(Value::Handle { node, slot }) => handles.push((node, slot)),
+            Some(Value::Handles(items)) => {
+                for item in items {
+                    if let Value::Handle { node, slot } = item {
+                        handles.push((node, slot));
+                    }
+                }
+            }
             _ => return,
-        };
-        if self.schema.get(sink_class).is_none() {
-            return;
         }
-        let id = self.next_id(sink_class);
-        let mut inputs = std::collections::BTreeMap::new();
-        inputs.insert(
-            input_name.to_owned(),
-            InputValue::Link { node, slot },
-        );
-        self.nodes.push(Node {
-            id: id.clone(),
-            class: sink_class.to_owned(),
-            inputs,
-        });
-        self.outputs.push(id);
+        let mut seen: Vec<(String, u32, String)> = Vec::new();
+        for (node, slot) in handles {
+            let Some(ty) = self.resolved_output_type(&node, slot, 0) else {
+                continue;
+            };
+            let (sink_class, input_name) = match ty.as_str() {
+                "IMAGE" => ("PreviewImage", "images"),
+                "AUDIO" => ("PreviewAudio", "audio"),
+                _ => continue,
+            };
+            if self.schema.get(sink_class).is_none() {
+                continue;
+            }
+            let key = (node.clone(), slot, sink_class.to_owned());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let id = self.next_id(sink_class);
+            let mut inputs = std::collections::BTreeMap::new();
+            inputs.insert(
+                input_name.to_owned(),
+                InputValue::Link { node, slot },
+            );
+            self.nodes.push(Node {
+                id: id.clone(),
+                class: sink_class.to_owned(),
+                inputs,
+            });
+            self.outputs.push(id);
+        }
     }
 
     /// ノード出力スロットの実効型を返す。`COMFY_MATCHTYPE_V3` (スキーマ正規化後は
