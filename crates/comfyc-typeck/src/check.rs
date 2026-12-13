@@ -664,16 +664,22 @@ impl<'a> Checker<'a> {
             // 戻り値が IMAGE/AUDIO (またはその list) でシンク用 Preview ノードが
             // スキーマにある場合は、低下時に自動でシンクを合成するため診断しない
             // (SaveImage の冗長呼び出しを不要にする)。
-            let elem_sinkable = |ty: &Ty| match ty.unraw() {
-                Ty::Socket(name) if name == "IMAGE" => self.schema.get("PreviewImage").is_some(),
-                Ty::Socket(name) if name == "AUDIO" => self.schema.get("PreviewAudio").is_some(),
-                _ => false,
-            };
-            let auto_sink = match &trailing {
-                Some((typed, _)) => {
-                    elem_sinkable(&typed.ty)
-                        || matches!(typed.ty.unraw(), Ty::List(inner) if elem_sinkable(inner))
+            fn sinkable_ty(ty: &Ty, schema: &SchemaSet) -> bool {
+                match ty.unraw() {
+                    Ty::Socket(name) if name == "IMAGE" => {
+                        schema.get("PreviewImage").is_some()
+                    }
+                    Ty::Socket(name) if name == "AUDIO" => {
+                        schema.get("PreviewAudio").is_some()
+                    }
+                    Ty::List(inner) => sinkable_ty(inner, schema),
+                    Ty::Tuple(elems) => elems.iter().any(|t| sinkable_ty(t, schema)),
+                    Ty::Record(fields) => fields.iter().any(|(_, t)| sinkable_ty(t, schema)),
+                    _ => false,
                 }
+            }
+            let auto_sink = match &trailing {
+                Some((typed, _)) => sinkable_ty(&typed.ty, self.schema),
                 None => false,
             };
             if !auto_sink {

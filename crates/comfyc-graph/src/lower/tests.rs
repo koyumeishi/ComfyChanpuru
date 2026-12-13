@@ -454,6 +454,37 @@ pub graph g() -> list<Image> {
 }
 
 #[test]
+fn return_record_without_sink_gets_auto_preview_per_field() {
+    // record 戻り値はフィールドごとにシンクされ、IMAGE フィールドだけが Preview になる。
+    let src = r#"use comfy.std as n;
+
+pub graph g() {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let up = n.ImageSharpen(image = img, sharpen_radius = 1);
+    {left: img, right: up, raw: latent}
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let previews = nodes_of(&graph, "PreviewImage");
+    assert_eq!(previews.len(), 2, "outputs: {:?}", graph.outputs);
+    // latent フィールドはシンクされない (出力は Preview のみ)。
+    assert!(
+        graph
+            .outputs
+            .iter()
+            .all(|id| id.contains("PreviewImage")),
+        "outputs: {:?}",
+        graph.outputs
+    );
+}
+
+#[test]
 fn unreachable_nodes_are_pruned_with_ccp0402() {
     let src = r#"use comfy.std as n;
 

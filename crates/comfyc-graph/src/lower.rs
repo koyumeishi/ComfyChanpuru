@@ -660,24 +660,36 @@ impl<'a> Builder<'a> {
     }
 
     /// 出力ノード呼び出しが一切無く、戻り値が IMAGE/AUDIO のノード出力
-    /// (またはその list) なら、要素ごとに Preview ノードを合成してグラフの
-    /// シンクにする (`list<Image>` は複数画像の出力になる)。
+    /// (またはその list / record) なら、要素ごとに Preview ノードを合成して
+    /// グラフのシンクにする (`list<Image>` は複数画像の出力になる)。
     /// (型検査 CCP0401 の抑制条件と対になる。VIDEO/TEXT 等は従来どおり明示シンクが必要。)
     fn auto_sink_return(&mut self, value: Option<Value>) {
         if !self.outputs.is_empty() {
             return;
         }
         let mut handles: Vec<(String, u32)> = Vec::new();
-        match value {
-            Some(Value::Handle { node, slot }) => handles.push((node, slot)),
-            Some(Value::Handles(items)) => {
-                for item in items {
-                    if let Value::Handle { node, slot } = item {
-                        handles.push((node, slot));
+        fn collect(value: &Value, out: &mut Vec<(String, u32)>) {
+            match value {
+                Value::Handle { node, slot } => out.push((node.clone(), *slot)),
+                Value::Handles(items) => {
+                    for item in items {
+                        collect(item, out);
                     }
                 }
+                Value::Record(fields) => {
+                    for (_, v) in fields {
+                        collect(v, out);
+                    }
+                }
+                _ => {}
             }
-            _ => return,
+        }
+        match &value {
+            Some(v) => collect(v, &mut handles),
+            None => return,
+        }
+        if handles.is_empty() {
+            return;
         }
         let mut seen: Vec<(String, u32, String)> = Vec::new();
         for (node, slot) in handles {
