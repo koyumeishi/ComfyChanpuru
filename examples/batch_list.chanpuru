@@ -10,7 +10,7 @@ pub graph batch_list() -> list<Image> {
     let pair = (img, img);
     let joined = n.ImageBatch(image1 = pair.0, image2 = pair.1);
     [
-        n.ImageFromBatch(image = joined, batch_index = 0, length = 2),
-        n.ImageFromBatch(image = joined, batch_index = 1, length = 2),
+        n.ImageFromBatch(image = joined, batch_index = 0, length = 1),
+        n.ImageFromBatch(image = joined, batch_index = 1, length = 1),
     ]
 }
