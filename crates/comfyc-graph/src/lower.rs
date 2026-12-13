@@ -625,7 +625,15 @@ impl<'a> Builder<'a> {
             );
         }
 
-        self.lower_block(&decl.body, &mut env);
+        // 本体を実行し、末尾式の値を捕捉する (自動シンク判定用)。
+        for stmt in &decl.body.stmts {
+            self.lower_stmt(stmt, &mut env);
+        }
+        let trailing_value = match &decl.body.trailing {
+            Some(e) => Some(self.eval_expr(e, &mut env, None)),
+            None => None,
+        };
+        self.auto_sink_return(trailing_value);
 
         let outputs_dedup = {
             let mut seen = HashSet::new();
@@ -649,6 +657,87 @@ impl<'a> Builder<'a> {
             );
         }
         (graph, std::mem::take(&mut self.diags))
+    }
+
+    /// 出力ノード呼び出しが一切無く、戻り値が IMAGE/AUDIO のノード出力なら、
+    /// 対応する Preview ノードを合成してグラフのシンクにする。
+    /// (型検査 CCP0401 の抑制条件と対になる。VIDEO/TEXT 等は従来どおり明示シンクが必要。)
+    fn auto_sink_return(&mut self, value: Option<Value>) {
+        if !self.outputs.is_empty() {
+            return;
+        }
+        let Some(Value::Handle { node, slot }) = value else {
+            return;
+        };
+        let Some(ty) = self.resolved_output_type(&node, slot, 0) else {
+            return;
+        };
+        let (sink_class, input_name) = match ty.as_str() {
+            "IMAGE" => ("PreviewImage", "images"),
+            "AUDIO" => ("PreviewAudio", "audio"),
+            _ => return,
+        };
+        if self.schema.get(sink_class).is_none() {
+            return;
+        }
+        let id = self.next_id(sink_class);
+        let mut inputs = std::collections::BTreeMap::new();
+        inputs.insert(
+            input_name.to_owned(),
+            InputValue::Link { node, slot },
+        );
+        self.nodes.push(Node {
+            id: id.clone(),
+            class: sink_class.to_owned(),
+            inputs,
+        });
+        self.outputs.push(id);
+    }
+
+    /// ノード出力スロットの実効型を返す。`COMFY_MATCHTYPE_V3` (スキーマ正規化後は
+    /// `*`) の型素通し出力は、連携入力 (`matchtype_outputs`) のリンク先から辿って
+    /// 解決する (例: ImageSharpen の出力)。
+    fn resolved_output_type(&self, node_id: &str, slot: u32, depth: usize) -> Option<String> {
+        if depth > 16 {
+            return None;
+        }
+        let built = self.nodes.iter().find(|n| n.id == node_id)?;
+        let ns = self.schema.get(&built.class)?;
+        let ty = ns.outputs.get(slot as usize)?.clone();
+        if ty != "*" && ty != "COMFY_MATCHTYPE_V3" {
+            return Some(ty);
+        }
+        // 連携入力を優先して辿る (無ければ任意のリンク入力)。
+        let linked_names: Vec<String> = ns
+            .matchtype_outputs
+            .iter()
+            .find(|(idx, _)| *idx == slot as usize)
+            .map(|(_, names)| names.clone())
+            .unwrap_or_default();
+        let try_link = |input: &InputValue| -> Option<String> {
+            if let InputValue::Link { node: src, slot: s2 } = input {
+                self.resolved_output_type(src, *s2, depth + 1)
+            } else {
+                None
+            }
+        };
+        for name in &linked_names {
+            if let Some(input) = built.inputs.get(name.as_str()) {
+                if let Some(t) = try_link(input) {
+                    if t != "*" {
+                        return Some(t);
+                    }
+                }
+            }
+        }
+        for input in built.inputs.values() {
+            if let Some(t) = try_link(input) {
+                if t != "*" {
+                    return Some(t);
+                }
+            }
+        }
+        None
     }
 
     fn next_id(&mut self, class: &str) -> String {

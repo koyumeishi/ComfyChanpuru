@@ -481,7 +481,10 @@ let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
    (コンパイル時にインライン展開される)。
 4. **出力表現: 暗黙ルート + 末尾式 return の併用。** 出力ノード
    (`SaveImage` 等) の呼び出しが自動でグラフの根となり、ブロック末尾の式が
-   `graph` / `fn` の戻り値になる。
+   `graph` / `fn` の戻り値になる。`pub graph` で出力ノードの呼び出しが一切無く、
+   戻り値が `IMAGE` / `AUDIO` の場合は、対応する `PreviewImage` /
+   `PreviewAudio` が自動でシンクとして合成される (`SaveImage` の明示呼び出しは
+   不要)。それ以外の型では従来どおりシンクの明示が必要 (CCP0401)。
 
 ### 残る未決事項
 

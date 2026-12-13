@@ -77,6 +77,26 @@ fn test_schema() -> SchemaSet {
             "output_name": [],
             "output_node": true
         },
+        "PreviewImage": {
+            "input": { "required": { "images": ["IMAGE", {}] } },
+            "output": ["IMAGE"],
+            "output_name": ["IMAGE"],
+            "output_node": true
+        },
+        "PreviewAudio": {
+            "input": { "required": { "audio": ["AUDIO", {}] } },
+            "output": ["AUDIO"],
+            "output_name": ["AUDIO"],
+            "output_node": true
+        },
+        "MatchSharpen": {
+            "input": { "required": {
+                "image": ["IMAGE", {}],
+                "sharpen_radius": ["INT", {"default": 1, "min": 0, "max": 10}]
+            }},
+            "output": ["COMFY_MATCHTYPE_V3"],
+            "output_name": ["IMAGE"]
+        },
         "ComfyMathExpression": {
             "input": { "required": {
                 "expression": ["STRING", {"default": "a + b"}],
@@ -351,6 +371,61 @@ pub graph g() -> Image {
         2,
         "no_cse must keep both"
     );
+}
+
+#[test]
+fn return_image_without_sink_gets_auto_preview() {
+    // SaveImage のような出力ノード呼び出しが無くても、戻り値が IMAGE なら
+    // PreviewImage が自動シンクとして合成される (冗長な SaveImage 不要)。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let image = n.ImageSharpen(
+        image = n.VAEDecode(samples = latent, vae = ckpt.vae),
+        sharpen_radius = 1.0,
+    );
+    image
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let pv = node(&graph, "PreviewImage");
+    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    assert!(
+        matches!(pv.inputs.get("images"), Some(InputValue::Link { .. })),
+        "preview inputs: {:?}",
+        pv.inputs
+    );
+    assert!(nodes_of(&graph, "SaveImage").is_empty());
+}
+
+#[test]
+fn return_matchtype_image_without_sink_gets_auto_preview() {
+    // COMFY_MATCHTYPE_V3 の出力でも、入力リンクから IMAGE と解決できれば自動シンクする。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let img = n.MatchSharpen(
+        image = n.VAEDecode(samples = latent, vae = ckpt.vae),
+        sharpen_radius = 1,
+    );
+    img
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let pv = node(&graph, "PreviewImage");
+    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
 }
 
 #[test]

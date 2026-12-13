@@ -661,14 +661,30 @@ impl<'a> Checker<'a> {
         let trailing = self.check_block(&d.body, &mut env);
 
         if d.kind == DeclKind::Graph && self.output_count == 0 {
-            self.diag(
-                "CCP0401",
-                d.name_span,
-                format!(
-                    "graph `{}` has no output node call (e.g. SaveImage)",
-                    d.name
-                ),
-            );
+            // 戻り値が IMAGE/AUDIO でシンク用 Preview ノードがスキーマにある場合は、
+            // 低下時に自動でシンクを合成するため診断しない (SaveImage の冗長呼び出しを不要にする)。
+            let auto_sink = match &trailing {
+                Some((typed, _)) => match typed.ty.unraw() {
+                    Ty::Socket(name) if name == "IMAGE" => {
+                        self.schema.get("PreviewImage").is_some()
+                    }
+                    Ty::Socket(name) if name == "AUDIO" => {
+                        self.schema.get("PreviewAudio").is_some()
+                    }
+                    _ => false,
+                },
+                None => false,
+            };
+            if !auto_sink {
+                self.diag(
+                    "CCP0401",
+                    d.name_span,
+                    format!(
+                        "graph `{}` has no output node call (e.g. SaveImage) — call a sink node, or return an IMAGE/AUDIO value (auto-previewed)",
+                        d.name
+                    ),
+                );
+            }
         }
 
         if let Some(rt) = &d.ret_ty {

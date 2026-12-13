@@ -69,6 +69,12 @@ fn test_schema() -> SchemaSet {
             "output_name": [],
             "output_node": true
         },
+        "PreviewImage": {
+            "input": { "required": { "images": ["IMAGE", {}] } },
+            "output": ["IMAGE"],
+            "output_name": ["IMAGE"],
+            "output_node": true
+        },
         "ComfyMathExpression": {
             "input": { "required": {
                 "expression": ["STRING", {"default": "a + b"}],
@@ -206,6 +212,38 @@ fn assert_has(src: &str, code: &str) {
         diags.iter().any(|d| d.code == code),
         "expected {code}, got {diags:?}"
     );
+}
+
+#[test]
+fn return_image_without_sink_is_not_ccp0401() {
+    // 出力ノード呼び出しが無くても戻り値が IMAGE なら自動シンク前提で診断しない。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    image
+}
+"#;
+    let diags = check(src);
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0401"),
+        "unexpected CCP0401: {diags:?}"
+    );
+}
+
+#[test]
+fn return_latent_without_sink_is_ccp0401() {
+    // 戻り値がファイル出力でない型なら従来どおり CCP0401。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Latent {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    assert_has(src, "CCP0401");
 }
 
 #[test]
