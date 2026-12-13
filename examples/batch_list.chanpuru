@@ -1,14 +1,14 @@
 use comfy.std as n;
 
 /// list<IMAGE> とバッチ IMAGE の相互変換例。
-/// - list -> batch: ImageBatch で畳む (要素を順に繋ぐ)。
+/// - list -> batch: BatchImagesNode の autogrow 入力へ list リテラルを渡す
+///   (旧 ImageBatch は非推奨のため使わない)。
 /// - batch -> list: ImageFromBatch をインデックス分だけ呼ぶ。
 /// 戻り値の list<Image> は要素ごとに自動で出力される。
 pub graph batch_list() -> list<Image> {
     let src = n.LoadImage(image = "cfl_test.png");
     let img = src.image;
-    let pair = (img, img);
-    let joined = n.ImageBatch(image1 = pair.0, image2 = pair.1);
+    let joined = n.BatchImagesNode(images = [img, img]);
     [
         n.ImageFromBatch(image = joined, batch_index = 0, length = 1),
         n.ImageFromBatch(image = joined, batch_index = 1, length = 1),

@@ -130,7 +130,8 @@ AST ──(build-time eval)──► グラフ IR (ノード列 + エッジ + �
     バッチサイズ分の画像が1つの出力に含まれ得る。`list<Image>` は
     「要素ごとの出力」を明示するもので、要素がバッチならファイル数は
     要素数 × バッチサイズになる。list とバッチの相互変換はノードで行う:
-    list → バッチは `ImageBatch` で畳み、バッチ → list は
+    list → バッチは `BatchImagesNode` の autogrow 入力に list リテラルを
+    渡して畳み (旧 `ImageBatch` は非推奨)、バッチ → list は
     `ImageFromBatch` をインデックス分だけ呼ぶ
     (例: `examples/batch_list.chanpuru`)。
 - **タプル `(A, B)`**: 型注釈で明示した場合にのみ生まれる。ノード呼び出しが

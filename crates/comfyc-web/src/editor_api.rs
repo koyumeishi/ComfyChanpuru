@@ -206,7 +206,7 @@ pub(crate) const SAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/recipe_toggle.chanpuru"),
     ),
     (
-        "list とバッチの変換 (ImageBatch / ImageFromBatch)",
+        "list とバッチの変換 (BatchImagesNode / ImageFromBatch)",
         "batch_list.chanpuru",
         include_str!("../../../examples/batch_list.chanpuru"),
     ),
