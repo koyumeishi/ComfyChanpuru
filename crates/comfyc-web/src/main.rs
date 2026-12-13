@@ -242,8 +242,11 @@ fn main() {
         }
         let _ = out.flush();
     }
+    // リクエストごとにスレッドを分ける。直列処理だと、Recipe 探索のような
+    // 重いリクエストが終わるまで他の全応答 (ライブラリ取得など) が止まる。
     for request in server.incoming_requests() {
-        handle(request, &state);
+        let state = Arc::clone(&state);
+        std::thread::spawn(move || handle(request, &state));
     }
 }
 
