@@ -68,9 +68,16 @@ raw string には補間機能がありません。
 "a cat" + ", sitting"
 ```
 
-ただし被演算子はコンパイル時定数である必要があります。
-`param` 同士の結合のような実行時文字列演算は言語にありません。
-結合したい場合は、結合後の文字列を生成アプリ側で `param` として渡してください。
+定数同士ならコンパイル時に折り込まれます。`param` を含む実行時同士の
+結合も書け、その場合は `StringConcatenate` ノードへ低下します
+（スキーマに無い場合は CCP0503）。
+
+```chanpuru
+let text = prompt + " quality";   // 実行時結合 (StringConcatenate)
+```
+
+f-string 補間は定数専用のままです（補間に `param` を書くと CCP0314）。
+実行時文字列を作る場合は `+` 結合を使ってください。
 
 ### Q. 四則演算はできますか？
 
@@ -508,6 +515,7 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 | CCP0107 | `let` 無しの変数束縛 |
 | CCP0108 | 文末の `;` が無い |
 | CCP0202 | 未定義のノードクラス |
+| CCP0203 | 未定義の名前空間 / 未知の `comfy.*` 組み込み名前空間 |
 | CCP0209 | 未知の属性 |
 | CCP0302 | 型の不一致（ソケット型の食い違い等） |
 | CCP0303 | 必須入力が欠けている |
@@ -525,6 +533,11 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 診断には、名前・クラス・入力名・列挙値の typo に対する「did you mean」候補が
 付くことがあります（例: ``undefined node class `LoadImages`; did you mean `LoadImage`?``）。
 列挙値（CCP0306）では候補が少ない場合に一覧も併記されます。
+
+CI やエージェントから機械的に読みたい場合は `comfyc check --format json` を
+使ってください。診断が JSON（`file` / `code` / `severity` / `message` /
+`span` の一覧と `errors` / `warnings` の総数）で標準出力に出ます
+（入出力エラーは従来通り stderr のテキストで、終了コードは通常と同じです）。
 
 ## その他
 

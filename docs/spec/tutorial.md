@@ -173,6 +173,11 @@ use comfy.math as math;
 
 let wide = width * 2 + 768;          // 演算子でも
 let wide2 = math.mul(width, 2);      // ライブラリ関数でも (位置引数可)
+let wf = width.to_float();           // 変換メソッド (int->float)
+let iw = wf.to_int();                // float->int (0 方向 trunc)
+let text = prompt + ", detailed";    // 実行時文字列結合 (StringConcatenate)
+let n = [256, 512, 1024].len;       // 定数リストの長さ (3)
+let seed_hex = 0x1F;                 // 16 進リテラルも書けます
 ```
 
 比較・論理・文字列結合は定数専用です。実行時値を定数文脈に置くと CCP0314 になります。
