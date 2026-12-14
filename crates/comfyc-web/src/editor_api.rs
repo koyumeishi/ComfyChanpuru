@@ -210,6 +210,11 @@ pub(crate) const SAMPLES: &[(&str, &str, &str)] = &[
         "batch_list.chanpuru",
         include_str!("../../../examples/batch_list.chanpuru"),
     ),
+    (
+        "カスタムウィジェット (plugin / textarea / radio / tags)",
+        "custom_widget.chanpuru",
+        include_str!("../../../examples/custom_widget.chanpuru"),
+    ),
 ];
 
 pub(crate) fn handle_samples(request: Request) {

@@ -299,6 +299,19 @@
   .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
   .batchHelpList p { margin: .3rem 0; }
   .toggleHint { font-size: .72rem; color: var(--accent-hover); margin-top: .12rem; }
+  /* ---------- radio / tags / custom widget (10-custom-widgets.md) ---------- */
+  .radioGroup { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
+  .radioOpt { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .55rem; border: 1px solid var(--border-soft); border-radius: 999px; cursor: pointer; font-size: .85rem; margin-top: 0; }
+  .radioOpt input { margin: 0; }
+  .tagsEditor { margin-top: .35rem; }
+  .tagChips { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+  .tagChip { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .25rem .15rem .55rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: .85rem; }
+  .tagChip button.miniBtn { margin-top: 0; padding: 0 .3rem; }
+  .tagAddRow { display: flex; gap: .3rem; margin-top: .35rem; }
+  .tagAddRow input { flex: 1; }
+  .tagAddRow button { margin-top: 0; flex: none; }
+  .customWidgetHost { margin-top: .35rem; }
+  .customWidgetHost canvas { display: block; max-width: 100%; }
   @media (min-width: 981px) {
     html, body { height: 100%; }
     body { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; margin: 0 auto; padding: .6rem .8rem .7rem; }

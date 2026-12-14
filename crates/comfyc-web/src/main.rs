@@ -415,6 +415,12 @@ fn handle(request: Request, state: &State) {
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
         }
+        (Method::Get, "/api/generate/widgets") => {
+            recipes::handle_widget_list(request, state)
+        }
+        (Method::Get, p) if p.starts_with("/api/generate/widgets/") => {
+            recipes::handle_widget_script(request, state, &p["/api/generate/widgets/".len()..]);
+        }
         (Method::Get, "/api/generate/input-files") => {
             generate_api::handle_input_files(request, &query)
         }

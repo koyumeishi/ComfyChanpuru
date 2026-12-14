@@ -1,0 +1,45 @@
+use comfy.std as n;
+
+/// ユーザー定義ウィジェット基盤の確認用サンプル
+/// (docs/design/10-custom-widgets.md)。
+///
+/// 新しいコントロール種別と plugin の宣言例です:
+///   - @ui(textarea) prompt        → 複数行テキスト
+///   - @ui(radio) sampler          → セグメント化されたラジオボタン群
+///   - @ui(tags) _tags             → チップ入力 (UI 確認専用・未使用)
+///   - @ui(custom, plugin = "xy-curve", ...) _curve
+///                                 → JS plugin のカーブエディタ (UI 確認専用・未使用)
+/// plugin の実体は recipes/widgets/xy-curve.js です。generate ページで
+/// 描くには comfyc-web の recipe-dir (既定 ./recipes) 配下にある必要があり、
+/// 無い場合はフォールバック入力 (直接編集できる欄) が残ります。
+/// 値は宣言型のままなので、prompt.json / workflow.json の形は変わりません。
+pub graph custom_widget(
+    @ui(textarea) prompt: str = "a cat sitting on a roof",
+    negative_prompt: str = "blurry, low quality",
+    @ui(radio) sampler: DynamicEnum = "euler",
+    steps: int = 20,
+    cfg: float = 7.0,
+    seed: seed = random,
+    @ui(tags) _tags: list<str> = ["cat", "roof"],
+    @ui(custom, plugin = "xy-curve", width = 220, height = 80, label = "curve") _curve: list<float> = [0.0, 0.0, 0.5, 1.0, 1.0, 0.0],
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let sampled = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = steps,
+        cfg = cfg,
+        sampler_name = sampler,
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "custom_widget");
+    image
+}

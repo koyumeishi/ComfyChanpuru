@@ -533,3 +533,131 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
 pub(crate) fn upload_extension_ok(filename: &str) -> bool {
     media_kind_of_filename(filename).is_some()
 }
+
+// ---------------------------------------------------------------------------
+// API: ユーザー定義ウィジェットの plugin JS (10-custom-widgets.md §4)
+// ---------------------------------------------------------------------------
+//
+// plugin は Recipe 探索ルート直下または Recipe 置き場直下の
+// `widgets/<id>.js` sidecar ファイル。id の形式は言語側と共有する
+// `comfyc_graph::valid_widget_plugin_id` が単一の源泉で、パス要素は受け付けない。
+
+/// plugin JS のサイズ上限 (1 MiB)。超えるファイルは配信しない。
+pub(crate) const MAX_WIDGET_SCRIPT_BYTES: usize = 1024 * 1024;
+
+/// id を検証して正規化する (前後空白の除去のみ。形式が違うものは None)。
+pub(crate) fn sanitize_widget_id(s: &str) -> Option<String> {
+    let s = s.trim();
+    if comfyc_graph::valid_widget_plugin_id(s) {
+        Some(s.to_owned())
+    } else {
+        None
+    }
+}
+
+/// plugin を探すディレクトリ列 (探索順)。
+/// 各ルートについてルート直下の `widgets/`、次に配下の Recipe 置き場
+/// (走査順) の `widgets/`。最初に見つかった物が使われる。
+fn widget_search_dirs(state: &State) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut seen_roots: Vec<PathBuf> = Vec::new();
+    for root in &state.recipe_dirs {
+        if seen_roots.contains(root) {
+            continue;
+        }
+        seen_roots.push(root.clone());
+        dirs.push(root.join("widgets"));
+        let mut containers: Vec<(Vec<String>, PathBuf)> = Vec::new();
+        collect_recipe_containers(root, Vec::new(), &mut containers);
+        containers.sort();
+        for (_, dir) in containers {
+            dirs.push(dir.join("widgets"));
+        }
+    }
+    dirs
+}
+
+/// id に対応する plugin ファイルを探す (無ければ None)。
+pub(crate) fn find_widget_script(state: &State, id: &str) -> Option<PathBuf> {
+    let id = sanitize_widget_id(id)?;
+    for dir in widget_search_dirs(state) {
+        let p = dir.join(format!("{id}.js"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 配信可能な plugin id の一覧 (ソート・重複排除済み)。
+pub(crate) fn discover_widget_ids(state: &State) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for dir in widget_search_dirs(state) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if !p.is_file() || !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("js")) {
+                continue;
+            }
+            if let Some(stem) = p.file_stem().map(|s| s.to_string_lossy().into_owned()) {
+                if let Some(id) = sanitize_widget_id(&stem) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// `GET /api/generate/widgets` — plugin id の一覧 (探索順の発見結果)。
+pub(crate) fn handle_widget_list(request: Request, state: &State) {
+    respond_json(
+        request,
+        200,
+        json!({ "widgets": discover_widget_ids(state) }),
+    );
+}
+
+/// `GET /api/generate/widgets/<id>.js` — plugin スクリプト本体を配信する。
+pub(crate) fn handle_widget_script(request: Request, state: &State, rest: &str) {
+    let decoded = percent_decode(rest);
+    let Some(stem) = decoded.strip_suffix(".js") else {
+        respond_json(request, 400, json!({"error": "widget script must be <id>.js"}));
+        return;
+    };
+    let Some(id) = sanitize_widget_id(stem) else {
+        respond_json(request, 400, json!({"error": "invalid widget id"}));
+        return;
+    };
+    let Some(path) = find_widget_script(state, &id) else {
+        respond_json(request, 404, json!({"error": "widget not found"}));
+        return;
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        respond_json(request, 404, json!({"error": "widget not found"}));
+        return;
+    };
+    if bytes.len() > MAX_WIDGET_SCRIPT_BYTES {
+        respond_json(request, 413, json!({"error": "widget script too large"}));
+        return;
+    }
+    // js として配信し、スニッフィングとキャッシュを抑える (開発中の差し替えを即時反映)。
+    let headers: Vec<Header> = [
+        ("Content-Type", "text/javascript; charset=utf-8"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+        ("Connection", "close"),
+    ]
+    .iter()
+    .map(|(k, v)| Header::from_bytes(&k[..], v.as_bytes()).unwrap())
+    .collect();
+    let mut resp = Response::from_data(bytes).with_chunked_threshold(usize::MAX);
+    for h in headers {
+        resp = resp.with_header(h);
+    }
+    let _ = request.respond(resp);
+}

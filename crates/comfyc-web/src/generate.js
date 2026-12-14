@@ -29,6 +29,157 @@ function paramByName(name) {
   return ((recipe && recipe.params) || []).find(p => p.name === name) || null;
 }
 function paramTypeOf(p) { return (p && p.type) || {}; }
+// ---------- ユーザー定義ウィジェット (docs/design/10-custom-widgets.md) ----------
+// plugin は sidecar JS (`widgets/<id>.js`) が本ページ読み込み時に
+// ComfycWidgets.register(id, mount) で登録する。本ページは script を遅延読み込みし、
+// mount(el, ctx) の戻り値 { setValue, destroy } を実例ごとに保持する。
+// 値は宣言型の recipe レベルの値そのもの (§3.1) で、取り込み前に kind で検証する。
+function validWidgetPluginId(id) {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
+}
+window.ComfycWidgets = window.ComfycWidgets || {
+  _mounts: new Map(),
+  register(id, mount) {
+    if (!validWidgetPluginId(id)) {
+      console.warn('[comfyc-widget] invalid widget id (ignored): ' + id);
+      return;
+    }
+    if (typeof mount !== 'function') {
+      console.warn('[comfyc-widget] mount for "' + id + '" is not a function (ignored)');
+      return;
+    }
+    this._mounts.set(id, mount);
+  },
+  get(id) { return this._mounts.get(id) || null; },
+};
+const customWidgetScriptPromises = new Map();
+const customWidgetInstances = new Map();
+function ensureCustomWidgetScript(id) {
+  if (!validWidgetPluginId(id)) return Promise.reject(new Error('invalid widget id: ' + id));
+  const cached = customWidgetScriptPromises.get(id);
+  if (cached) return cached;
+  const pr = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/api/generate/widgets/' + encodeURIComponent(id) + '.js';
+    s.async = true;
+    const timer = setTimeout(() => reject(new Error('widget script load timed out')), 10000);
+    s.onload = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); reject(new Error('widget script not found')); };
+    document.head.appendChild(s);
+  });
+  customWidgetScriptPromises.set(id, pr);
+  return pr;
+}
+function destroyCustomWidgetInstances() {
+  for (const rec of customWidgetInstances.values()) {
+    try { if (rec && rec.destroy) rec.destroy(); } catch (e) { /* plugin の後始末失敗は無視する */ }
+  }
+  customWidgetInstances.clear();
+}
+function customRangeOk(t, v) {
+  if (typeof t.min === 'number' && v < t.min) return false;
+  if (typeof t.max === 'number' && (t.max_exclusive ? v >= t.max : v > t.max)) return false;
+  return true;
+}
+function customValueOkForKind(t, kind, v) {
+  switch (kind) {
+    case 'bool': return typeof v === 'boolean';
+    case 'int': case 'seed': return Number.isInteger(v) && customRangeOk(t, v);
+    case 'float': return typeof v === 'number' && Number.isFinite(v) && customRangeOk(t, v);
+    case 'str': case 'enum': return typeof v === 'string';
+    case 'color': return typeof v === 'string' && parseColorString(v) !== null;
+    case 'list': {
+      if (!Array.isArray(v)) return false;
+      const ek = t.element_kind || 'str';
+      // list<list<float>> のような入れ子は「数値配列の配列」として受ける (1 階層のみ)。
+      if (ek === 'list') {
+        return v.every(x => Array.isArray(x) && x.every(y => typeof y === 'number' && Number.isFinite(y)));
+      }
+      return v.every(x => customValueOkForKind(t, ek === 'dynamicenum' ? 'enum' : ek, x));
+    }
+    default: return false;
+  }
+}
+function validateCustomWidgetValue(p, v) {
+  return customValueOkForKind(paramTypeOf(p), paramTypeOf(p).kind || '', v);
+}
+// 隠し入力 (id=param-<name>) の現在値を plugin 用の JS 値へ戻す。
+function decodeParamValue(p) {
+  const el = $('param-' + p.name);
+  const t = paramTypeOf(p);
+  const kind = (el && el.dataset.kind) || t.kind || '';
+  if (!el) return p.default !== undefined ? p.default : null;
+  if (kind === 'bool') return !!el.checked;
+  if (kind === 'list') {
+    const v = collectListValue(el);
+    return Array.isArray(v) ? v : [];
+  }
+  if (kind === 'int' || kind === 'seed') {
+    const n = parseInt(el.value, 10);
+    return isNaN(n) ? (p.default !== undefined ? p.default : null) : n;
+  }
+  if (kind === 'float') {
+    const n = parseFloat(el.value);
+    return isNaN(n) ? (p.default !== undefined ? p.default : null) : n;
+  }
+  return el.value;
+}
+function encodeParamValue(p, v) {
+  const el = $('param-' + p.name);
+  if (!el) return;
+  if (el.dataset.kind === 'bool') el.checked = !!v;
+  else if (el.dataset.kind === 'list') el.value = JSON.stringify(v);
+  else el.value = String(v);
+}
+function mountCustomWidget(p, hostEl, fallbackEl) {
+  const t = paramTypeOf(p);
+  const id = t.plugin || '';
+  const fail = (msg) => {
+    if (!hostEl.isConnected) return;
+    hostEl.innerHTML = '';
+    const hint = document.createElement('div');
+    hint.className = 'paramHint';
+    hint.textContent = 'custom widget "' + id + '" unavailable (' + msg + ') — edit the value directly';
+    hostEl.appendChild(hint);
+  };
+  if (!validWidgetPluginId(id)) { fail('invalid plugin id'); return; }
+  ensureCustomWidgetScript(id).then(() => {
+    if (!hostEl.isConnected) return; // フォームが作り直されていたら捨てる
+    const mount = window.ComfycWidgets.get(id);
+    if (!mount) { fail('plugin did not register a widget'); return; }
+    const rec = { setValue: null, destroy: null, applying: false };
+    const ctx = {
+      name: p.name,
+      descriptor: Object.freeze(JSON.parse(JSON.stringify(t))),
+      options: (t && typeof t.options === 'object' && t.options !== null)
+        ? JSON.parse(JSON.stringify(t.options)) : {},
+      value: decodeParamValue(p),
+      onChange(v) {
+        if (rec.applying) return; // ホストからの setValue の反響は取り込まない
+        if (!validateCustomWidgetValue(p, v)) {
+          console.warn('[comfyc-widget] ' + p.name + ': invalid value rejected', v);
+          return;
+        }
+        encodeParamValue(p, v);
+        fallbackEl.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+    };
+    let handle = null;
+    try { handle = mount(hostEl, ctx); } catch (e) { fail('mount failed: ' + e.message); return; }
+    if (handle && typeof handle.setValue === 'function') {
+      rec.setValue = (v) => {
+        rec.applying = true;
+        try { handle.setValue(v); } finally { rec.applying = false; }
+      };
+    }
+    if (handle && typeof handle.destroy === 'function') {
+      rec.destroy = () => handle.destroy();
+    }
+    customWidgetInstances.set(p.name, rec);
+    fallbackEl.hidden = true;
+  }).catch((e) => fail(e.message));
+}
+function isCustomWidgetParam(p) { return paramTypeOf(p).widget === 'custom'; }
 function firstUsage(p) {
   const paths = (typeof paramPathsList === 'function') ? paramPathsList(p) : [];
   const path = paths.find(x => Array.isArray(x) && x.length >= 3);
@@ -1662,6 +1813,7 @@ function refreshAllFileCandidates() {
 }
 
 function buildForm(restoreValues) {
+  destroyCustomWidgetInstances();
   const form = $('params');
   form.innerHTML = '';
   for (const p of recipe.params || []) {
@@ -1691,15 +1843,39 @@ function buildForm(restoreValues) {
     }
     let input;
     const range = numericRangeOf(p);
-    if (t.kind === 'enum') {
-      input = document.createElement('select');
-      for (const opt of t.options || []) {
-        const o = document.createElement('option');
-        o.value = String(opt); o.textContent = String(opt);
-        input.appendChild(o);
+    const isCustom = isCustomWidgetParam(p);
+    if (isCustom) {
+      // フォールバック入力: plugin が mount できたらホスト側で隠す (10 §3.3)。
+      // 値は宣言型のまま保持し、collectValues / applyValues は従来経路のまま効く。
+      if (t.kind === 'bool') {
+        input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = !!p.default;
+      } else if (t.kind === 'list') {
+        input = document.createElement('input');
+        input.type = 'text';
+        input.value = JSON.stringify(Array.isArray(p.default) ? p.default : []);
+      } else {
+        input = document.createElement('input');
+        input.type = 'text';
+        if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       }
-      if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-      if (isFile) input.dataset.fileParam = '1';
+    } else if (t.kind === 'enum') {
+      if (t.widget === 'radio') {
+        // 隠し入力 + ラジオ群 (buildRadioGroup)。値は従来通り hidden 経由。
+        input = document.createElement('input');
+        input.type = 'text'; input.hidden = true;
+        if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+      } else {
+        input = document.createElement('select');
+        for (const opt of t.options || []) {
+          const o = document.createElement('option');
+          o.value = String(opt); o.textContent = String(opt);
+          input.appendChild(o);
+        }
+        if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+        if (isFile) input.dataset.fileParam = '1';
+      }
     } else if (t.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
@@ -1707,7 +1883,7 @@ function buildForm(restoreValues) {
       if (t.widget === 'toggle' || isToggleParam(p)) input.className = 'toggleSwitch';
       input.checked = !!p.default;
     } else if (t.kind === 'str') {
-      if (t.multiline) { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
+      if (t.multiline || t.widget === 'textarea') { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
       else { input = document.createElement('input'); input.type = 'text'; }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       if (!t.multiline && isFile) input.dataset.fileParam = '1';
@@ -1734,7 +1910,7 @@ function buildForm(restoreValues) {
     input.id = 'param-' + p.name;
     input.dataset.kind = t.kind || '';
     wrap.appendChild(label);
-    if ((t.kind === 'int' || t.kind === 'float' || t.kind === 'seed')) {
+    if (!isCustom && (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed')) {
       const row = document.createElement('div');
       row.className = 'numRow';
       if (range) {
@@ -1770,9 +1946,22 @@ function buildForm(restoreValues) {
     } else {
       wrap.appendChild(input);
     }
-    if (t.kind === 'list') {
-      wrap.appendChild(buildListEditor(p));
-      syncListHidden(p.name);
+    if (isCustom) {
+      const host = document.createElement('div');
+      host.className = 'customWidgetHost';
+      host.dataset.customFor = p.name;
+      wrap.appendChild(host);
+      mountCustomWidget(p, host, input);
+    }
+    if (t.kind === 'list' && !isCustom) {
+      if (t.widget === 'tags') wrap.appendChild(buildTagsEditor(p, input));
+      else {
+        wrap.appendChild(buildListEditor(p));
+        syncListHidden(p.name);
+      }
+    }
+    if (t.kind === 'enum' && t.widget === 'radio' && !isCustom) {
+      wrap.appendChild(buildRadioGroup(p, input));
     }
     if (t.kind === 'bool' && (t.on || t.off)) {
       const hint = document.createElement('div');
@@ -1786,7 +1975,7 @@ function buildForm(restoreValues) {
       hint.textContent = 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: ' + (!!p.default ? 'ON' : 'OFF') + ')';
       wrap.appendChild(hint);
     }
-    if (t.kind === 'color') {
+    if (t.kind === 'color' && !isCustom) {
       const row = document.createElement('div');
       row.className = 'colorRow';
       const picker = document.createElement('button');
@@ -1806,7 +1995,7 @@ function buildForm(restoreValues) {
       row.appendChild(picker);
       wrap.appendChild(row);
     }
-    if (t.kind === 'enum' && !isFile) {
+    if (t.kind === 'enum' && !isFile && !isCustom && t.widget !== 'radio') {
       const row = document.createElement('div');
       row.className = 'fileTools';
       const b = document.createElement('button');
@@ -1838,7 +2027,7 @@ function buildForm(restoreValues) {
         }
       });
     }
-    if (t.kind === 'seed' && p.control === 'randomize') {
+    if (t.kind === 'seed' && p.control === 'randomize' && !isCustom) {
       const cbWrap = document.createElement('div');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.id = 'param-' + p.name + '-random'; cb.checked = true;
@@ -1860,6 +2049,131 @@ function buildForm(restoreValues) {
   $('promptPreview').hidden = true;
   fillBatchParamSelects();
   loadPresets();
+}
+
+// ---------- radio / tags コントロール (@ui(radio) / @ui(tags)) ----------
+// どちらも値の保持は従来の隠し入力 (param-<name>) 経由で、collectValues は無変更。
+function buildRadioGroup(p, hiddenEl) {
+  const t = paramTypeOf(p);
+  const wrap = document.createElement('div');
+  wrap.className = 'radioGroup';
+  const opts = Array.isArray(t.options) ? t.options : [];
+  if (!opts.length) {
+    const s = document.createElement('span');
+    s.className = 'muted';
+    s.textContent = '(no options in recipe)';
+    wrap.appendChild(s);
+    return wrap;
+  }
+  for (const opt of opts) {
+    const lab = document.createElement('label');
+    lab.className = 'radioOpt';
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'param-' + p.name + '-radio';
+    radio.value = String(opt);
+    radio.checked = hiddenEl.value === String(opt);
+    radio.addEventListener('change', () => {
+      hiddenEl.value = radio.value;
+      hiddenEl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const text = document.createElement('span');
+    text.textContent = String(opt);
+    lab.appendChild(radio);
+    lab.appendChild(text);
+    wrap.appendChild(lab);
+  }
+  return wrap;
+}
+function syncRadioGroup(p) {
+  const el = $('param-' + p.name);
+  if (!el) return;
+  document.querySelectorAll('input[type="radio"][name="param-' + p.name + '-radio"]').forEach(r => {
+    r.checked = (r.value === el.value);
+  });
+}
+function tagValuesOf(hiddenEl) {
+  try {
+    const v = JSON.parse(hiddenEl ? hiddenEl.value : '[]');
+    return Array.isArray(v) ? v.map(x => String(x)) : [];
+  } catch (e) { return []; }
+}
+function writeTagValues(hiddenEl, arr) {
+  hiddenEl.value = JSON.stringify(arr);
+  hiddenEl.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function renderTagChips(holder, hiddenEl) {
+  holder.innerHTML = '';
+  const vals = tagValuesOf(hiddenEl);
+  if (!vals.length) {
+    const s = document.createElement('span');
+    s.className = 'muted';
+    s.textContent = '(no values)';
+    holder.appendChild(s);
+    return;
+  }
+  vals.forEach((v, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'tagChip';
+    chip.textContent = v;
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'miniBtn';
+    x.textContent = '×';
+    x.title = 'Remove ' + v;
+    x.addEventListener('click', () => {
+      const next = tagValuesOf(hiddenEl);
+      next.splice(i, 1);
+      writeTagValues(hiddenEl, next);
+      renderTagChips(holder, hiddenEl);
+    });
+    chip.appendChild(x);
+    holder.appendChild(chip);
+  });
+}
+function syncTagsFromHidden(p) {
+  const hidden = $('param-' + p.name);
+  const holder = document.getElementById('param-' + p.name + '-tags');
+  if (hidden && holder) renderTagChips(holder, hidden);
+}
+function buildTagsEditor(p, hiddenEl) {
+  const wrap = document.createElement('div');
+  wrap.className = 'tagsEditor';
+  const holder = document.createElement('div');
+  holder.className = 'tagChips';
+  holder.id = 'param-' + p.name + '-tags';
+  wrap.appendChild(holder);
+  const row = document.createElement('div');
+  row.className = 'tagAddRow';
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'tagAddInput';
+  inp.placeholder = 'add a value… (Enter)';
+  inp.setAttribute('aria-label', p.name + ' new tag');
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'miniBtn';
+  add.textContent = 'Add';
+  const addNow = () => {
+    const v = inp.value;
+    if (!v.trim()) return;
+    const vals = tagValuesOf(hiddenEl);
+    if (vals.includes(v)) return;
+    vals.push(v);
+    inp.value = '';
+    writeTagValues(hiddenEl, vals);
+    renderTagChips(holder, hiddenEl);
+    inp.focus();
+  };
+  add.addEventListener('click', addNow);
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addNow(); }
+  });
+  row.appendChild(inp);
+  row.appendChild(add);
+  wrap.appendChild(row);
+  renderTagChips(holder, hiddenEl);
+  return wrap;
 }
 
 // ---------- list param editor ----------
@@ -2298,12 +2612,22 @@ function syncParamControl(p) {
   if (!p) return;
   const el = $('param-' + p.name);
   if (!el) return;
-  const kind = el.dataset.kind || paramTypeOf(p).kind || '';
+  const t = paramTypeOf(p);
+  if (t.widget === 'custom') {
+    const rec = customWidgetInstances.get(p.name);
+    if (rec && rec.setValue) rec.setValue(decodeParamValue(p));
+    return;
+  }
+  const kind = el.dataset.kind || t.kind || '';
   if (kind === 'int' || kind === 'float' || kind === 'seed') {
     const sl = $('param-' + p.name + '-slider');
     if (sl && el.value !== '') sl.value = el.value;
   }
-  if (kind === 'list') syncListItemsFromHidden(p);
+  if (kind === 'list') {
+    if (t.widget === 'tags') syncTagsFromHidden(p);
+    else syncListItemsFromHidden(p);
+  }
+  if (kind === 'enum' && t.widget === 'radio') syncRadioGroup(p);
   if (kind === 'color') {
     const picker = document.querySelector('[data-color-picker-for="' + p.name + '"]');
     const parsed = picker ? parseColorString(el.value) : null;

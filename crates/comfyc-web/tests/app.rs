@@ -382,6 +382,15 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "applySplit",
         // dice は seed 専用 (数値 param には付けない)
         "dice (random) は seed 専用",
+        // ユーザー定義ウィジェット (10-custom-widgets.md): plugin registry と
+        // sidecar 配信、textarea / radio / tags コントロール
+        "ComfycWidgets",
+        "ensureCustomWidgetScript",
+        "mountCustomWidget",
+        "validateCustomWidgetValue",
+        "buildRadioGroup",
+        "buildTagsEditor",
+        "/api/generate/widgets/",
     ] {
         assert!(
             generate.contains(needle),
@@ -703,6 +712,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         "recipe_images.chanpuru",
         "recipe_widgets.chanpuru",
         "recipe_toggle.chanpuru",
+        "custom_widget.chanpuru",
     ] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
@@ -1318,6 +1328,69 @@ pub graph g(prompt: str) {
     );
 
     app.stop();
+}
+
+#[test]
+fn app_custom_widget_scripts_served_from_recipe_widgets() {
+    // 10-custom-widgets.md §4: plugin は recipe ルート直下と Recipe 置き場直下の
+    // widgets/<id>.js から配信される (id は言語側と共有の形式検証を通るものだけ)。
+    let recipe_root = unique_data_dir();
+    let root_widgets = recipe_root.join("widgets");
+    let pack_dir = recipe_root.join("category").join("testpack");
+    let pack_widgets = pack_dir.join("widgets");
+    std::fs::create_dir_all(&root_widgets).expect("create root widgets");
+    std::fs::create_dir_all(&pack_widgets).expect("create pack widgets");
+    std::fs::write(
+        root_widgets.join("xy-curve.js"),
+        "window.ComfycWidgets.register('xy-curve', function () { return {}; });\n",
+    )
+    .expect("write xy-curve plugin");
+    std::fs::write(
+        pack_widgets.join("grad.js"),
+        "// grad plugin marker\n",
+    )
+    .expect("write grad plugin");
+    // 置き場として認識されるには .chanpuru が 1 件要る。
+    std::fs::write(
+        pack_dir.join("txt2img.chanpuru"),
+        "use comfy.std as n;\n\npub graph txt2img() -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    n.SaveImage(images = img.image, filename_prefix = \"testpack\");\n    img.image\n}\n",
+    )
+    .expect("write recipe");
+    // id 形式に合わないファイルは一覧にも載らない。
+    std::fs::write(root_widgets.join("XY-Bad.js"), "// bad\n").expect("write bad plugin");
+
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
+
+    let resp = app.get("/api/generate/widgets");
+    assert!(resp.contains("200"), "widget list: {resp}");
+    let body = json_body(&resp);
+    assert!(body.contains("\"xy-curve\""), "root widget listed: {body}");
+    assert!(body.contains("\"grad\""), "pack widget listed: {body}");
+    assert!(!body.contains("XY-Bad"), "invalid id must not be listed: {body}");
+
+    let resp = app.get("/api/generate/widgets/xy-curve.js");
+    assert!(resp.contains("200"), "widget script: {resp}");
+    assert!(resp.contains("text/javascript"), "widget content type: {resp}");
+    assert!(resp.contains("nosniff"), "widget nosniff: {resp}");
+    assert!(resp.contains("xy-curve"), "widget body: {resp}");
+
+    let resp = app.get("/api/generate/widgets/grad.js");
+    assert!(resp.contains("200"), "pack widget script: {resp}");
+    assert!(resp.contains("grad plugin marker"), "pack widget body: {resp}");
+
+    // 未知の id は 404、形式違い (拡張子なし・大文字・パス要素) は 400。
+    let resp = app.get("/api/generate/widgets/nope.js");
+    assert!(resp.contains("404"), "missing widget must be 404: {resp}");
+    let resp = app.get("/api/generate/widgets/xy-curve");
+    assert!(resp.contains("400"), "missing .js must be 400: {resp}");
+    let resp = app.get("/api/generate/widgets/XY-Curve.js");
+    assert!(resp.contains("400"), "uppercase id must be 400: {resp}");
+    let resp = app.get("/api/generate/widgets/..%2Fevil.js");
+    assert!(resp.contains("400"), "traversal must be 400: {resp}");
+
+    app.stop();
+    let _ = std::fs::remove_dir_all(&recipe_root);
 }
 
 #[test]
