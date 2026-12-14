@@ -769,6 +769,78 @@ fn const_decl_type_annotation_is_checked() {
 }
 
 #[test]
+fn mut_assignment_accumulates_across_for_iterations() {
+    // `let mut` への代入は反復をまたいで累積できる (Rust の流儀)。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    for scale in [1.5, 2.0] {
+        latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+}
+
+#[test]
+fn assign_to_nonmut_or_undefined_is_ccp0107() {
+    // 通常の `let` への代入は CCP0107。
+    let src = "pub fn g() -> int {\n    let x = 1;\n    x = 2;\n    x\n}\n";
+    assert_has(src, "CCP0107");
+    // パラメータへの代入も CCP0107。
+    let src2 = "pub fn g(p: int) -> int {\n    p = 2;\n    p\n}\n";
+    assert_has(src2, "CCP0107");
+    // 未定義変数への代入も CCP0107 (`let mut` 宣言を案内する)。
+    let src3 = "pub fn g() -> int {\n    y = 2;\n    0\n}\n";
+    let diags = check(src3);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0107" && d.message.contains("let mut")),
+        "undefined assign must guide to let mut: {diags:?}"
+    );
+}
+
+#[test]
+fn mut_assignment_type_is_checked() {
+    // float 変数を int の mut 束縛へ代入すると CCP0308。
+    let src = "pub fn g(f: float) -> int {\n    let mut x: int = 1;\n    x = f;\n    x\n}\n";
+    assert_has(src, "CCP0308");
+}
+
+#[test]
+fn mut_list_accumulation_folds_to_const() {
+    // 定数リストへの代入累積は定数として畳まれ、定数文脈 (for の反復対象) に使える。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let mut widths = [512];
+    for w in [768, 1024] {
+        widths = widths + [w];
+    }
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    for w in widths {
+        latent = n.EmptyLatentImage(width = w, height = 512, batch_size = 1);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+}
+
+#[test]
+fn list_concat_element_mismatch_is_ccp0301() {
+    let src = "pub fn g() -> list<int> {\n    [1] + [\"s\"]\n}\n";
+    assert_has(src, "CCP0301");
+}
+
+#[test]
 fn bool_param_if_without_default_is_ccp0314_with_guidance() {
     let src = r#"use comfy.nodes as n;
 

@@ -576,21 +576,14 @@ impl Lowerer {
                 Some(t) => (t.text().to_owned(), token_span(t)),
                 None => (String::new(), span),
             };
-            // 裸の束縛は文法エラー (宣言には `let` が必須)。
-            // 回復として Let ノードは作るので、整形器だけは `let` を補って整形できる。
-            self.diag(
-                "CCP0107",
-                name_span,
-                format!("variable declaration requires `let`; write `let {name} = ...`"),
-            );
+            // 代入文 (`let mut` 束縛への代入。型検査で CCP0107 を判定する)。
             let value = match cur.next_elem() {
                 Some(e) => self.expr(e.clone()),
                 None => self.dummy_expr(span),
             };
-            StmtKind::Let {
+            StmtKind::Assign {
                 name,
                 name_span,
-                ty: None,
                 value,
             }
         } else {
@@ -603,6 +596,7 @@ impl Lowerer {
     }
 
     fn let_tail(&mut self, cur: &mut Cur, span: Span) -> StmtKind {
+        let mutable = cur.eat_token(SyntaxKind::Mut);
         let (name, name_span) = match cur.eat_ident() {
             Some(tok) => (tok.text().to_owned(), token_span(tok)),
             None => (String::new(), span),
@@ -623,6 +617,7 @@ impl Lowerer {
             name_span,
             ty,
             value,
+            mutable,
         }
     }
 

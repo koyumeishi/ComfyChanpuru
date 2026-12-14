@@ -18,8 +18,8 @@ use comfyc_syntax::cst::CommentSpan;
 /// 戻り値は末尾改行込みの正規形 (ソースが空の場合は空文字列)。
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
     let (file, diags) = comfyc_syntax::parse_source(src);
-    // `let` 無しの束縛 (CCP0107) と `;` 欠落 (CCP0108) は回復形として AST が得られるため、
-    // 整形で `let` と `;` を補える。それ以外の構文エラーは Err。
+    // `;` 欠落 (CCP0108) は回復形として AST が得られるため、
+    // 整形で `;` を補える。それ以外の構文エラーは Err。
     let blocking = diags
         .iter()
         .any(|d| d.severity == Severity::Error && d.code != "CCP0107" && d.code != "CCP0108");
@@ -120,6 +120,7 @@ fn item_sig_start(item: &Item) -> usize {
 fn stmt_sig_start(stmt: &Stmt) -> usize {
     match &stmt.kind {
         StmtKind::Let { name_span, .. } => name_span.start,
+        StmtKind::Assign { name_span, .. } => name_span.start,
         StmtKind::Expr(e) => e.span.start,
         StmtKind::For { var_span, .. } => var_span.start,
         StmtKind::If { cond, .. } => cond.span.start,
@@ -350,20 +351,32 @@ fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: 
     let pad = spaces(indent);
     match &stmt.kind {
         StmtKind::Let {
-            name, ty, value, ..
-        } => match ty {
-            Some(t) => {
-                lines.push(format!(
-                    "{pad}let {name}: {} = {};",
-                    format_type(t),
-                    fmt_expr(value, indent)
-                ));
+            name,
+            ty,
+            value,
+            mutable,
+            ..
+        } => {
+            let decl = if *mutable { "let mut" } else { "let" };
+            match ty {
+                Some(t) => {
+                    lines.push(format!(
+                        "{pad}{decl} {name}: {} = {};",
+                        format_type(t),
+                        fmt_expr(value, indent)
+                    ));
+                }
+                None => {
+                    lines.push(format!(
+                        "{pad}{decl} {name} = {};",
+                        fmt_expr(value, indent)
+                    ));
+                }
             }
-            None => {
-                // 束縛には常に `let` (裸の束縛は CCP0107 の回復形としてここに来る)
-                lines.push(format!("{pad}let {name} = {};", fmt_expr(value, indent)));
-            }
-        },
+        }
+        StmtKind::Assign { name, value, .. } => {
+            lines.push(format!("{pad}{name} = {};", fmt_expr(value, indent)));
+        }
         StmtKind::Expr(e) => {
             lines.push(format!("{pad}{};", fmt_expr(e, indent)));
         }
@@ -402,6 +415,7 @@ fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: 
     // 基準は値式の終端 (ノード span は末尾 trivia を含みうるため)。
     let sig_end = match &stmt.kind {
         StmtKind::Let { value, .. } => value.span.end,
+        StmtKind::Assign { value, .. } => value.span.end,
         StmtKind::Expr(e) => e.span.end,
         _ => stmt.span.end,
     };

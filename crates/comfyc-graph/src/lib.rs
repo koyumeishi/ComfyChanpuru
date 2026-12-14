@@ -95,6 +95,11 @@ pub fn eval_binary_const(
             (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
                 Ok(ConstValue::Str(format!("{a}{b}")))
             }
+            (ConstValue::List(a), ConstValue::List(b)) if matches!(op, BinOp::Add) => {
+                let mut out = a.clone();
+                out.extend(b.iter().cloned());
+                Ok(ConstValue::List(out))
+            }
             (ConstValue::Int(a), ConstValue::Int(b)) => {
                 let v = match op {
                     BinOp::Add => a.checked_add(*b),

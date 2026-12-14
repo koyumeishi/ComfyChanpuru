@@ -4,17 +4,17 @@ use comfy.nodes as n;
 // `fn` はコンパイル時にインライン展開され、`for` は静的に展開されるため、
 // 同じ呼び出しを繰り返してもノードグラフは実体として複数現れる
 // (引数まで完全一致するノードは CSE で併合され得る)。
-// `for` 本体は反復ごとのスコープであり、本体で束縛した名前は
-// 次の反復やループの後には見えない (前の結果を畳み込む累積はできない)。
+// 反復をまたぐ累積は `let mut` への代入で書く (Rust の流儀)。
 pub fn scale_by(img: Image, factor: float) -> Image {
     n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
 }
 
 pub graph multi_scale() -> Image {
     let img = n.LoadImage(image = "cfl_test.png");
+    let mut last = img.image;
     for factor in [1.5, 2.0] {
-        let scaled = scale_by(img = img.image, factor = factor);
-        n.SaveImage(images = scaled, filename_prefix = f"scaled_{factor}");
+        last = scale_by(img = last, factor = factor);
+        n.SaveImage(images = last, filename_prefix = f"scaled_{factor}");
     }
-    img.image
+    last
 }

@@ -998,6 +998,7 @@ fn find_expr_ending_at_in_block(block: &Block, end: usize) -> Option<Expr> {
     for stmt in &block.stmts {
         let hit = match &stmt.kind {
             StmtKind::Let { value, .. } => find_expr_ending_at(value, end),
+            StmtKind::Assign { value, .. } => find_expr_ending_at(value, end),
             StmtKind::Expr(e) => find_expr_ending_at(e, end),
             StmtKind::For { iter, body, .. } => {
                 find_expr_ending_at(iter, end).or_else(|| find_expr_ending_at_in_block(body, end))
@@ -1865,6 +1866,9 @@ fn collect_block_vars(block: &Block, offset: usize, names: &mut Vec<String>) {
             StmtKind::Expr(e) => {
                 collect_expr_vars(e, offset, names);
             }
+            StmtKind::Assign { value, .. } => {
+                collect_expr_vars(value, offset, names);
+            }
         }
     }
 }
@@ -2692,6 +2696,7 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
                 name_span,
                 ty,
                 value,
+                ..
             } => {
                 if name_span.start <= offset {
                     out.push(BindingInfo {
@@ -2739,6 +2744,9 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
             }
             StmtKind::Expr(e) => {
                 collect_expr_bindings(e, offset, decl_name, out);
+            }
+            StmtKind::Assign { value, .. } => {
+                collect_expr_bindings(value, offset, decl_name, out);
             }
         }
     }
@@ -2877,6 +2885,7 @@ fn find_field_in_block(block: &Block, start: usize, end: usize) -> Option<(Expr,
     for stmt in &block.stmts {
         let hit = match &stmt.kind {
             StmtKind::Let { value, .. } => find_field_in_expr(value, start, end),
+            StmtKind::Assign { value, .. } => find_field_in_expr(value, start, end),
             StmtKind::Expr(e) => find_field_in_expr(e, start, end),
             StmtKind::For { iter, body, .. } => find_field_in_expr(iter, start, end)
                 .or_else(|| find_field_in_block(body, start, end)),
@@ -3563,6 +3572,7 @@ fn collect_block_symbols(block: &Block, source: &str, out: &mut Vec<DocumentSymb
                     collect_block_symbols(eb, source, out);
                 }
             }
+            StmtKind::Assign { .. } => {}
             StmtKind::Expr(_) => {}
         }
     }

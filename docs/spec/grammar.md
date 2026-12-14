@@ -16,7 +16,7 @@
 次の綴りはキーワードであり、識別子として使えない位置ではキーワードとして字句化される:
 
 ```
-pub  use  as  graph  fn  let  for  in  if  else  const  true  false
+pub  use  as  graph  fn  let  mut  for  in  if  else  const  true  false
 ```
 
 ただし **名前としてよい位置** (フィールド名・引数名・属性名・型名) ではキーワード綴りも名前として
@@ -83,7 +83,8 @@ Arg        := [ Ident { "." Ident } "=" ] Expr
 
 Block      := "{" { Stmt } [ Expr ] "}"        (* [Expr] は宣言本体と `if` 式の枝のみ (§6) *)
 Stmt       := { Attr }
-              ( "let" Ident [ ":" Type ] "=" Expr ";"
+              ( "let" [ "mut" ] Ident [ ":" Type ] "=" Expr ";"
+              | Ident "=" Expr ";"        (* 代入文。`let mut` 束縛のみ (language §4) *)
               | "for" Ident "in" Expr Block
               | "if" Expr Block [ "else" ( Block | IfStmt ) ]
               | Expr ";" )
@@ -158,7 +159,7 @@ Name       := Ident | IntLit      (* フィールド位置ではキーワード�
 
 ブロックは文の列であり、次の規則で終わる:
 
-- `let` 文は `;` で終わる。(必須)
+- `let` 文と代入文は `;` で終わる。(必須)
 - 式文は `;` で終わる。(必須)
 - `for` 文と `if` 文は末尾の `}` で終わる。`;` は **取らない**。
 - `use` 宣言と `const` 宣言は `;` で終わる。(必須)
@@ -187,5 +188,5 @@ Name       := Ident | IntLit      (* フィールド位置ではキーワード�
 回復してもツリーは完成し、原文は CST に保たれる (`text == source`)。
 診断なしに受理されるのは本書の EBNF を満たす入力に限る。
 
-整形器は例外として、回復形として得られた AST に対して CCP0107 (`let` 無しの束縛) と
-CCP0108 (`;` の欠落) を補って正規形を出力する。それ以外の構文エラーでは整形しない。
+整形器は例外として、回復形として得られた AST に対して CCP0108 (`;` の欠落) を
+補って正規形を出力する。それ以外の構文エラーでは整形しない。

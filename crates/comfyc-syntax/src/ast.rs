@@ -235,12 +235,20 @@ pub struct Stmt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StmtKind {
     /// `let x = e` の束縛 (再束縛も `let` で書く)。
-    /// 裸の `x = e` は CCP0107 エラー (回復時にのみこのノードが作られる)。
     /// 型注釈 (`ty`) は `let` 形式でのみ書ける。
+    /// `mutable` は `let mut x = e` の宣言 (代入文の対象になれる。Rust 流)。
     Let {
         name: String,
         name_span: Span,
         ty: Option<TypeExpr>,
+        value: Expr,
+        mutable: bool,
+    },
+    /// `x = e` の代入文。`let mut` で宣言された束縛にのみ書ける
+    /// (型検査で判定し、違反は CCP0107)。
+    Assign {
+        name: String,
+        name_span: Span,
         value: Expr,
     },
     Expr(Expr),

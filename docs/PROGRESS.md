@@ -65,6 +65,8 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
   新しいスコープになる (反復をまたぐ累積はできない)。
 - 条件に応じた値の差し替えは `if` 式で書く (`let x = if c { ... } else { ... };`。
   `else` 必須、`else if` 連鎖可、枝の末尾式が値)。
+- 反復をまたぐ累積は Rust 流の `let mut` + 代入文 (`x = ...;` は `let mut`
+  束縛のみ、違反は CCP0107)。リスト累積は結合 `+` (`acc = acc + [elem];`)。
 - グローバル変数は持たず、ファイル共有値は不変 `const` で表す
   (初期化式はコンパイル時定数のみ。`pub const` はモジュール修飾参照可)。
 - `examples/recipe_toggle.chanpuru` / `helpers.chanpuru` と関連テスト・ドキュメントを移行済み。

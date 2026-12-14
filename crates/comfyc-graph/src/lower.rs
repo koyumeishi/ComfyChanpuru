@@ -284,6 +284,17 @@ impl Env {
             scope.insert(name.to_owned(), value);
         }
     }
+
+    /// `let mut` 束縛への代入 (最も近い可視束縛を更新する)。見つからなければ false。
+    fn assign(&mut self, name: &str, value: Value) -> bool {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                scope.insert(name.to_owned(), value);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// `if` 条件の bool 論理式 (定数と bool param の識別子のみ)。
@@ -941,6 +952,23 @@ impl<'a> Builder<'a> {
                 let v = self.eval_expr(value, env, Some(&stmt.attrs));
                 env.bind(name, v);
             }
+            StmtKind::Assign {
+                name,
+                name_span,
+                value,
+            } => {
+                let v = self.eval_expr(value, env, None);
+                if !env.assign(name, v) {
+                    self.diag(
+                        "CCP0107",
+                        *name_span,
+                        format!(
+                            "cannot assign to undefined variable `{name}`; \
+                             declare it first with `let mut {name} = ...`"
+                        ),
+                    );
+                }
+            }
             StmtKind::Expr(e) => {
                 self.eval_expr(e, env, Some(&stmt.attrs));
             }
@@ -1292,6 +1320,18 @@ impl<'a> Builder<'a> {
             ExprKind::Binary { op, lhs, rhs } => {
                 let l = self.eval_expr(lhs, env, None);
                 let r = self.eval_expr(rhs, env, None);
+                fn list_items_of(v: &Value) -> Option<Vec<Value>> {
+                    match v {
+                        Value::Const(ConstValue::List(items)) => {
+                            Some(items.iter().cloned().map(Value::Const).collect())
+                        }
+                        Value::Handles(items) => Some(items.clone()),
+                        _ => None,
+                    }
+                }
+                let both_lists = matches!(op, BinOp::Add)
+                    && list_items_of(&l).is_some()
+                    && list_items_of(&r).is_some();
                 match (l, r) {
                     (Value::Const(a), Value::Const(b)) => {
                         match crate::eval_binary_const(*op, &a, &b) {
@@ -1301,6 +1341,12 @@ impl<'a> Builder<'a> {
                                 Value::Unit
                             }
                         }
+                    }
+                    // リスト結合 (`acc + [elem]` の累積に使う)。
+                    (l, r) if both_lists => {
+                        let mut a = list_items_of(&l).expect("list-ish lhs");
+                        a.extend(list_items_of(&r).expect("list-ish rhs"));
+                        Value::Handles(a)
                     }
                     // 数値四則演算は実行時オペランド可 (math ノード化)。
                     // ただしコンパイル時文脈 (for / if / 範囲 / 補間) の評価は

@@ -140,23 +140,24 @@ fn wrapped_call_args_are_indented() {
 
 #[test]
 fn let_is_required_and_type_hint_is_preserved() {
-    // 束縛には常に `let`。裸の束縛 (CCP0107) は整形時に `let` が補われる。
-    // 型注釈は let でのみ書ける。
-    let src = "pub graph g() -> int {\n    let a = 1\n    b = 2\n    let steps: int = 20\n    let a = a + b + steps\n    a\n}\n";
+    // 型注釈は let でのみ書ける。欠けた `;` は補われる。
+    // 裸の代入 (`b = 2;`) は代入文としてそのまま整形される (let は補われない)。
+    let src = "pub graph g() -> int {\n    let mut b = 1\n    b = 2\n    let steps: int = 20\n    let a = b + steps\n    a\n}\n";
     let expected = r"pub graph g() -> int {
-    let a = 1;
-    let b = 2;
+    let mut b = 1;
+    b = 2;
     let steps: int = 20;
-    let a = a + b + steps;
+    let a = b + steps;
     a
 }
 ";
     assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
 }
 
 #[test]
 fn messy_input_becomes_canonical() {
-    let src = "use comfy.nodes as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
+    let src = "use comfy.nodes as n\npub graph g( a:str,b:int=3 )->Image{let ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") let image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
     let expected = r#"use comfy.nodes as n;
 
 pub graph g(a: str, b: int = 3) -> Image {

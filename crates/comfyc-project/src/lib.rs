@@ -851,6 +851,7 @@ impl<'a> RewriteCtx<'a> {
                     top.insert(name.clone());
                 }
             }
+            StmtKind::Assign { value, .. } => self.rewrite_expr(value),
             StmtKind::Expr(e) => self.rewrite_expr(e),
             StmtKind::For {
                 var, iter, body, ..
@@ -1020,6 +1021,12 @@ fn shift_block(b: &mut Block, base: usize) {
                 if let Some(t) = ty {
                     shift_type(t, base);
                 }
+                shift_expr(value, base);
+            }
+            StmtKind::Assign {
+                name_span, value, ..
+            } => {
+                shift(name_span, base);
                 shift_expr(value, base);
             }
             StmtKind::Expr(e) => shift_expr(e, base),

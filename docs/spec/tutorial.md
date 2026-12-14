@@ -118,7 +118,9 @@ let latent = n.KSampler(model = ckpt.model, latent_image = latent, seed = seed, 
 ```
 
 - 型注釈は任意です: `let steps: int = 20;`。注釈があると代入可能性が検査されます。
-- 裸の `latent = ...;` は CCP0107 です (必ず `let` を書きます)。
+- 代入文 `名前 = 式;` が書けるのは `let mut` で宣言した束縛だけです
+  (`let mut last = img.image;` の後に `last = ...;`)。通常の `let` や
+  パラメータへの代入は CCP0107 です。反復をまたぐ累積はこの代入で書きます (§5)。
 - 文末の `;` が無い場合は CCP0108 です。`comfyc fmt` は欠落した `let` と `;` を補って整形できます。
 - ファイルの複数の宣言で共有する不変値は `const` で宣言します (可変の
   グローバル変数はありません): `const CKPT = "v1-5-pruned-emaonly.safetensors";`。
@@ -149,12 +151,22 @@ for factor in [1.5, 2.0] {
     n.SaveImage(images = scaled, filename_prefix = f"scaled_{factor}");
 }
 ```
+(上の例は各反復が独立です。前の反復の結果を引き継ぐ場合は下記の `let mut` を使います。)
 
 - 反復対象はコンパイル時に確定するリストだけです (`0..3`、`0..=2` の範囲式も使えます)。
 - 展開上限は既定 256 件です (`for` 文に `@limit(unroll = 128)` を付けると引き下げられます。
   上限は 256 に丸められます)。
 - `for` 本体は反復ごとのスコープです。本体で束縛した名前は次の反復にも
-  ループの後にも見えません (前回の結果を畳み込む累積はできません)。
+  ループの後にも見えません。前回の結果を畳み込む累積は、`let mut` の変数への
+  代入で書きます:
+
+  ```chanpuru
+  let mut last = img.image;
+  for factor in [1.5, 2.0] {
+      last = scale_by(img = last, factor = factor);
+      n.SaveImage(images = last, filename_prefix = f"scaled_{factor}");
+  }
+  ```
 - `if` の条件もコンパイル時定数だけです。枝も字句スコープであり、
   枝で束縛した名前は枝の外では見えません。条件に応じた値を外へ出す場合は
   `if` 式を使います (`else` 必須。末尾式が値になります):

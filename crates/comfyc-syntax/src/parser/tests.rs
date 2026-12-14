@@ -253,19 +253,28 @@ fn positional_argument_parses_without_name() {
 }
 
 #[test]
-fn bare_binding_is_ccp0107() {
-    let (file, diags) = crate::parse_source("pub graph g() { x = 1\n y }");
-    assert!(
-        diags.iter().any(|d| d.code == "CCP0107"),
-        "bare binding must be CCP0107, got {diags:?}"
-    );
-    // 回復として束縛ノードは作られる (整形器が let を補えるよう)
+fn bare_assignment_parses_as_assign_stmt() {
+    // 裸の代入は構文としては受理される (`let mut` 束縛への代入)。
+    // 束縛の有無・可変性は型検査で判定する (CCP0107 は型検査側)。
+    let (file, diags) = crate::parse_source("pub graph g() { x = 1;\n y }");
+    assert!(diags.is_empty(), "parse must accept assignment stmt: {diags:?}");
     let decl = the_decl(&file);
     assert_eq!(decl.body.stmts.len(), 1);
-    assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Let { name, .. } if name == "x"));
-    // let 付きは診断なし
-    let (_f, diags) = crate::parse_source("pub graph g() { let x = 1;\n y }");
-    assert!(!diags.iter().any(|d| d.code == "CCP0107"), "{diags:?}");
+    assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Assign { name, .. } if name == "x"));
+}
+
+#[test]
+fn parses_let_mut() {
+    let (file, diags) = crate::parse_source("pub graph g() { let mut x = 1;\n x = x + 1;\n x }");
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Let { mutable: true, .. }));
+    assert!(matches!(&decl.body.stmts[1].kind, StmtKind::Assign { name, .. } if name == "x"));
+    // `let mut` 無しの通常 let は mutable=false
+    let (file, diags) = crate::parse_source("pub graph g() { let x = 1;\n x }");
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    assert!(matches!(&decl.body.stmts[0].kind, StmtKind::Let { mutable: false, .. }));
 }
 
 #[test]

@@ -1600,6 +1600,66 @@ pub graph g() -> Image {
 }
 
 #[test]
+fn mut_for_accumulation_chains_links() {
+    // `let mut` への代入で反復をまたいで値が引き継がれる (2段目の入力が1段目)。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    for scale in [1.5, 2.0] {
+        latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = scale);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity == Severity::Warning),
+        "{diags:?}"
+    );
+    let ups = nodes_of(&graph, "LatentUpscaleBy");
+    assert_eq!(ups.len(), 2);
+    let link_of = |n: &Node| match &n.inputs["samples"] {
+        InputValue::Link { node, .. } => node.clone(),
+        other => panic!("samples must link, got {other:?}"),
+    };
+    let first = &ups[0].id;
+    let second = &ups[1].id;
+    assert_eq!(&link_of(ups[1]), first, "second upscale must chain from first");
+    let decode = node(&graph, "VAEDecode");
+    assert_eq!(&link_of(decode), second, "decode must consume the accumulated latent");
+}
+
+#[test]
+fn mut_list_accumulation_collects_handles() {
+    // リスト累積 (`acc = acc + [elem]`) で各反復のハンドルが集まる。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> list<IMAGE> {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut imgs: list<IMAGE> = [];
+    for w in [512, 768] {
+        let latent = n.EmptyLatentImage(width = w, height = 512, batch_size = 1);
+        let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+        imgs = imgs + [image];
+    }
+    imgs
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity == Severity::Warning),
+        "{diags:?}"
+    );
+    assert_eq!(nodes_of(&graph, "VAEDecode").len(), 2);
+    assert_eq!(nodes_of(&graph, "PreviewImage").len(), 2);
+    assert_eq!(graph.outputs.len(), 2);
+}
+
+#[test]
 fn dynamiccombo_dotted_subs_lower_to_flat_keys() {
     // ドット付き kwarg は平坦ドットキーになり、autogrow 子は展開され、
     // 入れ子 DYNAMICCOMBO の子も解決される。

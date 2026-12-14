@@ -27,6 +27,7 @@ pub enum TokenKind {
     If,
     Else,
     Const,
+    Mut,
     // 記号
     LParen,
     RParen,
@@ -80,6 +81,7 @@ impl TokenKind {
                 | TokenKind::If
                 | TokenKind::Else
                 | TokenKind::Const
+                | TokenKind::Mut
         )
     }
 }
@@ -610,6 +612,7 @@ fn keyword_kind(text: &str) -> Option<TokenKind> {
         "if" => TokenKind::If,
         "else" => TokenKind::Else,
         "const" => TokenKind::Const,
+        "mut" => TokenKind::Mut,
         "true" | "false" => TokenKind::Bool,
         _ => return None,
     })

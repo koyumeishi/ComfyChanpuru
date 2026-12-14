@@ -33,6 +33,7 @@ pub enum SyntaxKind {
     If,
     Else,
     Const,
+    Mut,
     LParen,
     RParen,
     LBrace,
@@ -111,6 +112,7 @@ impl SyntaxKind {
                 | SyntaxKind::If
                 | SyntaxKind::Else
                 | SyntaxKind::Const
+                | SyntaxKind::Mut
         )
     }
 }
@@ -135,6 +137,7 @@ impl From<TokenKind> for SyntaxKind {
             TokenKind::If => SyntaxKind::If,
             TokenKind::Else => SyntaxKind::Else,
             TokenKind::Const => SyntaxKind::Const,
+            TokenKind::Mut => SyntaxKind::Mut,
             TokenKind::LParen => SyntaxKind::LParen,
             TokenKind::RParen => SyntaxKind::RParen,
             TokenKind::LBrace => SyntaxKind::LBrace,
@@ -1039,6 +1042,7 @@ impl Builder {
     }
 
     fn let_tail(&mut self) {
+        self.eat(SyntaxKind::Mut);
         if self.at(SyntaxKind::Ident) {
             self.bump();
         } else {

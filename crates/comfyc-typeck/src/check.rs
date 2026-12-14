@@ -159,7 +159,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
             }
             let mut env = Env::new();
             for (n, t) in &checker.consts {
-                env.bind_current(n, t.clone(), c.name_span, "constant", false);
+                env.bind_current(n, t.clone(), c.name_span, "constant", false, false);
             }
             checker.allow_stack.push(Checker::allow_codes(&c.attrs));
             let typed = checker.check_expr(&c.value, &mut env);
@@ -333,6 +333,7 @@ fn collect_calls_block(b: &Block, out: &mut Vec<CallRef>) {
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let { value, .. } => collect_calls_expr(value, out),
+            StmtKind::Assign { value, .. } => collect_calls_expr(value, out),
             StmtKind::Expr(e) => collect_calls_expr(e, out),
             StmtKind::For { iter, body, .. } => {
                 collect_calls_expr(iter, out);
@@ -418,6 +419,7 @@ fn stmt_has_output(
     }
     match &stmt.kind {
         StmtKind::Let { value, .. } => expr_has_output(value, decls, schema, visited),
+        StmtKind::Assign { value, .. } => expr_has_output(value, decls, schema, visited),
         StmtKind::Expr(e) => expr_has_output(e, decls, schema, visited),
         StmtKind::For { iter, body, .. } => {
             if matches!(&iter.kind, ExprKind::List(items) if items.is_empty()) {
@@ -622,6 +624,8 @@ struct Binding {
     /// 未使用警告の対象か (`for` 変数は対象外)。
     report: bool,
     used: bool,
+    /// `let mut` 束縛か (代入文の対象になれる)。
+    mutable: bool,
 }
 
 /// スコープ付き環境 (字句スコープ。仕様 language §4)。
@@ -693,8 +697,9 @@ impl Env {
         span: Span,
         what: &'static str,
         report: bool,
+        mutable: bool,
     ) -> Option<Binding> {
-        self.bind_current(name, value, span, what, report)
+        self.bind_current(name, value, span, what, report, mutable)
     }
 
     /// 現在のスコープに束縛する。置き換わった旧束縛を返す。
@@ -705,6 +710,7 @@ impl Env {
         span: Span,
         what: &'static str,
         report: bool,
+        mutable: bool,
     ) -> Option<Binding> {
         let scope = self.scopes.last_mut()?;
         scope.insert(
@@ -716,8 +722,31 @@ impl Env {
                 what,
                 report,
                 used: false,
+                mutable,
             },
         )
+    }
+
+    /// 可視の束縛を参照する (使用として数えない)。代入検査用。
+    fn peek(&self, name: &str) -> Option<(Ty, bool)> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(b) = scope.get(name) {
+                return Some((b.typed.ty.clone(), b.mutable));
+            }
+        }
+        None
+    }
+
+    /// `let mut` 束縛へ代入する (最も近い可視束縛を更新する)。
+    /// 宣言位置や使用済みフラグは保持する。見つからなければ false。
+    fn assign(&mut self, name: &str, value: Typed) -> bool {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(b) = scope.get_mut(name) {
+                b.typed = value;
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -764,6 +793,97 @@ struct Checker<'a> {
 }
 
 const UNROLL_LIMIT: usize = 256;
+
+/// ブロック (入れ子になった式の枝を含む) で代入される名前を集める。
+/// 純粋評価で `let mut` への代入だけを外側環境へ伝播するために使う。
+fn assigned_names_block(block: &Block, out: &mut HashSet<String>) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Assign { name, value, .. } => {
+                out.insert(name.clone());
+                assigned_names_expr(value, out);
+            }
+            StmtKind::Let { value, .. } => assigned_names_expr(value, out),
+            StmtKind::Expr(e) => assigned_names_expr(e, out),
+            StmtKind::For { iter, body, .. } => {
+                assigned_names_expr(iter, out);
+                assigned_names_block(body, out);
+            }
+            StmtKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                assigned_names_expr(cond, out);
+                assigned_names_block(then_block, out);
+                if let Some(b) = else_block {
+                    assigned_names_block(b, out);
+                }
+            }
+        }
+    }
+    if let Some(t) = &block.trailing {
+        assigned_names_expr(t, out);
+    }
+}
+
+fn assigned_names_expr(expr: &Expr, out: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            assigned_names_expr(cond, out);
+            assigned_names_block(then_block, out);
+            assigned_names_block(else_block, out);
+        }
+        ExprKind::Call { callee, args } => {
+            assigned_names_expr(callee, out);
+            for a in args {
+                assigned_names_expr(&a.value, out);
+            }
+        }
+        ExprKind::Field { base, .. } => assigned_names_expr(base, out),
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
+            for it in items {
+                assigned_names_expr(it, out);
+            }
+        }
+        ExprKind::Record(fields) => {
+            for (_, _, v) in fields {
+                assigned_names_expr(v, out);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            assigned_names_expr(base, out);
+            assigned_names_expr(index, out);
+        }
+        ExprKind::Range { start, end, .. } => {
+            assigned_names_expr(start, out);
+            assigned_names_expr(end, out);
+        }
+        ExprKind::Unary { expr: inner, .. } => assigned_names_expr(inner, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            assigned_names_expr(lhs, out);
+            assigned_names_expr(rhs, out);
+        }
+        _ => {}
+    }
+}
+
+/// `from` のうち代入された名前の値だけを `into` へ移す。
+fn commit_assigned(
+    from: &HashMap<String, PureEval>,
+    assigned: &HashSet<String>,
+    into: &mut HashMap<String, PureEval>,
+) {
+    for name in assigned {
+        if let Some(v) = from.get(name) {
+            into.insert(name.clone(), v.clone());
+        }
+    }
+}
 
 impl<'a> Checker<'a> {
     /// `@allow` スタックのいずれかがこのコードを抑制しているか。
@@ -858,7 +978,7 @@ impl<'a> Checker<'a> {
         // ファイルスコープの `const` を基底に束縛する (同名のパラメータで
         // シャドーイングできる)。未使用警告は出さない。
         for (n, t) in &self.consts {
-            env.bind_current(n, t.clone(), d.name_span, "constant", false);
+            env.bind_current(n, t.clone(), d.name_span, "constant", false, false);
         }
         let mut seen_params: HashSet<String> = HashSet::new();
 
@@ -920,6 +1040,7 @@ impl<'a> Checker<'a> {
                     "parameter"
                 },
                 true,
+                false,
             );
         }
 
@@ -1649,9 +1770,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `if` 式の両枝の型を統一する (トグル条件・`fn` テンプレート時)。
-    /// 数値は昇格し、`any` は他方に寄せ、それ以外は CCP0301。
-    fn unify_if_tys(&mut self, a: &Ty, b: &Ty, span: Span) -> Ty {
+    /// 2 つの型を統一する (`if` 式の両枝・リスト結合の要素など)。
+    /// 数値は昇格し、`any` は他方に寄せ、それ以外は CCP0301 (`what` は文脈の説明)。
+    fn unify_tys(&mut self, a: &Ty, b: &Ty, span: Span, what: &str) -> Ty {
         if a == b {
             return a.clone();
         }
@@ -1682,14 +1803,7 @@ impl<'a> Checker<'a> {
         ) {
             return Ty::Str;
         }
-        self.diag(
-            "CCP0301",
-            span,
-            format!(
-                "if expression branches have different types: `{a}` and `{b}` \
-                 (each branch must end with a value expression of the same type)"
-            ),
-        );
+        self.diag("CCP0301", span, format!("{what}: `{a}` and `{b}`"));
         a
     }
 
@@ -1732,6 +1846,7 @@ impl<'a> Checker<'a> {
                 name_span,
                 ty,
                 value,
+                mutable,
             } => {
                 let typed = self.check_expr(value, env);
                 if matches!(typed.ty.unraw(), Ty::Unit) {
@@ -1755,9 +1870,9 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let eff_ty = declared.unwrap_or_else(|| typed.ty.clone());
-                // 旧束縛の未使用警告は再束縛時点では出さない: トグル分岐内の
-                // 再束縛は既定バリアントの値として使われるため、判定は
-                // スコープ終了時 (pop / finish) の最終状態で行う。
+                // 旧束縛の未使用警告は再束縛時点では出さない (同一ブロックの
+                // 逐次パイプラインでは中間の値が未使用になり得るため、判定は
+                // スコープ終了時 (pop / finish) の最終状態で行う)。
                 let _replaced = env.bind(
                     name,
                     Typed {
@@ -1767,7 +1882,65 @@ impl<'a> Checker<'a> {
                     *name_span,
                     "variable",
                     true,
+                    *mutable,
                 );
+                self.track_toggle_alias(name, value, &typed);
+                self.track_color_alias(name, value);
+            }
+            StmtKind::Assign {
+                name,
+                name_span,
+                value,
+            } => {
+                // 右辺を先に評価する (旧い値を参照できる)。
+                let typed = self.check_expr(value, env);
+                match env.peek(name) {
+                    None => {
+                        self.diag(
+                            "CCP0107",
+                            *name_span,
+                            format!(
+                                "cannot assign to undefined variable `{name}`; \
+                                 declare it first with `let mut {name} = ...`"
+                            ),
+                        );
+                    }
+                    Some((_, false)) => {
+                        self.diag(
+                            "CCP0107",
+                            *name_span,
+                            format!(
+                                "cannot assign to `{name}`: binding is not mutable \
+                                 (declare it with `let mut {name} = ...` to allow assignment)"
+                            ),
+                        );
+                    }
+                    Some((binding_ty, true)) => {
+                        if matches!(typed.ty.unraw(), Ty::Unit) {
+                            self.diag(
+                                "CCP0311",
+                                value.span,
+                                format!(
+                                    "cannot assign the unit value to `{name}` (node has no outputs)"
+                                ),
+                            );
+                        }
+                        self.check_assignable(
+                            &binding_ty,
+                            &typed,
+                            value.span,
+                            "CCP0301",
+                            &format!("assignment to `{name}`"),
+                        );
+                        env.assign(
+                            name,
+                            Typed {
+                                ty: binding_ty,
+                                konst: typed.konst.clone(),
+                            },
+                        );
+                    }
+                }
                 self.track_toggle_alias(name, value, &typed);
                 self.track_color_alias(name, value);
             }
@@ -1803,6 +1976,7 @@ impl<'a> Checker<'a> {
                                 *var_span,
                                 "variable",
                                 false,
+                                false,
                             );
                             self.check_block(body, env);
                             let dead = env.pop_scope();
@@ -1818,7 +1992,7 @@ impl<'a> Checker<'a> {
                             );
                         }
                         env.push_scope();
-                        env.bind_current(var, Typed::unknown(), *var_span, "variable", false);
+                        env.bind_current(var, Typed::unknown(), *var_span, "variable", false, false);
                         self.check_block(body, env);
                         let dead = env.pop_scope();
                         self.warn_unused_bindings(dead);
@@ -1912,7 +2086,12 @@ impl<'a> Checker<'a> {
                     IfCond::Const(false) => else_typed,
                     // トグル・実行時条件は両枝が実在し得るため型を統一する。
                     _ => {
-                        let ty = self.unify_if_tys(&then_typed.ty, &else_typed.ty, expr.span);
+                        let ty = self.unify_tys(
+                            &then_typed.ty,
+                            &else_typed.ty,
+                            expr.span,
+                            "if expression branches must have the same type (each branch must end with a value expression)",
+                        );
                         Typed::new(ty)
                     }
                 }
@@ -2452,6 +2631,21 @@ impl<'a> Checker<'a> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 if lt.is_unknown() || rt.is_unknown() {
                     return Typed::unknown();
+                }
+                if matches!(op, BinOp::Add) {
+                    if let (Ty::List(le), Ty::List(re)) = (&lt, &rt) {
+                        // リスト結合 (`acc + [elem]` の累積に使う)。
+                        let elem =
+                            self.unify_tys(le, re, span, "list concatenation element types differ");
+                        let konst = match (&l.konst, &r.konst) {
+                            (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
+                            _ => None,
+                        };
+                        return Typed {
+                            ty: Ty::List(Box::new(elem)),
+                            konst,
+                        };
+                    }
                 }
                 if matches!(op, BinOp::Add) && is_str_ty(&lt) && is_str_ty(&rt) {
                     // 文字列結合: 定数同士は折り込み、実行時値同士は
@@ -3558,6 +3752,15 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                StmtKind::Assign { name, value, .. } => {
+                    let outcome = self.eval_pure(value, env, depth);
+                    match outcome {
+                        PureEval::Failed(_) | PureEval::Blocked => return outcome,
+                        other => {
+                            env.insert(name.clone(), other);
+                        }
+                    }
+                }
                 StmtKind::Expr(e) => {
                     let outcome = self.eval_pure(e, env, depth);
                     if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
@@ -3575,15 +3778,22 @@ impl<'a> Checker<'a> {
                             if items.len() > UNROLL_LIMIT {
                                 return PureEval::Runtime;
                             }
-                            // 反復ごとに新しい環境 (本体の束縛は反復間・外へ漏れない)
-                            let saved_env = env.clone();
+                            // 反復ごとに新しい環境 (本体の `let` は反復間・外へ
+                            // 漏れない)。`let mut` への代入だけは外側へ伝播する。
+                            let assigned = {
+                                let mut s = HashSet::new();
+                                assigned_names_block(body, &mut s);
+                                s
+                            };
+                            let mut saved_env = env.clone();
                             for item in items {
-                                *env = saved_env.clone();
-                                env.insert(var.clone(), PureEval::Value(item));
-                                let outcome = self.eval_block_pure(body, env, depth);
+                                let mut iter_env = saved_env.clone();
+                                iter_env.insert(var.clone(), PureEval::Value(item));
+                                let outcome = self.eval_block_pure(body, &mut iter_env, depth);
                                 if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
                                     return outcome;
                                 }
+                                commit_assigned(&iter_env, &assigned, &mut saved_env);
                             }
                             *env = saved_env;
                         }
@@ -3598,13 +3808,20 @@ impl<'a> Checker<'a> {
                     PureEval::Failed(e) => return PureEval::Failed(e),
                     PureEval::Blocked => return PureEval::Blocked,
                     PureEval::Runtime => return PureEval::Blocked,
-                    // 枝は字句スコープ: コピーした環境で評価し外へ持ち出さない。
+                    // 枝は字句スコープ: コピーした環境で評価する (枝の `let` は
+                    // 持ち出さない)。`let mut` への代入だけは外側へ伝播する。
                     PureEval::Value(ConstValue::Bool(true)) => {
                         let mut branch_env = env.clone();
                         let outcome = self.eval_block_pure(then_block, &mut branch_env, depth);
                         if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
                             return outcome;
                         }
+                        let assigned = {
+                            let mut s = HashSet::new();
+                            assigned_names_block(then_block, &mut s);
+                            s
+                        };
+                        commit_assigned(&branch_env, &assigned, env);
                     }
                     PureEval::Value(ConstValue::Bool(false)) => {
                         if let Some(b) = else_block {
@@ -3613,6 +3830,12 @@ impl<'a> Checker<'a> {
                             if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
                                 return outcome;
                             }
+                            let assigned = {
+                                let mut s = HashSet::new();
+                                assigned_names_block(b, &mut s);
+                                s
+                            };
+                            commit_assigned(&branch_env, &assigned, env);
                         }
                     }
                     PureEval::Value(_) => return PureEval::Runtime,

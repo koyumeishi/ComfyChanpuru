@@ -569,6 +569,9 @@ fn collect_calls_in_block(block: &comfyc_syntax::ast::Block, out: &mut Vec<Sourc
             StmtKind::Let { name, value, .. } => {
                 collect_calls_in_expr(value, Some(name.clone()), out)
             }
+            StmtKind::Assign { name, value, .. } => {
+                collect_calls_in_expr(value, Some(name.clone()), out)
+            }
             StmtKind::Expr(e) => collect_calls_in_expr(e, None, out),
             StmtKind::For { iter, body, .. } => {
                 collect_calls_in_expr(iter, None, out);
