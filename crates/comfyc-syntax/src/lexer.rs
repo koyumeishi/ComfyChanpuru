@@ -225,6 +225,62 @@ impl<'a> Lexer<'a> {
 
     fn lex_number(&mut self) {
         let start = self.pos;
+        // 16 進整数リテラル `0x...` (seed 等の hex 表記用)。
+        if self.bytes[self.pos] == b'0' && matches!(self.peek_at(1), Some(b'x') | Some(b'X')) {
+            self.pos += 2;
+            let digits_start = self.pos;
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                if b.is_ascii_hexdigit() || b == b'_' {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            let raw = &self.src[start..self.pos];
+            let raw_chars: Vec<char> = raw.chars().collect();
+            let mut bad = self.pos == digits_start;
+            if bad {
+                self.diag(
+                    "CCP0104",
+                    Span::new(start, self.pos),
+                    "hexadecimal literal requires at least one digit (`0x...`)",
+                );
+            }
+            for (i, c) in raw_chars.iter().enumerate() {
+                if *c == '_' {
+                    let prev_ok = i > 0 && raw_chars[i - 1].is_ascii_hexdigit();
+                    let next_ok = raw_chars.get(i + 1).is_some_and(|n| n.is_ascii_hexdigit());
+                    if !(prev_ok && next_ok) {
+                        bad = true;
+                        self.diag(
+                            "CCP0104",
+                            Span::new(start, self.pos),
+                            "invalid underscore in numeric literal (underscores must be between digits)",
+                        );
+                        break;
+                    }
+                }
+            }
+            let digits: String = raw[2..].chars().filter(|c| *c != '_').collect();
+            let text = if bad {
+                "0".to_owned()
+            } else {
+                match i64::from_str_radix(&digits, 16) {
+                    Ok(v) => v.to_string(),
+                    Err(_) => {
+                        self.diag(
+                            "CCP0104",
+                            Span::new(start, self.pos),
+                            "integer literal out of range",
+                        );
+                        "0".to_owned()
+                    }
+                }
+            };
+            self.push(TokenKind::Int, start, text);
+            return;
+        }
         while self.pos < self.bytes.len() {
             let b = self.bytes[self.pos];
             if b.is_ascii_digit() || b == b'_' {

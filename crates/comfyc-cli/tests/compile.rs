@@ -112,6 +112,26 @@ const SCHEMA_JSON: &str = r#"{
     }},
     "output": ["MODEL"],
     "output_name": ["MODEL"]
+  },
+  "ComfyMathExpression": {
+    "input": { "required": {
+      "expression": ["STRING", {"default": "a + b"}],
+      "values": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {}, "optional": {"value": ["FLOAT,INT,BOOLEAN", {}]}},
+        "names": ["a", "b"], "min": 1
+      }}]
+    }},
+    "output": ["FLOAT", "INT", "BOOLEAN"],
+    "output_name": ["FLOAT", "INT", "BOOL"]
+  },
+  "StringConcatenate": {
+    "input": { "required": {
+      "string_a": ["STRING", {"multiline": true}],
+      "string_b": ["STRING", {"multiline": true}],
+      "delimiter": ["STRING", {"default": "", "multiline": false}]
+    }},
+    "output": ["STRING"],
+    "output_name": ["STRING"]
   }
 }"#;
 
@@ -759,6 +779,67 @@ fn extract_restores_chanpuru_from_workflow_and_recipe() {
     assert_eq!(code, 2, "stderr={stderr}");
     assert!(stderr.contains("no embedded"), "stderr={stderr}");
     assert!(!dir.join("from-prompt.chanpuru").exists());
+}
+
+#[test]
+fn compile_runtime_string_concat_and_numeric_conversion() {
+    // 実行時文字列結合は StringConcatenate、float->int 変換は
+    // ComfyMathExpression の INT スロットへ低下する。
+    let dir = test_dir("runtime-concat");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(
+        &dir,
+        "g.chanpuru",
+        r#"use comfy.std as n;
+
+pub graph g(prompt: str, wf: float = 512.0) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt + ", detailed", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = wf.to_int(), height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "out");
+    image
+}
+"#,
+    );
+    let out_dir = dir.join("out");
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap())
+            .unwrap();
+    let objects = prompt.as_object().unwrap();
+    let concat = objects
+        .values()
+        .find(|n| n["class_type"] == "StringConcatenate")
+        .expect("StringConcatenate node must exist");
+    assert_eq!(concat["inputs"]["string_b"], ", detailed");
+    assert_eq!(concat["inputs"]["delimiter"], "");
+    let math = objects
+        .values()
+        .find(|n| n["class_type"] == "ComfyMathExpression")
+        .expect("ComfyMathExpression node must exist for to_int()");
+    assert_eq!(math["inputs"]["expression"], "a");
+    // EmptyLatentImage.width は INT スロット (1) を指す。
+    let latent = objects
+        .values()
+        .find(|n| n["class_type"] == "EmptyLatentImage")
+        .expect("EmptyLatentImage node must exist");
+    let width = &latent["inputs"]["width"];
+    assert_eq!(width[1], 1, "width must link INT slot: {width}");
 }
 
 #[test]

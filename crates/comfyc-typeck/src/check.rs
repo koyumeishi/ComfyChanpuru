@@ -49,6 +49,22 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
     for item in &file.items {
         if let Item::Use(u) = item {
             checker.check_attrs(&u.attrs, "use");
+            // `comfy.*` は予約された組込み名前空間 (std / math のみ)。
+            // typo (`comfy.nonexistent_std`) を黙って通さない。
+            if u.path.len() >= 2 && u.path[0] == "comfy" {
+                let known = &["comfy.std", "comfy.math"];
+                let joined = u.path.join(".");
+                if !known.contains(&joined.as_str()) {
+                    checker.diag(
+                        "CCP0203",
+                        u.alias_span.unwrap_or(u.span),
+                        format!(
+                            "unknown builtin namespace `{joined}`{} (available: comfy.std, comfy.math)",
+                            suggestion_suffix(&joined, known)
+                        ),
+                    );
+                }
+            }
             let alias = u
                 .alias
                 .clone()
@@ -1644,6 +1660,9 @@ impl<'a> Checker<'a> {
                 let bt = self.check_expr(base, env);
                 match bt.ty.unraw().clone() {
                     Ty::Tuple(elems) => {
+                        if name == "len" {
+                            return Typed::constant(Ty::Int, ConstValue::Int(elems.len() as i64));
+                        }
                         // tuple の位置アクセス `.0` / `.1` (Rust 流)。
                         match name.parse::<usize>() {
                             Ok(pos) if pos < elems.len() => Typed::new(elems[pos].clone()),
@@ -1697,6 +1716,44 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    Ty::List(_) if name == "len" => {
+                        // リスト長: 定数リストとリテラル (要素は実行時値でも長さは確定) のみ。
+                        let konst_len = match &bt.konst {
+                            Some(ConstValue::List(items)) => Some(items.len()),
+                            _ => match &base.kind {
+                                ExprKind::List(elems) => Some(elems.len()),
+                                _ => None,
+                            },
+                        };
+                        match konst_len {
+                            Some(n) => Typed::constant(Ty::Int, ConstValue::Int(n as i64)),
+                            None => {
+                                self.diag(
+                                    "CCP0314",
+                                    *name_span,
+                                    "`.len` requires a compile-time constant list or string \
+                                     (a runtime list parameter has no compile-time length)"
+                                        .to_owned(),
+                                );
+                                Typed::new(Ty::Int)
+                            }
+                        }
+                    }
+                    Ty::Str | Ty::RefinedStr { .. } if name == "len" => match &bt.konst {
+                        Some(ConstValue::Str(s)) => {
+                            Typed::constant(Ty::Int, ConstValue::Int(s.chars().count() as i64))
+                        }
+                        _ => {
+                            self.diag(
+                                "CCP0314",
+                                *name_span,
+                                "`.len` requires a compile-time constant list or string \
+                                     (a runtime value has no compile-time length)"
+                                    .to_owned(),
+                            );
+                            Typed::new(Ty::Int)
+                        }
+                    },
                     Ty::Unknown => Typed::unknown(),
                     Ty::Unit => {
                         self.diag(
@@ -1886,6 +1943,18 @@ impl<'a> Checker<'a> {
                         } else {
                             Some(*hi)
                         };
+                        // 逆範囲 (`5..2` 等) は展開上限超過ではなく開始>終了として報告する。
+                        if hi_eff.is_some_and(|he| *lo > he || (*inclusive && *lo == he)) {
+                            self.diag(
+                                "CCP0316",
+                                expr.span,
+                                format!("reversed range: start `{lo}` is greater than end `{hi}`"),
+                            );
+                            return Typed {
+                                ty: Ty::List(Box::new(Ty::Int)),
+                                konst: None,
+                            };
+                        }
                         match hi_eff {
                             Some(hi_eff)
                                 if hi_eff
@@ -2101,10 +2170,8 @@ impl<'a> Checker<'a> {
                     return Typed::unknown();
                 }
                 if matches!(op, BinOp::Add) && is_str_ty(&lt) && is_str_ty(&rt) {
-                    // 文字列結合はコンパイル時定数同士のみ (実行時文字列演算は無い)。
-                    if l.konst.is_none() || r.konst.is_none() {
-                        self.diag_const_only_op(op, span);
-                    }
+                    // 文字列結合: 定数同士は折り込み、実行時値同士は
+                    // StringConcatenate ノードへ低下する (数値演算と同じ扱い)。
                     let konst = match (&l.konst, &r.konst) {
                         (Some(a), Some(b)) => eval_binary_const(op, a, b).ok(),
                         _ => None,
@@ -2320,15 +2387,40 @@ impl<'a> Checker<'a> {
             } => {
                 // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は出力形式を
                 // chanpuru 側で決める唯一の変換点。形式名は定数文字列でなければならない。
-                if class == "to_str" || class == "to_int" {
+                // 数値・seed には引数なしの `.to_int()` / `.to_float()` / `.to_str()`
+                // 変換メソッドもある (check_conversion_call 参照)。
+                if class == "to_str" || class == "to_int" || class == "to_float" {
                     let is_int = class == "to_int";
                     let bt = self.check_expr(base, env);
                     let is_color = matches!(bt.ty.unraw(), Ty::Color);
                     if !is_color {
+                        let recv = bt.ty.unraw().clone();
+                        let convertible = matches!(
+                            recv,
+                            Ty::Int
+                                | Ty::RefinedInt { .. }
+                                | Ty::Float
+                                | Ty::RefinedFloat { .. }
+                                | Ty::Seed
+                        );
+                        if convertible {
+                            return self.check_conversion_call(class, args, &bt, base.span, env);
+                        }
                         self.diag(
                             "CCP0313",
                             callee.span,
-                            format!("`{}` has no method `{class}` (only color values do)", bt.ty),
+                            format!("`{}` has no method `{class}`", bt.ty),
+                        );
+                        for a in args {
+                            self.check_expr(&a.value, env);
+                        }
+                        return Typed::unknown();
+                    }
+                    if class == "to_float" {
+                        self.diag(
+                            "CCP0313",
+                            callee.span,
+                            format!("`{}` has no method `to_float`", bt.ty),
                         );
                         for a in args {
                             self.check_expr(&a.value, env);
@@ -2533,6 +2625,104 @@ impl<'a> Checker<'a> {
                     self.check_expr(&a.value, env);
                 }
                 Typed::unknown()
+            }
+        }
+    }
+
+    /// 数値・seed の変換メソッド (`.to_int()` / `.to_float()` / `.to_str()`)。
+    /// 定数は折り込む。実行時の int↔float 変換は ComfyMathExpression の
+    /// 結果スロット選択として低下する。実行時数値→文字列の変換ノードは
+    /// コアに無いため、定数でない `.to_str()` は CCP0314 にする。
+    fn check_conversion_call(
+        &mut self,
+        class: &str,
+        args: &[Arg],
+        bt: &Typed,
+        base_span: Span,
+        env: &mut Env,
+    ) -> Typed {
+        for a in args {
+            self.check_expr(&a.value, env);
+            self.diag(
+                "CCP0106",
+                a.value.span,
+                format!("`{class}` is a zero-argument conversion method"),
+            );
+        }
+        let recv = bt.ty.unraw().clone();
+        let is_int_recv = matches!(recv, Ty::Int | Ty::RefinedInt { .. });
+        let is_float_recv = matches!(recv, Ty::Float | Ty::RefinedFloat { .. });
+        let is_seed_recv = matches!(recv, Ty::Seed);
+        match class {
+            "to_int" => {
+                if is_int_recv {
+                    return Typed {
+                        ty: Ty::Int,
+                        konst: bt.konst.clone(),
+                    };
+                }
+                if is_float_recv {
+                    return match &bt.konst {
+                        Some(ConstValue::Float(f)) => {
+                            if f.is_finite()
+                                && *f >= -9223372036854775808.0
+                                && *f < 9223372036854775808.0
+                            {
+                                Typed::constant(Ty::Int, ConstValue::Int(*f as i64))
+                            } else {
+                                self.diag(
+                                    "CCP0316",
+                                    base_span,
+                                    "float-to-int conversion is out of range".to_owned(),
+                                );
+                                Typed::new(Ty::Int)
+                            }
+                        }
+                        _ => Typed::new(Ty::Int),
+                    };
+                }
+                // seed -> int (fixed/increment は低下時に定数化される)。
+                debug_assert!(is_seed_recv);
+                Typed::new(Ty::Int)
+            }
+            "to_float" => {
+                if is_float_recv {
+                    return Typed {
+                        ty: Ty::Float,
+                        konst: bt.konst.clone(),
+                    };
+                }
+                debug_assert!(is_int_recv);
+                match &bt.konst {
+                    Some(ConstValue::Int(n)) => {
+                        Typed::constant(Ty::Float, ConstValue::Float(*n as f64))
+                    }
+                    _ => Typed::new(Ty::Float),
+                }
+            }
+            _ => {
+                // to_str
+                debug_assert!(is_int_recv || is_float_recv || is_seed_recv);
+                match &bt.konst {
+                    Some(ConstValue::Int(n)) => {
+                        Typed::constant(Ty::Str, ConstValue::Str(n.to_string()))
+                    }
+                    Some(ConstValue::Float(f)) => {
+                        Typed::constant(Ty::Str, ConstValue::Str(fmt_const_float(*f)))
+                    }
+                    _ => {
+                        self.diag(
+                            "CCP0314",
+                            base_span,
+                            format!(
+                                "runtime `{recv}` to string conversion is not supported \
+                                 (no string conversion node in ComfyUI core); \
+                                 use a compile-time constant"
+                            ),
+                        );
+                        Typed::new(Ty::Str)
+                    }
+                }
             }
         }
     }
@@ -3028,6 +3218,13 @@ impl<'a> Checker<'a> {
                     // 文字列/真理値/リストの定数を含む演算は実行時化できない
                     // (文字列結合などの定数専用演算を fn テンプレート越しに
                     // 検出するため。数値定数 + 実行時値は Runtime のまま)。
+                    // 文字列結合 (`+`) の実行時オペランドは StringConcatenate へ低下する。
+                    (PureEval::Value(ConstValue::Str(_)), PureEval::Runtime)
+                    | (PureEval::Runtime, PureEval::Value(ConstValue::Str(_)))
+                        if *op == BinOp::Add =>
+                    {
+                        PureEval::Runtime
+                    }
                     (PureEval::Value(ConstValue::Str(_)), _)
                     | (_, PureEval::Value(ConstValue::Str(_)))
                     | (PureEval::Value(ConstValue::Bool(_)), _)
@@ -3044,7 +3241,13 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::FString(raw) => self.eval_fstring_pure(raw, env, depth),
-            ExprKind::Field { base, .. } => match self.eval_pure(base, env, depth) {
+            ExprKind::Field { base, name, .. } => match self.eval_pure(base, env, depth) {
+                PureEval::Value(ConstValue::List(items)) if name == "len" => {
+                    PureEval::Value(ConstValue::Int(items.len() as i64))
+                }
+                PureEval::Value(ConstValue::Str(s)) if name == "len" => {
+                    PureEval::Value(ConstValue::Int(s.chars().count() as i64))
+                }
                 PureEval::Failed(e) => PureEval::Failed(e),
                 PureEval::Blocked => PureEval::Blocked,
                 _ => PureEval::Runtime,
@@ -3062,10 +3265,41 @@ impl<'a> Checker<'a> {
                     base, name: fname, ..
                 } = &callee.kind
                 {
-                    // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は定数なら折り込む。
-                    if fname == "to_str" || fname == "to_int" {
+                    // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` と
+                    // 数値の `.to_int()` / `.to_float()` / `.to_str()` は定数なら折り込む。
+                    if fname == "to_str" || fname == "to_int" || fname == "to_float" {
                         let is_int = fname == "to_int";
                         return match self.eval_pure(base, env, depth) {
+                            PureEval::Value(ConstValue::Int(n)) => {
+                                if fname == "to_str" {
+                                    PureEval::Value(ConstValue::Str(n.to_string()))
+                                } else if fname == "to_float" {
+                                    PureEval::Value(ConstValue::Float(n as f64))
+                                } else {
+                                    PureEval::Value(ConstValue::Int(n))
+                                }
+                            }
+                            PureEval::Value(ConstValue::Float(f)) => {
+                                if fname == "to_str" {
+                                    PureEval::Value(ConstValue::Str(fmt_const_float(f)))
+                                } else if is_int {
+                                    if f.is_finite()
+                                        && f >= -9223372036854775808.0
+                                        && f < 9223372036854775808.0
+                                    {
+                                        PureEval::Value(ConstValue::Int(f as i64))
+                                    } else if f.is_finite() {
+                                        PureEval::Failed(ConstEvalError::Overflow)
+                                    } else {
+                                        PureEval::Failed(ConstEvalError::NonFiniteResult)
+                                    }
+                                } else {
+                                    PureEval::Value(ConstValue::Float(f))
+                                }
+                            }
+                            PureEval::Value(ConstValue::Str(_s)) if fname == "to_float" => {
+                                PureEval::Blocked
+                            }
                             PureEval::Value(ConstValue::Str(s)) => {
                                 let fmt = args
                                     .iter()

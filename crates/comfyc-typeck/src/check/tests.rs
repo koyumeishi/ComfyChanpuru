@@ -907,8 +907,98 @@ fn nonconst_fstring_interpolation_is_ccp0314_at_check() {
 
 #[test]
 fn nonconst_binary_operands_are_ccp0314_at_check() {
-    let src = VALID.replace("text = prompt", "text = prompt + \"x\"");
+    // 実行時文字列の比較は定数専用のまま (結合 `+` は実行時可になった)。
+    let src = VALID.replace("text = prompt", "text = prompt == \"x\"");
     assert_has(&src, "CCP0314");
+}
+
+#[test]
+fn runtime_string_concat_is_allowed() {
+    // 実行時文字列結合は StringConcatenate ノードへ低下するため許可される。
+    let src = VALID.replace("text = prompt", "text = prompt + \", detailed\"");
+    assert_clean(&src);
+}
+
+#[test]
+fn len_on_const_list_string_and_tuple() {
+    // 定数リスト・文字列・タプルの `.len` は定数として折り込まれる。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let widths = [256, 512, 1024];
+    let t = (1, "x");
+    let latent = n.EmptyLatentImage(width = widths.len * 100, height = "abcd".len * 100, batch_size = t.len);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+    // 実行時 list パラメータの `.len` は CCP0314。
+    let src2 = r#"use comfy.std as n;
+
+pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
+    let latent = n.EmptyLatentImage(width = gains.len * 100, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_has(src2, "CCP0314");
+}
+
+#[test]
+fn numeric_conversion_methods() {
+    // float param の `.to_int()` は INT widget へ接続できる。
+    let src = VALID
+        .replace("prompt: str,", "prompt: str, wf: float = 512.0,")
+        .replace("width = 512", "width = wf.to_int()");
+    assert_clean(&src);
+    // int 定数の `.to_float()` は cfg (FLOAT) へ接続でき定数折り込みされる。
+    let src = VALID.replace("cfg = 8.0", "cfg = 8.to_float()");
+    assert_clean(&src);
+    // seed の `.to_int()` は INT widget (KSampler.seed) へ接続できる。
+    let src = VALID.replace("seed = seed", "seed = seed.to_int()");
+    assert_clean(&src);
+    // 定数変換は折り込まれてレンジ検査が効く (20000.0 -> 20000 > steps max)。
+    let src = VALID.replace("steps = 20", "steps = 20000.0.to_int()");
+    assert_has(&src, "CCP0307");
+    // 実行時 int の `.to_str()` は変換ノードが無いため CCP0314。
+    let src = VALID.replace("text = prompt", "text = 512.to_str()");
+    let src = src.replace("prompt: str,", "prompt: str, n: int = 42,");
+    let src = src.replace("512.to_str()", "n.to_str()");
+    assert_has(&src, "CCP0314");
+    // color への `.to_float()` は存在しない。
+    let src = VALID
+        .replace("prompt: str,", "prompt: str, c1: color = \"#ff8800\",")
+        .replace("cfg = 8.0", "cfg = c1.to_float()");
+    assert_has(&src, "CCP0313");
+}
+
+#[test]
+fn reversed_range_is_ccp0316() {
+    let src = VALID.replace("width = 512", "width = (5..2).len");
+    let diags = check(&src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0316" && d.message.contains("reversed range")),
+        "expected reversed-range CCP0316: {diags:?}"
+    );
+}
+
+#[test]
+fn unknown_comfy_namespace_is_ccp0203() {
+    let src = VALID.replace("use comfy.std as n;", "use comfy.nonexistent_std as n;");
+    let diags = check(&src);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0203"
+            && d.message
+                .contains("unknown builtin namespace `comfy.nonexistent_std`")),
+        "expected unknown-namespace CCP0203: {diags:?}"
+    );
 }
 
 #[test]

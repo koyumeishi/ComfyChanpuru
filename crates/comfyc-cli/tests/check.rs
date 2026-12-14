@@ -145,6 +145,75 @@ fn check_range_error_exits_one_and_shows_ccp0307() {
 }
 
 #[test]
+fn check_format_json_emits_machine_readable_diagnostics() {
+    let dir = test_dir("jsonfmt");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    // 正常系: 空の diagnostics を持つ JSON が stdout に出て exit 0。
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let (code, stdout, stderr) = run_comfyc(&[
+        "check".to_owned(),
+        source.display().to_string(),
+        "--schema".to_owned(),
+        schema.display().to_string(),
+        "--format".to_owned(),
+        "json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("stdout must be JSON");
+    assert_eq!(v["errors"], 0, "stdout={stdout}");
+    assert_eq!(v["diagnostics"].as_array().map(|a| a.len()), Some(0));
+
+    // エラー系: CCP0307 が構造化されて入り exit 1。テキスト描画は stderr に出ない。
+    let bad = VALID_SOURCE.replace("steps = 20", "steps = 0");
+    let source = write(&dir, "bad.chanpuru", &bad);
+    let (code, stdout, stderr) = run_comfyc(&[
+        "check".to_owned(),
+        source.display().to_string(),
+        "--schema".to_owned(),
+        schema.display().to_string(),
+        "--format".to_owned(),
+        "json".to_owned(),
+    ]);
+    assert_eq!(code, 1, "stdout={stdout} stderr={stderr}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("stdout must be JSON");
+    assert_eq!(v["errors"], 1, "stdout={stdout}");
+    let d = &v["diagnostics"][0];
+    assert_eq!(d["code"], "CCP0307", "stdout={stdout}");
+    assert_eq!(d["severity"], "error");
+    assert!(d["span"]["start"].as_u64().is_some());
+    assert!(
+        !stderr.contains("CCP0307"),
+        "stderr must stay clean: {stderr}"
+    );
+
+    // 未知の形式は usage エラー (exit 2)。
+    let (code, _stdout, _stderr) = run_comfyc(&[
+        "check".to_owned(),
+        source.display().to_string(),
+        "--format".to_owned(),
+        "yaml".to_owned(),
+    ]);
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn check_empty_schema_exits_two_with_ccp0501() {
+    // ノードを含まない JSON は「型なしスキーマ」として通さず CCP0501 で落とす。
+    let dir = test_dir("emptyschema");
+    let schema = write(&dir, "empty.json", "{}");
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let (code, _stdout, stderr) = run_comfyc(&[
+        "check".to_owned(),
+        source.display().to_string(),
+        "--schema".to_owned(),
+        schema.display().to_string(),
+    ]);
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("CCP0501"), "stderr={stderr}");
+    assert!(stderr.contains("no node classes"), "stderr={stderr}");
+}
+
+#[test]
 fn check_missing_schema_exits_two_with_ccp0501() {
     let dir = test_dir("noschema");
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);

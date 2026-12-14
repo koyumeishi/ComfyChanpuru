@@ -344,6 +344,52 @@ fn exponent_float_literals_parse_as_float() {
 }
 
 #[test]
+fn hex_int_literals_parse() {
+    let src = "pub fn f() -> int { let a = 0x1F; let b = 0Xff_00; let c = 1_000; a + b + c }";
+    let (file, diags) = crate::parse_source(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    let int_of = |i: usize| {
+        let stmt = &decl.body.stmts[i];
+        match &stmt.kind {
+            StmtKind::Let { value, .. } => match &value.kind {
+                ExprKind::Int(v) => *v,
+                other => panic!("expected int literal, got {other:?}"),
+            },
+            other => panic!("expected let, got {other:?}"),
+        }
+    };
+    assert_eq!(int_of(0), 31);
+    assert_eq!(int_of(1), 0xff_00);
+    assert_eq!(int_of(2), 1000);
+    // 桁なし・末尾アンダースコアは CCP0104。
+    for bad in ["0x", "0x1F_", "0x_FF"] {
+        let src = format!("pub fn f() -> int {{ {bad} }}");
+        let (_f, diags) = crate::parse_source(&src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0104"),
+            "{bad} must be CCP0104: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn bare_statement_span_starts_at_statement() {
+    // 裸の式文の span は前行のトリビアを含まず、文自身から始まる。
+    let src = "use comfy.std as n;\n\npub graph g() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    n.SaveImage(images = img.image);\n    img.image\n}\n";
+    let (file, diags) = crate::parse_source(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    let stmt = &decl.body.stmts[1];
+    let expect = src.find("n.SaveImage").unwrap();
+    assert_eq!(stmt.span.start, expect, "stmt span must start at the call");
+    match &stmt.kind {
+        StmtKind::Expr(e) => assert_eq!(e.span.start, expect),
+        other => panic!("expected expr stmt, got {other:?}"),
+    }
+}
+
+#[test]
 fn garbage_recovers_with_diagnostics() {
     let (file, diags) = crate::parse_source("pub graph g( { ");
     assert!(!diags.is_empty(), "garbage must produce diagnostics");

@@ -377,9 +377,32 @@ pub fn completion_items(
                 }
             }
             // `.to_str(...)` / `.to_int(...)`: 唯一の引数 `fmt` と色形式名を提案する。
+            // ただし数値・seed レシーバの変換メソッドは引数なし (fmt は無い)。
             if let Some(call) = ancestor_of_kind(path, SyntaxKind::CallExpr) {
-                if let Some((_, fname)) = callee_field_parts(call) {
+                if let Some((base_name, fname)) = callee_field_parts(call) {
                     if fname == "to_str" || fname == "to_int" {
+                        let is_color_recv = {
+                            let (file2, _) = comfyc_syntax::parse_source(source);
+                            let bindings = bindings_upto(source, &file2, offset);
+                            let aliases = aliases_of(&file2);
+                            parse_expr_text(&base_name)
+                                .and_then(|e| {
+                                    infer_typed(
+                                        &e,
+                                        &bindings,
+                                        &file2,
+                                        schema,
+                                        &aliases,
+                                        0,
+                                        &mut Vec::new(),
+                                    )
+                                })
+                                .map(|t| matches!(t.unraw(), Ty::Color))
+                                .unwrap_or(true)
+                        };
+                        if !is_color_recv {
+                            return Vec::new();
+                        }
                         if after_open_or_comma || on_name_token {
                             let fmt_used = sig_children(arg_list).iter().any(|e| {
                                 if let NodeOrToken::Node(n) = e {
@@ -713,6 +736,45 @@ fn to_int_method_item() -> CompletionItem {
     }
 }
 
+/// 数値・seed の引数なし変換メソッド (`.to_int()` 等) の候補。
+fn conversion_method_item(name: &str, ret: &str) -> CompletionItem {
+    CompletionItem {
+        label: name.to_owned(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!("{name}() -> {ret}")),
+        documentation: markdown_doc(&numeric_conversion_doc(name)),
+        ..Default::default()
+    }
+}
+
+fn numeric_conversion_doc(name: &str) -> String {
+    match name {
+        "to_int" => "Converts to `int` (floats truncate toward zero; constants fold at \
+                     compile time, runtime values lower to a ComfyMathExpression INT slot; \
+                     seed values convert via their integer)"
+            .to_owned(),
+        "to_float" => "Converts to `float` (constants fold at compile time; runtime values \
+                       lower to a ComfyMathExpression FLOAT slot)"
+            .to_owned(),
+        _ => "Converts a compile-time constant number to `str` (runtime conversion is not \
+              supported: ComfyUI core has no string conversion node)"
+            .to_owned(),
+    }
+}
+
+fn len_member_item() -> CompletionItem {
+    CompletionItem {
+        label: "len".to_owned(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some("len: int".to_owned()),
+        documentation: markdown_doc(
+            "Length of a compile-time constant list/string (or tuple). \
+             Runtime list parameters have no compile-time length (CCP0314).",
+        ),
+        ..Default::default()
+    }
+}
+
 /// `path` が `.to_str(fmt = ...)` / `.to_int(fmt = ...)` の `fmt` 引数内ならメソッド名を返す。
 fn fmt_call_method(path: &[SyntaxNode]) -> Option<String> {
     let arg = ancestor_of_kind(path, SyntaxKind::Arg)?;
@@ -737,6 +799,17 @@ fn members_of_ty(ty: &Ty, prefix: &str) -> Vec<CompletionItem> {
         Ty::Color => {
             items.push(to_str_method_item());
             items.push(to_int_method_item());
+        }
+        Ty::Int | Ty::RefinedInt { .. } | Ty::Float | Ty::RefinedFloat { .. } => {
+            items.push(conversion_method_item("to_int", "int"));
+            items.push(conversion_method_item("to_float", "float"));
+            items.push(conversion_method_item("to_str", "str"));
+        }
+        Ty::Seed => {
+            items.push(conversion_method_item("to_int", "int"));
+        }
+        Ty::List(_) | Ty::Str | Ty::RefinedStr { .. } | Ty::Tuple(_) => {
+            items.push(len_member_item());
         }
         Ty::Record(fields) => {
             for (name, fty) in fields {
@@ -1103,7 +1176,15 @@ fn infer_typed(
         ExprKind::Tuple(elems) => {
             let mut tys = Vec::new();
             for e in elems {
-                tys.push(infer_typed(e, bindings, file, schema, aliases, depth + 1, seen)?);
+                tys.push(infer_typed(
+                    e,
+                    bindings,
+                    file,
+                    schema,
+                    aliases,
+                    depth + 1,
+                    seen,
+                )?);
             }
             Some(Ty::Tuple(tys))
         }
@@ -1843,7 +1924,7 @@ fn method_or_fn_signature_help(
                 }
                 return None;
             }
-            if fname != "to_str" && fname != "to_int" {
+            if fname != "to_str" && fname != "to_int" && fname != "to_float" {
                 return None;
             }
             // レシーバ式を取り出して型を見る (例: `tint.get` → `tint`、
@@ -1889,6 +1970,25 @@ fn method_or_fn_signature_help(
                         documentation: markdown_doc(&fmt_doc),
                     }],
                     Some(0),
+                ));
+            }
+            // 数値・seed の引数なし変換メソッド。
+            let numeric = matches!(
+                base_ty.unraw(),
+                Ty::Int | Ty::RefinedInt { .. } | Ty::Float | Ty::RefinedFloat { .. }
+            );
+            let seed_ok = fname == "to_int" && matches!(base_ty.unraw(), Ty::Seed);
+            if numeric || seed_ok {
+                let ret = match fname.as_str() {
+                    "to_int" => "int",
+                    "to_float" => "float",
+                    _ => "str",
+                };
+                return Some(make_signature_help(
+                    format!("{fname}() -> {ret}"),
+                    Some(numeric_conversion_doc(fname)),
+                    Vec::new(),
+                    None,
                 ));
             }
             None
@@ -2075,8 +2175,8 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
         }
     }
 
-    // 4b. メソッド名 `.to_str()` / `.to_int()`
-    if tok_text == "to_str" || tok_text == "to_int" {
+    // 4b. メソッド名 `.to_str()` / `.to_int()` / `.to_float()`
+    if tok_text == "to_str" || tok_text == "to_int" || tok_text == "to_float" {
         for item in &file.items {
             let Item::Decl(d) = item else { continue };
             if let Some((base, field)) = find_field_in_block(&d.body, ts, te) {
@@ -2102,12 +2202,33 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
                             "### `to_int(fmt = ...)`\n\n`{base_ty}` → `int`\n\n{}",
                             to_int_method_doc()
                         )
+                    } else if tok_text == "to_float" {
+                        format!("### `to_float()`\n\n`color` has no `to_float` method")
                     } else {
                         format!(
                             "### `to_str(fmt = ...)`\n\n`{base_ty}` → `str`\n\n{}",
                             to_str_method_doc()
                         )
                     });
+                }
+                let numeric_or_seed = matches!(
+                    base_ty.unraw(),
+                    Ty::Int
+                        | Ty::RefinedInt { .. }
+                        | Ty::Float
+                        | Ty::RefinedFloat { .. }
+                        | Ty::Seed
+                );
+                if numeric_or_seed {
+                    let ret = match tok_text.as_str() {
+                        "to_int" => "int",
+                        "to_float" => "float",
+                        _ => "str",
+                    };
+                    return mk_hover(format!(
+                        "### `{tok_text}()`\n\n`{base_ty}` → `{ret}`\n\n{}",
+                        numeric_conversion_doc(tok_text.as_str())
+                    ));
                 }
             }
         }

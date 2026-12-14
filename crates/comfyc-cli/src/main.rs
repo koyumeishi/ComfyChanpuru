@@ -45,6 +45,11 @@ enum Command {
         /// (複数指定可。環境変数 `$COMFYC_LIB_PATH` も使う。仕様 §11)
         #[arg(long = "lib-path")]
         lib_path: Vec<PathBuf>,
+        /// 診断の出力形式: `text` (既定) か `json`。
+        /// `json` は診断を JSON (file/code/severity/message/span の一覧) で
+        /// 標準出力に出す (入出力エラーは従来通り stderr のテキスト)。
+        #[arg(long = "format")]
+        format: Option<String>,
     },
     /// `.chanpuru` をコンパイルして prompt.json (と任意で workflow.json) を出す
     Compile {
@@ -149,7 +154,13 @@ fn main() -> ExitCode {
             file,
             schema,
             lib_path,
-        } => ExitCode::from(run_check(&file, schema.as_deref(), &lib_path)),
+            format,
+        } => ExitCode::from(run_check(
+            &file,
+            schema.as_deref(),
+            &lib_path,
+            format.as_deref(),
+        )),
         Command::Compile {
             file,
             schema,
@@ -274,7 +285,20 @@ fn render_shifted_diags(
     (errors, warnings)
 }
 
-fn run_check(file: &Path, schema_arg: Option<&Path>, lib_path: &[PathBuf]) -> u8 {
+fn run_check(
+    file: &Path,
+    schema_arg: Option<&Path>,
+    lib_path: &[PathBuf],
+    format: Option<&str>,
+) -> u8 {
+    let json = match format {
+        None | Some("text") => false,
+        Some("json") => true,
+        Some(other) => {
+            eprintln!("error: unknown --format `{other}` (expected `text` or `json`)");
+            return 2;
+        }
+    };
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
@@ -283,14 +307,34 @@ fn run_check(file: &Path, schema_arg: Option<&Path>, lib_path: &[PathBuf]) -> u8
         Ok(p) => p,
         Err(code) => return code,
     };
+    // JSON 形式では診断を集めて最後にまとめて出す (描画はしない)。
+    let mut json_diags: Vec<serde_json::Value> = Vec::new();
     if !project.diagnostics.is_empty() {
-        let (errors, warnings) = render_project_diags(&project, &project.diagnostics);
-        eprintln!("comfyc check: {errors} error(s), {warnings} warning(s)");
-        if errors > 0 {
-            return 1;
+        if json {
+            json_diags.extend(collect_project_diags_json(&project, &project.diagnostics));
+            let errors = count_json_errors(&json_diags);
+            if errors > 0 {
+                print_check_json(file, &json_diags);
+                return 1;
+            }
+        } else {
+            let (errors, warnings) = render_project_diags(&project, &project.diagnostics);
+            eprintln!("comfyc check: {errors} error(s), {warnings} warning(s)");
+            if errors > 0 {
+                return 1;
+            }
         }
     }
     let type_diags = prepare_diags(comfyc_typeck::check_file(&project.merged, &schema));
+    if json {
+        json_diags.extend(collect_shifted_diags_json(&project, &type_diags));
+        print_check_json(file, &json_diags);
+        return if count_json_errors(&json_diags) > 0 {
+            1
+        } else {
+            0
+        };
+    }
     if type_diags.is_empty() {
         println!("{}: ok", file.display());
         return 0;
@@ -302,6 +346,61 @@ fn run_check(file: &Path, schema_arg: Option<&Path>, lib_path: &[PathBuf]) -> u8
     } else {
         0
     }
+}
+
+/// 1 件分の診断を JSON オブジェクトにする (span はファイル内バイト範囲)。
+fn diag_json_entry(file: &Path, d: &comfyc_syntax::Diagnostic) -> serde_json::Value {
+    serde_json::json!({
+        "file": file.display().to_string(),
+        "code": d.code,
+        "severity": if d.severity == comfyc_syntax::Severity::Error { "error" } else { "warning" },
+        "message": d.message,
+        "span": { "start": d.span.start, "end": d.span.end },
+    })
+}
+
+fn count_json_errors(entries: &[serde_json::Value]) -> usize {
+    entries.iter().filter(|e| e["severity"] == "error").count()
+}
+
+fn print_check_json(file: &Path, entries: &[serde_json::Value]) {
+    let warnings = entries.len() - count_json_errors(entries);
+    let out = serde_json::json!({
+        "file": file.display().to_string(),
+        "errors": count_json_errors(entries),
+        "warnings": warnings,
+        "diagnostics": entries,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+}
+
+/// パース/モジュール解決診断を JSON 用に集める (ファイル順)。
+fn collect_project_diags_json(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_project::FileDiagnostic],
+) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for (i, f) in project.files.iter().enumerate() {
+        for d in diags.iter().filter(|d| d.file_index == i) {
+            out.push(diag_json_entry(&f.path, &d.diag));
+        }
+    }
+    out
+}
+
+/// 合成ファイル基準の診断を元のファイルへ戻して JSON 用に集める。
+fn collect_shifted_diags_json(
+    project: &comfyc_project::Project,
+    diags: &[comfyc_syntax::Diagnostic],
+) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for d in diags {
+        let (idx, local) = project.locate(d.span);
+        let mut c = d.clone();
+        c.span = local;
+        out.push(diag_json_entry(&project.files[idx].path, &c));
+    }
+    out
 }
 
 /// プロジェクト読み込み → 型検査 → lowering の結果一式。
@@ -1303,12 +1402,34 @@ fn render_diags(file: &Path, source: &str, diags: &[comfyc_syntax::Diagnostic]) 
 fn load_schema_set(schema_arg: Option<&Path>) -> Result<comfyc_schema::SchemaSet, u8> {
     let schema_path = resolve_schema_path(schema_arg);
     match load_schema(&schema_path) {
-        Ok(v) => Ok(comfyc_schema::normalize_object_info(&v)),
-        Err(msg) => {
+        Ok(v) => {
+            let schema = comfyc_schema::normalize_object_info(&v);
+            if schema.is_empty() {
+                // 空・別形状の JSON を「ノード無しスキーマ」として通すと、
+                // 以降の診断がすべて未定義クラスに化けるため早めに弾く。
+                eprintln!(
+                    "error[CCP0501] schema at {} contains no node classes \
+                     (expected a ComfyUI `/object_info` response)",
+                    schema_path.display()
+                );
+                eprintln!(
+                    "  = help: run `comfyc nodes sync --server <url>` or pass --schema <object_info.json>"
+                );
+                return Err(2);
+            }
+            Ok(schema)
+        }
+        Err((msg, not_found)) => {
             eprintln!("error[CCP0501] {msg}");
-            eprintln!(
-                "  = help: run `comfyc nodes sync --server <url>` or pass --schema <object_info.json>"
-            );
+            if not_found {
+                eprintln!(
+                    "  = help: run `comfyc nodes sync --server <url>` or pass --schema <object_info.json>"
+                );
+            } else {
+                eprintln!(
+                    "  = help: fix the JSON file, or regenerate it with `comfyc nodes sync --server <url>`"
+                );
+            }
             Err(2)
         }
     }
@@ -1344,11 +1465,20 @@ fn resolve_schema_path(arg: Option<&Path>) -> PathBuf {
     PathBuf::from("comfyui.object_info.json")
 }
 
-fn load_schema(path: &Path) -> Result<serde_json::Value, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("schema not found at {} ({e})", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|e| format!("invalid schema JSON at {} ({e})", path.display()))
+/// (メッセージ, ファイル不在系か)。不在系は sync を促し、JSON不正系は修正を促す。
+fn load_schema(path: &Path) -> Result<serde_json::Value, (String, bool)> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        (
+            format!("schema not found at {} ({e})", path.display()),
+            true,
+        )
+    })?;
+    serde_json::from_str(&text).map_err(|e| {
+        (
+            format!("invalid schema JSON at {} ({e})", path.display()),
+            false,
+        )
+    })
 }
 
 fn clamp_span(span: comfyc_syntax::Span, len: usize) -> (usize, usize) {

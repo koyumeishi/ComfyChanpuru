@@ -421,8 +421,7 @@ impl Lowerer {
                 NodeOrToken::Token(tok) => match tok.kind() {
                     SyntaxKind::Minus => neg = true,
                     SyntaxKind::Int => {
-                        let text: String = tok.text().chars().filter(|c| *c != '_').collect();
-                        let v: i64 = text.parse().unwrap_or_else(|_| {
+                        let v: i64 = parse_int_literal(tok.text()).unwrap_or_else(|_| {
                             self.diag("CCP0104", token_span(tok), "integer literal out of range");
                             0
                         });
@@ -470,7 +469,7 @@ impl Lowerer {
         let elems = sig_elems(node);
         let mut cur = Cur::new(&elems);
         let attrs = self.attrs(&mut cur);
-        let span = node_span(node);
+        let span = trimmed_span(node);
 
         let kind = if cur.eat_token(SyntaxKind::For) {
             let (var, var_span) = match cur.eat_ident() {
@@ -612,8 +611,7 @@ impl Lowerer {
         let span = token_span(tok);
         let kind = match tok.kind() {
             SyntaxKind::Int => {
-                let text: String = tok.text().chars().filter(|c| *c != '_').collect();
-                let v: i64 = text.parse().unwrap_or_else(|_| {
+                let v: i64 = parse_int_literal(tok.text()).unwrap_or_else(|_| {
                     self.diag("CCP0104", span, "integer literal out of range");
                     0
                 });
@@ -637,7 +635,7 @@ impl Lowerer {
     }
 
     fn node_expr(&mut self, node: &SyntaxNode) -> Expr {
-        let span = node_span(node);
+        let span = trimmed_span(node);
         let elems = sig_elems(node);
         let kind = match node.kind() {
             SyntaxKind::ParenExpr => {
@@ -864,6 +862,19 @@ fn is_token_kind(el: &El, kind: SyntaxKind) -> bool {
     token_kind(el) == Some(kind)
 }
 
+/// 整数リテラル文字列 (10 進 / `0x` 16 進、`_` 区切り可) を i64 へ。
+fn parse_int_literal(text: &str) -> Result<i64, std::num::ParseIntError> {
+    let clean: String = text.chars().filter(|c| *c != '_').collect();
+    if let Some(hex) = clean
+        .strip_prefix("0x")
+        .or_else(|| clean.strip_prefix("0X"))
+    {
+        i64::from_str_radix(hex, 16)
+    } else {
+        clean.parse::<i64>()
+    }
+}
+
 fn range_span(range: rowan::TextRange) -> Span {
     Span::new(
         u32::from(range.start()) as usize,
@@ -873,6 +884,32 @@ fn range_span(range: rowan::TextRange) -> Span {
 
 fn node_span(node: &SyntaxNode) -> Span {
     range_span(node.text_range())
+}
+
+/// 先頭の有意要素から始まる span。CST ノードには前行の空白・コメントの
+/// トリビアが含まれるため、そのまま使うと診断範囲が前の文の末尾から
+/// 始まって見えてしまう (裸の式文で顕著)。子ノードもトリビアを含みうるため再帰する。
+fn trimmed_span(node: &SyntaxNode) -> Span {
+    let end = node_span(node).end;
+    fn first_sig_start(el: &El) -> usize {
+        match el {
+            NodeOrToken::Token(t) => u32::from(t.text_range().start()) as usize,
+            NodeOrToken::Node(n) => match n.children_with_tokens().find(|e| match e {
+                NodeOrToken::Token(t) => !t.kind().is_trivia(),
+                NodeOrToken::Node(_) => true,
+            }) {
+                Some(inner) => first_sig_start(&inner),
+                None => u32::from(n.text_range().start()) as usize,
+            },
+        }
+    }
+    match node.children_with_tokens().find(|e| match e {
+        NodeOrToken::Token(t) => !t.kind().is_trivia(),
+        NodeOrToken::Node(_) => true,
+    }) {
+        Some(el) => Span::new(first_sig_start(&el), end),
+        None => Span::new(end, end),
+    }
 }
 
 fn token_span(tok: &SyntaxToken) -> Span {

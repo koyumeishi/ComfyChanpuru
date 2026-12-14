@@ -202,11 +202,14 @@ fn completes_color_methods() {
     let offset4 = src4.rfind("c.").unwrap() + 2;
     let items4 = completion_items(src4, offset4, Some(&schema));
     assert!(labels(&items4).contains(&"to_str"), "{:?}", labels(&items4));
-    // メンバーが無い型 (int) の後には何も出ない
+    // 数値型 (int) の後には変換メソッドが出る
     let src5 = "pub graph g(width: int = 512) { let x = width. }";
     let offset5 = src5.find("width.").unwrap() + 6;
     let items5 = completion_items(src5, offset5, Some(&schema));
-    assert!(items5.is_empty(), "{:?}", labels(&items5));
+    let got5 = labels(&items5);
+    assert!(got5.contains(&"to_int"), "{got5:?}");
+    assert!(got5.contains(&"to_float"), "{got5:?}");
+    assert!(got5.contains(&"to_str"), "{got5:?}");
 }
 
 #[test]

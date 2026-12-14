@@ -981,7 +981,30 @@ impl<'a> Builder<'a> {
             } => {
                 let bv = self.eval_expr(base, env, None);
                 match bv {
+                    // `.len`: 定数リスト/文字列とリテラル長 (Handles) のみ。
+                    Value::Const(ConstValue::List(items)) if name == "len" => {
+                        Value::Const(ConstValue::Int(items.len() as i64))
+                    }
+                    Value::Const(ConstValue::Str(s)) if name == "len" => {
+                        Value::Const(ConstValue::Int(s.chars().count() as i64))
+                    }
+                    Value::Handles(items) if name == "len" => {
+                        Value::Const(ConstValue::Int(items.len() as i64))
+                    }
+                    Value::Param(_) if name == "len" => {
+                        self.diag(
+                            "CCP0314",
+                            *name_span,
+                            "`.len` requires a compile-time constant list or string \
+                             (a runtime list parameter has no compile-time length)"
+                                .to_owned(),
+                        );
+                        Value::Unit
+                    }
                     Value::Tuple(items) => {
+                        if name == "len" {
+                            return Value::Const(ConstValue::Int(items.len() as i64));
+                        }
                         // tuple の位置アクセス `.0` / `.1` (Rust 流)。
                         match name.parse::<usize>() {
                             Ok(pos) if pos < items.len() => items[pos].clone(),
@@ -1189,13 +1212,19 @@ impl<'a> Builder<'a> {
                             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
                         ) =>
                     {
-                        self.emit_math_expr(
-                            arith_expression(*op),
-                            &[l, r],
-                            expr.span,
-                            &format!("`{}` operator", binop_str_of(*op)),
-                            attrs,
-                        )
+                        // 文字列同士の `+` は StringConcatenate へ低下する。
+                        if *op == BinOp::Add && self.value_is_string(&l) && self.value_is_string(&r)
+                        {
+                            self.emit_string_concat(&l, &r, expr.span, attrs)
+                        } else {
+                            self.emit_math_expr(
+                                arith_expression(*op),
+                                &[l, r],
+                                expr.span,
+                                &format!("`{}` operator", binop_str_of(*op)),
+                                attrs,
+                            )
+                        }
                     }
                     _ => {
                         self.diag(
@@ -1358,8 +1387,43 @@ impl<'a> Builder<'a> {
             ExprKind::Field {
                 base, name: class, ..
             } => {
+                // 数値の `.to_float()`: 定数は折り込み、実行時は math ノードの FLOAT スロット。
+                if class == "to_float" {
+                    let base_val = self.eval_expr(base, env, None);
+                    for a in args {
+                        self.eval_expr(&a.value, env, None);
+                    }
+                    return match base_val {
+                        Value::Const(ConstValue::Int(n)) => {
+                            Value::Const(ConstValue::Float(n as f64))
+                        }
+                        Value::Const(ConstValue::Float(f)) => Value::Const(ConstValue::Float(f)),
+                        v => {
+                            let k = self.operand_prim_kind(&v);
+                            if matches!(k, Some("int") | Some("float")) {
+                                self.emit_math_expr_slot(
+                                    "a",
+                                    &[v],
+                                    whole.span,
+                                    "`to_float()`",
+                                    attrs,
+                                    Some(0),
+                                    false,
+                                )
+                            } else {
+                                self.diag(
+                                    "CCP0313",
+                                    callee.span,
+                                    "only numeric values have a `to_float` method".to_owned(),
+                                );
+                                Value::Unit
+                            }
+                        }
+                    };
+                }
                 // color 値の `.to_str(fmt = ...)` は出力形式を chanpuru 側で決める
                 // 唯一の変換点 (widget 側で自動変換はしない。08 §6)。
+                // 数値の `.to_str()` は定数のみ折り込む (下部アーム)。
                 if class == "to_str" {
                     let base_val = self.eval_expr(base, env, None);
                     let fmt = self.color_fmt_arg(args, env, whole.span, "to_str", "hex");
@@ -1396,11 +1460,20 @@ impl<'a> Builder<'a> {
                                 format: Some(fmt),
                             }
                         }
+                        Value::Const(ConstValue::Int(n)) => {
+                            Value::Const(ConstValue::Str(n.to_string()))
+                        }
+                        Value::Const(ConstValue::Float(f)) => {
+                            Value::Const(ConstValue::Str(fmt_float(f)))
+                        }
                         _ => {
                             self.diag(
-                                "CCP0313",
-                                callee.span,
-                                "only color values have a `to_str` method".to_owned(),
+                                "CCP0314",
+                                whole.span,
+                                "runtime numeric to string conversion is not supported \
+                                 (no string conversion node in ComfyUI core); \
+                                 use a compile-time constant"
+                                    .to_owned(),
                             );
                             Value::Unit
                         }
@@ -1444,13 +1517,65 @@ impl<'a> Builder<'a> {
                                 format: Some(stored),
                             }
                         }
-                        _ => {
+                        Value::Const(ConstValue::Int(n)) => Value::Const(ConstValue::Int(n)),
+                        Value::Const(ConstValue::Float(f)) => {
+                            if f.is_finite()
+                                && f >= -9223372036854775808.0
+                                && f < 9223372036854775808.0
+                            {
+                                Value::Const(ConstValue::Int(f as i64))
+                            } else {
+                                self.diag(
+                                    "CCP0316",
+                                    whole.span,
+                                    "float-to-int conversion is out of range".to_owned(),
+                                );
+                                Value::Const(ConstValue::Int(0))
+                            }
+                        }
+                        Value::Seed(SeedKind::Fixed(n)) => Value::Const(ConstValue::Int(n)),
+                        Value::Seed(SeedKind::Increment { from }) => {
+                            Value::Const(ConstValue::Int(from))
+                        }
+                        Value::Seed(SeedKind::Random) => {
                             self.diag(
-                                "CCP0313",
-                                callee.span,
-                                "only color values have a `to_int` method".to_owned(),
+                                "CCP0314",
+                                whole.span,
+                                "`random` seed has no compile-time integer for `.to_int()`"
+                                    .to_owned(),
                             );
-                            Value::Unit
+                            Value::Const(ConstValue::Int(0))
+                        }
+                        v @ Value::SeedParam(_) => self.emit_math_expr_slot(
+                            "a",
+                            &[v],
+                            whole.span,
+                            "`seed.to_int()`",
+                            attrs,
+                            Some(1),
+                            true,
+                        ),
+                        v => {
+                            let k = self.operand_prim_kind(&v);
+                            if matches!(k, Some("int") | Some("float")) {
+                                self.emit_math_expr_slot(
+                                    "a",
+                                    &[v],
+                                    whole.span,
+                                    "`to_int()`",
+                                    attrs,
+                                    Some(1),
+                                    false,
+                                )
+                            } else {
+                                self.diag(
+                                    "CCP0313",
+                                    callee.span,
+                                    "only color, numeric and seed values have a `to_int` method"
+                                        .to_owned(),
+                                );
+                                Value::Unit
+                            }
                         }
                     };
                 }
@@ -1674,6 +1799,21 @@ impl<'a> Builder<'a> {
         what: &str,
         attrs: Option<&[Attr]>,
     ) -> Value {
+        self.emit_math_expr_slot(expression, operands, span, what, attrs, None, false)
+    }
+
+    /// 結果スロットを明示できる版 (`.to_int()` / `.to_float()` 変換用)。
+    /// slot: 0 = FLOAT, 1 = INT。`allow_seed` のとき seed 値を `a` へ渡せる。
+    fn emit_math_expr_slot(
+        &mut self,
+        expression: &str,
+        operands: &[Value],
+        span: Span,
+        what: &str,
+        attrs: Option<&[Attr]>,
+        forced_slot: Option<u32>,
+        allow_seed: bool,
+    ) -> Value {
         // 実行時計算には ComfyMathExpression が必要 (スキーマに無い場合は診断)。
         if self.schema.get(crate::MATH_EXPRESSION_NODE).is_none() {
             self.diag(
@@ -1693,6 +1833,7 @@ impl<'a> Builder<'a> {
             match self.operand_prim_kind(v) {
                 Some("float") => any_float = true,
                 Some("int") => {}
+                Some("seed") if allow_seed => {}
                 Some(other) => {
                     self.diag(
                         "CCP0314",
@@ -1741,8 +1882,54 @@ impl<'a> Builder<'a> {
         });
         Value::Handle {
             node: id,
-            slot: if any_float { 0 } else { 1 },
+            slot: forced_slot.unwrap_or(if any_float { 0 } else { 1 }),
         }
+    }
+
+    /// 実行時文字列結合を StringConcatenate ノードとして生成する。
+    fn emit_string_concat(
+        &mut self,
+        l: &Value,
+        r: &Value,
+        span: Span,
+        attrs: Option<&[Attr]>,
+    ) -> Value {
+        if self.schema.get("StringConcatenate").is_none() {
+            self.diag(
+                "CCP0503",
+                span,
+                "runtime string concatenation requires the `StringConcatenate` node, \
+                 but it is not in the schema (re-run `comfyc nodes sync`)"
+                    .to_owned(),
+            );
+            return Value::Unit;
+        }
+        let id = self.next_id("StringConcatenate");
+        self.origins.insert(id.clone(), span);
+        if attrs
+            .map(|a| a.iter().any(|x| x.name == "no_cse"))
+            .unwrap_or(false)
+        {
+            self.no_cse.insert(id.clone());
+        }
+        let mut inputs: BTreeMap<String, InputValue> = BTreeMap::new();
+        inputs.insert("string_a".to_owned(), input_value_for(l, None));
+        inputs.insert("string_b".to_owned(), input_value_for(r, None));
+        inputs.insert(
+            "delimiter".to_owned(),
+            InputValue::Const(ConstValue::Str(String::new())),
+        );
+        self.nodes.push(Node {
+            id: id.clone(),
+            class: "StringConcatenate".to_owned(),
+            inputs,
+        });
+        Value::Handle { node: id, slot: 0 }
+    }
+
+    /// 値が文字列系 (str / color param) かを推定する。
+    fn value_is_string(&self, v: &Value) -> bool {
+        matches!(self.operand_prim_kind(v), Some("str") | Some("color"))
     }
 
     /// 値のプリミティブ種別 ("int" / "float" / "str" / "bool" / "seed") を推定する。
