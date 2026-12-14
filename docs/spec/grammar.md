@@ -109,20 +109,23 @@ Expr       := RangeExpr
 RangeExpr  := BinExpr [ ( ".." | "..=" ) Expr ]        (* 最弱に結合する *)
 BinExpr    := Pratt 結合 (§4 の表)
 UnaryExpr  := ( "-" | "!" ) Expr(7) | PostfixExpr
-PostfixExpr:= Primary { "." Name | "(" [ Arg { "," Arg } [ "," ] ] ")" }
+PostfixExpr:= Primary { "." Name | "[" Expr "]" | "(" [ Arg { "," Arg } [ "," ] ] ")" }
 Primary    := IntLit | FloatLit | StrLit | FStrLit | RawStrLit | BoolLit | Ident
             | "(" Expr ")"
+            | "(" Expr "," [ Expr { "," Expr } [ "," ] ] ")"   (* タプル式 *)
             | "[" [ Expr { "," Expr } [ "," ] ] "]"
             | "{" [ Name ":" Expr { "," Name ":" Expr } [ "," ] ] "}"   (* レコードリテラル *)
-Name       := Ident      (* フィールド位置ではキーワード綴りも可 *)
+Name       := Ident | IntLit      (* フィールド位置ではキーワード綴りも可。
+                                     整数は tuple / レコードの位置アクセス (`.0`) *)
 ```
 
 `use` のパスの解釈 (`comfy.*` は組み込み名前空間、それ以外はユーザー モジュール)
 は [language.md](language.md) §11 が定める。`pub use` (re-export) の構文は無い。
 
-存在しない構文: インデックス `a[0]`、タプル式、ブロック式・ラムダ、
+存在しない構文: ブロック式・ラムダ、
 代入式 (`a.b = 1`、`x = 1` の束縛は §5 と language §4 を参照)、
 開いた範囲式 `..3`、パイプ演算子 `|>`、複数型引数 `Foo<A, B>`。
+添字 `a[0]` は list / tuple への定数添字のみ (実行時添字は CCP0314、language §6.3)。
 
 ## 3. 属性
 

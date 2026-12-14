@@ -651,7 +651,7 @@
     },
     {
       "index": 16,
-      "name": "pal",
+      "name": "_pal",
       "json_path": [],
       "json_paths": [],
       "type": {
@@ -668,7 +668,7 @@
     },
     {
       "index": 17,
-      "name": "imgs",
+      "name": "_imgs",
       "json_path": [],
       "json_paths": [],
       "type": {
@@ -684,7 +684,7 @@
     },
     {
       "index": 18,
-      "name": "flags",
+      "name": "_flags",
       "json_path": [],
       "json_paths": [],
       "type": {
@@ -725,7 +725,7 @@
     },
     {
       "index": 20,
-      "name": "seed_fixed",
+      "name": "_seed_fixed",
       "json_path": [],
       "json_paths": [],
       "type": {
@@ -739,20 +739,22 @@
     {
       "node": "ui_showcase/SaveImage#0",
       "kind": "image",
+      "type": "IMAGE",
       "json_id": "ui_showcase/SaveImage#0"
     },
     {
       "node": "ui_showcase/SaveImage#1",
       "kind": "image",
+      "type": "IMAGE",
       "json_id": "ui_showcase/SaveImage#1"
     }
   ],
   "meta": {
     "name": "ui_showcase",
-    "description": "UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。\nコンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、\n下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):\n  - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox\n  - select (DynamicEnum) / seed (randomize・fixed)\n  - 色ピッカー (color → .to_str(fmt = \"hex_alpha\"))\n  - 数値色 (color → .to_int(fmt = \"rgba32\")、2 回目サンプルの seed へ)\n  - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>\n未使用の宣言 (pal / imgs / flags / seed_fixed) は UI 確認専用で、\ngenerate 上では \"unused — no effect\" バッジ付きで表示されます。",
+    "description": "UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。\nコンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、\n下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):\n  - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox\n  - select (DynamicEnum) / seed (randomize・fixed)\n  - 色ピッカー (color → .to_str(fmt = \"hex_alpha\"))\n  - 数値色 (color → .to_int(fmt = \"rgba32\")、2 回目サンプルの seed へ)\n  - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>\n未使用の宣言 (`_` 始まり: pal / imgs / flags / seed_fixed) は UI 確認専用で、\ngenerate 上では \"unused — no effect\" バッジ付きで表示されます。\n`_` 始まりの名前は未使用警告 (CCP0403) を抑制します。",
     "source_format": "comfyc-source/1",
     "source_filename": "ui_showcase.chanpuru",
-    "source_sha256": "sha256:2e79591cb72bac21d4fc3a92aed69da126f865f0e39e0438d1f7f2fdc1b1bcd2"
+    "source_sha256": "sha256:ef474c994e4131a9d95573d549071b4434b4e560663cdb85b63b1ac910ca583f"
   },
   "source": {
     "format": "comfyc-source/1",
@@ -760,8 +762,8 @@
     "graph": "ui_showcase",
     "comfyc_version": "0.1.0",
     "schema_fingerprint": "sha256:bbe5cff144c9ef7617c01b1c41ab18716943fb06f6e53afd87348af08bcf78ff",
-    "source_sha256": "sha256:2e79591cb72bac21d4fc3a92aed69da126f865f0e39e0438d1f7f2fdc1b1bcd2",
-    "source_bytes": 3496,
-    "text": "use comfy.std as n;\n\n// UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。\n// コンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、\n// 下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):\n//   - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox\n//   - select (DynamicEnum) / seed (randomize・fixed)\n//   - 色ピッカー (color → .to_str(fmt = \"hex_alpha\"))\n//   - 数値色 (color → .to_int(fmt = \"rgba32\")、2 回目サンプルの seed へ)\n//   - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>\n// 未使用の宣言 (pal / imgs / flags / seed_fixed) は UI 確認専用で、\n// generate 上では \"unused — no effect\" バッジ付きで表示されます。\npub graph ui_showcase(\n    prompt: str = \"a cat sitting on a roof\",\n    negative: str = \"blurry, low quality\",\n    caption: str = \"ComfyChanpuru\",\n    width: int<64..=2048> = 1024,\n    @ui(number) height: int<64..=2048> = 768,\n    steps: int<1..=50> = 28,\n    @ui(slider) cfg: float<0.0..=20.0> = 7.0,\n    @ui(number) denoise: float<0.0..=1.0> = 0.85,\n    sampler: DynamicEnum = \"euler\",\n    @ui(select) scheduler: DynamicEnum = \"normal\",\n    outline: bool = true,\n    @ui(checkbox) add_noise: bool = true,\n    @ui(toggle) leftover_noise: bool = true,\n    tint_str: color = \"#ff8800\",\n    tint_int: color = \"#2266ff\",\n    @ui(file, media = \"image\") src: DynamicEnum = \"cfl_test.png\",\n    pal: list<color> = [\"#ff0000\", \"#00ff00\", \"#0000ff\"],\n    @ui(file_list, media = \"image\") imgs: list<DynamicEnum> = [\"cfl_test.png\"],\n    flags: list<bool> = [true, false],\n    seed: seed = random,\n    seed_fixed: seed = fixed(42),\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip);\n    let latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1);\n    let sampled = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        denoise = denoise,\n    );\n    let up = n.LatentUpscaleBy(samples = sampled, upscale_method = \"nearest-exact\", scale_by = 1.5);\n    let refined = n.KSamplerAdvanced(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = up,\n        add_noise = add_noise,\n        noise_seed = tint_int.to_int(fmt = \"rgba32\"),\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        start_at_step = 0,\n        end_at_step = 10000,\n        return_with_leftover_noise = leftover_noise,\n    );\n    let image = n.VAEDecode(samples = refined, vae = ckpt.vae);\n    let overlay = n.TextOverlay(\n        images = image,\n        text = caption,\n        font_size = 5.0,\n        color = tint_str.to_str(fmt = \"hex_alpha\"),\n        position = \"top\",\n        align = \"left\",\n        outline = outline,\n    );\n    let loaded = n.LoadImage(image = src);\n    n.SaveImage(images = overlay, filename_prefix = \"ui_showcase\");\n    n.SaveImage(images = loaded.image, filename_prefix = \"ui_showcase_src\");\n    overlay\n}\n"
+    "source_sha256": "sha256:ef474c994e4131a9d95573d549071b4434b4e560663cdb85b63b1ac910ca583f",
+    "source_bytes": 3591,
+    "text": "use comfy.std as n;\n\n// UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。\n// コンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、\n// 下記パラメータがすべてフォームとして表示されます (推定なし・宣言型と @ui で決まる):\n//   - テキスト / 数値 (slider・number) / checkbox / toggle / bool-enum checkbox\n//   - select (DynamicEnum) / seed (randomize・fixed)\n//   - 色ピッカー (color → .to_str(fmt = \"hex_alpha\"))\n//   - 数値色 (color → .to_int(fmt = \"rgba32\")、2 回目サンプルの seed へ)\n//   - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>\n// 未使用の宣言 (`_` 始まり: pal / imgs / flags / seed_fixed) は UI 確認専用で、\n// generate 上では \"unused — no effect\" バッジ付きで表示されます。\n// `_` 始まりの名前は未使用警告 (CCP0403) を抑制します。\npub graph ui_showcase(\n    prompt: str = \"a cat sitting on a roof\",\n    negative: str = \"blurry, low quality\",\n    caption: str = \"ComfyChanpuru\",\n    width: int<64..=2048> = 1024,\n    @ui(number) height: int<64..=2048> = 768,\n    steps: int<1..=50> = 28,\n    @ui(slider) cfg: float<0.0..=20.0> = 7.0,\n    @ui(number) denoise: float<0.0..=1.0> = 0.85,\n    sampler: DynamicEnum = \"euler\",\n    @ui(select) scheduler: DynamicEnum = \"normal\",\n    outline: bool = true,\n    @ui(checkbox) add_noise: bool = true,\n    @ui(toggle) leftover_noise: bool = true,\n    tint_str: color = \"#ff8800\",\n    tint_int: color = \"#2266ff\",\n    @ui(file, media = \"image\") src: DynamicEnum = \"cfl_test.png\",\n    _pal: list<color> = [\"#ff0000\", \"#00ff00\", \"#0000ff\"],\n    @ui(file_list, media = \"image\") _imgs: list<DynamicEnum> = [\"cfl_test.png\"],\n    _flags: list<bool> = [true, false],\n    seed: seed = random,\n    _seed_fixed: seed = fixed(42),\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = negative, clip = ckpt.clip);\n    let latent = n.EmptyLatentImage(width = width, height = height, batch_size = 1);\n    let sampled = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        denoise = denoise,\n    );\n    let up = n.LatentUpscaleBy(samples = sampled, upscale_method = \"nearest-exact\", scale_by = 1.5);\n    let refined = n.KSamplerAdvanced(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = up,\n        add_noise = add_noise,\n        noise_seed = tint_int.to_int(fmt = \"rgba32\"),\n        steps = steps,\n        cfg = cfg,\n        sampler_name = sampler,\n        scheduler = scheduler,\n        start_at_step = 0,\n        end_at_step = 10000,\n        return_with_leftover_noise = leftover_noise,\n    );\n    let image = n.VAEDecode(samples = refined, vae = ckpt.vae);\n    let overlay = n.TextOverlay(\n        images = image,\n        text = caption,\n        font_size = 5.0,\n        color = tint_str.to_str(fmt = \"hex_alpha\"),\n        position = \"top\",\n        align = \"left\",\n        outline = outline,\n    );\n    let loaded = n.LoadImage(image = src);\n    n.SaveImage(images = overlay, filename_prefix = \"ui_showcase\");\n    n.SaveImage(images = loaded.image, filename_prefix = \"ui_showcase_src\");\n    overlay\n}\n"
   }
 }

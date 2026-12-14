@@ -8,8 +8,9 @@ use comfy.std as n;
 //   - 色ピッカー (color → .to_str(fmt = "hex_alpha"))
 //   - 数値色 (color → .to_int(fmt = "rgba32")、2 回目サンプルの seed へ)
 //   - ファイル選択 (画像) / 画像リスト / 色見本 (list<color>) / list<bool>
-// 未使用の宣言 (pal / imgs / flags / seed_fixed) は UI 確認専用で、
+// 未使用の宣言 (`_` 始まり: pal / imgs / flags / seed_fixed) は UI 確認専用で、
 // generate 上では "unused — no effect" バッジ付きで表示されます。
+// `_` 始まりの名前は未使用警告 (CCP0403) を抑制します。
 pub graph ui_showcase(
     prompt: str = "a cat sitting on a roof",
     negative: str = "blurry, low quality",
@@ -27,11 +28,11 @@ pub graph ui_showcase(
     tint_str: color = "#ff8800",
     tint_int: color = "#2266ff",
     @ui(file, media = "image") src: DynamicEnum = "cfl_test.png",
-    pal: list<color> = ["#ff0000", "#00ff00", "#0000ff"],
-    @ui(file_list, media = "image") imgs: list<DynamicEnum> = ["cfl_test.png"],
-    flags: list<bool> = [true, false],
+    _pal: list<color> = ["#ff0000", "#00ff00", "#0000ff"],
+    @ui(file_list, media = "image") _imgs: list<DynamicEnum> = ["cfl_test.png"],
+    _flags: list<bool> = [true, false],
     seed: seed = random,
-    seed_fixed: seed = fixed(42),
+    _seed_fixed: seed = fixed(42),
 ) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
