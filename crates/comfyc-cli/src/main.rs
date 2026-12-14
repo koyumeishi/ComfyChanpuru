@@ -350,6 +350,34 @@ fn build_graph(
 
     // graph 名の解決 (ファイル順 = エントリ優先。--graph 指定時は名前で引く)。
     let chosen = project.find_graph(graph_name);
+    if let Some(wanted) = graph_name {
+        if chosen.is_none() {
+            // 未指定名を黙って先頭 graph に落とすと別物がコンパイルされてしまうため、
+            // 利用可能な graph 名を示して失敗させる。
+            let mut available: Vec<String> = Vec::new();
+            for f in &project.files {
+                for item in &f.ast.items {
+                    if let comfyc_syntax::ast::Item::Decl(d) = item {
+                        if d.kind == comfyc_syntax::ast::DeclKind::Graph
+                            && !available.contains(&d.name)
+                        {
+                            available.push(d.name.clone());
+                        }
+                    }
+                }
+            }
+            let cands: Vec<&str> = available.iter().map(String::as_str).collect();
+            let suggestion = cli_did_you_mean(wanted, &cands)
+                .map(|s| format!("; did you mean `{s}`?"))
+                .unwrap_or_default();
+            eprintln!(
+                "error: unknown graph `{wanted}`{} (available: {})",
+                suggestion,
+                available.join(", ")
+            );
+            return Err(2);
+        }
+    }
     let decl_name = chosen
         .as_ref()
         .map(|(_, n)| n.clone())
@@ -1167,6 +1195,64 @@ fn run_nodes_sync(server: &str, out_arg: Option<&Path>) -> u8 {
         println!("{}: {} node classes ({fp})", out.display(), schema.len());
     }
     0
+}
+
+/// CLI 用の簡易「did you mean」(Damerau–Levenshtein、大小無視)。
+fn cli_did_you_mean<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    fn dist(a: &str, b: &str) -> usize {
+        let a: Vec<char> = a.chars().map(|c| c.to_ascii_lowercase()).collect();
+        let b: Vec<char> = b.chars().map(|c| c.to_ascii_lowercase()).collect();
+        let (n, m) = (a.len(), b.len());
+        if n == 0 {
+            return m;
+        }
+        if m == 0 {
+            return n;
+        }
+        let mut d: Vec<Vec<usize>> = (0..=n)
+            .map(|i| {
+                (0..=m)
+                    .map(|j| {
+                        if i == 0 {
+                            j
+                        } else if j == 0 {
+                            i
+                        } else {
+                            0
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        for i in 1..=n {
+            for j in 1..=m {
+                let cost = usize::from(a[i - 1] != b[j - 1]);
+                d[i][j] = (d[i - 1][j] + 1)
+                    .min(d[i][j - 1] + 1)
+                    .min(d[i - 1][j - 1] + cost);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+                }
+            }
+        }
+        d[n][m]
+    }
+    let max_dist = (name.chars().count() / 3).max(2);
+    let mut best: Option<(usize, &str)> = None;
+    for &cand in candidates {
+        let d = dist(name, cand);
+        if d > max_dist {
+            continue;
+        }
+        let take = match best {
+            None => true,
+            Some((bd, bc)) => d < bd || (d == bd && cand < bc),
+        };
+        if take {
+            best = Some((d, cand));
+        }
+    }
+    best.map(|(_, c)| c)
 }
 
 fn count_errors(diags: &[comfyc_syntax::Diagnostic]) -> usize {

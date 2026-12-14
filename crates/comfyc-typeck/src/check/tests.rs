@@ -517,7 +517,7 @@ fn matchtype_switch_output_follows_selected_input() {
 #[test]
 fn dynamicgroup_rows_clean_and_defaults_fillable() {
     // strength/enabled は既定値があるため省略可 (emit で補完)。
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.1.lora_name = \"a.safetensors\", loras.1.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    n.SaveImage(images = out);\n    out\n}\n";
+    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let _m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.1.lora_name = \"a.safetensors\", loras.1.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    n.SaveImage(images = out);\n    out\n}\n";
     assert_clean(src);
 }
 
@@ -654,6 +654,209 @@ pub graph g(flag: bool) -> Image {
 }
 
 #[test]
+fn toggle_compound_conditions_are_allowed() {
+    // 仕様 §5.2: `&&` / `||` / `!` / `==` を組み合わせたトグル条件も許可される。
+    for (cond, params) in [
+        ("a && b", "a: bool = true, b: bool = false"),
+        ("a || b", "a: bool = true, b: bool = false"),
+        ("a != b", "a: bool = true, b: bool = false"),
+        ("!(a && b)", "a: bool = true, b: bool = false"),
+        ("!a", "a: bool = true"),
+        ("a == true", "a: bool = true"),
+    ] {
+        let src = format!(
+            r##"use comfy.std as n;
+
+pub graph g({params}) -> Image {{
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if {cond} {{
+        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
+    }}
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}}
+"##
+        );
+        assert_clean(&src);
+    }
+}
+
+#[test]
+fn color_format_conflict_is_ccp0317_at_check() {
+    // 同一 color param への異なる形式は `check` 時点で CCP0317 (低下層だけにしない)。
+    let mk = |fmt2: &str| {
+        format!(
+            r##"use comfy.std as n;
+
+pub graph g(c1: color = "#ff8800") -> Image {{
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let _a = n.CLIPTextEncode(text = c1.to_str(fmt = "hex"), clip = ckpt.clip);
+    let _b = n.CLIPTextEncode(text = c1.to_str(fmt = "{fmt2}"), clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}}
+"##
+        )
+    };
+    assert_has(&mk("rgb"), "CCP0317");
+    assert_clean(&mk("hex"));
+    // `.to_int` との混在も競合。
+    let mixed = mk("hex").replacen(
+        "text = c1.to_str(fmt = \"hex\")",
+        "text = c1.to_int(fmt = \"rgb24\")",
+        1,
+    );
+    assert_has(&mixed, "CCP0317");
+}
+
+#[test]
+fn autogrow_runtime_list_param_is_ccp0314_at_check() {
+    // 実行時 list param を autogrow へ渡すと `check` で CCP0314
+    // (`compile` で初めて落ちる不一致をなくす)。
+    let src = r#"use comfy.std as n;
+
+pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
+    let e = n.ComfyMathExpression(expression = "a", values = gains);
+    let latent = n.EmptyLatentImage(width = e.int, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_has(src, "CCP0314");
+    // リテラルと定数束縛は可。
+    assert_clean(
+        &src.replace("values = gains", "values = [1.0, 0.5]")
+            .replace(
+                "gains: list<float> = [1.0, 0.5]",
+                "_gains: list<float> = [1.0, 0.5]",
+            ),
+    );
+    assert_clean(
+        &src.replace("values = gains", "values = gains2")
+            .replace(
+                "let e = n.ComfyMathExpression",
+                "let gains2 = [1.0, 0.5];\n    let e = n.ComfyMathExpression",
+            )
+            .replace(
+                "gains: list<float> = [1.0, 0.5]",
+                "_gains: list<float> = [1.0, 0.5]",
+            ),
+    );
+}
+
+#[test]
+fn unused_param_and_let_warn_ccp0403() {
+    let src = r#"use comfy.std as n;
+
+pub graph g(unused_param: int = 42) -> Image {
+    let src = n.LoadImage(image = "cfl_test.png");
+    let unused_let = 123;
+    n.SaveImage(images = src.image, filename_prefix = "x");
+    src.image
+}
+"#;
+    let diags = check(src);
+    assert!(
+        diags.iter().filter(|d| d.code == "CCP0403").count() == 2,
+        "expected two CCP0403 warnings, got {diags:?}"
+    );
+    // `_` 始まりは意図的な未使用として警告しない。
+    let src2 = src
+        .replace("unused_param", "_unused_param")
+        .replace("unused_let", "_unused_let");
+    assert!(
+        !check(&src2).iter().any(|d| d.code == "CCP0403"),
+        "`_`-prefixed names must not warn: {:?}",
+        check(&src2)
+    );
+}
+
+#[test]
+fn did_you_mean_suggestions_in_diagnostics() {
+    // クラス名の typo。
+    let src = VALID.replace("CheckpointLoaderSimple", "CheckpointLoaderSimpel");
+    let diags = check(&src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0202"
+                && d.message.contains("did you mean `CheckpointLoaderSimple`")),
+        "class typo suggestion missing: {diags:?}"
+    );
+    // 入力名の typo。
+    let src = VALID.replace("steps = 20", "stps = 20");
+    let diags = check(&src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0304" && d.message.contains("did you mean `steps`")),
+        "input typo suggestion missing: {diags:?}"
+    );
+    // 列挙値の typo (候補も併記される)。
+    let src = VALID.replace("\"euler\"", "\"eular\"");
+    let diags = check(&src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0306" && d.message.contains("did you mean `euler`")),
+        "enum typo suggestion missing: {diags:?}"
+    );
+    // 変数名の typo。
+    let src = VALID.replace("text = prompt", "text = promt");
+    let diags = check(&src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0201" && d.message.contains("did you mean `prompt`")),
+        "variable typo suggestion missing: {diags:?}"
+    );
+}
+
+#[test]
+fn positional_args_do_not_cascade_missing_required() {
+    // 位置引数には CCP0106 のみ。必須入力欠落 (CCP0303) を重ねない。
+    let src = r#"use comfy.std as n;
+
+pub graph g() -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let scaled = n.LatentUpscaleBy(latent, "nearest-exact", 2.0);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = scaled, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    let diags = check(src);
+    assert!(
+        diags.iter().filter(|d| d.code == "CCP0106").count() == 3,
+        "expected 3x CCP0106, got {diags:?}"
+    );
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0303"),
+        "positional misuse must not cascade CCP0303: {diags:?}"
+    );
+}
+
+#[test]
+fn range_messages_do_not_leak_debug_format() {
+    // `Some(16)..=Some(16384)` のような Rust Debug 表示を出さない。
+    let src = VALID.replace("width = 512", "width = 999999");
+    let diags = check(&src);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0307"
+            && d.message.contains("16..=16384")
+            && !d.message.contains("Some(")),
+        "range message must be human-readable: {diags:?}"
+    );
+}
+
+#[test]
 fn nonconst_if_condition_is_ccp0314() {
     // bool param 以外の非定数条件 (文字列 param) は従来通り CCP0314。
     let src = r#"use comfy.std as n;
@@ -722,20 +925,32 @@ pub graph g(width: int = 512) -> Image {
 }
 "#;
     assert_clean(src);
-    // `!` はコンパイル時定数のみ。
+    // `!` はコンパイル時定数のみ (bool トグル条件を除く)。
     let src_not = r#"use comfy.std as n;
 
 pub graph g(flag: bool = true) -> Image {
+    let b = !flag;
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
-    if !flag {
-        let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
-    }
+    n.SaveImage(images = n.VAEDecode(samples = latent, vae = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors").vae), filename_prefix = "x");
+    latent
+}
+"#;
+    assert_has(src_not, "CCP0314");
+    // `if !flag` は §5.2 のトグル条件として許可される (複合条件は別テスト)。
+    let src_toggle = r#"use comfy.std as n;
+
+pub graph g(flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    if !flag {
+        let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    }
     n.SaveImage(images = image, filename_prefix = "x");
     image
 }
 "#;
-    assert_has(src_not, "CCP0314");
+    assert_clean(src_toggle);
 }
 
 #[test]
@@ -1020,7 +1235,7 @@ fn math_library_errors() {
 fn math_positional_arguments_are_allowed() {
     // math 関数は位置引数可 (キーワードとの混在も可)。
     assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, 768)"));
-    assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.mul(256, b = 4)"));
+    assert_clean(&MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.mul(width, b = 4)"));
     // 余分な位置引数は CCP0106。
     assert_has(
         &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.add(width, 768, 1)"),
@@ -1061,7 +1276,7 @@ pub graph g() -> Image {
 
 #[test]
 fn math_inside_fn_propagates_const_to_callers() {
-    let src = MATH_GRAPH.replace(
+    let src = MATH_GRAPH.replace("width: int = 512", "_width: int = 512").replace(
             "let latent = n.EmptyLatentImage(width = math.add(a = width, b = 768), height = 512, batch_size = 1)",
             "let latent = n.EmptyLatentImage(width = doubled(x = 256), height = 512, batch_size = 1)",
         );
@@ -1125,7 +1340,11 @@ fn dynamic_enum_param_bypasses_candidate_checks() {
         "CCP0302",
     );
     // DynamicEnum は STRING widget へも普通の文字列として渡せる。
-    assert_clean(&DYNAMIC_ENUM_GRAPH.replace("text = prompt", "text = sampler"));
+    assert_clean(
+        &DYNAMIC_ENUM_GRAPH
+            .replace("text = prompt", "text = sampler")
+            .replace("prompt: str = \"cat\"", "_prompt: str = \"cat\""),
+    );
 }
 
 #[test]
@@ -1174,7 +1393,7 @@ fn ui_hints_and_color_type_are_plain_values() {
     // color / list<color> / bool の正しい宣言・既定値は通る。
     let src = VALID.replace(
             WIDGET_SIG,
-            "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\", @ui(color_chart) pal: list<color> = [\"#ff0000\", \"rgb(0, 0, 255)\"], flag: bool = true) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, _tint: color = \"#ff0000\", @ui(color_chart) _pal: list<color> = [\"#ff0000\", \"rgb(0, 0, 255)\"], _flag: bool = true) -> Image {",
         );
     assert_clean(&src);
     // 色値は `.to_str(fmt = ...)` で文字列化してから渡す (直接渡しは型不一致)。
@@ -1183,7 +1402,8 @@ fn ui_hints_and_color_type_are_plain_values() {
                 WIDGET_SIG,
                 "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#ff0000\") -> Image {",
             )
-            .replace("text = prompt", "text = tint.to_str(fmt = \"0x\")");
+            .replace("text = prompt", "text = tint.to_str(fmt = \"0x\")")
+            .replace("txt2img(prompt: str", "txt2img(_prompt: str");
     assert_clean(&src);
     let direct = VALID
             .replace(
@@ -1203,7 +1423,7 @@ fn ui_hints_and_color_type_are_plain_values() {
     // `@ui(select)` / `@ui(text)` / `@ui(color)` / `@ui(file_list)` の肯定形。
     let src = VALID.replace(
             WIDGET_SIG,
-            "pub graph txt2img(prompt: str, seed: seed = random, @ui(select) sel: DynamicEnum = \"euler\", @ui(text) note: str = \"hi\", @ui(color) tint2: color = \"#00ff00\", @ui(file_list, media = \"image\") imgs: list<DynamicEnum> = [\"a.png\"]) -> Image {",
+            "pub graph txt2img(prompt: str, seed: seed = random, @ui(select) _sel: DynamicEnum = \"euler\", @ui(text) _note: str = \"hi\", @ui(color) _tint2: color = \"#00ff00\", @ui(file_list, media = \"image\") _imgs: list<DynamicEnum> = [\"a.png\"]) -> Image {",
         );
     assert_clean(&src);
     // `.to_int(fmt = ...)` は int として INT widget へ接続できる。
@@ -1212,7 +1432,8 @@ fn ui_hints_and_color_type_are_plain_values() {
                 WIDGET_SIG,
                 "pub graph txt2img(prompt: str, seed: seed = random, tint: color = \"#2266ff\") -> Image {",
             )
-            .replace("seed = seed", "seed = tint.to_int(fmt = \"rgba32\")");
+            .replace("seed = seed", "seed = tint.to_int(fmt = \"rgba32\")")
+            .replace("seed: seed = random", "_seed: seed = random");
     assert_clean(&src);
     // 定数色の `.to_int()` は定数へ折り込まれる (既定値 rgb24、0x28 = 40)。
     assert_clean(
@@ -1256,7 +1477,7 @@ fn ui_hint_mismatches_are_ccp0317() {
     assert_has(&with_param("@ui(checkbox) bad: str = \"x\""), "CCP0317");
     assert_has(&with_param("@ui(toggle) bad: str = \"x\""), "CCP0317");
     // `@ui(toggle)` の肯定形 (bool のスイッチ表示)。
-    assert_clean(&with_param("@ui(toggle) tg: bool = true"));
+    assert_clean(&with_param("@ui(toggle) _tg: bool = true"));
     assert_has(&with_param("@ui(slider) bad: str = \"x\""), "CCP0317");
     // slider には範囲が要る
     assert_has(&with_param("@ui(slider) lv: float = 0.5"), "CCP0317");

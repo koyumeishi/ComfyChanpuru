@@ -501,7 +501,9 @@ impl<'a> Builder<'a> {
                 self.diag(
                     "CCP0314",
                     span,
-                    format!("autogrow input `{full_name}` expects a list literal"),
+                    format!(
+                        "autogrow input `{full_name}` expects a list literal or a compile-time constant list (a runtime list value cannot be expanded)"
+                    ),
                 );
                 inputs.insert(full_name.to_owned(), InputValue::Defaulted);
             }
@@ -569,6 +571,24 @@ impl<'a> Builder<'a> {
             graph.variants.push(GraphVariant {
                 when,
                 graph: Box::new(variant_graph),
+            });
+        }
+        // 既定グラフで到達不能でもバリアントに現れるノードは生きているため、
+        // CCP0402 警告を取り下げる (「到達不能」という誤解を防ぐ)。
+        if !graph.variants.is_empty() {
+            let mut variant_ids: HashSet<&str> = HashSet::new();
+            for v in &graph.variants {
+                for node in &v.graph.nodes {
+                    variant_ids.insert(node.id.as_str());
+                }
+            }
+            diags.retain(|d| {
+                if d.code != "CCP0402" {
+                    return true;
+                }
+                // メッセージ `node `{id}` is not reachable ...` から id を拾う。
+                let id = d.message.split('`').nth(1).unwrap_or_default();
+                !variant_ids.contains(id)
             });
         }
         (graph, diags)
@@ -718,10 +738,7 @@ impl<'a> Builder<'a> {
             seen.push(key);
             let id = self.next_id(sink_class);
             let mut inputs = std::collections::BTreeMap::new();
-            inputs.insert(
-                input_name.to_owned(),
-                InputValue::Link { node, slot },
-            );
+            inputs.insert(input_name.to_owned(), InputValue::Link { node, slot });
             self.nodes.push(Node {
                 id: id.clone(),
                 class: sink_class.to_owned(),
@@ -752,7 +769,11 @@ impl<'a> Builder<'a> {
             .map(|(_, names)| names.clone())
             .unwrap_or_default();
         let try_link = |input: &InputValue| -> Option<String> {
-            if let InputValue::Link { node: src, slot: s2 } = input {
+            if let InputValue::Link {
+                node: src,
+                slot: s2,
+            } = input
+            {
                 self.resolved_output_type(src, *s2, depth + 1)
             } else {
                 None
@@ -980,11 +1001,7 @@ impl<'a> Builder<'a> {
                             return match fields.get(pos) {
                                 Some((_, v)) => v.clone(),
                                 None => {
-                                    self.diag(
-                                        "CCP0313",
-                                        *name_span,
-                                        format!("no field `{name}`"),
-                                    );
+                                    self.diag("CCP0313", *name_span, format!("no field `{name}`"));
                                     Value::Unit
                                 }
                             };

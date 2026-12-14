@@ -116,14 +116,12 @@ impl fmt::Display for Ty {
                     write!(f, "float<{}..={}>", fmt_f64(min), fmt_f64(max))
                 }
             }
-            Ty::RefinedStr { min_len, max_len } => {
-                write!(
-                    f,
-                    "str<len in {}..={}>",
-                    fmt_usize(min_len),
-                    fmt_usize(max_len)
-                )
-            }
+            Ty::RefinedStr { min_len, max_len } => match (min_len, max_len) {
+                (Some(a), Some(b)) => write!(f, "str<len={a}..={b}>"),
+                (Some(a), None) => write!(f, "str<len>={a}>"),
+                (None, Some(b)) => write!(f, "str<len<={b}>"),
+                (None, None) => write!(f, "str"),
+            },
             Ty::Enum { options } => {
                 let shown: Vec<String> = options
                     .iter()
@@ -162,10 +160,6 @@ fn fmt_i64(v: &Option<i64>) -> String {
 
 fn fmt_f64(v: &Option<f64>) -> String {
     v.map(|x| format!("{x}")).unwrap_or_default()
-}
-
-fn fmt_usize(v: &Option<usize>) -> String {
-    v.map(|x| x.to_string()).unwrap_or_default()
 }
 
 /// [`TypeExpr`] を型検査層の型に変換する。

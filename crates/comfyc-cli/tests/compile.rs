@@ -760,3 +760,36 @@ fn extract_restores_chanpuru_from_workflow_and_recipe() {
     assert!(stderr.contains("no embedded"), "stderr={stderr}");
     assert!(!dir.join("from-prompt.chanpuru").exists());
 }
+
+#[test]
+fn compile_unknown_graph_fails_loudly() {
+    // `--graph` の未指定名は、先頭 graph への無言フォールバックをせず失敗する。
+    let dir = test_dir("unknown-graph");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema,
+        &out_dir,
+        &["--graph", "txt2im"],
+    ));
+    assert_eq!(code, 2, "stderr={stderr}");
+    assert!(stderr.contains("unknown graph `txt2im`"), "stderr={stderr}");
+    assert!(stderr.contains("did you mean `txt2img`"), "stderr={stderr}");
+    assert!(
+        !out_dir.join("txt2img.prompt.json").exists(),
+        "no artifact may be written for an unknown graph"
+    );
+
+    // 正しい名前は従来通り成功する。
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema,
+        &out_dir,
+        &["--graph", "txt2img"],
+    ));
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(out_dir.join("txt2img.prompt.json").exists());
+}

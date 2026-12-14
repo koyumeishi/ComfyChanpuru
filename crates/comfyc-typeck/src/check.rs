@@ -39,6 +39,9 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         bool_toggle_missing: HashSet::new(),
         toggle_aliases: HashMap::new(),
         toggle_aliases_missing: HashSet::new(),
+        color_params: HashSet::new(),
+        color_formats: HashMap::new(),
+        color_aliases: HashMap::new(),
         allow_stack: Vec::new(),
     };
 
@@ -432,6 +435,15 @@ struct DynSubArg {
     typed: Typed,
     name_span: Span,
     value_span: Span,
+    /// autogrow 展開が可能か (リテラル / 呼び出し / 定数リスト)。
+    expandable: bool,
+}
+
+/// autogrow 入力へ渡せる値か。低下層は list リテラル (実行時要素可) と
+/// 定数リストのみを展開できるため、型検査でも同じ境界で診断する
+/// (実行時 `list<T>` パラメータ等は長さがコンパイル時に決まらない)。
+fn autogrow_expandable(expr: &Expr, typed: &Typed) -> bool {
+    typed.konst.is_some() || matches!(expr.kind, ExprKind::List(_) | ExprKind::Call { .. })
 }
 
 /// 色文字列か。定義はグラフ側の `parse_color_str` に一本化する
@@ -471,11 +483,23 @@ enum PureEval {
     Failed(ConstEvalError),
 }
 
+/// 1 つの束縛 (未使用警告 CCP0403 用の使用追跡つき)。
+struct Binding {
+    name: String,
+    typed: Typed,
+    span: Span,
+    /// メッセージ用分類 ("graph parameter" / "parameter" / "variable")。
+    what: &'static str,
+    /// 未使用警告の対象か (`for` 変数は対象外)。
+    report: bool,
+    used: bool,
+}
+
 /// スコープ付き環境。代入は既存の束縛があればそちらを更新し、
 /// 無ければ現在のスコープに作る (コンパイル時 `if` の枝の定義が
 /// 外に漏れるのは定数条件の枝のみ — `check_stmt` 側で制御する)。
 struct Env {
-    scopes: Vec<HashMap<String, Typed>>,
+    scopes: Vec<HashMap<String, Binding>>,
 }
 
 impl Env {
@@ -489,37 +513,99 @@ impl Env {
         self.scopes.push(HashMap::new());
     }
 
-    fn pop_scope(&mut self) {
-        self.scopes.pop();
+    /// スコープを捨て、消える束縛を返す (未使用判定用)。
+    fn pop_scope(&mut self) -> Vec<Binding> {
+        self.scopes
+            .pop()
+            .map(|s| s.into_values().collect())
+            .unwrap_or_default()
     }
 
-    fn lookup(&self, name: &str) -> Option<Typed> {
-        for scope in self.scopes.iter().rev() {
-            if let Some(v) = scope.get(name) {
-                return Some(v.clone());
+    /// 残りすべてのスコープを捨てる (宣言終了時の未使用判定用)。
+    fn finish(&mut self) -> Vec<Binding> {
+        let mut out = Vec::new();
+        while let Some(scope) = self.scopes.pop() {
+            out.extend(scope.into_values());
+        }
+        out
+    }
+
+    fn lookup(&mut self, name: &str) -> Option<Typed> {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(b) = scope.get_mut(name) {
+                b.used = true;
+                return Some(b.typed.clone());
             }
         }
         None
+    }
+
+    /// 現在可視の束縛名一覧 (「did you mean」候補用)。
+    fn names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for scope in self.scopes.iter().rev() {
+            for name in scope.keys() {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+        }
+        out
     }
 
     fn contains_current(&self, name: &str) -> bool {
         self.scopes.last().is_some_and(|s| s.contains_key(name))
     }
 
-    fn bind(&mut self, name: &str, value: Typed) {
+    /// 可視の束縛があればそれを、無ければ現在のスコープを更新する。
+    /// 置き換わった旧束縛を返す (未使用なら呼び出し側で警告する)。
+    fn bind(
+        &mut self,
+        name: &str,
+        value: Typed,
+        span: Span,
+        what: &'static str,
+        report: bool,
+    ) -> Option<Binding> {
         for scope in self.scopes.iter_mut().rev() {
             if scope.contains_key(name) {
-                scope.insert(name.to_owned(), value);
-                return;
+                return scope.insert(
+                    name.to_owned(),
+                    Binding {
+                        name: name.to_owned(),
+                        typed: value,
+                        span,
+                        what,
+                        report,
+                        used: false,
+                    },
+                );
             }
         }
-        self.bind_current(name, value);
+        self.bind_current(name, value, span, what, report)
     }
 
-    fn bind_current(&mut self, name: &str, value: Typed) {
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_owned(), value);
-        }
+    /// 現在のスコープに束縛する。置き換わった旧束縛を返す。
+    fn bind_current(
+        &mut self,
+        name: &str,
+        value: Typed,
+        span: Span,
+        what: &'static str,
+        report: bool,
+    ) -> Option<Binding> {
+        let scope = self.scopes.last_mut()?;
+        scope.insert(
+            name.to_owned(),
+            Binding {
+                name: name.to_owned(),
+                typed: value,
+                span,
+                what,
+                report,
+                used: false,
+            },
+        )
     }
 }
 
@@ -550,6 +636,13 @@ struct Checker<'a> {
     toggle_aliases: HashMap<String, String>,
     /// 既定値の無い bool param への `let` エイリアス。
     toggle_aliases_missing: HashSet<String>,
+    /// 現在の `graph` 宣言の `color` param 名 (形式競合の型検査用)。
+    color_params: HashSet<String>,
+    /// color param 名 → 確定した出力形式 (`.to_str` / `int:` 付き `.to_int`)。
+    /// 同一 param への異なる形式の使用は CCP0317 (低下層と一致させる)。
+    color_formats: HashMap<String, String>,
+    /// color param への `let` エイリアス (名前 → param 名)。
+    color_aliases: HashMap<String, String>,
     /// `@allow(...)` 抑制スタック (外側ほど下位)。診断コードの集合の列。
     /// 宣言・文の範囲で push/pop する (仕様 language §8)。
     allow_stack: Vec<Vec<String>>,
@@ -569,7 +662,30 @@ impl<'a> Checker<'a> {
         if self.is_suppressed(code) {
             return;
         }
-        self.diags.push(Diagnostic::error(code, span, message));
+        // 同一診断の重複 (回復経路の二重発行など) は 1 件に畳む。
+        let d = Diagnostic::error(code, span, message);
+        if !self.diags.contains(&d) {
+            self.diags.push(d);
+        }
+    }
+
+    /// 未使用の束縛への警告 (CCP0403)。`_` 始まりは黙示の意図として許す。
+    fn warn_unused_binding(&mut self, b: &Binding) {
+        if !b.report || b.used || b.name.starts_with('_') {
+            return;
+        }
+        self.warn(
+            "CCP0403",
+            b.span,
+            format!("{} `{}` is never used", b.what, b.name),
+        );
+    }
+
+    /// 捨てられる束縛群への未使用警告。
+    fn warn_unused_bindings(&mut self, bindings: Vec<Binding>) {
+        for b in &bindings {
+            self.warn_unused_binding(b);
+        }
     }
 
     /// 位置引数の禁止 (CCP0106)。math ライブラリ関数と `fixed`/`increment` を除く
@@ -586,12 +702,15 @@ impl<'a> Checker<'a> {
         if self.is_suppressed(code) {
             return;
         }
-        self.diags.push(Diagnostic {
+        let d = Diagnostic {
             code: code.to_owned(),
             span,
             message,
             severity: Severity::Warning,
-        });
+        };
+        if !self.diags.contains(&d) {
+            self.diags.push(d);
+        }
     }
 
     // ---- 宣言 ----
@@ -613,6 +732,9 @@ impl<'a> Checker<'a> {
         self.bool_toggle_missing.clear();
         self.toggle_aliases.clear();
         self.toggle_aliases_missing.clear();
+        self.color_params.clear();
+        self.color_formats.clear();
+        self.color_aliases.clear();
         self.check_attrs(&d.attrs, "decl");
         // `@allow` on decl: 宣言本体全体に抑制を効かせる。
         self.allow_stack.clear();
@@ -663,10 +785,27 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            env.bind_current(&p.name, Typed::new(ty.clone()));
+            // color param は出力形式の競合検査用に記録する (graph のみ)。
+            if d.kind == DeclKind::Graph && matches!(ty.unraw(), Ty::Color) {
+                self.color_params.insert(p.name.clone());
+            }
+            env.bind_current(
+                &p.name,
+                Typed::new(ty.clone()),
+                p.name_span,
+                if d.kind == DeclKind::Graph {
+                    "graph parameter"
+                } else {
+                    "parameter"
+                },
+                true,
+            );
         }
 
         let trailing = self.check_block(&d.body, &mut env);
+        // 宣言スコープに残った束縛の未使用警告 (CCP0403)。
+        let remaining = env.finish();
+        self.warn_unused_bindings(remaining);
 
         if d.kind == DeclKind::Graph && self.output_count == 0 {
             // 戻り値が IMAGE/AUDIO (またはその list) でシンク用 Preview ノードが
@@ -674,12 +813,8 @@ impl<'a> Checker<'a> {
             // (SaveImage の冗長呼び出しを不要にする)。
             fn sinkable_ty(ty: &Ty, schema: &SchemaSet) -> bool {
                 match ty.unraw() {
-                    Ty::Socket(name) if name == "IMAGE" => {
-                        schema.get("PreviewImage").is_some()
-                    }
-                    Ty::Socket(name) if name == "AUDIO" => {
-                        schema.get("PreviewAudio").is_some()
-                    }
+                    Ty::Socket(name) if name == "IMAGE" => schema.get("PreviewImage").is_some(),
+                    Ty::Socket(name) if name == "AUDIO" => schema.get("PreviewAudio").is_some(),
                     Ty::List(inner) => sinkable_ty(inner, schema),
                     Ty::Tuple(elems) => elems.iter().any(|t| sinkable_ty(t, schema)),
                     Ty::Record(fields) => fields.iter().any(|(_, t)| sinkable_ty(t, schema)),
@@ -1178,9 +1313,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `let` 束縛が color param へのエイリアスかどうかを追跡する
+    /// (`.to_str` / `.to_int` の形式競合を型検査で検出するため)。
+    fn track_color_alias(&mut self, name: &str, value: &Expr) {
+        self.color_aliases.remove(name);
+        if let ExprKind::Ident(src) = &value.kind {
+            if src != name {
+                if let Some(root) = self.color_aliases.get(src).cloned() {
+                    self.color_aliases.insert(name.to_owned(), root);
+                    return;
+                }
+                if self.color_params.contains(src) {
+                    self.color_aliases.insert(name.to_owned(), src.clone());
+                }
+            }
+            return;
+        }
+        // param 名への再束縛 (エイリアスでない) では元の color param ではなくなる。
+        self.color_params.remove(name);
+    }
+
     /// `if` 条件が bool トグル param の論理式かどうかを判定する。
     /// 戻り値は (論理式か, 既定値の無い param 名一覧)。
-    fn toggle_formula(&self, expr: &Expr, env: &Env, missing: &mut Vec<String>) -> bool {
+    fn toggle_formula(&self, expr: &Expr, env: &mut Env, missing: &mut Vec<String>) -> bool {
         match &expr.kind {
             ExprKind::Bool(_) => true,
             ExprKind::Ident(name) => {
@@ -1258,7 +1413,10 @@ impl<'a> Checker<'a> {
         self.allow_stack.push(Self::allow_codes(&stmt.attrs));
         match &stmt.kind {
             StmtKind::Let {
-                name, ty, value, ..
+                name,
+                name_span,
+                ty,
+                value,
             } => {
                 let typed = self.check_expr(value, env);
                 if matches!(typed.ty.unraw(), Ty::Unit) {
@@ -1282,20 +1440,30 @@ impl<'a> Checker<'a> {
                     );
                 }
                 let eff_ty = declared.unwrap_or_else(|| typed.ty.clone());
-                env.bind(
+                // 旧束縛の未使用警告は再束縛時点では出さない: トグル分岐内の
+                // 再束縛は既定バリアントの値として使われるため、判定は
+                // スコープ終了時 (pop / finish) の最終状態で行う。
+                let _replaced = env.bind(
                     name,
                     Typed {
                         ty: eff_ty,
                         konst: typed.konst.clone(),
                     },
+                    *name_span,
+                    "variable",
+                    true,
                 );
                 self.track_toggle_alias(name, value, &typed);
+                self.track_color_alias(name, value);
             }
             StmtKind::Expr(e) => {
                 self.check_expr(e, env);
             }
             StmtKind::For {
-                var, iter, body, ..
+                var,
+                var_span,
+                iter,
+                body,
             } => {
                 let limit = self.for_limit(&stmt.attrs);
                 let iter_typed = self.check_expr(iter, env);
@@ -1316,10 +1484,14 @@ impl<'a> Checker<'a> {
                                     ty: const_ty(item),
                                     konst: Some(item.clone()),
                                 },
+                                *var_span,
+                                "variable",
+                                false,
                             );
                             self.check_block(body, env);
                         }
-                        env.pop_scope();
+                        let dead = env.pop_scope();
+                        self.warn_unused_bindings(dead);
                     }
                     _ => {
                         if self.in_graph() {
@@ -1330,9 +1502,10 @@ impl<'a> Checker<'a> {
                             );
                         }
                         env.push_scope();
-                        env.bind_current(var, Typed::unknown());
+                        env.bind_current(var, Typed::unknown(), *var_span, "variable", false);
                         self.check_block(body, env);
-                        env.pop_scope();
+                        let dead = env.pop_scope();
+                        self.warn_unused_bindings(dead);
                     }
                 }
             }
@@ -1341,7 +1514,17 @@ impl<'a> Checker<'a> {
                 then_block,
                 else_block,
             } => {
+                // bool トグル param の論理式 (仕様 §5.2) は、条件検査中に
+                // 二項/単項演算子が出す定数要求 (CCP0314) を取り消す。
+                // 判定は式の形で先に行い、条件側の診断だけを巻き戻す。
+                let mut pre_missing: Vec<String> = Vec::new();
+                let is_toggle_pre =
+                    self.in_graph() && self.toggle_formula(cond, env, &mut pre_missing);
+                let diag_mark = self.diags.len();
                 let ct = self.check_expr(cond, env);
+                if is_toggle_pre {
+                    self.diags.truncate(diag_mark);
+                }
                 if !matches!(ct.ty.unraw(), Ty::Bool | Ty::Unknown) {
                     self.diag(
                         "CCP0301",
@@ -1391,7 +1574,8 @@ impl<'a> Checker<'a> {
                     let saved_outputs = self.output_count;
                     env.push_scope();
                     self.check_block(then_block, env);
-                    env.pop_scope();
+                    let dead = env.pop_scope();
+                    self.warn_unused_bindings(dead);
                     if matches!(&ct.konst, Some(ConstValue::Bool(false))) {
                         self.output_count = saved_outputs;
                     }
@@ -1403,7 +1587,8 @@ impl<'a> Checker<'a> {
                         let saved_outputs = self.output_count;
                         env.push_scope();
                         self.check_block(eb, env);
-                        env.pop_scope();
+                        let dead = env.pop_scope();
+                        self.warn_unused_bindings(dead);
                         if matches!(&ct.konst, Some(ConstValue::Bool(true))) {
                             self.output_count = saved_outputs;
                         }
@@ -1439,7 +1624,16 @@ impl<'a> Checker<'a> {
                 if name == "random" {
                     return Typed::new(Ty::Seed);
                 }
-                self.diag("CCP0201", expr.span, format!("undefined variable `{name}`"));
+                let visible = env.names();
+                let cands: Vec<&str> = visible.iter().map(String::as_str).collect();
+                self.diag(
+                    "CCP0201",
+                    expr.span,
+                    format!(
+                        "undefined variable `{name}`{}",
+                        suggestion_suffix(name, &cands)
+                    ),
+                );
                 Typed::unknown()
             }
             ExprKind::Field {
@@ -1493,8 +1687,9 @@ impl<'a> Checker<'a> {
                                     "CCP0313",
                                     *name_span,
                                     format!(
-                                        "`{}` has no field `{name}` (available: {})",
+                                        "`{}` has no field `{name}`{} (available: {})",
                                         bt.ty,
+                                        suggestion_suffix(name, &available),
                                         available.join(", ")
                                     ),
                                 );
@@ -1651,10 +1846,7 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0313",
                                 index.span,
-                                format!(
-                                    "tuple index {i} is out of range (length {})",
-                                    elems.len()
-                                ),
+                                format!("tuple index {i} is out of range (length {})", elems.len()),
                             );
                             Typed::unknown()
                         }
@@ -2106,10 +2298,16 @@ impl<'a> Checker<'a> {
                 if env.lookup(name).is_some() {
                     self.diag("CCP0301", callee.span, format!("`{name}` is not callable"));
                 } else {
+                    let mut cands: Vec<&str> =
+                        self.schema.nodes.keys().map(String::as_str).collect();
+                    cands.extend(self.sigs.keys().map(String::as_str));
                     self.diag(
                         "CCP0202",
                         callee.span,
-                        format!("undefined node class or function `{name}`"),
+                        format!(
+                            "undefined node class or function `{name}`{}",
+                            suggestion_suffix(name, &cands)
+                        ),
                     );
                 }
                 for a in args {
@@ -2138,6 +2336,7 @@ impl<'a> Checker<'a> {
                         return Typed::unknown();
                     }
                     let mut fmt: &str = if is_int { "rgb24" } else { "hex" };
+                    let mut fmt_ok = true;
                     let mut seen_fmt = false;
                     for a in args {
                         match a.name.as_deref() {
@@ -2178,30 +2377,71 @@ impl<'a> Checker<'a> {
                                             _ => "argb32",
                                         };
                                     }
-                                    _ => self.diag(
-                                        "CCP0317",
-                                        a.value.span,
-                                        format!(
-                                            "color format must be a constant one of {}",
-                                            if is_int {
-                                                COLOR_INT_FORMATS.join(", ")
-                                            } else {
-                                                COLOR_FORMATS.join(", ")
-                                            }
-                                        ),
-                                    ),
+                                    _ => {
+                                        fmt_ok = false;
+                                        self.diag(
+                                            "CCP0317",
+                                            a.value.span,
+                                            format!(
+                                                "color format must be a constant one of {}",
+                                                if is_int {
+                                                    COLOR_INT_FORMATS.join(", ")
+                                                } else {
+                                                    COLOR_FORMATS.join(", ")
+                                                }
+                                            ),
+                                        )
+                                    }
                                 }
                             }
-                            Some(other) => self.diag(
-                                "CCP0317",
-                                a.value.span,
-                                format!("`{class}` has no argument `{other}` (only `fmt`)"),
-                            ),
-                            None => self.diag(
-                                "CCP0106",
-                                a.value.span,
-                                format!("`{class}` arguments must be named (`fmt = \"...\"`)"),
-                            ),
+                            Some(other) => {
+                                fmt_ok = false;
+                                self.diag(
+                                    "CCP0317",
+                                    a.value.span,
+                                    format!("`{class}` has no argument `{other}` (only `fmt`)"),
+                                )
+                            }
+                            None => {
+                                fmt_ok = false;
+                                self.diag(
+                                    "CCP0106",
+                                    a.value.span,
+                                    format!("`{class}` arguments must be named (`fmt = \"...\"`)"),
+                                )
+                            }
+                        }
+                    }
+                    // color param の形式記録と競合検査 (低下層 CCP0317 と一致させ、
+                    // `check` 時点で落とせるようにする)。
+                    if fmt_ok {
+                        if let ExprKind::Ident(bname) = &base.kind {
+                            let root = self.color_aliases.get(bname).cloned().or_else(|| {
+                                self.color_params.contains(bname).then(|| bname.clone())
+                            });
+                            if let Some(root) = root {
+                                let stored = if is_int {
+                                    format!("int:{fmt}")
+                                } else {
+                                    fmt.to_owned()
+                                };
+                                match self.color_formats.get(&root) {
+                                    Some(existing) if *existing != stored => {
+                                        let existing = existing.clone();
+                                        self.diag(
+                                            "CCP0317",
+                                            whole.span,
+                                            format!(
+                                                "color parameter `{root}` used with conflicting formats `{existing}` and `{stored}`"
+                                            ),
+                                        )
+                                    }
+                                    Some(_) => {}
+                                    None => {
+                                        self.color_formats.insert(root, stored);
+                                    }
+                                }
+                            }
                         }
                     }
                     let konst = match &bt.konst {
@@ -2242,10 +2482,14 @@ impl<'a> Checker<'a> {
                         return Typed::unknown();
                     }
                     if !self.aliases.contains_key(alias) {
+                        let cands: Vec<&str> = self.aliases.keys().map(String::as_str).collect();
                         self.diag(
                             "CCP0203",
                             base.span,
-                            format!("undefined namespace `{alias}` (add a `use` declaration)"),
+                            format!(
+                                "undefined namespace `{alias}`{} (add a `use` declaration)",
+                                suggestion_suffix(alias, &cands)
+                            ),
                         );
                     }
                     if self.aliases.get(alias).map(String::as_str) == Some(MATH_LIBRARY_NAMESPACE) {
@@ -2311,10 +2555,12 @@ impl<'a> Checker<'a> {
             .map(|(n, t, d)| (n.as_str(), (t, *d)))
             .collect();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut has_positional = false;
         let mut arg_typed: HashMap<String, Typed> = HashMap::new();
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
             let Some(an) = &arg.name else {
+                has_positional = true;
                 self.diag_positional(arg.value.span);
                 continue;
             };
@@ -2332,15 +2578,22 @@ impl<'a> Checker<'a> {
                     "CCP0302",
                     &format!("argument `{an}` of `{name}`"),
                 ),
-                None => self.diag(
-                    "CCP0304",
-                    name_span,
-                    format!("`{name}` has no parameter `{an}`"),
-                ),
+                None => {
+                    let cands: Vec<&str> = param_map.keys().copied().collect();
+                    self.diag(
+                        "CCP0304",
+                        name_span,
+                        format!(
+                            "`{name}` has no parameter `{an}`{}",
+                            suggestion_suffix(an, &cands)
+                        ),
+                    )
+                }
             }
         }
+        // 位置引数がある呼び出しでは必須欠落を重ねない (CCP0106 が原因)。
         for (pname, _, has_default) in &sig.params {
-            if !has_default && !seen.contains(pname) {
+            if !has_default && !has_positional && !seen.contains(pname) {
                 self.diag(
                     "CCP0303",
                     call_span,
@@ -2362,17 +2615,22 @@ impl<'a> Checker<'a> {
                 return Typed::constant(ty, v);
             }
             PureEval::Blocked => {
-                self.diag(
-                    "CCP0314",
-                    call_span,
-                    format!(
-                        "call to `{name}` requires compile-time constant arguments: a \
-                         parameter is used in a compile-time-only expression (arithmetic, \
-                         range, f-string, or branch) in `{name}`; pass a literal or \
-                         let-bound constant, or use a ComfyUI math node (e.g. \
-                         `n.ComfyMathExpression`) for runtime values"
-                    ),
-                );
+                // fn テンプレート検査中 (引数が抽象パラメータ) は確定診断しない。
+                // 具体的な graph からの呼び出しで初めて CCP0314 になる
+                // (低下層の診断と一致させる)。
+                if self.in_graph() {
+                    self.diag(
+                        "CCP0314",
+                        call_span,
+                        format!(
+                            "call to `{name}` requires compile-time constant arguments: a \
+                             parameter is used in a compile-time-only expression (arithmetic, \
+                             range, f-string, or branch) in `{name}`; pass a literal or \
+                             let-bound constant, or use a ComfyUI math node (e.g. \
+                             `n.ComfyMathExpression`) for runtime values"
+                        ),
+                    );
+                }
             }
             PureEval::Failed(e) => {
                 self.diag(
@@ -2447,7 +2705,10 @@ impl<'a> Checker<'a> {
                 self.diag(
                     "CCP0304",
                     name_span,
-                    format!("`math.{name}` has no parameter `{an}`"),
+                    format!(
+                        "`math.{name}` has no parameter `{an}`{}",
+                        suggestion_suffix(an, expected_params)
+                    ),
                 );
             }
         }
@@ -2679,7 +2940,10 @@ impl<'a> Checker<'a> {
                 let b = self.eval_pure(base, env, depth);
                 let i = self.eval_pure(index, env, depth);
                 match (b, i) {
-                    (PureEval::Value(ConstValue::List(items)), PureEval::Value(ConstValue::Int(n))) => {
+                    (
+                        PureEval::Value(ConstValue::List(items)),
+                        PureEval::Value(ConstValue::Int(n)),
+                    ) => {
                         if n >= 0 {
                             match items.get(n as usize) {
                                 Some(v) => PureEval::Value(v.clone()),
@@ -2761,6 +3025,15 @@ impl<'a> Checker<'a> {
                     (PureEval::Failed(e), _) => PureEval::Failed(e),
                     (_, PureEval::Failed(e)) => PureEval::Failed(e),
                     (PureEval::Blocked, _) | (_, PureEval::Blocked) => PureEval::Blocked,
+                    // 文字列/真理値/リストの定数を含む演算は実行時化できない
+                    // (文字列結合などの定数専用演算を fn テンプレート越しに
+                    // 検出するため。数値定数 + 実行時値は Runtime のまま)。
+                    (PureEval::Value(ConstValue::Str(_)), _)
+                    | (_, PureEval::Value(ConstValue::Str(_)))
+                    | (PureEval::Value(ConstValue::Bool(_)), _)
+                    | (_, PureEval::Value(ConstValue::Bool(_)))
+                    | (PureEval::Value(ConstValue::List(_)), _)
+                    | (_, PureEval::Value(ConstValue::List(_))) => PureEval::Blocked,
                     // 数値四則演算は実行時オペランド可。比較・論理は定数専用。
                     _ => match op {
                         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
@@ -2974,10 +3247,14 @@ impl<'a> Checker<'a> {
         env: &mut Env,
     ) -> Typed {
         let Some(node) = self.schema.get(class) else {
+            let cands: Vec<&str> = self.schema.nodes.keys().map(String::as_str).collect();
             self.diag(
                 "CCP0202",
                 call_span,
-                format!("undefined node class `{class}`"),
+                format!(
+                    "undefined node class `{class}`{}",
+                    suggestion_suffix(class, &cands)
+                ),
             );
             for a in args {
                 self.check_expr(&a.value, env);
@@ -3003,6 +3280,7 @@ impl<'a> Checker<'a> {
             .collect();
 
         let mut seen: HashSet<String> = HashSet::new();
+        let mut has_positional = false;
         // MATCHTYPE 出力の型追随用に、名前付き引数の型を記録する。
         let mut arg_tys: HashMap<String, Ty> = HashMap::new();
         // DYNAMICCOMBO 親引数とドット付きサブ入力は、キー値が揃ってから
@@ -3013,6 +3291,7 @@ impl<'a> Checker<'a> {
         for arg in args {
             let typed = self.check_expr(&arg.value, env);
             let Some(an) = &arg.name else {
+                has_positional = true;
                 self.diag_positional(arg.value.span);
                 continue;
             };
@@ -3022,6 +3301,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             arg_tys.insert(an.clone(), typed.ty.clone());
+            let expandable = autogrow_expandable(&arg.value, &typed);
             match spec_map.get(an.as_str()) {
                 Some(spec) => {
                     let spec = *spec;
@@ -3036,7 +3316,13 @@ impl<'a> Checker<'a> {
                             ),
                         );
                     } else {
-                        self.check_arg_against_spec(class, spec, &typed, arg.value.span);
+                        self.check_arg_against_spec(
+                            class,
+                            spec,
+                            &typed,
+                            arg.value.span,
+                            expandable,
+                        );
                         if matches!(&spec.kind, InputKind::Widget { spec: w, .. } if w.dynamic_choices.is_some())
                         {
                             dyn_parents.push((an.clone(), name_span, typed.clone()));
@@ -3059,6 +3345,7 @@ impl<'a> Checker<'a> {
                                     typed: typed.clone(),
                                     name_span,
                                     value_span: arg.value.span,
+                                    expandable,
                                 };
                                 if is_group {
                                     dyn_group_subs.push(sub);
@@ -3070,10 +3357,14 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if !handled {
+                        let cands: Vec<&str> = spec_map.keys().copied().collect();
                         self.diag(
                             "CCP0304",
                             name_span,
-                            format!("`{class}` has no input `{an}`"),
+                            format!(
+                                "`{class}` has no input `{an}`{}",
+                                suggestion_suffix(an, &cands)
+                            ),
                         )
                     }
                 }
@@ -3104,7 +3395,8 @@ impl<'a> Checker<'a> {
         }
 
         for req in &node.inputs_required {
-            if !seen.contains(&req.name) {
+            // 位置引数がある呼び出しでは必須欠落を重ねない (CCP0106 が原因)。
+            if !seen.contains(&req.name) && !has_positional {
                 // autogrow は min が 0 のとき未指定でもよい (GLSLShader の floats 等)
                 let autogrow_empty_ok = matches!(
                     &req.kind,
@@ -3297,7 +3589,7 @@ impl<'a> Checker<'a> {
                 name: s.full.clone(),
                 kind: field.kind.clone(),
             };
-            self.check_arg_against_spec(class, &tmp, &s.typed, s.value_span);
+            self.check_arg_against_spec(class, &tmp, &s.typed, s.value_span, s.expandable);
             rows.entry(idx).or_default().push(s);
         }
         if (rows.len() as u32) < tpl.min {
@@ -3366,7 +3658,13 @@ impl<'a> Checker<'a> {
                         name: entry.full.clone(),
                         kind: sub.kind.clone(),
                     };
-                    self.check_arg_against_spec(class, &tmp, &entry.typed, entry.value_span);
+                    self.check_arg_against_spec(
+                        class,
+                        &tmp,
+                        &entry.typed,
+                        entry.value_span,
+                        entry.expandable,
+                    );
                     if let Some(nested) = nested_choices {
                         match &entry.typed.konst {
                             Some(ConstValue::Str(k2)) => {
@@ -3551,7 +3849,13 @@ impl<'a> Checker<'a> {
                     name: entry.full.clone(),
                     kind: sub.kind.clone(),
                 };
-                self.check_arg_against_spec(class, &tmp, &entry.typed, entry.value_span);
+                self.check_arg_against_spec(
+                    class,
+                    &tmp,
+                    &entry.typed,
+                    entry.value_span,
+                    entry.expandable,
+                );
                 return;
             }
             match &sub.kind {
@@ -3578,11 +3882,18 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_arg_against_spec(&mut self, class: &str, spec: &InputSpec, typed: &Typed, span: Span) {
+    fn check_arg_against_spec(
+        &mut self,
+        class: &str,
+        spec: &InputSpec,
+        typed: &Typed,
+        span: Span,
+        expandable: bool,
+    ) {
         match &spec.kind {
             InputKind::Socket { ty } => self.check_socket(class, &spec.name, ty, typed, span),
             InputKind::Widget { ty, spec: wspec } => {
-                self.check_widget(class, &spec.name, ty, wspec, typed, span)
+                self.check_widget(class, &spec.name, ty, wspec, typed, span, expandable)
             }
             InputKind::Hidden => {}
         }
@@ -3716,6 +4027,7 @@ impl<'a> Checker<'a> {
         wspec: &WidgetSpec,
         typed: &Typed,
         span: Span,
+        expandable: bool,
     ) {
         let raw = typed.ty.is_raw_like();
         let actual = typed.ty.unraw().clone();
@@ -3812,6 +4124,17 @@ impl<'a> Checker<'a> {
                             format!("{ctx}: expects list<{expected_elem}>, found list<{elem_ty}>"),
                         );
                     }
+                    // 展開できない実行時リストは低下層でも落ちるため、
+                    // `check` 時点で同じ CCP0314 を出して一致させる。
+                    if !expandable {
+                        self.diag(
+                            "CCP0314",
+                            span,
+                            format!(
+                                "{ctx}: autogrow input expects a list literal or a compile-time constant list; a runtime list value (e.g. a list parameter) cannot be expanded because its length is unknown at compile time"
+                            ),
+                        );
+                    }
                 }
                 _ => {
                     self.diag(
@@ -3835,7 +4158,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: value `{v}` is out of range {}",
+                                    fmt_range_i64(smin, smax)
+                                ),
                             );
                         }
                     }
@@ -3852,7 +4178,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: integer range is not within {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: integer range is not within {}",
+                                    fmt_range_i64(smin, smax)
+                                ),
                             );
                         }
                     }
@@ -3878,7 +4207,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: value `{v}` is out of range {}",
+                                    fmt_range_f64(smin, smax, false)
+                                ),
                             );
                         }
                     }
@@ -3887,7 +4219,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: value `{v}` is out of range {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: value `{v}` is out of range {}",
+                                    fmt_range_f64(smin, smax, false)
+                                ),
                             );
                         }
                     }
@@ -3897,7 +4232,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: float range is not within {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: float range is not within {}",
+                                    fmt_range_f64(smin, smax, false)
+                                ),
                             );
                         }
                     }
@@ -3909,7 +4247,10 @@ impl<'a> Checker<'a> {
                             self.diag(
                                 "CCP0307",
                                 span,
-                                format!("{ctx}: integer range is not within {smin:?}..={smax:?}"),
+                                format!(
+                                    "{ctx}: integer range is not within {}",
+                                    fmt_range_f64(smin, smax, false)
+                                ),
                             );
                         }
                     }
@@ -3974,7 +4315,14 @@ impl<'a> Checker<'a> {
                             .iter()
                             .any(|o| schema_const_to_graph(o) == ConstValue::Str(s.clone()))
                     {
-                        self.diag("CCP0306", span, format!("{ctx} has no variant `{s}`"));
+                        self.diag(
+                            "CCP0306",
+                            span,
+                            format!(
+                                "{ctx} has no variant `{s}`{}",
+                                enum_variant_suffix(s, options)
+                            ),
+                        );
                     }
                     return;
                 }
@@ -4028,7 +4376,10 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0307",
                         span,
-                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                        format!(
+                            "{what}: value `{v}` is out of range {}",
+                            fmt_range_i64(*min, *max)
+                        ),
                     );
                     return;
                 }
@@ -4047,7 +4398,10 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0307",
                         span,
-                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                        format!(
+                            "{what}: value `{v}` is out of range {}",
+                            fmt_range_f64(*min, *max, *max_exclusive)
+                        ),
                     );
                     return;
                 }
@@ -4066,7 +4420,10 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0307",
                         span,
-                        format!("{what}: value `{v}` is out of range {min:?}..={max:?}"),
+                        format!(
+                            "{what}: value `{v}` is out of range {}",
+                            fmt_range_f64(*min, *max, *max_exclusive)
+                        ),
                     );
                     return;
                 }
@@ -4240,7 +4597,10 @@ impl<'a> Checker<'a> {
                     self.diag(
                         "CCP0306",
                         span,
-                        format!("{what}: `{s}` is not a valid variant"),
+                        format!(
+                            "{what}: `{s}` is not a valid variant{}",
+                            enum_variant_suffix(s, options)
+                        ),
                     );
                     return;
                 }
@@ -4399,6 +4759,125 @@ fn schema_const_f64(v: &SchemaConst) -> Option<f64> {
         SchemaConst::Float(f) => Some(*f),
         _ => None,
     }
+}
+
+/// 診断文用の範囲表示 (`16..=16384`、`-1..`、`..=5`、両端なしは `..`)。
+/// 従来の `Some(16)..=Some(16384)` という Rust Debug 漏れを出さない。
+fn fmt_range_i64(min: Option<i64>, max: Option<i64>) -> String {
+    match (min, max) {
+        (Some(a), Some(b)) => format!("{a}..={b}"),
+        (Some(a), None) => format!("{a}.."),
+        (None, Some(b)) => format!("..={b}"),
+        (None, None) => "..".to_owned(),
+    }
+}
+
+/// 診断文用の浮動小数範囲表示 (`0.0..=1.0`、排他上限は `0.0..<1.0`)。
+fn fmt_range_f64(min: Option<f64>, max: Option<f64>, max_exclusive: bool) -> String {
+    let sep = if max_exclusive { "..<" } else { "..=" };
+    match (min, max) {
+        (Some(a), Some(b)) => format!("{}{sep}{}", fmt_const_float(a), fmt_const_float(b)),
+        (Some(a), None) => format!("{}..", fmt_const_float(a)),
+        (None, Some(b)) => format!(
+            "{sep}{}",
+            fmt_const_float(b),
+            sep = if max_exclusive { "..<" } else { "..=" }
+        ),
+        (None, None) => "..".to_owned(),
+    }
+}
+
+/// Damerau–Levenshtein (最適文字列アライメント) 距離。大文字小文字は無視する。
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let b: Vec<char> = b.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let (n, m) = (a.len(), b.len());
+    if n == 0 {
+        return m;
+    }
+    if m == 0 {
+        return n;
+    }
+    let mut d: Vec<Vec<usize>> = (0..=n)
+        .map(|i| {
+            (0..=m)
+                .map(|j| {
+                    if i == 0 {
+                        j
+                    } else if j == 0 {
+                        i
+                    } else {
+                        0
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    for i in 1..=n {
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[n][m]
+}
+
+/// 名前に近い候補があれば「did you mean」用に最良の 1 件を返す。
+/// 接頭辞一致 (大小無視) は距離 0 扱い、距離の閾値は長さ比例。
+fn did_you_mean<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let lower = name.to_ascii_lowercase();
+    let max_dist = (name.chars().count() / 3).max(2);
+    let mut best: Option<(usize, &str)> = None;
+    for &cand in candidates {
+        let cl = cand.to_ascii_lowercase();
+        let dist = if cl.starts_with(&lower) || lower.starts_with(&cl) {
+            0
+        } else {
+            edit_distance(name, cand)
+        };
+        if dist > max_dist {
+            continue;
+        }
+        let take = match best {
+            None => true,
+            Some((bd, bc)) => dist < bd || (dist == bd && cand < bc),
+        };
+        if take {
+            best = Some((dist, cand));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// 「; did you mean `X`?」接尾辞 (候補が無ければ空)。
+fn suggestion_suffix(name: &str, candidates: &[&str]) -> String {
+    match did_you_mean(name, candidates) {
+        Some(c) => format!("; did you mean `{c}`?"),
+        None => String::new(),
+    }
+}
+
+/// 列挙値エラー用: 近い候補 + (候補が少ないときは一覧、多いときは総数)。
+fn enum_variant_suffix(value: &str, options: &[SchemaConst]) -> String {
+    let strs: Vec<&str> = options
+        .iter()
+        .filter_map(|o| match o {
+            SchemaConst::Str(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut out = suggestion_suffix(value, &strs);
+    if !strs.is_empty() && strs.len() <= 8 {
+        out += &format!(" (available: {})", strs.join(", "));
+    } else if !strs.is_empty() && out.is_empty() {
+        out += &format!(" ({} variants)", strs.len());
+    }
+    out
 }
 
 fn out_of_range_i64(v: i64, min: Option<i64>, max: Option<i64>) -> bool {
