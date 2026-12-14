@@ -131,6 +131,11 @@ function persistTabs() {
     localStorage.setItem('comfyc-editor-source', t ? t.buffer : '');
   } catch (e) {}
 }
+// ミドルクリックでは mousedown (button===1) で閉じる。auxclick だけに頼ると
+// ブラウザのオートスクロール開始で発火しない環境があるため、mousedown で
+// preventDefault (オートスクロール/貼り付けの抑止) しつつ閉じる。
+// auxclick も保険として残すが、二重に confirm しないよう閉じた id を覚える。
+const middleClosedTabIds = new Set();
 function renderTabs() {
   const box = $('tabList');
   if (!box) return;
@@ -155,9 +160,30 @@ function renderTabs() {
     close.addEventListener('click', (e) => { e.stopPropagation(); closeTab(t.id); });
     el.appendChild(close);
     el.addEventListener('click', () => activateTab(t.id));
-    el.addEventListener('auxclick', (e) => { if (e.button === 1) closeTab(t.id); });
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        middleClosedTabIds.add(t.id);
+        closeTab(t.id);
+      }
+    });
+    el.addEventListener('auxclick', (e) => {
+      if (e.button !== 1) return;
+      if (middleClosedTabIds.has(t.id)) { middleClosedTabIds.delete(t.id); return; }
+      closeTab(t.id);
+    });
     box.appendChild(el);
   }
+}
+function makeUntitledTab() {
+  tabSeq += 1;
+  let name = 'untitled-' + tabSeq + '.chanpuru';
+  while (tabs.some(t => t.name === name)) {
+    tabSeq += 1;
+    name = 'untitled-' + tabSeq + '.chanpuru';
+  }
+  // buffer は必ず空。activateTab の同期に旧バッファが混ざらないよう完全な新規タブにする。
+  return { id: 'tab-' + tabSeq, name, buffer: '', builtSource: null, cursor: 0 };
 }
 function activateTab(id) {
   syncActiveTabBuffer();
@@ -195,14 +221,23 @@ function closeTab(id) {
   const idx = tabs.findIndex(t => t.id === id);
   if (idx < 0) return;
   const t = tabs[idx];
-  if (isTabStale(t) && !confirm('このタブにはビルド後に変更された内容があります。閉じますか？')) return;
   const wasActive = id === activeTabId;
+  // 閉じるタブがアクティブなら表示中の編集内容を先にバッファへ反映してから判定する。
+  if (wasActive) syncActiveTabBuffer();
+  if (isTabStale(t) && !confirm('このタブにはビルド後に変更された内容があります。閉じますか？')) return;
   tabs.splice(idx, 1);
   if (!tabs.length) {
-    tabSeq += 1;
-    tabs.push({ id: 'tab-' + tabSeq, name: 'untitled-' + tabSeq + '.chanpuru', buffer: '', builtSource: null, cursor: 0 });
-    activeTabId = tabs[0].id;
-    activateTab(activeTabId);
+    // 最後のタブを閉じたときは空の Untitled を開く。
+    // 注意: activeTabId を先に新タブへ差し替えてから activateTab() を呼ぶと、
+    // activateTab 先頭の syncActiveTabBuffer() が「新タブ = アクティブ」として
+    // 表示中の旧内容を空タブへ書き写してしまう (従来の不具合)。ここでは
+    // activeTabId は閉じたタブのままにし、表示も先に空へ倒しておくことで、
+    // 同期が旧バッファを新タブへ持ち込まないようにする。
+    const fresh = makeUntitledTab();
+    tabs.push(fresh);
+    sourceEl.value = '';
+    activateTab(fresh.id);
+    sourceEl.focus();
     return;
   }
   if (wasActive) {
@@ -213,11 +248,7 @@ function closeTab(id) {
   }
 }
 function newUntitledTab() {
-  tabSeq += 1;
-  let n = tabSeq;
-  let name = 'untitled-' + n + '.chanpuru';
-  while (tabs.some(t => t.name === name)) { n += 1; name = 'untitled-' + n + '.chanpuru'; }
-  const t = { id: 'tab-' + tabSeq, name, buffer: '', builtSource: null, cursor: 0 };
+  const t = makeUntitledTab();
   tabs.push(t);
   activateTab(t.id);
   sourceEl.focus();

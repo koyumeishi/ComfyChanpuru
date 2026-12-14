@@ -14,6 +14,9 @@ struct App {
     child: Child,
     port: u16,
     data_dir: std::path::PathBuf,
+    /// `--user-dir` 相当を隔離するための一時ユーザー directory
+    /// (`COMFYC_USER_DIR` で渡す)。data_dir 配下に作るので stop() で消える。
+    user_dir: std::path::PathBuf,
 }
 
 /// テストごとに一意のデータディレクトリ (ストアファイル) を作る。
@@ -74,8 +77,11 @@ impl App {
             data_dir.to_string_lossy().into_owned(),
         ];
         args.extend(extra_args.iter().cloned());
+        // 実ユーザーの directory を汚さないよう COMFYC_USER_DIR を一時領域へ向ける。
+        let user_dir = data_dir.join("user-dir");
         let mut child = Command::new(env!("CARGO_BIN_EXE_comfyc-web"))
             .args(&args)
+            .env("COMFYC_USER_DIR", &user_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -95,6 +101,7 @@ impl App {
             child,
             port,
             data_dir: data_dir.to_path_buf(),
+            user_dir,
         }
     }
 
@@ -243,6 +250,8 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"newTabBtn\"",
         "comfyc-editor-tabs-v1",
         "openTab",
+        "makeUntitledTab", // 最後のタブを閉じたときに作る空バッファのタブ
+        "middleClosedTabIds", // ミドルクリック閉じ (mousedown button===1)
         "ComfyUI Connected",
         "id=\"openComfyBtn\"",
     ] {
@@ -1415,6 +1424,18 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
         "color-picker registers itself: {resp}"
     );
     assert!(resp.contains("Hue wheel"), "picker surface toggle present: {resp}");
+    // v3: HSV 面・gamut マッピング・最近色・実測配置が同梱されていること。
+    for needle in [
+        "HSV square",
+        "oklchToRgbInGamut",
+        "colorPopRecents",
+        "renderHueStripBase",
+        "renderWheelRingBase",
+        "alphaChecker",
+        "scheduleRefreshColorPop",
+    ] {
+        assert!(resp.contains(needle), "color-picker must contain {needle}: {resp}");
+    }
     app2.stop();
 }
 
@@ -1454,10 +1475,23 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
         "no project dir: {resp}"
     );
 
-    // GET /api/project で既定 (未設定) が読める。
+    // GET /api/project で既定が読める。未指定時はユーザー directory 配下の
+    // `projects/` が基本プロジェクトとして用意される。
     let resp = app.get("/api/project");
     assert!(resp.contains("200"), "get project: {resp}");
-    assert!(json_body(&resp).contains("\"projectDir\":null"), "{resp}");
+    let default_proj = app.user_dir.join("projects");
+    let default_proj_str = default_proj.to_string_lossy().into_owned();
+    let proj_json: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("project json");
+    assert_eq!(
+        proj_json["projectDir"], default_proj_str.as_str(),
+        "default project dir under user dir: {resp}"
+    );
+    assert!(default_proj.is_dir(), "default projects dir created at startup");
+    assert!(
+        json_body(&resp).contains("userDir"),
+        "userDir reported: {resp}"
+    );
 
     // 不存在ディレクトリは弾かれる。
     let body = serde_json::json!({ "projectDir": proj.join("nope") }).to_string();
@@ -1524,5 +1558,58 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     );
 
     app.stop();
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
+fn user_dir_default_project_and_config_persistence() {
+    // ユーザー directory 配下の projects/ が既定プロジェクトとして用意され、
+    // POST /api/project で設定した値は config.json に保存されて再起動後も引き継がれる。
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_data_dir(&data_dir);
+    let user_dir = app.user_dir.clone();
+
+    // 起動時点でレイアウトが用意されている。
+    for sub in ["data", "projects", "recipes"] {
+        assert!(user_dir.join(sub).is_dir(), "{sub} created under user dir");
+    }
+    let resp = app.get("/api/project");
+    let proj_json: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("project json");
+    let default_proj = user_dir.join("projects");
+    assert_eq!(
+        proj_json["projectDir"],
+        default_proj.to_string_lossy().into_owned().as_str(),
+        "{proj_json}"
+    );
+    assert_eq!(
+        proj_json["userDir"],
+        user_dir.to_string_lossy().into_owned().as_str(),
+        "{proj_json}"
+    );
+
+    // 別プロジェクトを設定する。
+    let proj = unique_data_dir().join("proj");
+    std::fs::create_dir_all(&proj).expect("create project dir");
+    let proj_str = proj.to_string_lossy().into_owned();
+    let body = serde_json::json!({ "projectDir": proj_str }).to_string();
+    let resp = app.post_json("/api/project", &body);
+    assert!(resp.contains("200"), "set project: {resp}");
+
+    // config.json に書かれている。
+    let cfg_text =
+        std::fs::read_to_string(user_dir.join("config.json")).expect("config.json written");
+    let cfg: serde_json::Value = serde_json::from_str(&cfg_text).expect("config json");
+    assert_eq!(cfg["projectDir"], proj_str.as_str(), "{cfg}");
+
+    // 再起動しても引き継がれる。
+    app.stop_keep();
+    let mut app2 = App::spawn_with_data_dir(&data_dir);
+    let resp = app2.get("/api/project");
+    let proj_json2: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("project json after restart");
+    assert_eq!(proj_json2["projectDir"], proj_str.as_str(), "{proj_json2}");
+
+    app2.stop();
     let _ = std::fs::remove_dir_all(&proj);
 }

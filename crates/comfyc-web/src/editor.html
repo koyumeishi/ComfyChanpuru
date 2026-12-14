@@ -215,7 +215,7 @@ __COMFYC_CSS__
         <label for="projectDir" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and used .chanpuru modules are loaded from disk. Empty = server default (--project-dir)">Project directory</label>
         <input type="text" id="projectDir" placeholder="(server default)" spellcheck="false">
       </div>
-      <p class="muted settingsHint">複数ファイルプロジェクト用。空欄ならサーバー側の既定 (<code>--project-dir</code>) を使います。</p>
+      <p class="muted settingsHint">複数ファイルプロジェクト用。空欄ならサーバー側の既定を使います (起動引数 <code>--project-dir</code> / 環境変数、無ければユーザー directory 配下の <code>projects/</code>)。</p>
     </div>
     <div class="settingsFoot">
       <span class="muted">Highlight / Vim の切替はエディタ上部のトグルから。</span>

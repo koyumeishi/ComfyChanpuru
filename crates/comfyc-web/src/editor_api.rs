@@ -85,11 +85,31 @@ pub(crate) fn handle_schema_upload(mut request: Request, state: &State) {
     }
     let fingerprint = set.fingerprint();
     *state.schema.lock().unwrap() = Some(Arc::new(set.clone()));
+    persist_schema_to_user_dir(state, object_info);
     respond_json(
         request,
         200,
         json!({"loaded": true, "classes": set.len(), "fingerprint": fingerprint}),
     );
+}
+
+/// 取り込んだ object_info をユーザー directory の `object_info.json` へ保存する
+/// (best effort)。`--schema` で明示ファイルを渡している場合は上書きしない。
+fn persist_schema_to_user_dir(state: &State, object_info: &Value) {
+    let Some(user_dir) = &state.user_dir else {
+        return;
+    };
+    let target = user_dir.join("object_info.json");
+    if let Some(current) = &state.schema_path {
+        if current != &target {
+            return;
+        }
+    }
+    if std::fs::create_dir_all(user_dir).is_ok() {
+        if let Ok(text) = serde_json::to_string(object_info) {
+            let _ = std::fs::write(&target, text);
+        }
+    }
 }
 
 pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
@@ -148,6 +168,7 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
     }
     let fingerprint = set.fingerprint();
     *state.schema.lock().unwrap() = Some(Arc::new(set.clone()));
+    persist_schema_to_user_dir(state, &value);
     respond_json(
         request,
         200,

@@ -76,12 +76,23 @@ struct Args {
     #[arg(long = "schema")]
     schema: Option<PathBuf>,
     /// generate 用の保存先ディレクトリ (recipe ライブラリ + 履歴の JSON ストア)。
-    /// 省略時は `$COMFYC_WEB_DATA_DIR`、無ければ `./.comfyc-web`。
+    /// 省略時は `$COMFYC_WEB_DATA_DIR`、無ければユーザー directory 配下の
+    /// `data/`。旧レイアウト `./.comfyc-web/generate-store.json` が残っていれば
+    /// そちらを優先して移行漏れ (履歴の消失) を防ぐ。
     #[arg(long = "data-dir")]
     data_dir: Option<PathBuf>,
+    /// ComfyChanpuru のユーザー directory (設定ファイル・基本 project・
+    /// 既定 recipe 置き場などの基点)。省略時は `$COMFYC_USER_DIR`、
+    /// 無ければ OS 標準のユーザー領域 (Windows: `%APPDATA%\ComfyChanpuru`、
+    /// macOS: `~/Library/Application Support/ComfyChanpuru`、
+    /// Linux: `$XDG_CONFIG_HOME/ComfyChanpuru` か `~/.config/ComfyChanpuru`)。
+    #[arg(long = "user-dir")]
+    user_dir: Option<PathBuf>,
     /// 複数ファイルプロジェクトのディレクトリ。Editor のバッファを
     /// このディレクトリのエントリとして依存モジュールを解決する。
-    /// 省略時は `$COMFYC_PROJECT_DIR`。起動後に `POST /api/project` でも変更可。
+    /// 省略時は `$COMFYC_PROJECT_DIR` → ユーザー directory の `config.json`
+    /// の `projectDir` → ユーザー directory 配下の `projects/`。
+    /// 起動後に `POST /api/project` でも変更可 (config.json へ保存される)。
     #[arg(long = "project-dir")]
     project_dir: Option<PathBuf>,
     /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ (複数指定可)
@@ -113,6 +124,9 @@ struct State {
     handoffs: Arc<Mutex<HashMap<String, Handoff>>>,
     /// 複数ファイルプロジェクトの設定 (ディレクトリとライブラリ探索パス)。
     project: Arc<Mutex<ProjectSettings>>,
+    /// ComfyChanpuru のユーザー directory (解決できなければ None)。
+    /// config.json (projectDir) や同期済み object_info の保存先になる。
+    user_dir: Option<PathBuf>,
     /// generate 用 Recipe の探索ルート (起動時に決まる。Recipe はファイルから
     /// 毎回発見されるため、編集は再起動なしで反映される)。
     recipe_dirs: Vec<PathBuf>,
@@ -146,16 +160,15 @@ struct Handoff {
 
 fn main() {
     let args = Args::parse();
-    let (schema, schema_path) = load_initial_schema(args.schema.as_deref());
-    let data_dir = resolve_data_dir(args.data_dir.as_deref());
+    let user_dir = comfy_user_dir(args.user_dir.as_deref());
+    if let Some(dir) = &user_dir {
+        ensure_user_dirs(dir);
+    }
+    let (schema, schema_path) = load_initial_schema(args.schema.as_deref(), user_dir.as_deref());
+    let data_dir = resolve_data_dir(args.data_dir.as_deref(), user_dir.as_deref());
     let store_path = data_dir.join("generate-store.json");
     let store = store::load_store(&store_path);
-    let project_dir = args.project_dir.clone().or_else(|| {
-        std::env::var("COMFYC_PROJECT_DIR")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-    });
+    let project_dir = resolve_project_dir(args.project_dir.clone(), user_dir.as_deref());
     let mut lib_paths = args.lib_path.clone();
     if let Ok(env) = std::env::var("COMFYC_LIB_PATH") {
         if !env.trim().is_empty() {
@@ -166,7 +179,7 @@ fn main() {
             }
         }
     }
-    let recipe_dirs = resolve_recipe_dirs(&args.recipe_dir);
+    let recipe_dirs = resolve_recipe_dirs(&args.recipe_dir, user_dir.as_deref());
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
         schema_path,
@@ -179,6 +192,7 @@ fn main() {
             dir: project_dir,
             lib_paths,
         })),
+        user_dir,
         recipe_dirs,
         compile_cache: Arc::new(Mutex::new(HashMap::new())),
     });
@@ -207,6 +221,9 @@ fn main() {
                     "  schema: none (use Sync nodes in the editor, or pass --schema)"
                 );
             }
+        }
+        if let Some(dir) = &state.user_dir {
+            let _ = writeln!(out, "  user dir: {}", dir.display());
         }
         {
             let settings = state.project.lock().unwrap();
@@ -252,6 +269,7 @@ fn main() {
 
 fn load_initial_schema(
     arg: Option<&std::path::Path>,
+    user_dir: Option<&std::path::Path>,
 ) -> (Option<Arc<comfyc_schema::SchemaSet>>, Option<PathBuf>) {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(p) = arg {
@@ -264,6 +282,10 @@ fn load_initial_schema(
         if !env.is_empty() {
             candidates.push(PathBuf::from(env));
         }
+    }
+    // 同期済み object_info はユーザー directory に保存される (次回起動で読む)。
+    if let Some(dir) = user_dir {
+        candidates.push(dir.join("object_info.json"));
     }
     candidates.push(PathBuf::from("comfyui.object_info.json"));
     candidates.push(PathBuf::from("docs/research/fixtures/object_info.json"));
@@ -290,7 +312,162 @@ fn load_initial_schema(
     (None, None)
 }
 
-fn resolve_data_dir(arg: Option<&std::path::Path>) -> PathBuf {
+// ---------------------------------------------------------------------------
+// ユーザー directory (OS 標準の per-user 領域) と既定パスの解決
+// ---------------------------------------------------------------------------
+//
+// レイアウト (`<user_dir>/` 以下):
+//   config.json       設定ファイル (現在は projectDir の永続化先)
+//   object_info.json  Sync nodes / upload で取り込んだスキーマの保存先
+//   data/             generate ストア (generate-store.json)
+//   projects/         基本 (既定) プロジェクト directory
+//   recipes/          ユーザーの recipe / widget plugin 置き場
+//
+// 解決優先順位: `--user-dir` > `$COMFYC_USER_DIR` > OS 標準。
+// OS 標準: Windows は `%APPDATA%\ComfyChanpuru` (Roaming)、macOS は
+// `~/Library/Application Support/ComfyChanpuru`、Linux は
+// `$XDG_CONFIG_HOME/ComfyChanpuru` (無ければ `~/.config/ComfyChanpuru`)。
+
+fn resolve_user_dir(arg: Option<&std::path::Path>, env_override: Option<&str>) -> Option<PathBuf> {
+    if let Some(p) = arg {
+        if !p.as_os_str().is_empty() {
+            return Some(p.to_path_buf());
+        }
+    }
+    if let Some(env) = env_override {
+        let t = env.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t));
+        }
+    }
+    os_user_dir()
+}
+
+fn comfy_user_dir(arg: Option<&std::path::Path>) -> Option<PathBuf> {
+    let env = std::env::var("COMFYC_USER_DIR").ok();
+    resolve_user_dir(arg, env.as_deref())
+}
+
+#[cfg(windows)]
+fn os_user_dir() -> Option<PathBuf> {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.trim().is_empty() {
+            return Some(PathBuf::from(appdata).join("ComfyChanpuru"));
+        }
+    }
+    std::env::var_os("USERPROFILE").map(|home| {
+        PathBuf::from(home)
+            .join("AppData")
+            .join("Roaming")
+            .join("ComfyChanpuru")
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn os_user_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("ComfyChanpuru")
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn os_user_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        let p = PathBuf::from(xdg.trim());
+        if p.is_absolute() {
+            return Some(p.join("ComfyChanpuru"));
+        }
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".config").join("ComfyChanpuru"))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn os_user_dir() -> Option<PathBuf> {
+    None
+}
+
+/// ユーザー directory 配下の基本レイアウトを用意する (失敗は無視)。
+fn ensure_user_dirs(user_dir: &std::path::Path) {
+    for sub in ["data", "projects", "recipes"] {
+        let _ = std::fs::create_dir_all(user_dir.join(sub));
+    }
+}
+
+fn user_config_path(user_dir: &std::path::Path) -> PathBuf {
+    user_dir.join("config.json")
+}
+
+/// ユーザー directory の config.json を読む (無ければ空オブジェクト)。
+fn read_user_config(user_dir: &std::path::Path) -> Value {
+    match std::fs::read_to_string(user_config_path(user_dir)) {
+        Ok(text) => serde_json::from_str::<Value>(&text)
+            .ok()
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| json!({})),
+        Err(_) => json!({}),
+    }
+}
+
+/// config.json の `projectDir` (存在するディレクトリだけ採用)。
+fn config_project_dir(user_dir: &std::path::Path) -> Option<PathBuf> {
+    let cfg = read_user_config(user_dir);
+    let s = cfg.get("projectDir")?.as_str()?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(s);
+    if p.is_dir() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+/// projectDir の設定を config.json へ保存する (best effort。他のキーは保持)。
+/// `None` のときはキーを消す。
+fn store_config_project_dir(user_dir: &std::path::Path, dir: Option<&std::path::Path>) {
+    let _ = std::fs::create_dir_all(user_dir);
+    let mut cfg = read_user_config(user_dir);
+    match dir {
+        Some(p) => {
+            cfg["projectDir"] = json!(p.display().to_string());
+        }
+        None => {
+            if let Some(obj) = cfg.as_object_mut() {
+                obj.remove("projectDir");
+            }
+        }
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&cfg) {
+        let _ = std::fs::write(user_config_path(user_dir), text + "\n");
+    }
+}
+
+/// 基本プロジェクト directory の決定: 引数 > 環境変数 > config.json >
+/// ユーザー directory の `projects/` (ユーザー directory が無ければ None)。
+fn resolve_project_dir(arg: Option<PathBuf>, user_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    if let Some(p) = arg {
+        return Some(p);
+    }
+    if let Ok(env) = std::env::var("COMFYC_PROJECT_DIR") {
+        if !env.trim().is_empty() {
+            return Some(PathBuf::from(env));
+        }
+    }
+    if let Some(dir) = user_dir {
+        if let Some(p) = config_project_dir(dir) {
+            return Some(p);
+        }
+        return Some(dir.join("projects"));
+    }
+    None
+}
+
+fn resolve_data_dir(arg: Option<&std::path::Path>, user_dir: Option<&std::path::Path>) -> PathBuf {
     if let Some(p) = arg {
         return p.to_path_buf();
     }
@@ -299,12 +476,24 @@ fn resolve_data_dir(arg: Option<&std::path::Path>) -> PathBuf {
             return PathBuf::from(env);
         }
     }
-    PathBuf::from(".comfyc-web")
+    // 旧レイアウトにストアが残っていればそちらを使う (移行時に履歴を失わない)。
+    // その場合もユーザーディレクトリへの移行は自動では行わない
+    // (data-dir を明示すれば切り替えられる)。
+    let legacy = PathBuf::from(".comfyc-web");
+    if legacy.join("generate-store.json").is_file() {
+        return legacy;
+    }
+    if let Some(dir) = user_dir {
+        return dir.join("data");
+    }
+    legacy
 }
 
 /// Recipe 探索ルートの決定: `--recipe-dir` (繰り返し可) + `$COMFYC_RECIPE_DIR`
-/// (PATH 区切り)。どちらも無ければ `./recipes`。
-fn resolve_recipe_dirs(arg: &[PathBuf]) -> Vec<PathBuf> {
+/// (PATH 区切り)。どちらも無ければ、ユーザー directory の `recipes/`
+/// (ユーザーの recipe・widget) と `./recipes` (リポジトリ同梱の recipe・
+/// widget plugin) の両方を見る。同じ id は先勝ちなのでユーザー側が優先される。
+fn resolve_recipe_dirs(arg: &[PathBuf], user_dir: Option<&std::path::Path>) -> Vec<PathBuf> {
     let mut dirs = arg.to_vec();
     if let Ok(env) = std::env::var("COMFYC_RECIPE_DIR") {
         if !env.trim().is_empty() {
@@ -316,7 +505,16 @@ fn resolve_recipe_dirs(arg: &[PathBuf]) -> Vec<PathBuf> {
         }
     }
     if dirs.is_empty() {
-        dirs.push(PathBuf::from("recipes"));
+        if let Some(dir) = user_dir {
+            dirs.push(dir.join("recipes"));
+        }
+        let bundled = PathBuf::from("recipes");
+        if bundled.is_dir() {
+            dirs.push(bundled);
+        }
+        if dirs.is_empty() {
+            dirs.push(PathBuf::from("recipes"));
+        }
     }
     dirs
 }
@@ -476,6 +674,53 @@ mod tests {
         combo_options_from_object_info, combo_options_of, input_files_from_object_info,
     };
     use crate::jobs::job_to_json;
+
+    #[test]
+    fn user_dir_resolution_prefers_arg_then_env() {
+        let arg = Some(std::path::Path::new("explicit-dir"));
+        assert_eq!(
+            resolve_user_dir(arg, Some("env-dir")),
+            Some(PathBuf::from("explicit-dir"))
+        );
+        assert_eq!(
+            resolve_user_dir(None, Some("env-dir")),
+            Some(PathBuf::from("env-dir"))
+        );
+        // 空文字の環境変数は無効として OS 標準へ落ちる (戻り値自体はプラットフォーム依存)。
+        let _ = resolve_user_dir(None, Some("  "));
+        let _ = resolve_user_dir(None, None);
+    }
+
+    #[test]
+    fn user_config_project_dir_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "comfyc-user-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp user dir");
+        // 既定レイアウトが作れること。
+        ensure_user_dirs(&dir);
+        for sub in ["data", "projects", "recipes"] {
+            assert!(dir.join(sub).is_dir(), "{sub} should exist");
+        }
+        // 未設定なら None、保存すれば読み戻せる。
+        assert_eq!(config_project_dir(&dir), None);
+        let proj = dir.join("projects");
+        store_config_project_dir(&dir, Some(&proj));
+        assert_eq!(config_project_dir(&dir), Some(proj.clone()));
+        // 存在しないディレクトリは config にあっても採用しない。
+        store_config_project_dir(&dir, Some(&dir.join("nope")));
+        assert_eq!(config_project_dir(&dir), None);
+        // None で消せる。
+        store_config_project_dir(&dir, Some(&proj));
+        store_config_project_dir(&dir, None);
+        assert_eq!(config_project_dir(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn line_col_positions() {

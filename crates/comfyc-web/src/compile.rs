@@ -307,6 +307,7 @@ pub(crate) fn handle_get_project(request: Request, state: &State) {
         json!({
             "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
             "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "userDir": state.user_dir.as_ref().map(|p| p.display().to_string()),
         }),
     );
 }
@@ -372,14 +373,18 @@ pub(crate) fn handle_set_project(mut request: Request, state: &State) {
         }
         settings.lib_paths = out;
     }
-    respond_json(
-        request,
-        200,
-        json!({
-            "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
-            "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        }),
-    );
+    let resp = json!({
+        "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
+        "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "userDir": state.user_dir.as_ref().map(|p| p.display().to_string()),
+    });
+    let new_dir = settings.dir.clone();
+    drop(settings);
+    // 設定をユーザー directory の config.json へ永続化する (次回起動時の既定になる)。
+    if let Some(user_dir) = &state.user_dir {
+        crate::store_config_project_dir(user_dir, new_dir.as_deref());
+    }
+    respond_json(request, 200, resp);
 }
 
 pub(crate) fn has_errors(diags: &[comfyc_syntax::Diagnostic]) -> bool {

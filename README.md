@@ -211,8 +211,11 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   直接コンパイル（`--graph <name>`）にも対応します
 - Web エディタはプロジェクトディレクトリを決めればモジュールを読めます
   （Editor の **Project** 入力、起動時 `--project-dir` / `$COMFYC_PROJECT_DIR`、
-  または `POST /api/project`）。LSP は開いたファイルの場所から自動解決します。
-  未指定の場合は CCP0204 で案内されます（`comfyc fmt` はファイル単位）
+  ユーザー directory の `config.json`、または `POST /api/project`）。
+  どれも無いときの基本プロジェクトとして、ユーザー directory 配下の
+  `projects/` が使われます。LSP は開いたファイルの場所から自動解決します。
+  モジュールが見つからない場合は CCP0204 で案内されます
+  （`comfyc fmt` はファイル単位）
 
 ### サーバで実行する
 
@@ -367,9 +370,26 @@ recipe.json からパラメータフォームで生成するページは
   recipe の選択・保存・読み込みは画面上段の1行にコンパクトにまとまっています
   画像リスト型パラメータ（複数入力画像）には要素ごとのファイル選択・
   アップロード・サムネイルがあります
-- 保存先は `--data-dir`（環境変数 `$COMFYC_WEB_DATA_DIR`、既定は
-  `./.comfyc-web/generate-store.json`）です。上限は recipe 100 件・履歴 200 件で、
-  超過時は古いものから間引きます
+- 保存先は `--data-dir`（環境変数 `$COMFYC_WEB_DATA_DIR`、既定はユーザー
+  directory 配下の `data/generate-store.json`。旧レイアウト
+  `./.comfyc-web/generate-store.json` が残っていればそちらを優先します）です。
+  上限は recipe 100 件・履歴 200 件で、超過時は古いものから間引きます
+
+##### ユーザー directory
+
+`comfyc-web` の設定・状態は OS 標準のユーザー directory
+（`--user-dir` / `$COMFYC_USER_DIR` で明示可。既定は Windows の
+`%APPDATA%\ComfyChanpuru`、macOS の `~/Library/Application Support/ComfyChanpuru`、
+Linux の `$XDG_CONFIG_HOME/ComfyChanpuru`）配下にまとまります:
+
+```text
+ComfyChanpuru/
+  config.json       設定ファイル (projectDir など。Editor の Project 設定が保存される)
+  object_info.json  Sync nodes / upload で取り込んだスキーマ
+  data/             generate ストア (generate-store.json)
+  projects/         基本プロジェクト directory (既定の --project-dir)
+  recipes/          ユーザーの recipe / widget plugin 置き場
+```
 
 #### Recipe をディレクトリツリーで管理する
 

@@ -218,6 +218,12 @@
   .colorHexRow .swatchPrev { width: 30px; height: 28px; border-radius: 6px; border: 1px solid var(--border); flex: none; }
   .colorHexRow input[type=text] { flex: 1; min-width: 0; }
   .colorHexRow button.miniBtn { margin: 0; flex: none; }
+  /* alpha の見分け用チェッカーボード (色は backgroundColor 側で塗る) */
+  .alphaChecker { background-image: conic-gradient(rgba(128,128,128,.5) 25%, rgba(128,128,128,.12) 0 50%, rgba(128,128,128,.5) 0 75%, rgba(128,128,128,.12) 0); background-size: 10px 10px; }
+  .colorRecents { display: flex; gap: .3rem; margin-top: .45rem; flex-wrap: wrap; align-items: center; }
+  .colorRecents .recentsLabel { font-size: .72rem; color: var(--muted); margin-right: .1rem; }
+  .colorRecents .recentSwatch { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--border); padding: 0; margin: 0; cursor: pointer; flex: none; }
+  .colorRecents .recentSwatch:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
   .fileTools { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-top: .4rem; }
   .fileUpBtn { margin: 0; padding: .3rem .7rem; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: .8rem; display: inline-block; }
   .fileUpBtn:hover { background: var(--hover); }

@@ -55,6 +55,33 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
 - ワークスペース全体テストが通過する（`cargo test --workspace`、219 テスト）。
 
+## ユーザーディレクトリとカラーピッカー v3、タブ操作（2026-12-15）
+
+feedback 対応:
+
+- **ユーザー directory**: `comfyc-web` の設定・状態の基点として OS 標準の
+  per-user 領域を用意する（`--user-dir` / `$COMFYC_USER_DIR`、既定は Windows
+  `%APPDATA%\ComfyChanpuru`、macOS `~/Library/Application Support/ComfyChanpuru`、
+  Linux `$XDG_CONFIG_HOME/ComfyChanpuru`）。配下に `config.json`（設定ファイル）、
+  `object_info.json`（同期済みスキーマ）、`data/`（generate ストア）、
+  `projects/`（基本プロジェクト）、`recipes/`（ユーザーの recipe・widget）
+  を起動時に用意する。既定プロジェクトは `--project-dir` →
+  `$COMFYC_PROJECT_DIR` → `config.json` の `projectDir` → `projects/` の順。
+  `POST /api/project` の変更は `config.json` へ保存され再起動で復元される。
+  旧 `./.comfyc-web/generate-store.json` があればそれを優先（移行で履歴を失わない）。
+- **カラーピッカー v3** (`recipes/widgets/color-picker.js`): 既定面を HSV の
+  彩度×明度スクエアにし、Oklch 面は CSS Color 4 の chroma reduction
+  （同じ明度・色相のまま彩度を二分探索で sRGB gamut 内へ寄せる独立実装）で
+  表示色とクリック結果を一致させた。表示中の面だけを描画し、色相帯・色相環の
+  土台をキャッシュ、ドラッグ再描画を rAF に寄せた。数値欄はコミット時適用、
+  最近使った色の行、alpha 用チェッカーボード、実測サイズでの配置、
+  `#rgba`・スペース区切り `rgb()/hsl()`・`oklch()` の受理を追加。
+  設計参考は MDN / CSS Color 4 / oklch.com（コード転用なし）。
+- **Editor タブ**: ミドルクリック（mousedown button===1）でタブを閉じるように
+  した（従来の auxclick のみではオートスクロールで発火しない環境があった）。
+  最後のタブを閉じたときに作る Untitled が旧バッファを引き継ぐ不具合を修正
+  （`activateTab` のバッファ同期が新タブへ旧内容を書き写していた）。
+
 ## スコープ・`if` 式・`const` の導入（2026-12-14）
 
 言語のスコープ規則を字句スコープに統一した (実用性優先の Rust 流):

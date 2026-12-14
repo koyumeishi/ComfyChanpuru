@@ -4,6 +4,24 @@
 // 変換ヘルパーはこのファイルに自己完結させ、ホスト CSS の .colorPop* /
 // .colorSwatchBtn / .colorRow 等のクラスを利用する。
 //
+// v3 の改善 (2026-12-15 feedback): 設計の参考にした公開資料は MDN の
+// `<input type=color>` 解説 (視覚ピッカー + テキスト入力の併用、CSS 色値の
+// 書式を広く受理すること) と CSS Color 4 のガマットマッピング節
+// (色相を保ったまま彩度を詰める chroma reduction) および oklch.com の
+// UI 構成であり、コードの転用はしていない。変更点:
+//   - 既定面を HSV の彩度×明度スクエア (慣用的なピッカーの形) にし、
+//     Oklch 面と色相環+三角も残す。表示とクリック結果が一致するよう、
+//     Oklch 面の gamut 外はチャンネルクリップではなく彩度を二分探索で
+//     詰めて (同じ L/H で) sRGB 内へ寄せる。
+//   - 描画は表示中の面だけ行い、色相帯の土台と色相環はキャッシュして、
+//     ドラッグ中の再描画を rAF に寄せる (従来は毎回 360 弧と帯を描き直していた)。
+//   - 数値フィールドは入力の途中で色が跳ねないようコミット時 (change /
+//     スピナー) に適用し、hex は完全な形式になった時点でライブ適用する。
+//   - 最近使った色のスウォッチ行と、alpha が判るチェッカーボード背景。
+//   - ポップオーバー位置は固定推定高さでなく実測サイズで画面内に収める。
+//   - parseColorString が #rgba・スペース区切り rgb()/hsl()・oklch() ・
+//     transparent を受理する。
+//
 // 登録は2形式で提供する:
 //   mount(el, ctx)              単一色パラメータのインライン編集器
 //   openPicker(anchor, v, cb)   色見本 (list<color>) 等からのポップオーバー起動
@@ -22,21 +40,62 @@ const CSS_COLOR_NAMES = {
 function parseColorString(s) {
   if (typeof s !== 'string') return null;
   const v = s.trim().toLowerCase();
+  if (v === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
   let m = v.match(/^#([0-9a-f]{6})$/);
   if (m) return { r: parseInt(m[1].slice(0,2),16), g: parseInt(m[1].slice(2,4),16), b: parseInt(m[1].slice(4,6),16) };
   m = v.match(/^#([0-9a-f]{3})$/);
   if (m) return { r: parseInt(m[1][0]+m[1][0],16), g: parseInt(m[1][1]+m[1][1],16), b: parseInt(m[1][2]+m[1][2],16) };
   m = v.match(/^#([0-9a-f]{8})$/);
   if (m) return { r: parseInt(m[1].slice(0,2),16), g: parseInt(m[1].slice(2,4),16), b: parseInt(m[1].slice(4,6),16), a: Math.round(parseInt(m[1].slice(6,8),16) / 255 * 100) / 100 };
-  m = v.match(/^rgba?\(([^)]+)\)$/);
+  m = v.match(/^#([0-9a-f]{4})$/);
+  if (m) return { r: parseInt(m[1][0]+m[1][0],16), g: parseInt(m[1][1]+m[1][1],16), b: parseInt(m[1][2]+m[1][2],16), a: Math.round(parseInt(m[1][3]+m[1][3],16) / 255 * 100) / 100 };
+  // 関数表記: rgb()/rgba()・hsl()/hsla()・oklch()。カンマ区切りと
+  // スペース区切り (alpha は `/` の後) の両方を受ける。% は文脈で解釈する。
+  m = v.match(/^(rgba?|hsla?|oklch)\((.*)\)$/);
   if (m) {
-    const parts = m[1].split(',').map(x => parseFloat(x));
-    if (parts.length < 3 || parts.some(isNaN)) return null;
-    const scale255 = parts.slice(0,3).some(x => x > 1);
-    const conv = (x) => Math.max(0, Math.min(255, Math.round(scale255 ? x : x * 255)));
-    const out = { r: conv(parts[0]), g: conv(parts[1]), b: conv(parts[2]) };
-    if (parts.length > 3) out.a = Math.max(0, Math.min(1, scale255 && parts[3] > 1 ? parts[3] / 100 : parts[3]));
-    return out;
+    const fn = m[1];
+    const [main, alphaPart] = m[2].split('/').map(x => x.trim());
+    const toks = main.split(/[\s,]+/).filter(Boolean);
+    if (toks.length < 3) return null;
+    const clamp01 = (x) => Math.max(0, Math.min(1, x));
+    const parseAlpha = () => {
+      if (alphaPart === undefined || alphaPart === '') return undefined;
+      const t = alphaPart.trim();
+      return t.endsWith('%') ? clamp01(parseFloat(t) / 100) : clamp01(parseFloat(t));
+    };
+    const withAlpha = (rgb) => {
+      const a = parseAlpha();
+      if (a === undefined || Number.isNaN(a)) return rgb;
+      return { ...rgb, a: Math.round(a * 100) / 100 };
+    };
+    if (fn.startsWith('rgb')) {
+      const chan = (t) => t.endsWith('%')
+        ? Math.round(Math.max(0, Math.min(100, parseFloat(t))) * 255 / 100)
+        : Math.round(parseFloat(t));
+      const nums = toks.slice(0, 3).map(chan);
+      if (nums.some(Number.isNaN)) return null;
+      const cl = (x) => Math.max(0, Math.min(255, x));
+      return withAlpha({ r: cl(nums[0]), g: cl(nums[1]), b: cl(nums[2]) });
+    }
+    if (fn.startsWith('hsl')) {
+      let h = parseFloat(toks[0]);
+      if (toks[0].endsWith('turn')) h *= 360;
+      else if (toks[0].endsWith('rad')) h *= 180 / Math.PI;
+      const sat = parseFloat(toks[1]) / 100;
+      const lig = parseFloat(toks[2]) / 100;
+      if ([h, sat, lig].some(Number.isNaN)) return null;
+      return withAlpha(hslToRgb(h, clamp01(sat), clamp01(lig)));
+    }
+    // oklch(L C H): L は % か 0..1、C は数値か % (0.4 = 100% 扱い)、H は角度。
+    let L = parseFloat(toks[0]);
+    if (toks[0].endsWith('%')) L /= 100;
+    let C = parseFloat(toks[1]);
+    if (toks[1].endsWith('%')) C = C / 100 * 0.4;
+    let H = parseFloat(toks[2]);
+    if (toks[2].endsWith('turn')) H *= 360;
+    else if (toks[2].endsWith('rad')) H *= 180 / Math.PI;
+    if ([L, C, H].some(Number.isNaN)) return null;
+    return withAlpha(oklchToRgbInGamut({ L: clamp01(L), C: Math.max(0, C), H }));
   }
   if (CSS_COLOR_NAMES[v]) { const c = CSS_COLOR_NAMES[v]; return { r: c[0], g: c[1], b: c[2] }; }
   return null;
@@ -144,6 +203,24 @@ function oklchToRgb(o) {
   const rad = o.H * Math.PI / 180;
   return oklabToRgb({ L: o.L, a: o.C * Math.cos(rad), b: o.C * Math.sin(rad) });
 }
+// sRGB gamut 内にあるかの判定 (線形 RGB が 0..1 に収まるか)。
+function oklchInGamut(L, C, H) {
+  const rad = H * Math.PI / 180;
+  const lin = oklabToLinear({ L, a: C * Math.cos(rad), b: C * Math.sin(rad) });
+  return lin.every(v => v >= -0.001 && v <= 1.001);
+}
+// CSS Color 4 の chroma reduction の考え方で gamut へ寄せる: 同じ L/H のまま
+// C を二分探索で sRGB gamut 内の最大まで詰める。チャンネルクリップより
+// 色相が保たれ、面の表示色とクリック結果が一致する。
+function oklchToRgbInGamut(o) {
+  if (oklchInGamut(o.L, o.C, o.H)) return oklchToRgb(o);
+  let lo = 0, hi = Math.max(0, o.C);
+  for (let i = 0; i < 8; i++) {
+    const mid = (lo + hi) / 2;
+    if (oklchInGamut(o.L, mid, o.H)) lo = mid; else hi = mid;
+  }
+  return oklchToRgb({ L: o.L, C: lo, H: o.H });
+}
 function rgbToCmyk(c) {
   const r = c.r / 255, g = c.g / 255, b = c.b / 255;
   const k = 1 - Math.max(r, g, b);
@@ -169,68 +246,99 @@ function hexWithAlpha(rgb, a) {
   const aa = Math.max(0, Math.min(255, Math.round(a * 255)));
   return base + aa.toString(16).padStart(2, '0');
 }
+// alpha の見分け用チェッカーボード。色レイヤーを上に、チェッカーを下に敷くことで、
+// 不透明なときは色だけが、半透明なときはチェッカーが透けて見える。
+const COLOR_CHECKER_BG = 'conic-gradient(rgba(128,128,128,.5) 25%, rgba(128,128,128,.12) 0 50%, rgba(128,128,128,.5) 0 75%, rgba(128,128,128,.12) 0)';
+function paintSwatch(el, hex) {
+  el.style.backgroundColor = '';
+  el.style.backgroundImage = 'linear-gradient(' + hex + ', ' + hex + '), ' + COLOR_CHECKER_BG;
+  el.style.backgroundSize = 'auto, 10px 10px';
+}
 let colorPopEl = null;
 let colorPopState = null;
-let colorPlaneCache = { hue: -1, canvas: null };
+let colorPlaneCache = { key: '', canvas: null };
 const COLOR_PLANE = 232;
 const COLOR_CHROMA_MAX = 0.37;
-function renderColorPlane(hue) {
-  const key = Math.round(hue * 2);
-  if (colorPlaneCache.hue === key && colorPlaneCache.canvas) return colorPlaneCache.canvas;
+// 面の土台キャンバス (色相ごとに作り直しはせずキャッシュする)。
+// surface='hsv':  x=彩度, y=明度 (上=1)。すべて sRGB 内で gamut の問題がない。
+// surface='oklch': x=Chroma, y=Lightness。gamut 外は chroma reduction 済みの色で
+//                    描くため、表示色 = クリック結果になる。
+function renderColorPlane(hue, surface) {
+  const key = surface + ':' + Math.round(hue * 2);
+  if (colorPlaneCache.key === key && colorPlaneCache.canvas) return colorPlaneCache.canvas;
   const off = document.createElement('canvas');
   off.width = COLOR_PLANE; off.height = COLOR_PLANE;
   const ctx = off.getContext('2d');
   const img = ctx.createImageData(COLOR_PLANE, COLOR_PLANE);
-  const rad = hue * Math.PI / 180;
-  const cosH = Math.cos(rad), sinH = Math.sin(rad);
   for (let y = 0; y < COLOR_PLANE; y++) {
-    const L = 1 - y / (COLOR_PLANE - 1);
     for (let x = 0; x < COLOR_PLANE; x++) {
-      const C = COLOR_CHROMA_MAX * x / (COLOR_PLANE - 1);
-      const lin = oklabToLinear({ L, a: C * cosH, b: C * sinH });
-      const inGamut = lin.every(v => v >= -0.001 && v <= 1.001);
-      let r = unlinChannel(lin[0]), g = unlinChannel(lin[1]), b = unlinChannel(lin[2]);
-      if (!inGamut) {
-        const gray = Math.round((r + g + b) / 3);
-        r = Math.round(r * 0.35 + gray * 0.65);
-        g = Math.round(g * 0.35 + gray * 0.65);
-        b = Math.round(b * 0.35 + gray * 0.65);
+      let rgb;
+      if (surface === 'hsv') {
+        rgb = hsvToRgb(hue, x / (COLOR_PLANE - 1), 1 - y / (COLOR_PLANE - 1));
+      } else {
+        const L = 1 - y / (COLOR_PLANE - 1);
+        const C = COLOR_CHROMA_MAX * x / (COLOR_PLANE - 1);
+        rgb = oklchToRgbInGamut({ L, C, H: hue });
       }
       const i = (y * COLOR_PLANE + x) * 4;
-      img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+      img.data[i] = rgb.r; img.data[i + 1] = rgb.g; img.data[i + 2] = rgb.b; img.data[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  colorPlaneCache = { hue: key, canvas: off };
+  colorPlaneCache = { key, canvas: off };
+  return off;
+}
+// 色相帯の土台 (面によらない基準色で1回だけ描く)。毎フレームの描き直しを避ける。
+let colorHueStripCache = { surface: '', canvas: null };
+function renderHueStripBase(surface) {
+  if (colorHueStripCache.surface === surface && colorHueStripCache.canvas) return colorHueStripCache.canvas;
+  const off = document.createElement('canvas');
+  off.width = 18; off.height = COLOR_PLANE;
+  const ctx = off.getContext('2d');
+  for (let y = 0; y < COLOR_PLANE; y++) {
+    const hh = 360 - 360 * y / (COLOR_PLANE - 1);
+    const c = surface === 'hsv'
+      ? hsvToRgb(hh, 1, 1)
+      : oklchToRgbInGamut({ L: 0.7, C: 0.25, H: hh });
+    ctx.fillStyle = hexOf(c.r, c.g, c.b);
+    ctx.fillRect(0, y, off.width, 1);
+  }
+  colorHueStripCache = { surface, canvas: off };
   return off;
 }
 function drawColorPlaneAndHue() {
   if (!colorPopState) return;
   const plane = document.getElementById('colorPopPlane');
   const strip = document.getElementById('colorPopHue');
-  const oc = rgbToOklch(colorPopState.rgb);
+  const surface = colorPopState.surface === 'hsv' ? 'hsv' : 'oklch';
+  let hue, hx, hy;
+  if (surface === 'hsv') {
+    const hsv = rgbToHsvObj(colorPopState.rgb);
+    hue = hsv.h;
+    hx = Math.min(COLOR_PLANE - 1, hsv.s * (COLOR_PLANE - 1));
+    hy = (1 - Math.max(0, Math.min(1, hsv.v))) * (COLOR_PLANE - 1);
+  } else {
+    const oc = rgbToOklch(colorPopState.rgb);
+    hue = oc.H;
+    hx = Math.min(COLOR_PLANE - 1, oc.C / COLOR_CHROMA_MAX * (COLOR_PLANE - 1));
+    hy = (1 - Math.max(0, Math.min(1, oc.L))) * (COLOR_PLANE - 1);
+  }
   if (plane) {
     const ctx = plane.getContext('2d');
     ctx.clearRect(0, 0, COLOR_PLANE, COLOR_PLANE);
-    ctx.drawImage(renderColorPlane(oc.H), 0, 0);
-    const hx = Math.min(COLOR_PLANE - 1, oc.C / COLOR_CHROMA_MAX * (COLOR_PLANE - 1));
-    const hy = (1 - Math.max(0, Math.min(1, oc.L))) * (COLOR_PLANE - 1);
+    ctx.drawImage(renderColorPlane(hue, surface), 0, 0);
     ctx.beginPath(); ctx.arc(hx, hy, 7, 0, Math.PI * 2);
     ctx.fillStyle = '#fff'; ctx.fill();
     ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
   }
   if (strip) {
     const ctx = strip.getContext('2d');
-    const H0 = strip.height;
-    for (let y = 0; y < H0; y++) {
-      const hh = 360 - 360 * y / (H0 - 1);
-      const c = oklchToRgb({ L: 0.7, C: 0.25, H: hh });
-      ctx.fillStyle = hexOf(c.r, c.g, c.b);
-      ctx.fillRect(0, y, strip.width, 1);
-    }
-    const hy = (1 - oc.H / 360) * (H0 - 1);
+    ctx.clearRect(0, 0, strip.width, strip.height);
+    ctx.drawImage(renderHueStripBase(surface), 0, 0);
+    const hy2 = (1 - hue / 360) * (strip.height - 1);
     ctx.fillStyle = '#fff';
-    ctx.fillRect(0, hy - 1.5, strip.width, 3);
+    ctx.fillRect(0, hy2 - 1.5, strip.width, 3);
+    strip.setAttribute('aria-valuenow', String(Math.round(hue)));
   }
 }
 // ---------- hue wheel + saturation/value triangle (HSV surface) ----------
@@ -295,15 +403,14 @@ function renderWheelTriangle(hue) {
   colorWheelCache = { hue: key, canvas: off };
   return off;
 }
-function drawColorWheel() {
-  if (!colorPopState) return;
-  const wheel = document.getElementById('colorPopWheel');
-  if (!wheel) return;
-  const ctx = wheel.getContext('2d');
+// 色相環の土台は色相に依らないので1回だけ描いて再利用する。
+let colorWheelRingCache = null;
+function renderWheelRingBase() {
+  if (colorWheelRingCache) return colorWheelRingCache;
+  const off = document.createElement('canvas');
+  off.width = COLOR_PLANE; off.height = COLOR_PLANE;
+  const ctx = off.getContext('2d');
   const c = COLOR_PLANE / 2;
-  const hsv = rgbToHsvObj(colorPopState.rgb);
-  ctx.clearRect(0, 0, COLOR_PLANE, COLOR_PLANE);
-  // 円環 (色相): 1度ごとの弧を線で描く。
   const rMid = (COLOR_WHEEL_R_OUT + COLOR_WHEEL_R_RING) / 2;
   ctx.lineWidth = COLOR_WHEEL_R_OUT - COLOR_WHEEL_R_RING;
   for (let h = 0; h < 360; h++) {
@@ -315,6 +422,19 @@ function drawColorWheel() {
     ctx.arc(c, c, rMid, a0, a1 + 0.02);
     ctx.stroke();
   }
+  colorWheelRingCache = off;
+  return off;
+}
+function drawColorWheel() {
+  if (!colorPopState) return;
+  const wheel = document.getElementById('colorPopWheel');
+  if (!wheel) return;
+  const ctx = wheel.getContext('2d');
+  const c = COLOR_PLANE / 2;
+  const hsv = rgbToHsvObj(colorPopState.rgb);
+  ctx.clearRect(0, 0, COLOR_PLANE, COLOR_PLANE);
+  ctx.drawImage(renderWheelRingBase(), 0, 0);
+  const rMid = (COLOR_WHEEL_R_OUT + COLOR_WHEEL_R_RING) / 2;
   // 三角 (彩度 × 明度)。
   ctx.drawImage(renderWheelTriangle(hsv.h), 0, 0);
   const tri = wheelTriPoints();
@@ -341,13 +461,18 @@ function drawColorWheel() {
   ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
 }
 function applyColorSurface() {
-  const surface = (colorPopState && colorPopState.surface) || 'oklch';
+  const surface = (colorPopState && colorPopState.surface) || 'hsv';
   const plane = document.getElementById('colorPopPlane');
   const strip = document.getElementById('colorPopHue');
   const wheel = document.getElementById('colorPopWheel');
   if (plane) plane.style.display = surface === 'wheel' ? 'none' : '';
   if (strip) strip.style.display = surface === 'wheel' ? 'none' : '';
   if (wheel) wheel.style.display = surface === 'wheel' ? '' : 'none';
+  if (plane) {
+    plane.title = surface === 'hsv'
+      ? 'Saturation × Value (HSV). Arrow keys adjust (Shift = fine).'
+      : 'Lightness × Chroma (Oklch; out-of-gamut colors are chroma-reduced into sRGB). Arrow keys adjust (Shift = fine).';
+  }
   document.querySelectorAll('#colorPop .colorSurfaceBtn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.colorSurface === surface);
   });
@@ -389,7 +514,7 @@ function colorModeApply(mode, vals) {
   if (mode === 'rgb') return { r: vals.r, g: vals.g, b: vals.b };
   if (mode === 'hsl') return hslToRgb(vals.h, vals.s / 100, vals.l / 100);
   if (mode === 'cmyk') return cmykToRgb(vals);
-  return oklchToRgb({ L: vals.L / 100, C: vals.C, H: vals.H });
+  return oklchToRgbInGamut({ L: vals.L / 100, C: vals.C, H: vals.H });
 }
 function sliderGradient(rangeEl, def, mode) {
   const stops = [];
@@ -428,7 +553,14 @@ function buildColorModeFields() {
       applyColorRgb(colorModeApply(colorPopState.mode, vals), true);
     };
     range.addEventListener('input', () => { num.value = range.value; apply(); });
-    num.addEventListener('input', () => { range.value = num.value; apply(); });
+    // 数値欄はキー入力の途中 (例: "255" の "2") で色が跳ねないよう、
+    // change (Enter/フォーカス外れ) でのみ適用する。スピナークリックは
+    // inputType が insertText にならないため即時適用してよい。
+    num.addEventListener('change', apply);
+    num.addEventListener('input', (e) => {
+      if (e.inputType && e.inputType.startsWith('insert')) return;
+      range.value = num.value; apply();
+    });
     row.appendChild(lab); row.appendChild(range); row.appendChild(num);
     host.appendChild(row);
   }
@@ -459,21 +591,94 @@ function refreshColorModeFields() {
 }
 function refreshColorPop(fire) {
   if (!colorPopState) return;
-  drawColorPlaneAndHue();
-  drawColorWheel();
+  // 表示中の面だけ描く (従来は Oklch 面・色相環の両方を毎回描いていた)。
+  if (colorPopState.surface === 'wheel') drawColorWheel();
+  else drawColorPlaneAndHue();
   const hex = hexWithAlpha(colorPopState.rgb, colorPopState.a);
   const prev = document.getElementById('colorPopPreview');
-  if (prev) prev.style.background = hex;
+  // 色レイヤーの下にチェッカーを敷き、alpha が判るようにする。
+  if (prev) paintSwatch(prev, hex);
   const hexIn = document.getElementById('colorPopHex');
   if (hexIn && document.activeElement !== hexIn) hexIn.value = hex;
   refreshColorModeFields();
   if (fire && colorPopState.onPick) colorPopState.onPick(hex);
 }
+// ドラッグ中の連続した変更は次フレームに寄せて描画を間引く。onPick (ホストへの
+// 反映) は即時行い、見た目の追従だけを rAF に同期させる。
+let colorRefreshRaf = 0;
+function scheduleRefreshColorPop() {
+  if (colorRefreshRaf) return;
+  colorRefreshRaf = requestAnimationFrame(() => {
+    colorRefreshRaf = 0;
+    refreshColorPop(false);
+  });
+}
 function applyColorRgb(rgb, fire) {
   if (!colorPopState) return;
   const cl = (x) => Math.max(0, Math.min(255, Math.round(x)));
   colorPopState.rgb = { r: cl(rgb.r), g: cl(rgb.g), b: cl(rgb.b) };
-  refreshColorPop(fire);
+  if (fire) {
+    colorPopState.pickedHex = hexWithAlpha(colorPopState.rgb, colorPopState.a);
+    if (colorPopState.onPick) colorPopState.onPick(colorPopState.pickedHex);
+    scheduleRefreshColorPop();
+  } else {
+    refreshColorPop(false);
+  }
+}
+// ---------- 最近使った色 ----------
+const COLOR_RECENTS_KEY = 'comfyc-colorpicker-recents-v1';
+const COLOR_RECENTS_MAX = 12;
+function loadColorRecents() {
+  try {
+    const raw = localStorage.getItem(COLOR_RECENTS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(x => parseColorString(String(x))) : [];
+  } catch (e) { return []; }
+}
+function pushColorRecent(hex) {
+  const p = parseColorString(hex);
+  if (!p) return;
+  const norm = hexWithAlpha(p, p.a !== undefined ? p.a : 1);
+  const next = [norm, ...loadColorRecents().filter(x => x.toLowerCase() !== norm.toLowerCase())]
+    .slice(0, COLOR_RECENTS_MAX);
+  try { localStorage.setItem(COLOR_RECENTS_KEY, JSON.stringify(next)); } catch (e) {}
+  renderColorRecents();
+}
+function renderColorRecents() {
+  const host = document.getElementById('colorPopRecents');
+  if (!host) return;
+  const recents = loadColorRecents();
+  host.innerHTML = '';
+  host.style.display = recents.length ? '' : 'none';
+  if (!recents.length) return;
+  const lab = document.createElement('span');
+  lab.className = 'recentsLabel';
+  lab.textContent = 'Recent';
+  host.appendChild(lab);
+  for (const hex of recents) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'recentSwatch alphaChecker';
+    paintSwatch(b, hex);
+    b.title = hex;
+    b.setAttribute('aria-label', 'Recent color ' + hex);
+    b.addEventListener('click', () => {
+      if (!colorPopState) return;
+      const p = parseColorString(hex);
+      if (!p) return;
+      colorPopState.a = p.a !== undefined ? p.a : 1;
+      applyColorRgb(p, true);
+      refreshColorPop(false);
+    });
+    host.appendChild(b);
+  }
+}
+function recordColorRecent() {
+  if (!colorPopState) return;
+  const picked = colorPopState.pickedHex;
+  if (picked && picked.toLowerCase() !== (colorPopState.initialHex || '').toLowerCase()) {
+    pushColorRecent(picked);
+  }
 }
 function ensureColorPicker() {
   if (colorPopEl) return colorPopEl;
@@ -482,7 +687,7 @@ function ensureColorPicker() {
   pop.hidden = true;
   const surfaces = document.createElement('div');
   surfaces.className = 'colorSurfaceBtns';
-  for (const [s, label] of [['oklch', '▭ Oklch plane'], ['wheel', '◯△ Hue wheel']]) {
+  for (const [s, label] of [['hsv', '▦ HSV square'], ['oklch', '▭ Oklch plane'], ['wheel', '◯△ Hue wheel']]) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'colorSurfaceBtn'; b.dataset.colorSurface = s; b.textContent = label;
     b.addEventListener('click', () => {
@@ -499,10 +704,14 @@ function ensureColorPicker() {
   top.className = 'colorPopTop';
   const plane = document.createElement('canvas');
   plane.id = 'colorPopPlane'; plane.width = COLOR_PLANE; plane.height = COLOR_PLANE;
-  plane.tabIndex = 0; plane.title = 'Lightness × Chroma (Oklch). Arrow keys adjust.';
+  plane.tabIndex = 0; plane.title = 'Saturation × Value (HSV). Arrow keys adjust (Shift = fine).';
   const strip = document.createElement('canvas');
   strip.id = 'colorPopHue'; strip.width = 18; strip.height = COLOR_PLANE;
-  strip.tabIndex = 0; strip.title = 'Hue (Oklch)';
+  strip.tabIndex = 0; strip.title = 'Hue. Arrow keys adjust (Shift = fine).';
+  strip.setAttribute('role', 'slider');
+  strip.setAttribute('aria-label', 'Hue');
+  strip.setAttribute('aria-valuemin', '0');
+  strip.setAttribute('aria-valuemax', '360');
   const wheel = document.createElement('canvas');
   wheel.id = 'colorPopWheel'; wheel.width = COLOR_PLANE; wheel.height = COLOR_PLANE;
   wheel.tabIndex = 0; wheel.title = 'Hue wheel (ring) + saturation/value triangle (HSV). Arrow keys: ←/→ hue, ↑/↓ value (Alt: saturation).';
@@ -537,23 +746,37 @@ function ensureColorPicker() {
     const n = parseFloat(aNum.value);
     if (!Number.isFinite(n)) return;
     colorPopState.a = Math.max(0, Math.min(100, n)) / 100;
+    colorPopState.pickedHex = hexWithAlpha(colorPopState.rgb, colorPopState.a);
     refreshColorPop(true);
   };
   aRange.addEventListener('input', () => { aNum.value = aRange.value; applyAlpha(); });
-  aNum.addEventListener('input', () => { aRange.value = aNum.value; applyAlpha(); });
+  // 数値欄はフィールド行と同じくコミット時 (change / スピナー) に適用する。
+  aNum.addEventListener('change', applyAlpha);
+  aNum.addEventListener('input', (e) => {
+    if (e.inputType && e.inputType.startsWith('insert')) return;
+    aRange.value = aNum.value; applyAlpha();
+  });
   alphaRow.appendChild(aLab); alphaRow.appendChild(aRange); alphaRow.appendChild(aNum);
   pop.appendChild(alphaRow);
   const hexRow = document.createElement('div');
   hexRow.className = 'colorHexRow';
   const prev = document.createElement('span');
-  prev.id = 'colorPopPreview'; prev.className = 'swatchPrev';
+  prev.id = 'colorPopPreview'; prev.className = 'swatchPrev alphaChecker';
   const hexIn = document.createElement('input');
-  hexIn.type = 'text'; hexIn.id = 'colorPopHex'; hexIn.title = 'Hex color (#rrggbb or #rrggbbaa)';
-  hexIn.addEventListener('change', () => {
+  hexIn.type = 'text'; hexIn.id = 'colorPopHex'; hexIn.title = 'Color value (#rrggbb, #rrggbbaa, rgb(...), hsl(...), oklch(...) など)';
+  const applyHexText = () => {
+    if (!colorPopState) return false;
     const p = parseColorString(hexIn.value);
-    if (p) {
-      colorPopState.a = p.a !== undefined ? p.a : 1;
-      applyColorRgb(p, true);
+    if (!p) return false;
+    colorPopState.a = p.a !== undefined ? p.a : 1;
+    applyColorRgb(p, true);
+    return true;
+  };
+  // 完全な形式になった時点でライブ適用し、change で不正なら現在色へ戻す。
+  hexIn.addEventListener('input', applyHexText);
+  hexIn.addEventListener('change', () => {
+    if (!applyHexText() && colorPopState) {
+      hexIn.value = hexWithAlpha(colorPopState.rgb, colorPopState.a);
     }
   });
   const done = document.createElement('button');
@@ -575,7 +798,13 @@ function ensureColorPicker() {
   }
   hexRow.appendChild(done);
   pop.appendChild(hexRow);
+  const recents = document.createElement('div');
+  recents.id = 'colorPopRecents';
+  recents.className = 'colorRecents';
+  recents.style.display = 'none';
+  pop.appendChild(recents);
   document.body.appendChild(pop);
+  renderColorRecents();
   const planePoint = (e) => {
     const r = plane.getBoundingClientRect();
     return {
@@ -585,10 +814,15 @@ function ensureColorPicker() {
   };
   const applyPlanePoint = (p) => {
     if (!colorPopState) return;
+    if (colorPopState.surface === 'hsv') {
+      const cur = rgbToHsvObj(colorPopState.rgb);
+      applyColorRgb(hsvToRgb(cur.h, p.x / (COLOR_PLANE - 1), 1 - p.y / (COLOR_PLANE - 1)), true);
+      return;
+    }
     const cur = rgbToOklch(colorPopState.rgb);
     const L = 1 - p.y / (COLOR_PLANE - 1);
     const C = COLOR_CHROMA_MAX * p.x / (COLOR_PLANE - 1);
-    applyColorRgb(oklchToRgb({ L, C, H: cur.H }), true);
+    applyColorRgb(oklchToRgbInGamut({ L, C, H: cur.H }), true);
   };
   plane.addEventListener('pointerdown', (e) => {
     if (!colorPopState) return;
@@ -608,8 +842,13 @@ function ensureColorPicker() {
       const r = strip.getBoundingClientRect();
       const y = Math.max(0, Math.min(COLOR_PLANE - 1, (ev.clientY - r.top) * COLOR_PLANE / r.height));
       const H = 360 - 360 * y / (COLOR_PLANE - 1);
-      const cur = rgbToOklch(colorPopState.rgb);
-      applyColorRgb(oklchToRgb({ L: cur.L, C: cur.C, H }), true);
+      if (colorPopState.surface === 'hsv') {
+        const cur = rgbToHsvObj(colorPopState.rgb);
+        applyColorRgb(hsvToRgb(H, cur.s, cur.v), true);
+      } else {
+        const cur = rgbToOklch(colorPopState.rgb);
+        applyColorRgb(oklchToRgbInGamut({ L: cur.L, C: cur.C, H }), true);
+      }
     };
     strip.onpointermove = applyHue;
     applyHue(e);
@@ -675,15 +914,43 @@ function ensureColorPicker() {
   });
   plane.addEventListener('keydown', (e) => {
     if (!colorPopState) return;
-    const cur = rgbToOklch(colorPopState.rgb);
-    const stepC = 0.01, stepL = 0.02;
+    // Shift = 微調整 (1/5 刻み)。
+    const fine = e.shiftKey ? 0.2 : 1;
     let used = true;
-    if (e.key === 'ArrowLeft') applyColorRgb(oklchToRgb({ L: cur.L, C: Math.max(0, cur.C - stepC), H: cur.H }), true);
-    else if (e.key === 'ArrowRight') applyColorRgb(oklchToRgb({ L: cur.L, C: Math.min(COLOR_CHROMA_MAX, cur.C + stepC), H: cur.H }), true);
-    else if (e.key === 'ArrowUp') applyColorRgb(oklchToRgb({ L: Math.min(1, cur.L + stepL), C: cur.C, H: cur.H }), true);
-    else if (e.key === 'ArrowDown') applyColorRgb(oklchToRgb({ L: Math.max(0, cur.L - stepL), C: cur.C, H: cur.H }), true);
-    else used = false;
+    if (colorPopState.surface === 'hsv') {
+      const cur = rgbToHsvObj(colorPopState.rgb);
+      const stepS = 0.05 * fine, stepV = 0.05 * fine;
+      if (e.key === 'ArrowLeft') applyColorRgb(hsvToRgb(cur.h, Math.max(0, cur.s - stepS), cur.v), true);
+      else if (e.key === 'ArrowRight') applyColorRgb(hsvToRgb(cur.h, Math.min(1, cur.s + stepS), cur.v), true);
+      else if (e.key === 'ArrowUp') applyColorRgb(hsvToRgb(cur.h, cur.s, Math.min(1, cur.v + stepV)), true);
+      else if (e.key === 'ArrowDown') applyColorRgb(hsvToRgb(cur.h, cur.s, Math.max(0, cur.v - stepV)), true);
+      else used = false;
+    } else {
+      const cur = rgbToOklch(colorPopState.rgb);
+      const stepC = 0.01 * fine, stepL = 0.02 * fine;
+      if (e.key === 'ArrowLeft') applyColorRgb(oklchToRgbInGamut({ L: cur.L, C: Math.max(0, cur.C - stepC), H: cur.H }), true);
+      else if (e.key === 'ArrowRight') applyColorRgb(oklchToRgbInGamut({ L: cur.L, C: Math.min(COLOR_CHROMA_MAX, cur.C + stepC), H: cur.H }), true);
+      else if (e.key === 'ArrowUp') applyColorRgb(oklchToRgbInGamut({ L: Math.min(1, cur.L + stepL), C: cur.C, H: cur.H }), true);
+      else if (e.key === 'ArrowDown') applyColorRgb(oklchToRgbInGamut({ L: Math.max(0, cur.L - stepL), C: cur.C, H: cur.H }), true);
+      else used = false;
+    }
     if (used) e.preventDefault();
+  });
+  strip.addEventListener('keydown', (e) => {
+    if (!colorPopState) return;
+    const step = e.shiftKey ? 1 : 5;
+    let delta = 0;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') delta = step;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') delta = -step;
+    else return;
+    e.preventDefault();
+    if (colorPopState.surface === 'hsv') {
+      const cur = rgbToHsvObj(colorPopState.rgb);
+      applyColorRgb(hsvToRgb(cur.h + delta, cur.s, cur.v), true);
+    } else {
+      const cur = rgbToOklch(colorPopState.rgb);
+      applyColorRgb(oklchToRgbInGamut({ L: cur.L, C: cur.C, H: cur.H + delta }), true);
+    }
   });
   document.addEventListener('pointerdown', (e) => {
     if (!colorPopEl || colorPopEl.hidden) return;
@@ -697,6 +964,8 @@ function ensureColorPicker() {
   return pop;
 }
 function hideColorPicker() {
+  recordColorRecent();
+  if (colorRefreshRaf) { cancelAnimationFrame(colorRefreshRaf); colorRefreshRaf = 0; }
   if (colorPopEl) colorPopEl.hidden = true;
   if (colorPopState) colorPopState.dragging = null;
 }
@@ -706,25 +975,34 @@ function openColorPicker(anchor, value, onPick) {
     hideColorPicker();
     return;
   }
+  if (!pop.hidden) recordColorRecent();
   const parsed = parseColorString(String(value ?? '')) || { r: 0, g: 0, b: 0 };
+  const initialRgb = { r: parsed.r, g: parsed.g, b: parsed.b };
+  const initialA = parsed.a !== undefined ? parsed.a : 1;
   colorPopState = {
-    rgb: { r: parsed.r, g: parsed.g, b: parsed.b },
-    a: parsed.a !== undefined ? parsed.a : 1,
+    rgb: initialRgb,
+    a: initialA,
     mode: colorPopState ? colorPopState.mode : 'oklch',
     surface: (colorPopState && colorPopState.surface)
-      || storedColorSurface() || 'oklch',
+      || storedColorSurface() || 'hsv',
     onPick, anchor, dragging: null,
+    initialHex: hexWithAlpha(initialRgb, initialA),
+    pickedHex: null,
   };
   pop.hidden = false;
   applyColorSurface();
-  const rect = anchor.getBoundingClientRect();
-  const pw = 300, ph = 560;
-  pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pw - 8)) + 'px';
-  pop.style.top = (rect.bottom + ph + 12 <= window.innerHeight
-    ? rect.bottom + 6
-    : Math.max(8, rect.top - ph - 6)) + 'px';
   buildColorModeFields();
+  renderColorRecents();
   refreshColorPop(false);
+  // 固定の推定サイズではなく実測で配置し、画面の外へはみ出さないようにする。
+  const rect = anchor.getBoundingClientRect();
+  const pw = pop.offsetWidth || 300;
+  const ph = pop.offsetHeight || 560;
+  const left = Math.max(8, Math.min(rect.left, Math.max(8, window.innerWidth - pw - 8)));
+  let top = rect.bottom + 6;
+  if (top + ph > window.innerHeight - 8) top = Math.max(8, rect.top - ph - 6);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
 }
 
   function normalizeHex(v) {
@@ -737,8 +1015,8 @@ function openColorPicker(anchor, value, onPick) {
     row.className = 'colorRow';
     const picker = document.createElement('button');
     picker.type = 'button';
-    picker.className = 'colorSwatchBtn';
-    picker.title = 'Pick a color (Oklch plane + hue bar / hue wheel; RGB/HSL/Oklch/CMYK). Output format is decided by .to_str/.to_int(fmt = ...) in the graph';
+    picker.className = 'colorSwatchBtn alphaChecker';
+    picker.title = 'Pick a color (HSV square / Oklch plane / hue wheel; RGB/HSL/Oklch/CMYK, recent colors). Output format is decided by .to_str/.to_int(fmt = ...) in the graph';
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.placeholder = '#rrggbb';
@@ -746,14 +1024,14 @@ function openColorPicker(anchor, value, onPick) {
     let destroyed = false;
     function show(v) {
       const h = normalizeHex(v);
-      picker.style.background = h;
+      paintSwatch(picker, h);
       if (document.activeElement !== inp) inp.value = h;
     }
     picker.addEventListener('click', () => {
       openColorPicker(picker, inp.value || ctx.value || "#000000", (hex) => {
         if (destroyed) return;
         inp.value = hex;
-        picker.style.background = hex;
+        paintSwatch(picker, hex);
         ctx.onChange(hex);
       });
     });
@@ -761,7 +1039,7 @@ function openColorPicker(anchor, value, onPick) {
       const p = parseColorString(inp.value);
       if (!p) return;
       const h = hexWithAlpha(p, p.a !== undefined ? p.a : 1);
-      picker.style.background = h;
+      paintSwatch(picker, h);
       ctx.onChange(h);
     });
     row.appendChild(picker);
