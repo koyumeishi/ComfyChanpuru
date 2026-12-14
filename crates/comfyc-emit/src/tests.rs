@@ -1,5 +1,5 @@
 use super::*;
-use comfyc_graph::{ConstValue as C, GraphVariant, Node, Param};
+use comfyc_graph::{ConstValue as C, CustomWidget, GraphVariant, Node, Param};
 
 fn txt2img_graph() -> Graph {
     Graph {
@@ -47,6 +47,7 @@ fn txt2img_graph() -> Graph {
             element_ty: None,
             widget: None,
             format: None,
+            custom_widget: None,
         }],
         outputs: vec!["txt2img/ksampler#0".into()],
         variants: vec![],
@@ -115,6 +116,7 @@ fn param_uses_declared_default() {
             element_ty: None,
             widget: None,
             format: None,
+            custom_widget: None,
         }],
         outputs: vec!["n".into()],
         variants: vec![],
@@ -363,6 +365,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     let ksampler = graph
         .nodes
@@ -388,6 +391,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     ksampler.inputs.insert(
         "sampler_name".into(),
@@ -473,6 +477,7 @@ fn recipe_emits_toggle_variants_and_marks_param() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     let mut variant_graph = graph.clone();
     {
@@ -549,6 +554,7 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     let ksampler = graph
         .nodes
@@ -621,6 +627,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 element_ty: None,
                 widget: None,
                 format: None,
+                custom_widget: None,
             },
             Param {
                 index: 1,
@@ -633,6 +640,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 element_ty: None,
                 widget: None,
                 format: None,
+                custom_widget: None,
             },
         ],
         outputs: vec!["g/shader#0".into()],
@@ -671,6 +679,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
     graph.params.push(Param {
@@ -684,6 +693,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     });
     let ksampler = graph
         .nodes
@@ -986,6 +996,7 @@ fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
         element_ty: None,
         widget: None,
         format: None,
+        custom_widget: None,
     }
 }
 
@@ -1234,4 +1245,63 @@ fn explicit_widget_kind_overrides_inference() {
     assert_eq!(by_name("count")["type"]["min"], json!(0));
     // 空リストでも明示 color_chart が element_widget: color になる
     assert_eq!(by_name("pal")["type"]["element_widget"], "color");
+}
+
+#[test]
+fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
+    // 10-custom-widgets.md §6/§7: 新種別は descriptor の widget として伝わり、
+    // custom では plugin/options が足されるだけで kind は宣言型のまま。
+    let schema = widget_fixture_schema();
+    let mut note = widget_param(0, "note", "str", Some(C::Str("hi".into())));
+    note.widget = Some("textarea".into());
+    let mut sel = widget_param(1, "sel", "DynamicEnum", Some(C::Str("euler".into())));
+    sel.widget = Some("radio".into());
+    let mut tags = widget_param(
+        2,
+        "tags",
+        "list",
+        Some(C::List(vec![C::Str("a".into())])),
+    );
+    tags.element_ty = Some("str".into());
+    tags.widget = Some("tags".into());
+    let mut curve = widget_param(
+        3,
+        "curve",
+        "list",
+        Some(C::List(vec![C::Float(0.0), C::Float(1.0)])),
+    );
+    curve.element_ty = Some("float".into());
+    curve.widget = Some("custom".into());
+    curve.custom_widget = Some(CustomWidget {
+        plugin: "xy-curve".into(),
+        options: json!({"width": 220, "bounds": {"min": 0.0, "max": 1.0}}),
+    });
+    let graph = Graph {
+        nodes: vec![],
+        params: vec![note, sel, tags, curve],
+        outputs: vec![],
+        variants: vec![],
+    };
+    let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+    let by_name = |n: &str| {
+        recipe["params"]
+            .as_array()
+            .expect("params")
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap_or_else(|| panic!("param {n}"))
+            .clone()
+    };
+    assert_eq!(by_name("note")["type"]["widget"], "textarea");
+    assert_eq!(by_name("note")["type"]["multiline"], true);
+    assert_eq!(by_name("sel")["type"]["widget"], "radio");
+    assert_eq!(by_name("tags")["type"]["widget"], "tags");
+    assert_eq!(by_name("tags")["type"]["kind"], "list");
+    let cw = by_name("curve");
+    assert_eq!(cw["type"]["widget"], "custom");
+    assert_eq!(cw["type"]["kind"], "list");
+    assert_eq!(cw["type"]["plugin"], "xy-curve");
+    assert_eq!(cw["type"]["options"], json!({"width": 220, "bounds": {"min": 0.0, "max": 1.0}}));
+    // 既定値は従来通り (10 §7 の不変条件)。
+    assert_eq!(cw["default"], json!([0.0, 1.0]));
 }

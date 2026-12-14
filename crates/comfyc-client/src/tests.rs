@@ -343,6 +343,44 @@ fn apply_params_converts_color_format_from_descriptor() {
 }
 
 #[test]
+fn apply_params_keeps_custom_widget_conversions_by_kind() {
+    // 10-custom-widgets.md §3.1/§7: plugin の値は宣言型の recipe レベルの値であり、
+    // descriptor の widget が "custom" でも変換は kind で行われる
+    // (list の __value__ ラップ、color の形式変換、bool-enum の on/off)。
+    let recipe = json!({
+        "graph": {
+            "n1": {"class_type": "ListNode", "inputs": {"items": {"__value__": []}}},
+            "n2": {"class_type": "TextNode", "inputs": {"color": "#000000"}},
+            "n3": {"class_type": "BoolEnumNode", "inputs": {"enable_preview": "disable"}}
+        },
+        "params": [
+            {"name": "curve", "json_path": ["n1", "inputs", "items"],
+             "json_paths": [["n1", "inputs", "items"]],
+             "type": {"kind": "list", "widget": "custom", "plugin": "xy-curve", "options": {"width": 220}}},
+            {"name": "tint", "json_path": ["n2", "inputs", "color"],
+             "json_paths": [["n2", "inputs", "color"]],
+             "type": {"kind": "color", "widget": "custom", "plugin": "x-color", "options": {}, "format": "0x"}},
+            {"name": "preview", "json_path": ["n3", "inputs", "enable_preview"],
+             "json_paths": [["n3", "inputs", "enable_preview"]],
+             "type": {"kind": "bool", "widget": "custom", "plugin": "x-toggle", "options": {}, "on": "enable", "off": "disable"}}
+        ]
+    });
+    let values: serde_json::Map<String, Value> = serde_json::from_value(json!({
+        "curve": [0.0, 0.5, 1.0],
+        "tint": "#00ff00",
+        "preview": true
+    }))
+    .unwrap();
+    let prompt = apply_params(&recipe, &values).expect("apply");
+    assert_eq!(
+        prompt["n1"]["inputs"]["items"],
+        json!({ "__value__": [0.0, 0.5, 1.0] })
+    );
+    assert_eq!(prompt["n2"]["inputs"]["color"], "0x00ff00");
+    assert_eq!(prompt["n3"]["inputs"]["enable_preview"], "enable");
+}
+
+#[test]
 fn parses_progress_messages() {
     let ev = parse_progress_message(
         r#"{"type":"progress","data":{"value":3,"max":10,"prompt_id":"p1","node":"7"}}"#,

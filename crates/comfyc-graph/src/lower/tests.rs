@@ -943,6 +943,52 @@ fn ui_hint_params_record_kind_range_and_color() {
 }
 
 #[test]
+fn ui_custom_hint_records_plugin_and_options() {
+    // `@ui(custom, plugin = ..., ...)` は Param.custom_widget へ合成され、
+    // 宣言型・既定値はそのまま記録される (values のドメインは宣言型のまま)。
+    let src = TXT2IMG.replace(
+        "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(textarea) _note: str = \"hi\", @ui(radio) _sel: DynamicEnum = \"euler\", @ui(tags) _tags: list<str> = [\"a\"], @ui(custom, plugin = \"xy-curve\", width = 220, label = \"curve\", bounds = {min: 0.0, max: 1.0}, points = [-1, 0.5]) _curve: list<float> = [0.0, 0.0, 1.0, 1.0]) -> Image {",
+    );
+    let (graph, _diags) = lower(&src);
+    let by_name = |n: &str| {
+        graph
+            .params
+            .iter()
+            .find(|p| p.name == n)
+            .unwrap_or_else(|| panic!("param {n}"))
+    };
+    assert_eq!(by_name("_note").widget.as_deref(), Some("textarea"));
+    assert_eq!(by_name("_sel").widget.as_deref(), Some("radio"));
+    assert_eq!(by_name("_tags").widget.as_deref(), Some("tags"));
+    let curve = by_name("_curve");
+    assert_eq!(curve.widget.as_deref(), Some("custom"));
+    assert_eq!(curve.ty, "list");
+    assert_eq!(
+        curve.default,
+        Some(ConstValue::List(vec![
+            ConstValue::Float(0.0),
+            ConstValue::Float(0.0),
+            ConstValue::Float(1.0),
+            ConstValue::Float(1.0),
+        ]))
+    );
+    let cw = curve.custom_widget.as_ref().expect("custom_widget");
+    assert_eq!(cw.plugin, "xy-curve");
+    assert_eq!(
+        cw.options,
+        serde_json::json!({
+            "width": 220,
+            "label": "curve",
+            "bounds": {"min": 0.0, "max": 1.0},
+            "points": [-1, 0.5],
+        })
+    );
+    // ヒント無しのパラメータには custom_widget が付かない。
+    assert!(by_name("prompt").custom_widget.is_none());
+}
+
+#[test]
 fn color_to_int_records_int_format_and_folds_const() {
     // `.to_int(fmt = "rgba32")` は使用箇所と Param の両方に `int:rgba32` が残る。
     let src = TXT2IMG

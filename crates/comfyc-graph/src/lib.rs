@@ -517,6 +517,34 @@ pub struct Param {
     /// 複数の使用箇所で指定が食い違う場合は lowering が診断を出す。
     #[serde(default)]
     pub format: Option<String>,
+    /// `@ui(custom, plugin = "...", ...)` (10-custom-widgets.md §6)。
+    /// plugin は generate ページ上で値を編集する JS の id で、
+    /// 値は宣言型のまま (§3.1) なので型・既定値には影響しない。
+    #[serde(default)]
+    pub custom_widget: Option<CustomWidget>,
+}
+
+/// ユーザー定義ウィジェット (JS plugin) の参照。id は
+/// [`valid_widget_plugin_id`] の形式で、options は plugin への JSON オブジェクト。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomWidget {
+    pub plugin: String,
+    #[serde(default)]
+    pub options: serde_json::Value,
+}
+
+/// custom widget の plugin id の形式 (`[a-z0-9][a-z0-9_-]{0,63}`)。
+///
+/// ファイル名 (`<id>.js`) を兼ねるため、パス要素や拡張子は許さない。
+/// 型検査 (`CCP0317`)・web サーバの配信・generate 側の検証で共有する単一の源泉。
+pub fn valid_widget_plugin_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit() => {}
+        _ => return false,
+    }
+    id.len() <= 64
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 /// bool パラメータの `if` 条件で切り替わるバリアントグラフ (recipe toggle)。

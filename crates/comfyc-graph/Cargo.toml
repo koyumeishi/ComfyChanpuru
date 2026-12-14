@@ -7,6 +7,8 @@ edition.workspace = true
 comfyc-schema = { path = "../comfyc-schema" }
 comfyc-syntax = { path = "../comfyc-syntax" }
 serde.workspace = true
+# Param.custom_widget の options (JSON オブジェクト) 用。10-custom-widgets.md §6。
+serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

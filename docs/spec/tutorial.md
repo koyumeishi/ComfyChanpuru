@@ -253,6 +253,15 @@ pub graph g(
   値は hex で保持され、出力形式への変換はグラフ側の指定どおりに行われます。
   また `bool` パラメータは `@ui(toggle)` でスイッチ表示にもできます。
 - `@ui` と型が合わない組み合わせや、色でない既定値、媒体と拡張子の不一致は CCP0317 です。
+- 複数行テキストは `@ui(textarea)`、選択肢をボタン状に並べる場合は
+  `@ui(radio)` (セグメント表示)、文字列の集合は `@ui(tags)` (チップ入力) で宣言できます。
+- 固定種別に無い描画が要る場合は `@ui(custom, plugin = "<id>", ...)` で
+  ユーザー定義ウィジェットを指定できます。実体は generate ページで読み込まれる
+  JS plugin (`widgets/<id>.js`) で、値は宣言型のままなので prompt の形は変わりません。
+  plugin が無い環境では、値を直接編集できる入力欄が残ります。
+  設計と API は [10-custom-widgets.md](../design/10-custom-widgets.md)、実例は
+  [examples/custom_widget.chanpuru](../../examples/custom_widget.chanpuru) と
+  [recipes/widgets/xy-curve.js](../../recipes/widgets/xy-curve.js) です。
 
 完全な例は [examples/recipe_widgets.chanpuru](../../examples/recipe_widgets.chanpuru) です。
 

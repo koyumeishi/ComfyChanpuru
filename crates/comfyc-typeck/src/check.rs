@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 
 use comfyc_graph::{
     eval_binary_const, eval_math_const, eval_unary_const, format_color_int_value,
-    format_color_value, math_builtin, ConstEvalError, ConstValue, COLOR_FORMATS, COLOR_INT_FORMATS,
-    MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+    format_color_value, math_builtin, valid_widget_plugin_id, ConstEvalError, ConstValue,
+    COLOR_FORMATS, COLOR_INT_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
 };
 use comfyc_schema::{
     ConstValue as SchemaConst, DynamicComboChoice, InputKind, InputSpec, SchemaSet,
@@ -1088,8 +1088,44 @@ impl<'a> Checker<'a> {
             return;
         }
         // 1 番目の引数は位置付きの種別名でなければならない。
-        let (kind, media) = self.ui_kind_and_media(p, attr);
+        let (kind, media, named) = self.ui_kind_and_media(p, attr);
         let Some(kind) = kind else { return };
+        // `@ui(custom, plugin = "<id>", ...)` (10-custom-widgets.md §6):
+        // 宣言型への制限は無く (graph パラメータに宣言できる型なら可)、
+        // 検証するのは plugin id と option の定数性だけである。
+        if kind == "custom" {
+            match named.iter().find(|(n, _)| n == "plugin") {
+                Some((_, v)) => {
+                    let ok = matches!(&v.kind, ExprKind::Str(s) if valid_widget_plugin_id(s));
+                    if !ok {
+                        self.diag(
+                            "CCP0317",
+                            v.span,
+                            "`@ui(custom)` plugin must be a string id matching `[a-z0-9][a-z0-9_-]{0,63}` (e.g. `plugin = \"xy-curve\"`)"
+                                .to_owned(),
+                        );
+                    }
+                }
+                None => self.diag(
+                    "CCP0317",
+                    attr.name_span,
+                    "`@ui(custom)` requires `plugin = \"<id>\"` (a generate-page widget plugin, see docs/design/10-custom-widgets.md)"
+                        .to_owned(),
+                ),
+            }
+            for (name, value) in &named {
+                if name != "plugin" && !Self::ui_option_is_literal(value) {
+                    self.diag(
+                        "CCP0317",
+                        value.span,
+                        format!(
+                            "`@ui(custom)` option `{name}` must be a constant literal (string / number / bool / list / record), found a non-constant expression"
+                        ),
+                    );
+                }
+            }
+            return;
+        }
         // `Unchecked` は剥がすが `DynamicEnum` は区別を保つ (`unraw()` は Str へ潰す)。
         let mut inner_buf = ty.clone();
         while matches!(inner_buf, Ty::Raw(_)) {
@@ -1100,10 +1136,11 @@ impl<'a> Checker<'a> {
             "checkbox" | "toggle" => "bool",
             "slider" => "ranged int or float",
             "number" => "int or float",
-            "text" => "str",
+            "text" | "textarea" => "str",
             "color" => "color",
             "color_chart" => "list<color>",
-            "select" => "DynamicEnum",
+            "select" | "radio" => "DynamicEnum",
+            "tags" => "list<str> or list<DynamicEnum>",
             "file" => "DynamicEnum or str",
             "file_list" => "list<DynamicEnum> or list<str>",
             other => {
@@ -1133,12 +1170,17 @@ impl<'a> Checker<'a> {
                 inner,
                 Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
             ),
-            "text" => matches!(inner, Ty::Str | Ty::RefinedStr { .. }),
+            "text" | "textarea" => matches!(inner, Ty::Str | Ty::RefinedStr { .. }),
             "color" => matches!(inner, Ty::Color),
             "color_chart" => {
                 matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Color))
             }
-            "select" => matches!(inner, Ty::DynamicEnum),
+            "select" | "radio" => matches!(inner, Ty::DynamicEnum),
+            "tags" => matches!(
+                inner,
+                Ty::List(e)
+                    if matches!(e.unraw(), Ty::Str | Ty::RefinedStr { .. } | Ty::DynamicEnum)
+            ),
             "file" => matches!(inner, Ty::DynamicEnum | Ty::Str | Ty::RefinedStr { .. }),
             "file_list" => matches!(
                 inner,
@@ -1164,34 +1206,62 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `@ui` の種別名と `media` 値を取り出す (不正な形は CCP0317 を出す)。
-    fn ui_kind_and_media(&mut self, p: &Param, attr: &Attr) -> (Option<String>, Option<String>) {
+    /// `@ui` の種別名と `media` 値、名前付き引数を取り出す (不正な形は CCP0317 を出す)。
+    ///
+    /// 名前付き引数の扱いは種別で変わる: `custom` ではすべて plugin への
+    /// option として返し (検証は呼び出し側)、それ以外は `media` のみを受け付ける。
+    fn ui_kind_and_media(
+        &mut self,
+        p: &Param,
+        attr: &Attr,
+    ) -> (Option<String>, Option<String>, Vec<(String, Expr)>) {
         let mut kind: Option<String> = None;
-        let mut media: Option<String> = None;
         for (i, a) in attr.args.iter().enumerate() {
-            match a.name.as_deref() {
-                None => {
-                    if i != 0 {
-                        self.diag(
-                            "CCP0317",
-                            a.value.span,
-                            format!(
-                                "`@ui` on parameter `{}` has an unexpected positional argument",
-                                p.name
-                            ),
-                        );
-                        continue;
-                    }
-                    match &a.value.kind {
-                        ExprKind::Ident(n) => kind = Some(n.clone()),
-                        _ => self.diag(
-                            "CCP0317",
-                            a.value.span,
-                            "`@ui` kind must be a name (e.g. `@ui(slider)`)".to_owned(),
-                        ),
-                    }
-                }
-                Some("media") => match &a.value.kind {
+            if a.name.is_some() {
+                continue;
+            }
+            if i != 0 {
+                self.diag(
+                    "CCP0317",
+                    a.value.span,
+                    format!(
+                        "`@ui` on parameter `{}` has an unexpected positional argument",
+                        p.name
+                    ),
+                );
+                continue;
+            }
+            match &a.value.kind {
+                ExprKind::Ident(n) => kind = Some(n.clone()),
+                _ => self.diag(
+                    "CCP0317",
+                    a.value.span,
+                    "`@ui` kind must be a name (e.g. `@ui(slider)`)".to_owned(),
+                ),
+            }
+        }
+        let is_custom = kind.as_deref() == Some("custom");
+        let mut media: Option<String> = None;
+        let mut named: Vec<(String, Expr)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for a in &attr.args {
+            let Some(name) = a.name.as_deref() else {
+                continue;
+            };
+            if !seen.insert(name.to_owned()) {
+                self.diag(
+                    "CCP0317",
+                    a.value.span,
+                    format!("duplicate `@ui` argument `{name}`"),
+                );
+                continue;
+            }
+            if is_custom {
+                named.push((name.to_owned(), a.value.clone()));
+                continue;
+            }
+            match name {
+                "media" => match &a.value.kind {
                     ExprKind::Str(s)
                         if matches!(s.as_str(), "image" | "audio" | "video" | "file") =>
                     {
@@ -1204,7 +1274,7 @@ impl<'a> Checker<'a> {
                             .to_owned(),
                     ),
                 },
-                Some(other) => self.diag(
+                other => self.diag(
                     "CCP0317",
                     a.value.span,
                     format!("`@ui` has no argument `{other}` (only `media`)"),
@@ -1218,7 +1288,29 @@ impl<'a> Checker<'a> {
                 "`@ui` requires a kind (e.g. `@ui(slider)`)".to_owned(),
             );
         }
-        (kind, media)
+        (kind, media, named)
+    }
+
+    /// `@ui(custom)` の option として書ける定数リテラルか
+    /// (comfyc-graph の `ui_option_value` への変換範囲と揃える)。
+    fn ui_option_is_literal(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) => true,
+            ExprKind::Float(v) => v.is_finite(),
+            ExprKind::Ident(n) => n == "true" || n == "false",
+            ExprKind::List(items) => items.iter().all(Self::ui_option_is_literal),
+            ExprKind::Record(fields) => {
+                let mut seen: HashSet<&str> = HashSet::new();
+                fields.iter().all(|(name, _, value)| {
+                    seen.insert(name.as_str()) && Self::ui_option_is_literal(value)
+                })
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr: inner,
+            } => matches!(&inner.kind, ExprKind::Int(_) | ExprKind::Float(_)),
+            _ => false,
+        }
     }
 
     /// `@ui` ヒントに対する既定値の検証 (メディア拡張子)。

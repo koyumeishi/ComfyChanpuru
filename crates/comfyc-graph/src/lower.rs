@@ -21,7 +21,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use comfyc_schema::{InputKind, SchemaSet};
 use comfyc_syntax::ast::*;
 
-use crate::{topological_order, ConstValue, Graph, GraphVariant, InputValue, Node, Param};
+use crate::{
+    topological_order, valid_widget_plugin_id, ConstValue, CustomWidget, Graph, GraphVariant,
+    InputValue, Node, Param,
+};
 
 const DEFAULT_UNROLL_LIMIT: usize = 256;
 const MAX_CALL_DEPTH: usize = 64;
@@ -627,6 +630,7 @@ impl<'a> Builder<'a> {
                 element_ty: param_element_ty(&p.ty),
                 widget: widget_kind.clone(),
                 format: None,
+                custom_widget: ui_custom_widget(&p.attrs),
             });
             env.bind_current(
                 &p.name,
@@ -2343,9 +2347,13 @@ fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
                         "slider" => "slider",
                         "number" => "number",
                         "text" => "text",
+                        "textarea" => "textarea",
                         "color" => "color",
                         "color_chart" => "color_chart",
                         "select" => "select",
+                        "radio" => "radio",
+                        "tags" => "tags",
+                        "custom" => "custom",
                         "file" => "file",
                         "file_list" => "file_list",
                         _ => "",
@@ -2379,6 +2387,83 @@ fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
             _ => "file_list".to_owned(),
         }),
         Some(other) if !other.is_empty() => Some(other.to_owned()),
+        _ => None,
+    }
+}
+
+/// `@ui(custom, plugin = "<id>", <option> = <定数>, ...)` を
+/// [`CustomWidget`] へ合成する (10-custom-widgets.md §6)。
+/// 不正なヒント (plugin 欠落・id 形式違反・非定数 option) は型検査で
+/// CCP0317 として診断済みなので、ここでは該当部分を無視する。
+fn ui_custom_widget(attrs: &[Attr]) -> Option<CustomWidget> {
+    let attr = attrs.iter().find(|a| a.name == "ui")?;
+    let is_custom = attr.args.iter().any(|a| {
+        a.name.is_none()
+            && matches!(&a.value.kind, ExprKind::Ident(n) if n == "custom")
+    });
+    if !is_custom {
+        return None;
+    }
+    let mut plugin: Option<String> = None;
+    let mut options = serde_json::Map::new();
+    for a in &attr.args {
+        let Some(name) = a.name.as_deref() else {
+            continue;
+        };
+        if name == "plugin" {
+            if let ExprKind::Str(s) = &a.value.kind {
+                if valid_widget_plugin_id(s) {
+                    plugin = Some(s.clone());
+                }
+            }
+            continue;
+        }
+        // `media` を含む他の名前はすべて通常の option として渡す。
+        if let Some(v) = ui_option_value(&a.value) {
+            options.entry(name.to_owned()).or_insert(v);
+        }
+    }
+    Some(CustomWidget {
+        plugin: plugin?,
+        options: serde_json::Value::Object(options),
+    })
+}
+
+/// `@ui(custom)` の option として書ける定数リテラル式を JSON へ変換する。
+/// 型検査の検証範囲 (`is_ui_option_literal`) と揃えること。書けない形は None。
+fn ui_option_value(expr: &Expr) -> Option<serde_json::Value> {
+    match &expr.kind {
+        ExprKind::Int(v) => Some(serde_json::json!(*v)),
+        ExprKind::Float(v) if v.is_finite() => Some(serde_json::json!(*v)),
+        ExprKind::Str(s) => Some(serde_json::json!(s)),
+        ExprKind::Bool(b) => Some(serde_json::json!(*b)),
+        ExprKind::Ident(n) if n == "true" => Some(serde_json::json!(true)),
+        ExprKind::Ident(n) if n == "false" => Some(serde_json::json!(false)),
+        ExprKind::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for it in items {
+                out.push(ui_option_value(it)?);
+            }
+            Some(serde_json::Value::Array(out))
+        }
+        ExprKind::Record(fields) => {
+            let mut map = serde_json::Map::new();
+            for (name, _, value) in fields {
+                if map.contains_key(name) {
+                    return None;
+                }
+                map.insert(name.clone(), ui_option_value(value)?);
+            }
+            Some(serde_json::Value::Object(map))
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            expr: inner,
+        } => match &inner.kind {
+            ExprKind::Int(v) => v.checked_neg().map(|n| serde_json::json!(n)),
+            ExprKind::Float(v) if v.is_finite() => Some(serde_json::json!(-*v)),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -320,11 +320,26 @@ recipe の `meta.description` として取り込まれる。空行や他コー�
 | `@ui(select)` | `DynamicEnum` | §7.2 の既定と同じ |
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | ファイル選択 (既定の媒体は `file`。拡張子は画像・音声・動画の和集合に限る) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
+| `@ui(textarea)` | `str` | 複数行テキスト |
+| `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
+| `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | チップ入力 (追加・削除) |
+| `@ui(custom, plugin = "<id>", ...)` | 任意の graph パラメータ型 | ユーザー定義ウィジェット (generate 側の JS plugin) |
 
 種別と型の不一致、未知の種別・引数、`media` の不正値、`@ui` の重複は CCP0317。
 `@ui` は `graph` パラメータにしか付けられない (`fn` パラメータでは CCP0317、
 `let` 文では CCP0209)。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
 ファイル系の既定値は媒体の拡張子に合う必要がある (CCP0317)。
+
+`@ui(custom, ...)` はユーザー定義ウィジェットで、設計は
+[`10-custom-widgets.md`](../design/10-custom-widgets.md) にある。要点:
+
+- `plugin` は必須で、文字列定数かつ id 形式 (`[a-z0-9][a-z0-9_-]{0,63}`) でなければならない。
+- `plugin` 以外の名前付き引数は plugin への `options` として JSON 化される。
+  値に書けるのは定数リテラル (文字列・数値・真理値・リスト・レコード・負数) のみで、
+  変数参照や式、重複した名前は CCP0317。`media` も通常の option 名として扱われる。
+- 宣言型への制限は無い (graph パラメータに宣言できる型なら何でもよい)。
+- 値は常に宣言型の recipe レベルの値であり、prompt / workflow の形は変わらない。
+  plugin が無い環境では、値を直接編集できるフォールバック入力が使われる。
 
 ```chanpuru
 pub graph g(

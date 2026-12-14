@@ -465,7 +465,7 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, InputSpec)]) -> Value {
 
     // 明示 widget.* 型 (param.widget) があれば宣言型からの写像を上書きする。
     if let Some(w) = param.widget.as_deref() {
-        apply_explicit_widget(&mut desc, w, &widgets, param.format.as_deref());
+        apply_explicit_widget(&mut desc, w, &widgets, param.format.as_deref(), param);
     }
 
     if let Some(tooltip) = widgets
@@ -489,6 +489,7 @@ fn apply_explicit_widget(
     widget: &str,
     widgets: &[&WidgetSpec],
     color_format: Option<&str>,
+    param: &Param,
 ) {
     let remove_media = |desc: &mut Value| {
         if let Some(obj) = desc.as_object_mut() {
@@ -535,6 +536,31 @@ fn apply_explicit_widget(
         "text" => {
             desc["widget"] = json!("text");
             remove_media(desc);
+        }
+        "textarea" => {
+            desc["widget"] = json!("textarea");
+            desc["multiline"] = json!(true);
+            remove_media(desc);
+        }
+        "radio" => {
+            desc["widget"] = json!("radio");
+            remove_media(desc);
+        }
+        "tags" => {
+            desc["widget"] = json!("tags");
+            remove_media(desc);
+        }
+        // ユーザー定義ウィジェット (10-custom-widgets.md §3/§7):
+        // kind・範囲・on/off・format 等は宣言型からの写像のまま残し、
+        // plugin/options だけを足す。値は宣言型のままなので prompt への
+        // 符号化 (apply_params) は従来通り kind で行われる。
+        "custom" => {
+            desc["widget"] = json!("custom");
+            remove_media(desc);
+            if let Some(cw) = &param.custom_widget {
+                desc["plugin"] = json!(cw.plugin);
+                desc["options"] = cw.options.clone();
+            }
         }
         "list" => desc["widget"] = json!("list"),
         _ => {}

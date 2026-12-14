@@ -1609,6 +1609,87 @@ fn ui_hint_mismatches_are_ccp0317() {
 }
 
 #[test]
+fn ui_textarea_radio_tags_and_custom_hints() {
+    // 10-custom-widgets.md §6: 新しい宣言的コントロールと `@ui(custom)` の肯定形。
+    let with_param = |decl: &str| {
+        VALID.replace(
+            WIDGET_SIG,
+            &format!("pub graph txt2img(prompt: str, seed: seed = random, {decl}) -> Image {{"),
+        )
+    };
+    assert_clean(&with_param("@ui(textarea) _note: str = \"hi\""));
+    assert_clean(&with_param("@ui(radio) _sel: DynamicEnum = \"euler\""));
+    assert_clean(&with_param("@ui(tags) _tags: list<str> = [\"a\", \"b\"]"));
+    assert_clean(&with_param(
+        "@ui(tags) _tags: list<DynamicEnum> = [\"a.png\"]",
+    ));
+    // 種別と型の不一致は CCP0317 (select との区別を含む)。
+    assert_has(&with_param("@ui(textarea) bad: int = 1"), "CCP0317");
+    assert_has(&with_param("@ui(radio) bad: str = \"euler\""), "CCP0317");
+    assert_has(&with_param("@ui(tags) bad: list<int> = [1]"), "CCP0317");
+    assert_has(&with_param("@ui(tags) bad: str = \"a\""), "CCP0317");
+
+    // `@ui(custom)` は宣言型を選ばず (list<float> / int / bool / color)、
+    // option は定数リテラル (文字列・数値・真理値・リスト・レコード・負数) が書ける。
+    // `media` も custom では通常の option として扱われる。
+    assert_clean(&with_param(
+        "@ui(custom, plugin = \"xy-curve\", width = 220, height = 80.5, label = \"curve\", on = true, points = [0.0, 1.0], bounds = {min: 0.0, max: 1.0}, neg = -3, media = \"curve\") _curve: list<float> = [0.0, 0.0]",
+    ));
+    assert_clean(&with_param("@ui(custom, plugin = \"xy-curve\") _n: int = 3"));
+    assert_clean(&with_param("@ui(custom, plugin = \"x\") _f: bool = true"));
+    assert_clean(&with_param(
+        "@ui(custom, plugin = \"x\") _c: color = \"#ff0000\"",
+    ));
+    // plugin は必須で、id 形式 ([a-z0-9][a-z0-9_-]{0,63}) でなければならない。
+    assert_has(&with_param("@ui(custom) _x: int = 1"), "CCP0317");
+    assert_has(&with_param("@ui(custom, plugin = 42) _x: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(custom, plugin = \"XY-Curve\") _x: int = 1"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(custom, plugin = \"../evil\") _x: int = 1"),
+        "CCP0317",
+    );
+    assert_has(&with_param("@ui(custom, plugin = \"\") _x: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(custom, plugin = \"-lead\") _x: int = 1"),
+        "CCP0317",
+    );
+    // option は定数リテラルに限る (変数参照・式は不可) ことと、重複禁止。
+    assert_has(
+        &with_param("@ui(custom, plugin = \"x\", size = prompt) _x: int = 1"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(custom, plugin = \"x\", size = 220 + 1) _x: int = 1"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(custom, plugin = \"x\", plugin = \"y\") _x: int = 1"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(custom, plugin = \"x\", width = 1, width = 2) _x: int = 1"),
+        "CCP0317",
+    );
+    // `plugin` は custom 以外の種別では未知の引数であり、`media` の重複も CCP0317。
+    assert_has(
+        &with_param("@ui(slider, plugin = \"x\") lv: int<1..=50> = 20"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(file, media = \"image\", media = \"image\") img_w: DynamicEnum = \"a.png\""),
+        "CCP0317",
+    );
+    // custom でも graph パラメータに宣言できない型は従来通り CCP0315。
+    assert_has(
+        &with_param("@ui(custom, plugin = \"x\") img: IMAGE"),
+        "CCP0315",
+    );
+}
+
+#[test]
 fn v2_registry_and_call_diagnostics() {
     // 未知の属性は CCP0209
     assert_has(
