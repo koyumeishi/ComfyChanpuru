@@ -307,9 +307,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sliderFor",
         "colorInput",
         "colorPickerFor",
-        "colorPopWheel",  // 円環+三角 (HSV) ピッカー面
-        "drawColorWheel", // 円環+三角の描画
-        "Hue wheel",      // 面切替ボタン
+        "colorPopWheel", // 円環+三角ピッカー面の CSS (plugin が利用する)
+        // 色ピッカーは同梱 plugin へ移行済み (10 §11): 本体は委譲のみ持ち、
+        // 面切替などの実体は widgets/color-picker.js 側にある
+        "hostOpenColorPicker",
+        "mountWidgetPlugin",
+        "color-picker",
+        "makeHostApi", // ホスト API bridge (ctx.api、10 §10)
         // descriptor の widget 明示 (08-generate-widgets.md): color chart /
         // list bool checkbox / bool-enum の on/off ラベル
         "element_widget",
@@ -1391,6 +1395,27 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
 
     app.stop();
     let _ = std::fs::remove_dir_all(&recipe_root);
+
+    // 同梱 plugin (repo の recipes/widgets) がそのまま配信されること:
+    // 色ピッカーは plugin として配布され (10 §11)、既定の recipe-dir から見つかる。
+    let repo_recipes = format!("{}/../../recipes", env!("CARGO_MANIFEST_DIR"));
+    let data_dir2 = unique_data_dir();
+    let mut app2 = App::spawn_with_recipe_dir(
+        &data_dir2,
+        &std::path::PathBuf::from(&repo_recipes),
+    );
+    let resp = app2.get("/api/generate/widgets");
+    let body = json_body(&resp);
+    assert!(body.contains("\"color-picker\""), "bundled color-picker listed: {body}");
+    assert!(body.contains("\"xy-curve\""), "bundled xy-curve listed: {body}");
+    let resp = app2.get("/api/generate/widgets/color-picker.js");
+    assert!(resp.contains("200"), "color-picker script: {resp}");
+    assert!(
+        resp.contains("register('color-picker'"),
+        "color-picker registers itself: {resp}"
+    );
+    assert!(resp.contains("Hue wheel"), "picker surface toggle present: {resp}");
+    app2.stop();
 }
 
 #[test]
