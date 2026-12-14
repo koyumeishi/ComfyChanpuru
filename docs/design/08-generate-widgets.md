@@ -3,7 +3,9 @@
 > **v2.0 以降、言語側の明示指定は `widget.*` 型ではなく `@ui(...)` ヒント +
 > プリミティブ型 `color` である (規範: [`../spec/language.md`](../spec/language.md) §7)。
 > 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor (recipe) の
-> 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である。**
+> 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である。
+> 固定種別に無いユーザー定義ウィジェット (`@ui(custom, ...)`) は
+> [`10-custom-widgets.md`](10-custom-widgets.md) を参照。**
 >
 > ステータス: 実装済み（明示 widget 型による決定的指定 + generate の
 > checkbox / list / image / color / color chart 対応。推定は撤去済み）。

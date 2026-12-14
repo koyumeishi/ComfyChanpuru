@@ -603,6 +603,38 @@ widget の仕様からコントロールを選ぶようにした（設計:
 （モデル実行なし）。残課題は実行時 f-string 補間・実行時比較/論理・分割代入・
 パーサ回復の連鎖抑制など。
 
+## ユーザー定義ウィジェット基盤 (2026-12-14 追加)
+
+widget 入力の拡充として、固定種別に無いコントロールを JS plugin で
+差し込める基盤を入れた (branch `feat/custom-widgets`、設計:
+[`design/10-custom-widgets.md`](design/10-custom-widgets.md))。
+
+- **方針**: ComfyUI カスタムノードのフロントエンド JS の直流用は
+  LiteGraph 互換層とバージョン追随が重く不採用とし、DOM widget の契約を
+  LiteGraph 非依存に切り出した plugin API (`ComfycWidgets.register(id, mount)`)
+  を採用した。plugin は値の編集だけを行い (API/ネットワークなし)、
+  値は常に宣言型の recipe レベルの値なので prompt / workflow の形は不変
+  (既定値を入力として扱う従来の互換性規則のまま)。LLM にこの契約と
+  テンプレートを渡せば、Rust の変更なしに同等 UI を作れる位置づけである。
+  plugin が無い環境では値を直接編集できるフォールバック入力が残る。
+- **言語**: `@ui(custom, plugin = "<id>", ...)` を追加 (plugin 必須・id 形式
+  `[a-z0-9][a-z0-9_-]{0,63}`・option は定数リテラルのみ・重複禁止、いずれも
+  CCP0317)。あわせて宣言的種別 `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` を追加。
+- **descriptor**: `widget: "custom"` + `plugin` / `options` を追加し、
+  `kind`・範囲・`on`/`off`・`format` は従来通り。`apply_params` の符号化変換は
+  kind 駆動のままなので custom でも効く (テストで担保)。
+- **配信**: plugin は recipe-dir ルート直下または Recipe 置き場直下の
+  `widgets/<id>.js` sidecar。`GET /api/generate/widgets` (一覧) と
+  `GET /api/generate/widgets/<id>.js` (配信。サイズ上限 1MiB・nosniff・no-store)。
+  recipe への JS 埋め込みは信頼境界の都合で見送り (sandbox iframe + オプトインが前提の将来拡張)。
+- **generate**: plugin script の遅延読み込みと `ctx.onChange` の kind 検証、
+  textarea / radio / tags の描画を実装。実例として canvas カーブエディタ
+  `recipes/widgets/xy-curve.js` (平たい `list<float>` 点列を編集) と
+  `examples/custom_widget.chanpuru` (Samples 登録済み) を追加。
+- **未対応**: `socketless` オブジェクト入力 (CURVE 等) そのものの言語表現、
+  plugin へのホスト API 橋渡し (画像プレビュー等)、Editor での plugin 定義補完、
+  recipe 埋め込み plugin。いずれも 10 §9 の拡張候補として残す。
+
 ## 次の作業順序（提案）
 
 1. （完了）DYNAMICCOMBO/DYNAMICGROUP のサブ入力表現を取り込んだ

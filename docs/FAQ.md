@@ -434,6 +434,23 @@ let m = n.LoadLoraModel(
 表現できない既定値は省略され、サーバ側の既定値が使われます。
 `ColorToRGBInt.color` のような文字列で表せるものは通常通り書けます
 （`color = "#45edf5"`）。
+generate のフォームにカーブエディタを置くこと自体は、宣言型の値
+（例: `list<float>` の平たい点列）を編集するユーザー定義ウィジェットで
+可能です（次項）。ただし `socketless` 入力そのもののオブジェクト値を
+言語で表現できるようになるわけではありません。
+
+### Q. generate フォームの入力欄をカスタム UI にできますか？
+
+`@ui(custom, plugin = "<id>", ...)` をパラメータに付けると、その値の
+編集を JS plugin (`ComfycWidgets.register(id, mount)`) に委ねられます。
+plugin の実体は comfyc-web の recipe-dir 配下の `widgets/<id>.js`
+（ルート直下または Recipe 置き場直下）で、値は宣言型のままなので
+prompt.json / workflow.json の形は変わりません。plugin が見つからない
+場合は値を直接編集できる入力欄にフォールバックします。
+組み込みの新しい種別として `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` もあります。
+設計と plugin API は [10-custom-widgets.md](design/10-custom-widgets.md)、
+実例は [examples/custom_widget.chanpuru](../examples/custom_widget.chanpuru) と
+[recipes/widgets/xy-curve.js](../recipes/widgets/xy-curve.js) です。
 
 ## デバッグについて
 
