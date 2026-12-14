@@ -8,7 +8,7 @@ JSON にシリアライズして API に投げているだけです。ComfyChanp
 テキストで書き、編集時に型エラーや接続ミスを即座に検出できるようにします。
 
 ```chanpuru
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU 実行用)。
 pub graph classical_upscale() -> Image {
@@ -176,7 +176,7 @@ cargo run -p comfyc-cli -- extract examples/classical_upscale.recipe.json --out 
 
 ```chanpuru
 // examples/multi_file/image_ops.chanpuru (ライブラリ)
-use comfy.std as n;
+use comfy.nodes as n;
 
 pub fn scale_by(img: Image, factor: float) -> Image {
     n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
@@ -185,7 +185,7 @@ pub fn scale_by(img: Image, factor: float) -> Image {
 
 ```chanpuru
 // examples/multi_file/app.chanpuru (エントリ)
-use comfy.std as n;
+use comfy.nodes as n;
 use image_ops as ops;
 
 pub graph app(factor: float = 2.0) -> Image {
@@ -476,7 +476,7 @@ recipes/
 
 - 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種。
   `pub` は「他ファイル（モジュール）から再利用できる公開宣言」の意味も持ちます（§11）
-- 呼び出しは名前空間 `n`（`use comfy.std as n;`）越しのノードクラスで、
+- 呼び出しは名前空間 `n`（`use comfy.nodes as n;`）越しのノードクラスで、
   引数はすべてキーワード引数（位置引数は組込み関数だけ。誤接続の早期検出のため）
 - 文は `;` で終わる（`let` 文・式文・`use`）。末尾式だけが `;` を取らない
 - 型はソケットの公称型（`IMAGE`, `MODEL`, ...）、プリミティブ
@@ -484,7 +484,7 @@ recipes/
   （`int<64..=2048>`）、`DynamicEnum`、`list<T>`、レコード型（注釈専用）
 - `for` / `if` はすべてコンパイル時展開される（上限 256 件、範囲式 `0..3` も使用可）
 - 四則演算はコンパイル時定数同士で折り込まれる（`512 * 2` 等）。
-  入力値依存の計算は基本 math ライブラリ（`use comfy.math as math` の
+  入力値依存の計算は基本 math ライブラリ（`use math` の
   `math.add(width, 768)` 等。実態は `ComfyMathExpression` ノード）で行う
 - 出力表現は暗黙ルート（出力ノード呼び出しの収集）＋末尾式 return の併用
 

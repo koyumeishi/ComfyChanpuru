@@ -146,13 +146,17 @@ pub graph g(hires: bool = true) -> Image {
 [`design/03-json-format.md`](design/03-json-format.md) §4 を参照してください。
 
 明示的に切りたい場合は基本 math ライブラリ
-（`use comfy.math as math`）の `add` / `sub` / `mul` / `div` / `mod`
-（引数は `a` と `b`。二項演算なので位置引数でも書けます）と単項の `neg` も
+（`use math;`）の `add` / `sub` / `mul` / `div` / `mod`
+（引数は `a` と `b`。二項演算なので位置引数でも書けます）と単項の `neg`、
+`abs`、`min` / `max`、`clamp`、`sqrt`、`floor` / `ceil` / `round`、`pow`、
+三角関数・対数、そして int 専用の `gcd` / `lcm`（定数専用）も
 使えます。定数オペランドだけの呼び出しは折り込まれます。
+文字列の実行時操作は `use string;` の `trim` / `replace` / `contains` /
+`format` / `join` 等が使えます（詳細は仕様 §5.3）。
 
 ```chanpuru
-use comfy.std as n;
-use comfy.math as math;
+use comfy.nodes as n;
+use math;
 
 pub graph g(width: int = 512) -> Image {
     let wide = math.mul(width, 2);
@@ -522,7 +526,7 @@ LLM 等で `.chanpuru` を書くのが想定経路です。
 ### Q. カスタムノードのクラスは使えますか？
 
 はい。`/object_info` に現れるクラスであれば、`n.<ClassName>(...)` で
-同じように使えます（名前空間は `use comfy.std as n;` の `n` です）。
+同じように使えます（名前空間は `use comfy.nodes as n;` の `n` です）。
 
 ### Q. 終了コードと主な診断コードは？
 

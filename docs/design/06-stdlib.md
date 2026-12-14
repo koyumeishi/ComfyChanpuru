@@ -80,13 +80,13 @@ pub enum Scheduler { normal, karras, exponential, sgm_uniform, simple, ddim_unif
 ### 3.1 命名と分類
 
 ```
-comfy.std.checkpoint     ckpt(), lora(), vae_or_default()
-comfy.std.text           encode(), encode_pair()
-comfy.std.latent         empty(), from_image(), upscale_by()
-comfy.std.sample         sample(), hires_fix()
-comfy.std.image          save(), preview(), convert()
-comfy.std.controlnet     apply()
-comfy.std.util           any_to(), if_else()
+comfy.nodes.checkpoint     ckpt(), lora(), vae_or_default()
+comfy.nodes.text           encode(), encode_pair()
+comfy.nodes.latent         empty(), from_image(), upscale_by()
+comfy.nodes.sample         sample(), hires_fix()
+comfy.nodes.image          save(), preview(), convert()
+comfy.nodes.controlnet     apply()
+comfy.nodes.util           any_to(), if_else()
 ```
 
 ### 3.2 例: `hires_fix`
@@ -168,24 +168,37 @@ ComfyUI 本体のノードは時々改名・削除される。
 
 ---
 
-## 6. 基本 math ライブラリ (`comfy.math`) と ComfyUI 依存
+## 6. 基本 math / string ライブラリと ComfyUI 依存
 
-> 状態: 実装済み (2026-12-10)。仕様は `01-language.md` §5.9。
+> 状態: 実装済み (math は 2026-12-10、拡充と string 新設は 2026-12-14)。
+> 規範仕様は [`../spec/language.md`](../spec/language.md) §5.3。
 
 層 2 の合成関数ライブラリ (`.chanpuru` ソースの配布・読み込み) はまだ
-仕組みが無いため、math だけはコンパイラ組み込みの名前空間として提供する:
+同梱モジュールの仕組みが無いため、`math` と `string` はコンパイラ組み込みの
+名前空間として提供する。名前空間は言語標準の裸の予約名 (`use math;` /
+`use string;`) とし、ComfyUI 直結のもの (`comfy.nodes` のノード鏡映等) と区別する
+(予約名の扱いは仕様 §11.1)。
 
 ```chanpuru
-use comfy.math as math
+use math;
 
 math.add(a = width, b = 768)   // 実行時値 → ComfyMathExpression ノード
 math.div(a = 40, b = 2)        // 定数のみ → 20 に折り込み (ノード無し)
 math.neg(a = scale)            // 単項
+math.sqrt(a = pixels)          // 常に float を返す
 ```
 
-関数: `add` / `sub` / `mul` / `div` / `mod` (引数 `a` / `b`)、`neg` (引数 `a`)。
-エイリアス名ではなく `use` のパス (`comfy.math`) で解決するので、
-`use comfy.math as m` のような別名でも使える。
+math 関数: `add` / `sub` / `mul` / `div` / `mod` (引数 `a` / `b`)、`neg` (引数 `a`)、
+`abs`、`min` / `max`、`clamp` (引数 `a` / `b` / `c`)、`sqrt`、`floor` / `ceil` / `round`、
+`pow`、`log` / `log2` / `log10`、`sin` / `cos` / `tan`、`gcd` / `lcm` (int 専用・定数専用)。
+エイリアス名ではなく `use` のパス (`math`) で解決するので、
+`use math as m` のような別名でも使える。
+
+string 関数: `concat`、`format`、`substring`、`length`、`trim`、`convert_case`、
+`replace`、`contains`、`compare`、`join`、`regex_match`、`regex_extract`、
+`regex_replace`。定数は折り込み、実行時は `comfy_extras.nodes_string` の
+対応ノードへ低下する。意味論 (Python スライス、コードポイント数、`round` の
+ties-to-even 等) は定数折り込みと実行時ノードで一致させる。
 
 ### ComfyUI への依存は問題か
 
@@ -209,9 +222,13 @@ math.neg(a = scale)            // 単項
    `int` 除算 (trunc) は言語仕様として定め、定数折り込みと実行時ノードで
    一致させる。ノード側の式言語の都合で意味が変わることはない。
 
-なお `abs` / `min` / `max` / `clamp` 等は当面ライブラリに入れない
-(式言語側の関数依存を増やさないため)。必要になれば同じ枠組みで追加できる。
+なお `abs` / `min` / `max` / `clamp` 等は当初「式言語側の関数依存を増やさないため」
+入れない方針だったが、2026-12-14 に ComfyUI 本体の `ComfyMathExpression` が
+simpleeval の関数として `abs` / `min` / `max` / `sqrt` / `floor` / `ceil` /
+`round` / `pow` 等を受け付けることを確認し、同じ枠組みで追加した
+(式言語に無い `gcd` / `lcm` は定数専用とし、実行時は CCP0314)。
+`clamp` は式 `min(max(a, b), c)` で構成する。
 
 演算子 (`+ - * / %`・単項 `-`) の実行時オペランドも同じ lowering 経路を
 共有する (型検査は数値型のみ許可し、定数必須文脈では従来通り CCP0314)。
-比較・論理・文字列結合は定数専用のまま。
+文字列同士の `+` は `StringConcatenate` へ低下する。比較・論理演算は定数専用のまま。

@@ -193,11 +193,49 @@ ON/OFF でグラフ自体が切り替わる (値を差し替えるのではな�
 
 数値プリミティブに対する `+ - * / %` と単項 `-` は、実行時オペランドを含んでもよい。
 その場合は `ComfyMathExpression` ノードへ低下される (定数のみなら折り込む)。
-`use comfy.math as math` の `add/sub/mul/div/mod(a, b)`、`neg(a)` も同じ低下を行う。
-意味論 (trunc 除算・floor-mod) は定数折り込みと一致する。
+`use math;` の組み込み関数も同じ低下を行う。意味論 (trunc 除算・floor-mod) は
+定数折り込みと一致する。提供する関数は次のとおり
+(引数は名前付きでも位置でもよい。結果型はオペランドから決まる値返し関数と
+常に float / 常に int の関数がある):
+
+| 関数 | 引数 | 結果 | 備考 |
+|---|---|---|---|
+| `add` / `sub` / `mul` / `div` / `mod` | `a`, `b` | int/float | 演算子と同じ意味論 |
+| `neg` / `abs` | `a` | 入力と同じ型 | |
+| `min` / `max` | `a`, `b` | 片方 float なら float | |
+| `clamp` | `a`(値), `b`(下限), `c`(上限) | 片方 float なら float | `min(max(a, b), c)` |
+| `sqrt` / `pow` / `log` / `log2` / `log10` / `sin` / `cos` / `tan` | `a`(`pow` は `a`, `b`) | 常に float | 定数で定義域外なら CCP0316 |
+| `floor` / `ceil` / `round` | `a` | 常に int | `round` は ties-to-even (Python と同じ) |
+| `gcd` / `lcm` | `a`, `b` (int 専用) | int | **定数専用**。実行時オペランドは CCP0314 |
+
 文字列同士の `+` も実行時オペランド可で、`StringConcatenate` ノードへ低下する
 (スキーマに無い場合は CCP0503)。ただし f-string 補間 (§5.5) は定数専用のままで、
-実行時文字列を作る場合は `+` 結合を使う。比較・論理演算は定数専用である。
+実行時文字列を作る場合は `+` 結合か `use string;` の組み込み関数を使う。
+比較・論理演算は定数専用である (§5.3 の実行時化は行わない)。
+
+`string` の組み込み関数は、定数オペランドなら折り込み、実行時オペランドを含む場合は
+対応する `comfy_extras.nodes_string` ノードへ低下する (スキーマに無い場合は CCP0503)。
+意味論は低下先ノードの Python 実装に合わせる (`substring` は Python スライス、
+`length` はコードポイント数、`trim`/`convert_case` の `mode` はノードの語彙に対する)。
+
+| 関数 | 引数 (`str`/`int`/`bool` は型) | 結果 | 備考 |
+|---|---|---|---|
+| `concat` | `string_a: str`, `string_b: str`, `delimiter: str = ""` | str | `+` と同じ |
+| `format` | `f_string: str`, `values: list<str>` (リテラル必須) | str | プレースホルダは `{a}`〜`{z}`。書式指定付きはノードへ低下。真理値・数値の実行時変換は行わない (**文字列のみ**) |
+| `substring` | `string: str`, `start: int`, `end: int` | str | Python スライス (負添字可) |
+| `length` | `string: str` | int | コードポイント数 |
+| `trim` | `string: str`, `mode: str = "Both"` | str | mode は `Both`/`Left`/`Right` |
+| `convert_case` | `string: str`, `mode: str = "lowercase"` | str | mode は `UPPERCASE`/`lowercase`/`Capitalize`/`Title Case`。`Title Case` は定数でも畳まずノードへ低下 |
+| `replace` | `string: str`, `find: str`, `replacement: str` | str | |
+| `contains` | `string: str`, `substring: str`, `case_sensitive: bool = true` | bool | |
+| `compare` | `string_a: str`, `string_b: str`, `mode: str = "Equal"`, `case_sensitive: bool = true` | bool | mode は `Equal`/`Starts With`/`Ends With` |
+| `join` | `values: list<str>` (リテラル必須), `delimiter: str = ", "` | str | 要素が実行時でも結合チェーンへ低下する。実行時リスト param は CCP0314 (長さがコンパイル時に決まらない) |
+| `regex_match` | `string`, `regex_pattern`, `case_insensitive=true`, `multiline=false`, `dotall=false` | bool | 常にノードへ低下 (定数畳み込みなし)。パターンは Python 正規表現 |
+| `regex_extract` | `string`, `regex_pattern`, `mode="First Match"`, `case_insensitive=true`, `multiline=false`, `dotall=false`, `group_index=1` | str | 同上。mode は `First Match`/`All Matches`/`First Group`/`All Groups` |
+| `regex_replace` | `string`, `regex_pattern`, `replacement`, `case_insensitive=true`, `multiline=false`, `dotall=false`, `count=0` | str | 同上 |
+
+定数 `mode` が語彙に無い場合は CCP0306。`format`/`join` の `values` がリスト
+リテラルでない場合は CCP0314。
 
 ### 5.4 seed
 
@@ -213,7 +251,7 @@ ON/OFF でグラフ自体が切り替わる (値を差し替えるのではな�
 
 ### 6.1 名前付き引数
 
-- **位置引数を受け付けるのは組込み関数だけである**: `comfy.math` の関数、
+- **位置引数を受け付けるのは組込み関数だけである**: `math` / `string` の関数、
   `fixed`、`increment`。それ以外のすべての呼び出し (ノード、ユーザー `fn` / `graph`、
   メソッド) は名前付き引数のみで、位置引数は CCP0106。
 - ノード呼び出しは `エイリアス.クラス名(名前 = 値, ...)` の修飾形のみ。
@@ -457,10 +495,12 @@ pub graph g(
 
 | パス | 意味 |
 |---|---|
-| `comfy.std` / `comfy.math` 等 (`comfy.*`) | 組み込み名前空間 (ノード / math 関数)。従来どおり |
+| `comfy.nodes` (`comfy.*`) | 組み込み名前空間。サーバのスキーマにある全ノードクラスへの接点で、ComfyUI コアノードだけでなくカスタムノードパックのノードも含む (公式ノードの精選ではない)。`comfy.*` の他の名前は CCP0203 |
+| `math` / `string` | 言語標準の組み込み名前空間 (コンパイラ組み込み関数。§5.3)。ファイルからは解決されない |
 | それ以外 (`image_ops`、`lib.filters` 等) | ユーザー モジュール (§11.2) |
 
-- `comfy.*` 配下は予約名前空間であり、ユーザー モジュール名には使えない。
+- `comfy.*` 配下と裸の予約名 `math` / `string` は予約名前空間であり、
+  ユーザー モジュール名には使えない (`math.foo` のような予約名配下も CCP0203)。
 - モジュールへの呼び出しは修飾形のみ: `ops.scale_by(img = ..., factor = 2.0)`。
   裸の名前は同一ファイルの宣言だけを指す。引数規則 (§6.1) はノード・ユーザー関数と共通で、
   位置引数は使えない。

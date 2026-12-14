@@ -227,7 +227,7 @@ object_info の読み方（クラス名 → エントリ）:
 ### 4.1 スケルトン
 
 ```chanpuru
-use comfy.std as n;
+use comfy.nodes as n;
 
 // グラフの説明（pub graph 直前の連続コメントは recipe の説明文になる）。
 pub graph my_workflow(
@@ -269,7 +269,7 @@ pub graph my_workflow(
 ### 4.3 ノード呼び出し
 
 - 呼び出しは名前空間修飾形のみ: `n.<ClassName>(<名前> = <値>, ...)`
-  （`use comfy.std as n;` が必須。裸のクラス名は CCP0203）
+  （`use comfy.nodes as n;` が必須。裸のクラス名は CCP0203）
 - **引数はすべて名前付き**（位置引数は組込みの math 関数と `fixed` / `increment`
   だけが許可。違反は CCP0106）。引数の順序は無関係
 - 必須入力を欠くと CCP0303、未知の入力名は CCP0304、重複指定は CCP0305
@@ -321,7 +321,7 @@ pub graph my_workflow(
 - コンパイル時定数同士の四則演算は折り込まれる（`512 * 2` 等）。
   実行時値（param・ノード出力）を含む数値演算も書け、
   `ComfyMathExpression` ノードへ自動低下される:
-  `let wide = width * 2 + 768;`（明示形は `use comfy.math as math;` の `math.mul(width, 2)` 等）
+  `let wide = width * 2 + 768;`（明示形は `use math;` の `math.mul(width, 2)` 等）
 - **比較・論理・文字列結合・f-string 補間は定数専用**。param を条件や補間に
   置くと CCP0314。f-string は `f"scaled_{factor}"` の形で、補間できるのは定数のみ
 - `for` / `if` はすべてコンパイル時展開。反復対象は定数リストまたは範囲式
@@ -460,7 +460,7 @@ cargo run -p comfyc-cli -- compile <name>.chanpuru `
 出力（§3 の方針で `image` と `scale_by` をパラメータ化した例）:
 
 ```chanpuru
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 入力画像を拡大する古典的処理グラフ。
 pub graph classical_upscale(

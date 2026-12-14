@@ -170,7 +170,7 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   "schema_fingerprint": "sha256:…",
   "source_sha256": "sha256:…",
   "source_bytes": 1234,
-  "text": "use comfy.std as n\n…"
+  "text": "use comfy.nodes as n\n…"
 }
 ```
 

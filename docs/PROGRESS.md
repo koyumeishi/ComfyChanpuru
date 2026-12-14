@@ -655,6 +655,40 @@ widget 入力の拡充として、固定種別に無いコントロールを JS 
   無い場合は hex テキスト入力へフォールバックする。ホスト側に残した色ヘルパーは
   検証・スウォッチ表示用の最小限 (`parseColorString` / `hexOf` / `setColorSwatch`) のみ。
 
+## 名前空間の整理と math / string 拡充 (2026-12-14 追加)
+
+調査メモ [`research/official-stdlib-candidates.md`](research/official-stdlib-candidates.md)
+§2.4/§4.0 の検討を実装した。未リリースのため後方互換は持たない。
+
+- **名前空間の改名**: `comfy.std` → **`comfy.nodes`**（サーバの `/object_info` の鏡映で、
+  ComfyUI コアだけでなくカスタムノードパックのノードも含む。公式ノードの精選ではない）、
+  `comfy.math` → **裸の予約名 `math`**、新設の **`string`** も裸の予約名。
+  `comfy.*` は ComfyUI 直結専用の予約接頭辞とし、裸の `math` / `string` は
+  ユーザー モジュール名に使えない（`math.foo` 等の配下も CCP0203）。
+  旧名 `comfy.std` / `comfy.math` は CCP0203 で明示診断する。
+- **math 拡充**: `abs` / `min` / `max` / `clamp` (引数 `a`/`b`/`c`) / `sqrt` /
+  `floor` / `ceil` / `round` (ties-to-even、Python と一致) / `pow` (常に float) /
+  `log` / `log2` / `log10` / `sin` / `cos` / `tan` を追加。実行時は
+  `ComfyMathExpression` の式言語 (simpleeval の関数群) へ低下し、結果スロットは
+  関数の結果型で選ぶ (`sqrt(int)` は FLOAT)。`gcd` / `lcm` は int 専用・定数専用
+  （式言語に無いため、実行時オペランドは CCP0314）。
+- **string 新設**: `concat` / `format` / `substring` / `length` / `trim` /
+  `convert_case` / `replace` / `contains` / `compare` / `join` /
+  `regex_match` / `regex_extract` / `regex_replace`。定数は共有評価器で折り込み
+  （Python スライス・コードポイント数等、低下先ノードの意味論に一致）、
+  実行時は `comfy_extras.nodes_string` のノードへ低下する（無い場合は CCP0503）。
+  `format` / `join` の `values` はリストリテラル必須（長さをコンパイル時に解決）。
+  `format` は文字列値のみを受け付け（真理値・数値の実行時変換の食い違いを回避）、
+  正規表現系は常にノード低下（Python 構文のため定数畳み込みはしない）。
+  定数 `mode` は語彙検証し、語彙外は CCP0306。
+- **LSP / Web**: 補完・引数名補完・signature help・型推論を新組み込みに対応
+  （math の結果型規則、string のパラメータ表）。プロジェクト解決では
+  `math` / `string` をファイル解決対象から外した。
+- ゴールデン出力（`examples/classical_upscale.*`、`ui_showcase.*`、
+  `recipes/image-basic/*`）は名前変更に合わせて再生成した。
+- 仕様は [`spec/language.md`](spec/language.md) §5.3/§6.1/§11.1、
+  設計判断は [`design/06-stdlib.md`](design/06-stdlib.md) §6 に記録。
+
 ## 次の作業順序（提案）
 
 1. （完了）DYNAMICCOMBO/DYNAMICGROUP のサブ入力表現を取り込んだ

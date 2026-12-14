@@ -223,7 +223,7 @@ Rust の型注釈・ブロック・`fn` を使いつつ、グラフ記述に必�
 キーワード引数だけ Python 風の `name=value` にする。
 
 ```rust
-use comfy.std as n
+use comfy.nodes as n
 
 /// 2 パス txt2img
 pub graph txt2img(
@@ -264,7 +264,7 @@ pub graph txt2img(
 ### 案 B: Python 風 (インデント) — 見送り
 
 ```python
-from comfy.std import *
+from comfy.nodes import *
 
 graph txt2img(prompt: str, negative: str = "", width: int = 512, seed: seed = random) -> Image:
     ckpt = CheckpointLoaderSimple(ckpt_name="v1-5-pruned-emaonly.safetensors")
@@ -369,7 +369,7 @@ GUI の bypass は「型が一致する入力を出力へ素通し」という�
 
 ### 5.6 モジュールと名前空間
 
-- `use comfy.std as n` → 標準ノード。
+- `use comfy.nodes as n` → 標準ノード。
 - カスタムノードは配布元 (python_module / category) で名前空間を切る:
   `use pack.impact as impact` → `impact.FaceDetailer(...)`。
 - 名前衝突はこれで解決。エイリアス必須。
@@ -451,7 +451,7 @@ ComfyUI ノード側 (`LoadImage` 等) で行い、テキストはリテラル�
   `ComfyMathExpression` ノードへ低下される (math ライブラリ関数と同じ経路):
 
 ```chanpuru
-use comfy.std as n
+use comfy.nodes as n
 
 let wide = width * 2 + 768
 let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
@@ -461,7 +461,7 @@ let latent = n.EmptyLatentImage(width = wide, height = 512, batch_size = 1)
   `for` の反復対象・範囲式の辺・`if` 条件・f-string 補間など。
   比較 (`<` 等)・論理 (`&&` `||` `!`)・文字列結合 (`str + str`) も
   定数専用のまま (実行時値は CCP0314)。
-  一方、基本 math ライブラリ (`comfy.math`) を明示的に使うこともできる:
+  一方、基本 math ライブラリ (`math`) を明示的に使うこともできる:
 
   提供関数は `add` / `sub` / `mul` / `div` / `mod` (引数は `a` と `b`) と
   単項の `neg` (引数は `a`)。二項演算のため位置引数でも書ける

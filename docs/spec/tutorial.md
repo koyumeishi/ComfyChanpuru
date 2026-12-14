@@ -25,7 +25,7 @@ cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
 ## 1. 最初のグラフ
 
 ```chanpuru
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU実行用)。
 pub graph classical_upscale() -> Image {
@@ -38,7 +38,7 @@ pub graph classical_upscale() -> Image {
 
 読み方のポイント:
 
-- `use comfy.std as n;` で標準ノードの名前空間を `n` として束縛します (文末の `;` が必須です)。
+- `use comfy.nodes as n;` で標準ノードの名前空間を `n` として束縛します (文末の `;` が必須です)。
 - `pub graph name(...) -> Image { ... }` がエントリポイントです。
 - `let img = ...;` が束縛です。文は `;` で終わります。
 - `n.LoadImage(...)` の引数はすべて名前付きです (`image = ...`)。位置引数は組込み関数以外で禁止です。
@@ -67,7 +67,7 @@ cargo run -p comfyc-cli -- run examples/classical_upscale.prompt.json --server h
 `recipe.json` の `params` として記録され、生成アプリがフォームを自動生成します。
 
 ```chanpuru
-use comfy.std as n;
+use comfy.nodes as n;
 
 pub graph txt2img(
     prompt: str,
@@ -169,7 +169,7 @@ let latent = n.EmptyLatentImage(
 `ComfyMathExpression` ノードへ低下されます。
 
 ```chanpuru
-use comfy.math as math;
+use math;
 
 let wide = width * 2 + 768;          // 演算子でも
 let wide2 = math.mul(width, 2);      // ライブラリ関数でも (位置引数可)
@@ -301,7 +301,7 @@ cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/resea
 
 ```chanpuru
 // image_ops.chanpuru (ライブラリ)
-use comfy.std as n;
+use comfy.nodes as n;
 
 fn scale_nearest(img: Image, factor: float) -> Image {   // private (このファイルだけ)
     n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
@@ -314,7 +314,7 @@ pub fn scale_by(img: Image, factor: float) -> Image {     // 公開 API
 
 ```chanpuru
 // app.chanpuru (エントリ)
-use comfy.std as n;
+use comfy.nodes as n;
 use image_ops as ops;        // 兄弟ファイル image_ops.chanpuru を取り込む
 
 pub graph app(factor: float = 2.0) -> Image {
