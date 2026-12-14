@@ -34,6 +34,7 @@ impl Lowerer {
             match node.kind() {
                 SyntaxKind::UseDecl => items.push(Item::Use(self.use_decl(node))),
                 SyntaxKind::Decl => items.push(Item::Decl(self.decl(node))),
+                SyntaxKind::ConstDecl => items.push(Item::Const(self.const_decl(node))),
                 _ => {}
             }
         }
@@ -75,6 +76,38 @@ impl Lowerer {
             path,
             alias,
             alias_span,
+        }
+    }
+
+    fn const_decl(&mut self, node: &SyntaxNode) -> ConstDecl {
+        let elems = sig_elems(node);
+        let mut cur = Cur::new(&elems);
+        let attrs = self.attrs(&mut cur);
+        let public = cur.eat_token(SyntaxKind::Pub);
+        cur.eat_token(SyntaxKind::Const);
+        let (name, name_span) = match cur.eat_ident() {
+            Some(tok) => (tok.text().to_owned(), token_span(tok)),
+            None => (String::new(), node_span(node)),
+        };
+        let ty = if cur.eat_token(SyntaxKind::Colon) {
+            cur.eat_node_kind(SyntaxKind::Type)
+                .map(|tn| self.type_node(tn))
+        } else {
+            None
+        };
+        cur.eat_token(SyntaxKind::Eq);
+        let value = match cur.next_elem() {
+            Some(e) => self.expr(e.clone()),
+            None => self.dummy_expr(node_span(node)),
+        };
+        ConstDecl {
+            span: node_span(node),
+            public,
+            attrs,
+            name,
+            name_span,
+            ty,
+            value,
         }
     }
 
@@ -800,6 +833,56 @@ impl Lowerer {
                 ExprKind::Index {
                     base: Box::new(base),
                     index: Box::new(index),
+                }
+            }
+            SyntaxKind::IfExpr => {
+                // `if` 条件 thenブロック [`else` (ブロック | if式)]
+                // elems[0] は `if` トークン、elems[1] が条件式。
+                let cond = elems
+                    .get(1)
+                    .map(|e| self.expr(e.clone()))
+                    .unwrap_or_else(|| self.dummy_expr(span));
+                let mut then_block = Block {
+                    stmts: Vec::new(),
+                    trailing: None,
+                };
+                let mut else_block: Option<Block> = None;
+                let mut seen_then = false;
+                let mut i = 2usize;
+                while i < elems.len() {
+                    match &elems[i] {
+                        NodeOrToken::Node(n) if n.kind() == SyntaxKind::Block => {
+                            let b = self.block(n);
+                            if !seen_then {
+                                // 最初の Block が then 枝。
+                                then_block = b;
+                                seen_then = true;
+                            } else if else_block.is_none() {
+                                else_block = Some(b);
+                            }
+                        }
+                        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Else => {}
+                        NodeOrToken::Node(n) if n.kind() == SyntaxKind::IfExpr => {
+                            // else if 連鎖: else ブロックの末尾式として表す。
+                            let inner = self.node_expr(n);
+                            else_block = Some(Block {
+                                stmts: Vec::new(),
+                                trailing: Some(Box::new(inner)),
+                            });
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                // else 欠落 (CST 側で CCP0101 診断済み) は空ブロックで回復する。
+                let else_block = else_block.unwrap_or(Block {
+                    stmts: Vec::new(),
+                    trailing: None,
+                });
+                ExprKind::If {
+                    cond: Box::new(cond),
+                    then_block,
+                    else_block: Box::new(else_block),
                 }
             }
             SyntaxKind::ListExpr => {

@@ -127,7 +127,10 @@ fn bare_builtin_namespaces_do_not_resolve_to_files() {
     assert!(is_builtin_namespace(&["string".to_owned()]));
     assert!(is_builtin_path_str("math"));
     assert!(is_builtin_path_str("string"));
-    assert!(!is_builtin_namespace(&["math".to_owned(), "foo".to_owned()]));
+    assert!(!is_builtin_namespace(&[
+        "math".to_owned(),
+        "foo".to_owned()
+    ]));
 }
 
 #[test]
@@ -224,6 +227,85 @@ fn load_from_source_resolves_disk_siblings() {
     assert_eq!(project.entry().text, entry_text);
     assert_eq!(project.entry().path, dir.join("virtual_main.chanpuru"));
     assert_eq!(project.files[1].module, "image_ops");
+}
+
+#[test]
+fn consts_are_mangled_and_qualified_refs_rewritten() {
+    // `pub const` は修飾参照 (`lib.FACTOR`) で使え、合成時は一意名へ付け替わる。
+    // 同一ファイル内の裸参照も付け替わる。シャドーイングは維持される。
+    let dir = test_dir("const");
+    write(
+        &dir,
+        "lib.chanpuru",
+        "use comfy.nodes as n;\npub const FACTOR = 1.5;\npub fn scale_by(img: Image) -> Image {\n    let f = FACTOR;\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = f)\n}\n",
+    );
+    let entry = write(
+            &dir,
+            "app.chanpuru",
+            "use comfy.nodes as n;\nuse lib as lib;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    let scaled = lib.scale_by(img = img.image);\n    let raw = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = lib.FACTOR);\n    scaled\n}\n",
+        );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    let const_names: Vec<String> = project
+        .merged
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Const(c) => Some(c.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(const_names.len(), 1, "{const_names:?}");
+    let mangled = &const_names[0];
+    assert!(
+        mangled.ends_with("FACTOR") && mangled != "FACTOR",
+        "{mangled}"
+    );
+
+    // エントリ側の修飾参照は合成名の裸参照になっている。
+    let app = project
+        .merged
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Decl(d) if d.name == "app" => Some(d),
+            _ => None,
+        })
+        .expect("app decl");
+    let raw = &app.body.stmts[2];
+    let StmtKind::Let { value, .. } = &raw.kind else {
+        panic!("expected let");
+    };
+    let ExprKind::Call { args, .. } = &value.kind else {
+        panic!("expected call");
+    };
+    let factor_arg = args.iter().find(|a| a.name.as_deref() == Some("scale_by"));
+    match &factor_arg.expect("scale_by arg").value.kind {
+        ExprKind::Ident(name) => assert_eq!(name, mangled),
+        other => panic!("qualified const must rewrite to bare ident, got {other:?}"),
+    }
+}
+
+#[test]
+fn private_const_qualified_ref_is_ccp0205() {
+    let dir = test_dir("const-private");
+    write(
+        &dir,
+        "lib.chanpuru",
+        "const SECRET = 2.0;\npub fn one() -> float {\n    SECRET\n}\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use lib as lib;\npub fn f() -> float {\n    lib.SECRET\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    let cs = codes(&project);
+    assert!(cs.contains(&"CCP0205".to_string()), "{cs:?}");
 }
 
 #[test]

@@ -6,6 +6,8 @@ use comfy.nodes as n;
 // ON/OFF でグラフ自体 (ここでは LatentUpscaleBy の有無) が切り替わる。
 // トグル param には既定値が必須 (無いと CCP0314)。
 // 最大4つまで (全組み合わせを同梱するため)。
+// 条件に応じた値の差し替えは `if` 式で書く (枝内の `let` は枝の中だけの
+// シャドーイングであり、外側の束縛は更新されない)。
 pub graph recipe_toggle(
     prompt: str = "a cat sitting on a roof",
     hires: bool = true,
@@ -16,12 +18,16 @@ pub graph recipe_toggle(
     let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
     let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip);
     let latent = n.EmptyLatentImage(width = 512, height = 384, batch_size = 1);
-    if hires {
-        let latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5);
-    }
-    if second_pass {
-        let latent = n.LatentUpscaleBy(samples = latent, upscale_method = "bilinear", scale_by = 2.0);
-    }
+    let latent = if hires {
+        n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5)
+    } else {
+        latent
+    };
+    let latent = if second_pass {
+        n.LatentUpscaleBy(samples = latent, upscale_method = "bilinear", scale_by = 2.0)
+    } else {
+        latent
+    };
     let sampled = n.KSampler(
         model = ckpt.model,
         positive = pos,

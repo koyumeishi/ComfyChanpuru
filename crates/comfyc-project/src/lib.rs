@@ -352,8 +352,14 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
     // ---- リネーム表 (エントリは恒等、依存モジュールは一意名) ----
     let mut taken: HashSet<String> = HashSet::new();
     for item in &files[0].ast.items {
-        if let Item::Decl(d) = item {
-            taken.insert(d.name.clone());
+        match item {
+            Item::Decl(d) => {
+                taken.insert(d.name.clone());
+            }
+            Item::Const(c) => {
+                taken.insert(c.name.clone());
+            }
+            Item::Use(_) => {}
         }
     }
     let mut renames: Vec<HashMap<String, String>> = Vec::with_capacity(files.len());
@@ -364,7 +370,8 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             .iter()
             .filter_map(|i| match i {
                 Item::Decl(d) => Some((d.name.clone(), d.name.clone())),
-                _ => None,
+                Item::Const(c) => Some((c.name.clone(), c.name.clone())),
+                Item::Use(_) => None,
             })
             .collect(),
     );
@@ -372,18 +379,22 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
         let prefix = format!("__{}__", f.module.replace('.', "_"));
         let mut map: HashMap<String, String> = HashMap::new();
         for item in &f.ast.items {
-            let Item::Decl(d) = item else { continue };
-            if map.contains_key(&d.name) {
+            let name = match item {
+                Item::Decl(d) => &d.name,
+                Item::Const(c) => &c.name,
+                Item::Use(_) => continue,
+            };
+            if map.contains_key(name) {
                 continue;
             }
-            let mut candidate = format!("{prefix}{}", d.name);
+            let mut candidate = format!("{prefix}{name}");
             let mut n = 2;
             while taken.contains(&candidate) {
-                candidate = format!("{prefix}{}_{n}", d.name);
+                candidate = format!("{prefix}{name}_{n}");
                 n += 1;
             }
             taken.insert(candidate.clone());
-            map.insert(d.name.clone(), candidate);
+            map.insert(name.clone(), candidate);
         }
         renames.push(map);
     }
@@ -395,15 +406,61 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
         .map(|(i, f)| {
             let mut m: HashMap<String, (bool, String)> = HashMap::new();
             for item in &f.ast.items {
-                if let Item::Decl(d) = item {
-                    m.entry(d.name.clone()).or_insert_with(|| {
+                let (name, public) = match item {
+                    Item::Decl(d) => (&d.name, d.public),
+                    Item::Const(c) => (&c.name, c.public),
+                    Item::Use(_) => continue,
+                };
+                m.entry(name.clone()).or_insert_with(|| {
+                    (
+                        public,
+                        renames[i]
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| name.clone()),
+                    )
+                });
+            }
+            m
+        })
+        .collect();
+
+    // ---- const エクスポート表 (修飾参照 `mod.NAME` の書き換え用) ----
+    let const_exports: Vec<HashMap<String, (bool, String)>> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut m: HashMap<String, (bool, String)> = HashMap::new();
+            for item in &f.ast.items {
+                if let Item::Const(c) = item {
+                    m.entry(c.name.clone()).or_insert_with(|| {
                         (
-                            d.public,
+                            c.public,
                             renames[i]
-                                .get(&d.name)
+                                .get(&c.name)
                                 .cloned()
-                                .unwrap_or_else(|| d.name.clone()),
+                                .unwrap_or_else(|| c.name.clone()),
                         )
+                    });
+                }
+            }
+            m
+        })
+        .collect();
+
+    // 同一ファイルの `const` 名 → 合成名 (裸参照の書き換え用。宣言も含む renames とは別に持つ)
+    let const_renames: Vec<HashMap<String, String>> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut m: HashMap<String, String> = HashMap::new();
+            for item in &f.ast.items {
+                if let Item::Const(c) = item {
+                    m.entry(c.name.clone()).or_insert_with(|| {
+                        renames[i]
+                            .get(&c.name)
+                            .cloned()
+                            .unwrap_or_else(|| c.name.clone())
                     });
                 }
             }
@@ -469,6 +526,9 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             alias_map,
             builtin_remap: &builtin_remap,
             exports: &exports,
+            const_exports: &const_exports,
+            const_renames: &const_renames[i],
+            shadow: Vec::new(),
             module_keys: &module_keys,
             diagnostics: &mut diagnostics,
         };
@@ -506,6 +566,14 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                     shift_decl(&mut d, file_base);
                     merged_items.push(Item::Decl(d));
                 }
+                Item::Const(mut c) => {
+                    if let Some(renamed) = renames[i].get(&c.name).cloned() {
+                        c.name = renamed;
+                    }
+                    ctx.rewrite_expr(&mut c.value);
+                    shift_const(&mut c, file_base);
+                    merged_items.push(Item::Const(c));
+                }
             }
         }
     }
@@ -534,6 +602,11 @@ struct RewriteCtx<'a> {
     alias_map: &'a HashMap<String, AliasKind>,
     builtin_remap: &'a HashMap<String, String>,
     exports: &'a [HashMap<String, (bool, String)>],
+    const_exports: &'a [HashMap<String, (bool, String)>],
+    /// 同一ファイルの `const` 名 → 合成名。
+    const_renames: &'a HashMap<String, String>,
+    /// 字句スコープでシャドーイング中の名前 (const 参照の書き換えを止める)。
+    shadow: Vec<HashSet<String>>,
     module_keys: &'a [String],
     diagnostics: &'a mut Vec<FileDiagnostic>,
 }
@@ -634,7 +707,48 @@ impl<'a> RewriteCtx<'a> {
         }
     }
 
+    fn shadowed(&self, name: &str) -> bool {
+        self.shadow.iter().any(|s| s.contains(name))
+    }
+
     fn rewrite_expr(&mut self, e: &mut Expr) {
+        // 修飾 const 参照 `mod.NAME` → 合成名の裸参照へ (match の借用前に判定する)。
+        let qualified: Option<(usize, bool, String, Span, String)> = match &e.kind {
+            ExprKind::Field {
+                base,
+                name,
+                name_span,
+            } => match &base.kind {
+                ExprKind::Ident(alias) if !self.shadowed(alias) => {
+                    match self.alias_map.get(alias).cloned() {
+                        Some(AliasKind::Module(target)) => self.const_exports[target]
+                            .get(name.as_str())
+                            .map(|(public, renamed)| {
+                                (target, *public, renamed.clone(), *name_span, name.clone())
+                            }),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((target, public, renamed, name_span, name)) = qualified {
+            if public || target == self.file_index {
+                e.kind = ExprKind::Ident(renamed);
+                return;
+            }
+            let key = self.module_keys.get(target).cloned().unwrap_or_default();
+            self.diag(
+                "CCP0205",
+                name_span,
+                format!(
+                    "`{name}` is not public in module `{key}`: \
+                     add `pub` to export it for reuse from other files"
+                ),
+            );
+            return;
+        }
         match &mut e.kind {
             ExprKind::Call { callee, args } => {
                 // 修飾呼び出しの分類 (借用競合を避けるため先に決める)。
@@ -667,10 +781,35 @@ impl<'a> RewriteCtx<'a> {
                     self.rewrite_expr(value);
                 }
             }
-            ExprKind::Ident(_) => {
-                // 変数参照は書き換えない (裸呼び出しは Call 分岐で処理する)。
+            ExprKind::Ident(name) => {
+                // 同一ファイルの `const` 参照は合成名へ付け替える。
+                // 字句スコープでシャドーイングされている名前は対象外。
+                // (裸呼び出しは Call 分岐で処理する)
+                if !self.shadowed(name) {
+                    if let Some(renamed) = self.const_renames.get(name).cloned() {
+                        *name = renamed;
+                    }
+                }
             }
             ExprKind::Field { base, .. } => self.rewrite_expr(base),
+            ExprKind::Tuple(items) => {
+                for it in items.iter_mut() {
+                    self.rewrite_expr(it);
+                }
+            }
+            ExprKind::Index { base, index } => {
+                self.rewrite_expr(base);
+                self.rewrite_expr(index);
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.rewrite_expr(cond);
+                self.rewrite_block(then_block);
+                self.rewrite_block(else_block);
+            }
             ExprKind::List(items) => {
                 for it in items.iter_mut() {
                     self.rewrite_expr(it);
@@ -690,12 +829,14 @@ impl<'a> RewriteCtx<'a> {
     }
 
     fn rewrite_block(&mut self, b: &mut Block) {
+        self.shadow.push(HashSet::new());
         for s in b.stmts.iter_mut() {
             self.rewrite_stmt(s);
         }
         if let Some(t) = &mut b.trailing {
             self.rewrite_expr(t);
         }
+        self.shadow.pop();
     }
 
     fn rewrite_stmt(&mut self, s: &mut Stmt) {
@@ -703,11 +844,23 @@ impl<'a> RewriteCtx<'a> {
             self.rewrite_attrs(a);
         }
         match &mut s.kind {
-            StmtKind::Let { value, .. } => self.rewrite_expr(value),
+            StmtKind::Let { name, value, .. } => {
+                self.rewrite_expr(value);
+                // 右辺の評価後に束縛する (右辺は旧い同名を参照する)
+                if let Some(top) = self.shadow.last_mut() {
+                    top.insert(name.clone());
+                }
+            }
             StmtKind::Expr(e) => self.rewrite_expr(e),
-            StmtKind::For { iter, body, .. } => {
+            StmtKind::For {
+                var, iter, body, ..
+            } => {
                 self.rewrite_expr(iter);
+                let mut scope = HashSet::new();
+                scope.insert(var.clone());
+                self.shadow.push(scope);
                 self.rewrite_block(body);
+                self.shadow.pop();
             }
             StmtKind::If {
                 cond,
@@ -733,6 +886,7 @@ impl<'a> RewriteCtx<'a> {
         for a in d.attrs.iter_mut() {
             self.rewrite_attrs(a);
         }
+        self.shadow.push(HashSet::new());
         for p in d.params.iter_mut() {
             for a in p.attrs.iter_mut() {
                 self.rewrite_attrs(a);
@@ -740,8 +894,12 @@ impl<'a> RewriteCtx<'a> {
             if let Some(def) = &mut p.default {
                 self.rewrite_expr(def);
             }
+            if let Some(top) = self.shadow.last_mut() {
+                top.insert(p.name.clone());
+            }
         }
         self.rewrite_block(&mut d.body);
+        self.shadow.pop();
     }
 }
 
@@ -812,8 +970,27 @@ fn shift_expr(e: &mut Expr, base: usize) {
             shift_expr(lhs, base);
             shift_expr(rhs, base);
         }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            shift_expr(cond, base);
+            shift_block(then_block, base);
+            shift_block(else_block, base);
+        }
         _ => {}
     }
+}
+
+fn shift_const(c: &mut comfyc_syntax::ast::ConstDecl, base: usize) {
+    shift(&mut c.span, base);
+    shift(&mut c.name_span, base);
+    shift_attrs(&mut c.attrs, base);
+    if let Some(t) = &mut c.ty {
+        shift_type(t, base);
+    }
+    shift_expr(&mut c.value, base);
 }
 
 fn shift_attrs(attrs: &mut [Attr], base: usize) {

@@ -1419,7 +1419,7 @@ fn bool_param_if_uses_default_for_compile_and_records_variant() {
         )
         .replace(
             "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
-            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    if hires {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+            "    let decoded = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    let image = if hires {\n        n.ImageSharpen(image = decoded, sharpen_radius = 1)\n    } else {\n        decoded\n    };",
         );
     let (graph, diags) = lower(&src);
     assert!(
@@ -1451,7 +1451,7 @@ fn bool_param_if_without_default_is_ccp0314() {
         )
         .replace(
             "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
-            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    if hires {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+            "    let decoded = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    let image = if hires {\n        n.ImageSharpen(image = decoded, sharpen_radius = 1)\n    } else {\n        decoded\n    };",
         );
     let (_graph, diags) = lower(&src);
     assert!(
@@ -1471,7 +1471,7 @@ fn bool_param_if_compound_condition_and_alias() {
         )
         .replace(
             "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);",
-            "    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    let on = hires;\n    if on && !extra {\n        let image = n.ImageSharpen(image = image, sharpen_radius = 1);\n    }",
+            "    let decoded = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    let on = hires;\n    let image = if on && !extra {\n        n.ImageSharpen(image = decoded, sharpen_radius = 1)\n    } else {\n        decoded\n    };",
         );
     let (graph, diags) = lower(&src);
     assert!(
@@ -1494,6 +1494,109 @@ fn bool_param_if_compound_condition_and_alias() {
         })
         .expect("hires=true, extra=false variant");
     assert_eq!(nodes_of(&on_variant.graph, "ImageSharpen").len(), 1);
+}
+
+#[test]
+fn stmt_if_branch_let_does_not_update_outer() {
+    // 枝内の `let` は枝のローカルシャドーイングであり、外側の latent は変わらない。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    if true {
+        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
+        let branch_img = n.VAEDecode(samples = latent, vae = ckpt.vae);
+        n.SaveImage(images = branch_img, filename_prefix = "branch");
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "outer");
+    image
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity == Severity::Warning),
+        "{diags:?}"
+    );
+    fn sample_width(graph: &Graph, decode: &Node) -> i64 {
+        let InputValue::Link { node, .. } = &decode.inputs["samples"] else {
+            panic!("decode samples must link");
+        };
+        let latent = graph
+            .nodes
+            .iter()
+            .find(|n| &n.id == node)
+            .expect("latent node");
+        match &latent.inputs["width"] {
+            InputValue::Const(ConstValue::Int(w)) => *w,
+            other => panic!("width must be const int, got {other:?}"),
+        }
+    }
+    let decodes = nodes_of(&graph, "VAEDecode");
+    assert_eq!(decodes.len(), 2);
+    let widths: Vec<i64> = decodes.iter().map(|d| sample_width(&graph, d)).collect();
+    assert!(widths.contains(&512), "outer latent stays 512: {widths:?}");
+    assert!(widths.contains(&768), "branch latent uses 768: {widths:?}");
+}
+
+#[test]
+fn if_expr_const_condition_selects_branch() {
+    for (cond, expected) in [("true", 768), ("false", 256)] {
+        let src = format!(
+            r#"use comfy.nodes as n;
+
+pub graph g() -> Image {{
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = if {cond} {{
+        n.EmptyLatentImage(width = 768, height = 768, batch_size = 1)
+    }} else {{
+        n.EmptyLatentImage(width = 256, height = 256, batch_size = 1)
+    }};
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}}
+"#
+        );
+        let (graph, diags) = lower(&src);
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "{diags:?}"
+        );
+        let empties = nodes_of(&graph, "EmptyLatentImage");
+        assert_eq!(empties.len(), 1, "only the taken branch materializes");
+        assert_eq!(
+            empties[0].inputs["width"],
+            InputValue::Const(ConstValue::Int(expected))
+        );
+    }
+}
+
+#[test]
+fn const_value_flows_into_node_args() {
+    let src = r#"use comfy.nodes as n;
+
+const W = 320 * 2;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = W, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity == Severity::Warning),
+        "{diags:?}"
+    );
+    let empty = node(&graph, "EmptyLatentImage");
+    assert_eq!(
+        empty.inputs["width"],
+        InputValue::Const(ConstValue::Int(640))
+    );
 }
 
 #[test]

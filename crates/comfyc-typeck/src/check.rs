@@ -5,7 +5,9 @@
 //! - ノード呼び出しはスキーマ (required/optional) と照合する
 //! - widget への定数はレンジ・列挙値も検査する (CCP0306 / CCP0307)
 //! - `seed` 型は INT widget への代入を許可する
-//! - `if` はコンパイル時定数条件のみ。定数真の枝の定義は外側から見える
+//! - `if` (文・式とも) はコンパイル時定数条件のみ。すべてのブロックは
+//!   字句スコープであり、`let` は枝の外に漏れず外側の束縛も更新しない
+//!   (条件に応じた値は `if` 式で受け渡す。仕様 language §4)
 //! - `for` は定数リストを要素ごとに本体検査する (上限 256、CCP0404)
 
 use std::collections::{HashMap, HashSet};
@@ -45,6 +47,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         color_formats: HashMap::new(),
         color_aliases: HashMap::new(),
         allow_stack: Vec::new(),
+        consts: Vec::new(),
     };
 
     // use エイリアス収集
@@ -134,6 +137,64 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
                 // 定数伝播 (fn 呼び出し越しの定数評価) のために本体を保持する。
                 checker.decls.insert(d.name.clone(), d.clone());
             }
+        }
+    }
+
+    // `const` 宣言を宣言順に評価する (後続の const と宣言本体から参照できる)。
+    // 初期化式はコンパイル時定数でなければならない (CCP0314)。
+    for item in &file.items {
+        if let Item::Const(c) = item {
+            checker.current_decl = c.name.clone();
+            checker.check_attrs(&c.attrs, "const");
+            let dup = checker.consts.iter().any(|(n, _)| n == &c.name)
+                || checker.sigs.contains_key(&c.name)
+                || checker.aliases.contains_key(&c.name);
+            if dup {
+                checker.diag(
+                    "CCP0206",
+                    c.name_span,
+                    format!("duplicate definition of `{}`", c.name),
+                );
+                continue;
+            }
+            let mut env = Env::new();
+            for (n, t) in &checker.consts {
+                env.bind_current(n, t.clone(), c.name_span, "constant", false);
+            }
+            checker.allow_stack.push(Checker::allow_codes(&c.attrs));
+            let typed = checker.check_expr(&c.value, &mut env);
+            checker.allow_stack.pop();
+            if typed.konst.is_none() && !matches!(typed.ty.unraw(), Ty::Unknown) {
+                checker.diag(
+                    "CCP0314",
+                    c.value.span,
+                    format!(
+                        "const `{}` must be initialized with a compile-time constant",
+                        c.name
+                    ),
+                );
+            }
+            if let Some(t) = &c.ty {
+                checker.validate_type_expr(t);
+            }
+            let declared = c.ty.as_ref().map(ty_from_type_expr);
+            if let Some(dt) = &declared {
+                checker.check_assignable(
+                    dt,
+                    &typed,
+                    c.value.span,
+                    "CCP0301",
+                    &format!("constant `{}`", c.name),
+                );
+            }
+            let eff_ty = declared.unwrap_or_else(|| typed.ty.clone());
+            checker.consts.push((
+                c.name.clone(),
+                Typed {
+                    ty: eff_ty,
+                    konst: typed.konst.clone(),
+                },
+            ));
         }
     }
 
@@ -254,6 +315,15 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<CallRef>) {
         ExprKind::Binary { lhs, rhs, .. } => {
             collect_calls_expr(lhs, out);
             collect_calls_expr(rhs, out);
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_calls_expr(cond, out);
+            collect_calls_block(then_block, out);
+            collect_calls_block(else_block, out);
         }
         _ => {}
     }
@@ -418,6 +488,19 @@ fn expr_has_output(
             expr_has_output(lhs, decls, schema, visited)
                 || expr_has_output(rhs, decls, schema, visited)
         }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => match &cond.kind {
+            ExprKind::Bool(true) => block_has_output(then_block, decls, schema, visited),
+            ExprKind::Bool(false) => block_has_output(else_block, decls, schema, visited),
+            _ => {
+                expr_has_output(cond, decls, schema, visited)
+                    || block_has_output(then_block, decls, schema, visited)
+                    || block_has_output(else_block, decls, schema, visited)
+            }
+        },
         _ => false,
     }
 }
@@ -430,6 +513,17 @@ fn ty_contains_forbidden_param_ty(ty: &Ty) -> bool {
         Ty::List(inner) | Ty::Raw(inner) => ty_contains_forbidden_param_ty(inner),
         _ => false,
     }
+}
+
+/// `if` 条件の分類 (文・式共通)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum IfCond {
+    /// コンパイル時定数条件 (値で枝が確定する)。
+    Const(bool),
+    /// 既定値つき bool param の論理式 (recipe トグル。バリアントごとに枝が変わる)。
+    Toggle,
+    /// 実行時条件 (`fn` テンプレートや診断済みの定数でない式)。
+    Runtime,
 }
 
 /// 型付き式 (型 + 定数値)。
@@ -530,9 +624,10 @@ struct Binding {
     used: bool,
 }
 
-/// スコープ付き環境。代入は既存の束縛があればそちらを更新し、
-/// 無ければ現在のスコープに作る (コンパイル時 `if` の枝の定義が
-/// 外に漏れるのは定数条件の枝のみ — `check_stmt` 側で制御する)。
+/// スコープ付き環境 (字句スコープ。仕様 language §4)。
+/// `let` は常に現在のブロックに束縛する: 外側の同名束縛はシャドーイングされ、
+/// ブロックを抜けると消える (外側を変更したり外に漏れたりはしない)。
+/// 条件に応じた値の差し替えは `if` 式で書く。
 struct Env {
     scopes: Vec<HashMap<String, Binding>>,
 }
@@ -588,12 +683,9 @@ impl Env {
         out
     }
 
-    fn contains_current(&self, name: &str) -> bool {
-        self.scopes.last().is_some_and(|s| s.contains_key(name))
-    }
-
-    /// 可視の束縛があればそれを、無ければ現在のスコープを更新する。
-    /// 置き換わった旧束縛を返す (未使用なら呼び出し側で警告する)。
+    /// 現在のブロックに束縛する (外側の同名はシャドーイングされるだけで
+    /// 更新されない)。同一ブロック内の再束縛はそのブロックの束縛を置き換える。
+    /// 置き換わった旧束縛を返す (未使用でも呼び出し側で警告は出さない)。
     fn bind(
         &mut self,
         name: &str,
@@ -602,21 +694,6 @@ impl Env {
         what: &'static str,
         report: bool,
     ) -> Option<Binding> {
-        for scope in self.scopes.iter_mut().rev() {
-            if scope.contains_key(name) {
-                return scope.insert(
-                    name.to_owned(),
-                    Binding {
-                        name: name.to_owned(),
-                        typed: value,
-                        span,
-                        what,
-                        report,
-                        used: false,
-                    },
-                );
-            }
-        }
         self.bind_current(name, value, span, what, report)
     }
 
@@ -681,6 +758,9 @@ struct Checker<'a> {
     /// `@allow(...)` 抑制スタック (外側ほど下位)。診断コードの集合の列。
     /// 宣言・文の範囲で push/pop する (仕様 language §8)。
     allow_stack: Vec<Vec<String>>,
+    /// ファイルスコープの `const` 宣言 (宣言順)。各宣言の環境の基底に束縛され、
+    /// パラメータ・ローカル `let` でシャドーイングできる (仕様 language §4)。
+    consts: Vec<(String, Typed)>,
 }
 
 const UNROLL_LIMIT: usize = 256;
@@ -775,6 +855,12 @@ impl<'a> Checker<'a> {
         self.allow_stack.clear();
         self.allow_stack.push(Self::allow_codes(&d.attrs));
         let mut env = Env::new();
+        // ファイルスコープの `const` を基底に束縛する (同名のパラメータで
+        // シャドーイングできる)。未使用警告は出さない。
+        for (n, t) in &self.consts {
+            env.bind_current(n, t.clone(), d.name_span, "constant", false);
+        }
+        let mut seen_params: HashSet<String> = HashSet::new();
 
         for p in &d.params {
             self.check_attrs(&p.attrs, "param");
@@ -788,7 +874,7 @@ impl<'a> Checker<'a> {
                 );
             }
             self.validate_ui_hint(p, &ty);
-            if env.contains_current(&p.name) {
+            if !seen_params.insert(p.name.clone()) {
                 self.diag(
                     "CCP0206",
                     p.name_span,
@@ -893,7 +979,7 @@ impl<'a> Checker<'a> {
     fn check_attrs(&mut self, attrs: &[Attr], target: &str) {
         for a in attrs {
             let ok = match target {
-                "decl" => a.name == "allow",
+                "decl" | "const" => a.name == "allow",
                 "stmt" => {
                     matches!(
                         a.name.as_str(),
@@ -1505,6 +1591,108 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `if` 条件の分類 (文・式共通)。
+    fn check_if_cond(&mut self, cond: &Expr, env: &mut Env) -> IfCond {
+        // bool トグル param の論理式 (仕様 §5.2) は、条件検査中に
+        // 二項/単項演算子が出す定数要求 (CCP0314) を取り消す。
+        // 判定は式の形で先に行い、条件側の診断だけを巻き戻す。
+        let mut pre_missing: Vec<String> = Vec::new();
+        let is_toggle_pre = self.in_graph() && self.toggle_formula(cond, env, &mut pre_missing);
+        let diag_mark = self.diags.len();
+        let ct = self.check_expr(cond, env);
+        if is_toggle_pre {
+            self.diags.truncate(diag_mark);
+        }
+        if !matches!(ct.ty.unraw(), Ty::Bool | Ty::Unknown) {
+            self.diag(
+                "CCP0301",
+                cond.span,
+                format!("if condition must be bool, found `{}`", ct.ty),
+            );
+        }
+        match &ct.konst {
+            Some(ConstValue::Bool(b)) => IfCond::Const(*b),
+            _ => {
+                if ct.konst.is_none() && self.in_graph() {
+                    // 既定値つき bool param の論理式は recipe トグルとして
+                    // 許可する (コンパイルは既定値で決定的、generate で切替)。
+                    let mut missing: Vec<String> = Vec::new();
+                    let is_toggle = self.toggle_formula(cond, env, &mut missing);
+                    if is_toggle && !missing.is_empty() {
+                        self.diag(
+                            "CCP0314",
+                            cond.span,
+                            format!(
+                                "bool parameter {} used in an `if` condition needs a \
+                                 default value: compile is deterministic on the declared \
+                                 default, and the generate toggle switches recipe variants",
+                                missing
+                                    .iter()
+                                    .map(|n| format!("`{n}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    } else if !is_toggle {
+                        self.diag(
+                            "CCP0314",
+                            cond.span,
+                            "if condition must be a compile-time constant".to_owned(),
+                        );
+                    }
+                    if is_toggle {
+                        return IfCond::Toggle;
+                    }
+                }
+                IfCond::Runtime
+            }
+        }
+    }
+
+    /// `if` 式の両枝の型を統一する (トグル条件・`fn` テンプレート時)。
+    /// 数値は昇格し、`any` は他方に寄せ、それ以外は CCP0301。
+    fn unify_if_tys(&mut self, a: &Ty, b: &Ty, span: Span) -> Ty {
+        if a == b {
+            return a.clone();
+        }
+        let (a, b) = (a.unraw().clone(), b.unraw().clone());
+        if a == b {
+            return a;
+        }
+        if a.is_unknown() || b.is_unknown() {
+            return Ty::Unknown;
+        }
+        if matches!(a, Ty::Any) {
+            return b;
+        }
+        if matches!(b, Ty::Any) {
+            return a;
+        }
+        let num_float = |t: &Ty| match t {
+            Ty::Int | Ty::RefinedInt { .. } => Some(false),
+            Ty::Float | Ty::RefinedFloat { .. } => Some(true),
+            _ => None,
+        };
+        if let (Some(af), Some(bf)) = (num_float(&a), num_float(&b)) {
+            return if af || bf { Ty::Float } else { Ty::Int };
+        }
+        if matches!(
+            (&a, &b),
+            (Ty::Enum { .. }, Ty::Str) | (Ty::Str, Ty::Enum { .. })
+        ) {
+            return Ty::Str;
+        }
+        self.diag(
+            "CCP0301",
+            span,
+            format!(
+                "if expression branches have different types: `{a}` and `{b}` \
+                 (each branch must end with a value expression of the same type)"
+            ),
+        );
+        a
+    }
+
     fn check_stmt(&mut self, stmt: &Stmt, env: &mut Env) {
         self.check_attrs(&stmt.attrs, "stmt");
         if stmt.attrs.iter().any(|a| a.name == "limit")
@@ -1603,8 +1791,9 @@ impl<'a> Checker<'a> {
                                 format!("unroll limit exceeded ({} > {limit})", items.len()),
                             );
                         }
-                        env.push_scope();
+                        // 反復ごとに新しいスコープ (本体の `let` は反復をまたがない)
                         for item in items.iter().take(limit) {
+                            env.push_scope();
                             env.bind_current(
                                 var,
                                 Typed {
@@ -1616,9 +1805,9 @@ impl<'a> Checker<'a> {
                                 false,
                             );
                             self.check_block(body, env);
+                            let dead = env.pop_scope();
+                            self.warn_unused_bindings(dead);
                         }
-                        let dead = env.pop_scope();
-                        self.warn_unused_bindings(dead);
                     }
                     _ => {
                         if self.in_graph() {
@@ -1641,84 +1830,28 @@ impl<'a> Checker<'a> {
                 then_block,
                 else_block,
             } => {
-                // bool トグル param の論理式 (仕様 §5.2) は、条件検査中に
-                // 二項/単項演算子が出す定数要求 (CCP0314) を取り消す。
-                // 判定は式の形で先に行い、条件側の診断だけを巻き戻す。
-                let mut pre_missing: Vec<String> = Vec::new();
-                let is_toggle_pre =
-                    self.in_graph() && self.toggle_formula(cond, env, &mut pre_missing);
-                let diag_mark = self.diags.len();
-                let ct = self.check_expr(cond, env);
-                if is_toggle_pre {
-                    self.diags.truncate(diag_mark);
-                }
-                if !matches!(ct.ty.unraw(), Ty::Bool | Ty::Unknown) {
-                    self.diag(
-                        "CCP0301",
-                        cond.span,
-                        format!("if condition must be bool, found `{}`", ct.ty),
-                    );
-                }
-                let (then_visible, else_visible) = match &ct.konst {
-                    Some(ConstValue::Bool(true)) => (true, false),
-                    Some(ConstValue::Bool(false)) => (false, true),
-                    _ => {
-                        if ct.konst.is_none() && self.in_graph() {
-                            // 既定値つき bool param の論理式は recipe トグルとして
-                            // 許可する (コンパイルは既定値で決定的、generate で切替)。
-                            let mut missing: Vec<String> = Vec::new();
-                            let is_toggle = self.toggle_formula(cond, env, &mut missing);
-                            if is_toggle && !missing.is_empty() {
-                                self.diag(
-                                    "CCP0314",
-                                    cond.span,
-                                    format!(
-                                        "bool parameter {} used in an `if` condition needs a \
-                                         default value: compile is deterministic on the declared \
-                                         default, and the generate toggle switches recipe variants",
-                                        missing
-                                            .iter()
-                                            .map(|n| format!("`{n}`"))
-                                            .collect::<Vec<_>>()
-                                            .join(", ")
-                                    ),
-                                );
-                            } else if !is_toggle {
-                                self.diag(
-                                    "CCP0314",
-                                    cond.span,
-                                    "if condition must be a compile-time constant".to_owned(),
-                                );
-                            }
-                        }
-                        (false, false)
-                    }
-                };
-                if then_visible {
-                    self.check_block(then_block, env);
-                } else {
-                    // 採られない枝の中の出力ノードは根として数えない (仕様 §10)。
+                // 枝は字句スコープ: 内側の `let` は外側を更新せず外に漏れない
+                // (条件に応じた値は `if` 式で受け渡す。仕様 language §4)。
+                let class = self.check_if_cond(cond, env);
+                {
                     let saved_outputs = self.output_count;
                     env.push_scope();
                     self.check_block(then_block, env);
                     let dead = env.pop_scope();
                     self.warn_unused_bindings(dead);
-                    if matches!(&ct.konst, Some(ConstValue::Bool(false))) {
+                    // 定数条件で採られない枝の出力ノードは根として数えない (仕様 §10)。
+                    if matches!(class, IfCond::Const(false)) {
                         self.output_count = saved_outputs;
                     }
                 }
                 if let Some(eb) = else_block {
-                    if else_visible {
-                        self.check_block(eb, env);
-                    } else {
-                        let saved_outputs = self.output_count;
-                        env.push_scope();
-                        self.check_block(eb, env);
-                        let dead = env.pop_scope();
-                        self.warn_unused_bindings(dead);
-                        if matches!(&ct.konst, Some(ConstValue::Bool(true))) {
-                            self.output_count = saved_outputs;
-                        }
+                    let saved_outputs = self.output_count;
+                    env.push_scope();
+                    self.check_block(eb, env);
+                    let dead = env.pop_scope();
+                    self.warn_unused_bindings(dead);
+                    if matches!(class, IfCond::Const(true)) {
+                        self.output_count = saved_outputs;
                     }
                 }
             }
@@ -1744,6 +1877,46 @@ impl<'a> Checker<'a> {
             ExprKind::Str(s) => Typed::constant(Ty::Str, ConstValue::Str(s.clone())),
             ExprKind::Bool(b) => Typed::constant(Ty::Bool, ConstValue::Bool(*b)),
             ExprKind::FString(raw) => self.check_fstring(raw, expr.span, env),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                // 枝は字句スコープ。末尾式が値になる (無い枝は単位型)。
+                let class = self.check_if_cond(cond, env);
+                let saved_outputs = self.output_count;
+                env.push_scope();
+                let then_ret = self.check_block(then_block, env);
+                let dead = env.pop_scope();
+                self.warn_unused_bindings(dead);
+                if matches!(class, IfCond::Const(false)) {
+                    self.output_count = saved_outputs;
+                }
+                let then_typed = then_ret
+                    .map(|(t, _)| t)
+                    .unwrap_or_else(|| Typed::new(Ty::Unit));
+                let saved_outputs = self.output_count;
+                env.push_scope();
+                let else_ret = self.check_block(else_block, env);
+                let dead = env.pop_scope();
+                self.warn_unused_bindings(dead);
+                if matches!(class, IfCond::Const(true)) {
+                    self.output_count = saved_outputs;
+                }
+                let else_typed = else_ret
+                    .map(|(t, _)| t)
+                    .unwrap_or_else(|| Typed::new(Ty::Unit));
+                match class {
+                    // 定数条件は採られる枝だけが実在する (型も定数もそちら)。
+                    IfCond::Const(true) => then_typed,
+                    IfCond::Const(false) => else_typed,
+                    // トグル・実行時条件は両枝が実在し得るため型を統一する。
+                    _ => {
+                        let ty = self.unify_if_tys(&then_typed.ty, &else_typed.ty, expr.span);
+                        Typed::new(ty)
+                    }
+                }
+            }
             ExprKind::Ident(name) => {
                 if let Some(t) = env.lookup(name) {
                     return t;
@@ -3346,6 +3519,12 @@ impl<'a> Checker<'a> {
             return PureEval::Runtime;
         };
         let mut env: HashMap<String, PureEval> = HashMap::new();
+        // ファイルスコープの `const` は本体から参照できる (パラメータで上書きされる)。
+        for (n, t) in &self.consts {
+            if let Some(v) = &t.konst {
+                env.insert(n.clone(), PureEval::Value(v.clone()));
+            }
+        }
         for p in &decl.params {
             let outcome = match arg_typed.get(&p.name) {
                 Some(t) => match &t.konst {
@@ -3396,13 +3575,17 @@ impl<'a> Checker<'a> {
                             if items.len() > UNROLL_LIMIT {
                                 return PureEval::Runtime;
                             }
+                            // 反復ごとに新しい環境 (本体の束縛は反復間・外へ漏れない)
+                            let saved_env = env.clone();
                             for item in items {
+                                *env = saved_env.clone();
                                 env.insert(var.clone(), PureEval::Value(item));
                                 let outcome = self.eval_block_pure(body, env, depth);
                                 if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
                                     return outcome;
                                 }
                             }
+                            *env = saved_env;
                         }
                         PureEval::Value(_) => return PureEval::Runtime,
                     }
@@ -3415,13 +3598,21 @@ impl<'a> Checker<'a> {
                     PureEval::Failed(e) => return PureEval::Failed(e),
                     PureEval::Blocked => return PureEval::Blocked,
                     PureEval::Runtime => return PureEval::Blocked,
+                    // 枝は字句スコープ: コピーした環境で評価し外へ持ち出さない。
                     PureEval::Value(ConstValue::Bool(true)) => {
-                        return self.eval_block_pure(then_block, env, depth)
+                        let mut branch_env = env.clone();
+                        let outcome = self.eval_block_pure(then_block, &mut branch_env, depth);
+                        if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
+                            return outcome;
+                        }
                     }
                     PureEval::Value(ConstValue::Bool(false)) => {
-                        return match else_block {
-                            Some(b) => self.eval_block_pure(b, env, depth),
-                            None => PureEval::Runtime,
+                        if let Some(b) = else_block {
+                            let mut branch_env = env.clone();
+                            let outcome = self.eval_block_pure(b, &mut branch_env, depth);
+                            if matches!(outcome, PureEval::Failed(_) | PureEval::Blocked) {
+                                return outcome;
+                            }
                         }
                     }
                     PureEval::Value(_) => return PureEval::Runtime,
@@ -3605,6 +3796,21 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::FString(raw) => self.eval_fstring_pure(raw, env, depth),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => match self.eval_pure(cond, env, depth) {
+                PureEval::Failed(e) => PureEval::Failed(e),
+                PureEval::Blocked => PureEval::Blocked,
+                PureEval::Runtime => PureEval::Runtime,
+                PureEval::Value(ConstValue::Bool(b)) => {
+                    let block = if b { then_block } else { else_block };
+                    let mut branch_env = env.clone();
+                    self.eval_block_pure(block, &mut branch_env, depth)
+                }
+                PureEval::Value(_) => PureEval::Runtime,
+            },
             ExprKind::Field { base, name, .. } => match self.eval_pure(base, env, depth) {
                 PureEval::Value(ConstValue::List(items)) if name == "len" => {
                     PureEval::Value(ConstValue::Int(items.len() as i64))
@@ -3824,6 +4030,11 @@ impl<'a> Checker<'a> {
             return PureEval::Runtime;
         };
         let mut callee_env: HashMap<String, PureEval> = HashMap::new();
+        for (n, t) in &self.consts {
+            if let Some(v) = &t.konst {
+                callee_env.insert(n.clone(), PureEval::Value(v.clone()));
+            }
+        }
         for p in &decl.params {
             let found = args
                 .iter()

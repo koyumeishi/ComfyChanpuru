@@ -106,17 +106,24 @@ pub graph txt2img(
 
 ## 3. 束縛と再束縛
 
-変数は `let` で束縛します。同じ名前への再束縛は既存の束縛を更新します。
-右辺は更新前に評価されるため、旧い値を参照できます。
+変数は `let` で束縛します。ブロックは字句スコープであり、内側の `let` は
+外側の同名を一時的に隠す (シャドーイングする) だけで、外側の束縛を更新したり
+外に漏れたりはしません。右辺は新しい束縛が入る前に評価されるため、
+同じ名前の旧い値を参照できます。
 
 ```chanpuru
 let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+// 同じブロックでの再束縛 (KSampler の入力に旧い latent を渡す定番の形)
 let latent = n.KSampler(model = ckpt.model, latent_image = latent, seed = seed, steps = 20, cfg = 8.0, sampler_name = "euler", scheduler = "normal", denoise = 1.0);
 ```
 
 - 型注釈は任意です: `let steps: int = 20;`。注釈があると代入可能性が検査されます。
 - 裸の `latent = ...;` は CCP0107 です (必ず `let` を書きます)。
 - 文末の `;` が無い場合は CCP0108 です。`comfyc fmt` は欠落した `let` と `;` を補って整形できます。
+- ファイルの複数の宣言で共有する不変値は `const` で宣言します (可変の
+  グローバル変数はありません): `const CKPT = "v1-5-pruned-emaonly.safetensors";`。
+  初期化式はコンパイル時定数だけです。ローカルの `let` やパラメータが
+  同名ならそちらが優先されます (仕様 §4)。
 
 ## 4. ヘルパー関数 `fn`
 
@@ -138,19 +145,31 @@ pub fn scale_by(img: Image, factor: float) -> Image {
 
 ```chanpuru
 for factor in [1.5, 2.0] {
-    let last = scale_by(img = last, factor = factor);
-    n.SaveImage(images = last, filename_prefix = f"scaled_{factor}");
+    let scaled = scale_by(img = img.image, factor = factor);
+    n.SaveImage(images = scaled, filename_prefix = f"scaled_{factor}");
 }
 ```
 
 - 反復対象はコンパイル時に確定するリストだけです (`0..3`、`0..=2` の範囲式も使えます)。
 - 展開上限は既定 256 件です (`for` 文に `@limit(unroll = 128)` を付けると引き下げられます。
   上限は 256 に丸められます)。
-- `if` の条件もコンパイル時定数だけです。定数真の枝はその場で実行されるため、
-  枝で再束縛した値は枝の後も有効です。例外として、既定値つき `bool`
-  パラメータの条件（`if flag`、`if a && !b` のような複合式も可）は recipe の
-  トグルとして許可され、ON/OFF でグラフ自体が切り替わるバリアントが生成されます
-  （[言語仕様 §5.2](language.md#52-定数必須の文脈)）。
+- `for` 本体は反復ごとのスコープです。本体で束縛した名前は次の反復にも
+  ループの後にも見えません (前回の結果を畳み込む累積はできません)。
+- `if` の条件もコンパイル時定数だけです。枝も字句スコープであり、
+  枝で束縛した名前は枝の外では見えません。条件に応じた値を外へ出す場合は
+  `if` 式を使います (`else` 必須。末尾式が値になります):
+
+  ```chanpuru
+  let latent = if hires {
+      n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5)
+  } else {
+      latent
+  };
+  ```
+
+- 例外として、既定値つき `bool` パラメータの条件（`if flag`、`if a && !b` のような
+  複合式も可）は recipe のトグルとして許可され、ON/OFF でグラフ自体が切り替わる
+  バリアントが生成されます（[言語仕様 §5.2](language.md#52-定数必須の文脈)）。
 
 ## 6. 定数式と実行時計算
 

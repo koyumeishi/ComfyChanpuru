@@ -16,7 +16,7 @@
 次の綴りはキーワードであり、識別子として使えない位置ではキーワードとして字句化される:
 
 ```
-pub  use  as  graph  fn  let  for  in  if  else  true  false
+pub  use  as  graph  fn  let  for  in  if  else  const  true  false
 ```
 
 ただし **名前としてよい位置** (フィールド名・引数名・属性名・型名) ではキーワード綴りも名前として
@@ -62,10 +62,12 @@ raw 文字列にはエスケープも補間もない。
 
 ```ebnf
 File       := { Item }
-Item       := UseDecl | Decl
+Item       := UseDecl | Decl | ConstDecl
 
 UseDecl    := { Attr } "use" Path [ "as" Ident ] ";"
 Path       := Ident { "." Ident }
+
+ConstDecl  := { Attr } [ "pub" ] "const" Ident [ ":" Type ] "=" Expr ";"
 
 Decl       := { Attr } [ "pub" ] ( "graph" | "fn" ) Ident Params [ "->" Type ] Block
 Params     := "(" [ Param { "," Param } [ "," ] ] ")"
@@ -79,7 +81,7 @@ Arg        := [ Ident { "." Ident } "=" ] Expr
                                           DYNAMICGROUP 行フィールド専用 (language §3.2)。
                                           セグメントは名前または整数 (行インデックス) 可 *)
 
-Block      := "{" { Stmt } [ Expr ] "}"        (* [Expr] は宣言本体ブロックのみ (§6) *)
+Block      := "{" { Stmt } [ Expr ] "}"        (* [Expr] は宣言本体と `if` 式の枝のみ (§6) *)
 Stmt       := { Attr }
               ( "let" Ident [ ":" Type ] "=" Expr ";"
               | "for" Ident "in" Expr Block
@@ -115,6 +117,8 @@ Primary    := IntLit | FloatLit | StrLit | FStrLit | RawStrLit | BoolLit | Ident
             | "(" Expr "," [ Expr { "," Expr } [ "," ] ] ")"   (* タプル式 *)
             | "[" [ Expr { "," Expr } [ "," ] ] "]"
             | "{" [ Name ":" Expr { "," Name ":" Expr } [ "," ] ] "}"   (* レコードリテラル *)
+            | IfExpr
+IfExpr     := "if" Expr Block "else" ( Block | IfExpr )   (* `if` 式。else 必須 *)
 Name       := Ident | IntLit      (* フィールド位置ではキーワード綴りも可。
                                      整数は tuple / レコードの位置アクセス (`.0`) *)
 ```
@@ -157,7 +161,7 @@ Name       := Ident | IntLit      (* フィールド位置ではキーワード�
 - `let` 文は `;` で終わる。(必須)
 - 式文は `;` で終わる。(必須)
 - `for` 文と `if` 文は末尾の `}` で終わる。`;` は **取らない**。
-- `use` 宣言は `;` で終わる。(必須)
+- `use` 宣言と `const` 宣言は `;` で終わる。(必須)
 - ブロックの **末尾式** (§6) は `;` を取らない。`;` があれば式文であり値を持たない。
 - 空文は無い。連続する `;` や文頭の `;` は CCP0108 の診断対象になる。
 
@@ -165,12 +169,15 @@ Name       := Ident | IntLit      (* フィールド位置ではキーワード�
 
 ## 6. 末尾式
 
-宣言本体ブロック (最上位の `Block`) の最後の式は、`}` の直前にあって
-`;` で終わらない場合に限り **末尾式** になり、宣言の値になる。
-`for` / `if` の本体ブロックは値を持たないため、末尾の式も式文として `;` が必要である。
+末尾式を持てるブロックは、宣言本体ブロック (最上位の `Block`) と
+`if` 式の枝ブロックである。その最後の式は、`}` の直前にあって
+`;` で終わらない場合に限り **末尾式** になり、ブロックの値になる
+(宣言本体では宣言の値、`if` 式の枝では枝の値)。
+`for` 本体と `if` 文の枝ブロックは値を持たないため、末尾の式も式文として `;` が必要である。
 
 属性付きの式は末尾式にならない (属性は文に属する)。
-`if` 式・`for` 式も文であり式 (Expr) ではないため末尾式にはなれない。
+`for` 文は式ではないため末尾式にはなれない。`if` 式は式 (Expr) のため、
+末尾式の位置にも書ける (宣言本体の末尾に置く場合は `else` が必須)。
 
 ## 7. エラー回復
 

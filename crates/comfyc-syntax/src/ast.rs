@@ -213,6 +213,15 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// `if` 式 (`let x = if cond { ... } else { ... };`)。
+    /// 枝はブロックであり、末尾式が値になる。`else` は必須
+    /// (`else if` 連鎖は `else_block` の末尾式が入れ子の `if` 式)。
+    /// 枝は字句スコープであり、`let` は枝の外に漏れない。
+    If {
+        cond: Box<Expr>,
+        then_block: Block,
+        else_block: Box<Block>,
+    },
 }
 
 /// 文。
@@ -287,6 +296,20 @@ pub struct Decl {
     pub body: Block,
 }
 
+/// `const NAME [: Type] = const式;` (ファイルスコープの不変定数。仕様 language §4)。
+/// グローバルな可変変数は持たず、共有する値はこの不変 `const` で表す。
+/// 初期化式はコンパイル時定数でなければならない (型検査で CCP0314)。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstDecl {
+    pub span: Span,
+    pub public: bool,
+    pub attrs: Vec<Attr>,
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
+}
+
 /// `use a.b.c as alias`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UseDecl {
@@ -302,6 +325,7 @@ pub struct UseDecl {
 pub enum Item {
     Use(UseDecl),
     Decl(Decl),
+    Const(ConstDecl),
 }
 
 impl Item {
@@ -309,6 +333,7 @@ impl Item {
         match self {
             Item::Use(u) => u.span,
             Item::Decl(d) => d.span,
+            Item::Const(c) => c.span,
         }
     }
 }

@@ -327,10 +327,13 @@ for scale in [1.5, 2.0] {
                 filename_prefix = f"x{scale}")
 }
 
-// 条件もコンパイル時定数のみ
-if color_grade {
-    let image = n.ColorCorrect(image = image, saturation = 1.1, ...)
-}
+// 条件もコンパイル時定数のみ。条件に応じた値は `if` 式で受け渡す
+// (枝は字句スコープであり、枝内の `let` は外側を更新しない。現行仕様は spec §4・§5.2)
+let image = if color_grade {
+    n.ColorCorrect(image = image, saturation = 1.1, ...)
+} else {
+    image
+};
 ```
 
 - `for` の反復対象は **コンパイル時に確定するコレクション** のみ。

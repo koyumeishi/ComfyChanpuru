@@ -413,6 +413,86 @@ fn parses_generic_and_tuple_and_record_types() {
 }
 
 #[test]
+fn parses_if_expression_in_let_and_trailing() {
+    // `let` の右辺と宣言の末尾式のどちらでも `if` 式が読める。
+    let src = r#"pub graph g(flag: bool = true) -> int {
+    let x = if flag { 1 } else { 2 };
+    if flag { x } else { 0 }
+}
+"#;
+    let (file, diags) = crate::parse_source(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    let value = match &decl.body.stmts[0].kind {
+        StmtKind::Let { value, .. } => value,
+        other => panic!("expected let, got {other:?}"),
+    };
+    match &value.kind {
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            assert!(matches!(
+                &then_block.trailing.as_ref().unwrap().kind,
+                ExprKind::Int(1)
+            ));
+            assert!(matches!(
+                &else_block.trailing.as_ref().unwrap().kind,
+                ExprKind::Int(2)
+            ));
+        }
+        other => panic!("expected if expr, got {other:?}"),
+    }
+    let trailing = decl.body.trailing.as_ref().expect("trailing if expr");
+    assert!(matches!(trailing.kind, ExprKind::If { .. }));
+}
+
+#[test]
+fn parses_else_if_chain_as_nested_if_expression() {
+    let src = "pub fn f(a: bool, b: bool) -> int { if a { 1 } else if b { 2 } else { 3 } }";
+    let (file, diags) = crate::parse_source(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let decl = the_decl(&file);
+    let trailing = decl.body.trailing.as_ref().expect("trailing if expr");
+    let ExprKind::If { else_block, .. } = &trailing.kind else {
+        panic!("expected if expr");
+    };
+    let inner = else_block.trailing.as_ref().expect("else-if trailing");
+    assert!(matches!(inner.kind, ExprKind::If { .. }));
+}
+
+#[test]
+fn if_expression_without_else_is_ccp0101() {
+    let (file, diags) = crate::parse_source("pub fn f(a: bool) -> int { let x = if a { 1 }; x }");
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0101"),
+        "expected CCP0101: {diags:?}"
+    );
+    let _ = file;
+}
+
+#[test]
+fn parses_const_declaration() {
+    let src = "pub const CKPT = \"m.safetensors\";\nconst STEPS: int<1..=50> = 28;\npub graph g() -> int { STEPS }";
+    let (file, diags) = crate::parse_source(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let consts: Vec<&ConstDecl> = file
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Const(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(consts.len(), 2);
+    assert!(consts[0].public);
+    assert_eq!(consts[0].name, "CKPT");
+    assert!(consts[1].ty.is_some());
+    assert!(matches!(consts[1].value.kind, ExprKind::Int(28)));
+}
+
+#[test]
 fn parses_record_literal_expression() {
     let (file, diags) = crate::parse_source(
             "pub fn pair() -> {image: IMAGE, path: str} { let r = load(); {image: r.image, path: \"x.png\",} }",

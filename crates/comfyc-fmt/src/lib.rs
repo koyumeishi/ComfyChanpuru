@@ -108,6 +108,11 @@ fn item_sig_start(item: &Item) -> usize {
             .first()
             .map(|a| a.name_span.start)
             .unwrap_or(d.name_span.start),
+        Item::Const(c) => c
+            .attrs
+            .first()
+            .map(|a| a.name_span.start)
+            .unwrap_or(c.name_span.start),
     }
 }
 
@@ -178,6 +183,21 @@ fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
             lines.join("\n")
         }
         Item::Decl(d) => format_decl(d, comments),
+        Item::Const(c) => {
+            let mut lines = format_attrs(&c.attrs, 0);
+            let mut s = if c.public {
+                "pub const ".to_owned()
+            } else {
+                "const ".to_owned()
+            };
+            s.push_str(&c.name);
+            if let Some(t) = &c.ty {
+                s.push_str(&format!(": {}", format_type(t)));
+            }
+            s.push_str(&format!(" = {};", fmt_expr(&c.value, 0)));
+            lines.push(s);
+            lines.join("\n")
+        }
     }
 }
 
@@ -476,6 +496,69 @@ fn format_arg_inline(arg: &Arg, indent: usize) -> String {
     }
 }
 
+/// 式中のブロックをコメントなしでレンダリングする (式内部のコメントは
+/// 既存の呼び出し引数と同様に扱い、次文の手前へ寄せる)。
+fn fmt_block_pure_lines(block: &Block, indent: usize) -> Vec<String> {
+    let mut dummy = CommentCursor::new("");
+    let mut lines = Vec::new();
+    for stmt in &block.stmts {
+        format_stmt(stmt, indent, &mut dummy, &mut lines);
+    }
+    if let Some(trailing) = &block.trailing {
+        lines.push(format!("{}{}", spaces(indent), fmt_expr(trailing, indent)));
+    }
+    lines
+}
+
+/// `if` 式を複数行でレンダリングする。1 行目は呼び出し側の位置に置かれ、
+/// 枝の中身は一段深く、閉じ括弧は `indent` に寄せる。
+/// `else if` 連鎖は平坦化する。
+fn fmt_if_expr(cond: &Expr, then_block: &Block, else_block: &Block, indent: usize) -> String {
+    let pad = spaces(indent);
+    let cond_s = fmt_expr(cond, indent);
+    let mut out = if block_is_empty(then_block) {
+        format!("if {cond_s} {{}}")
+    } else {
+        let mut s = format!("if {cond_s} {{\n");
+        for line in fmt_block_pure_lines(then_block, indent + INDENT) {
+            s.push_str(&line);
+            s.push('\n');
+        }
+        s.push_str(&pad);
+        s.push('}');
+        s
+    };
+    // else if 連鎖 (else ブロックの末尾式が入れ子の `if` 式) は平坦化する。
+    let else_if = match &else_block.trailing {
+        Some(t) if else_block.stmts.is_empty() => match &t.kind {
+            ExprKind::If {
+                cond: c2,
+                then_block: t2,
+                else_block: e2,
+            } => Some((c2.as_ref(), t2, e2.as_ref())),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some((c2, t2, e2)) = else_if {
+        out.push_str(" else ");
+        out.push_str(&fmt_if_expr(c2, t2, e2, indent));
+        return out;
+    }
+    if block_is_empty(else_block) {
+        out.push_str(" else {}");
+    } else {
+        out.push_str(" else {\n");
+        for line in fmt_block_pure_lines(else_block, indent + INDENT) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push_str(&pad);
+        out.push('}');
+    }
+    out
+}
+
 fn fmt_expr(expr: &Expr, indent: usize) -> String {
     match &expr.kind {
         ExprKind::Int(v) => v.to_string(),
@@ -597,6 +680,11 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 UnOp::Not => format!("!{inner_s}"),
             }
         }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => fmt_if_expr(cond, then_block, else_block, indent),
         ExprKind::Binary { op, lhs, rhs } => {
             let prec = binop_prec(*op);
             let l = fmt_operand(lhs, indent, prec, Side::Left);
@@ -635,6 +723,9 @@ fn needs_paren(kind: &ExprKind, parent_prec: u8, side: Side) -> bool {
         // 範囲式は二項演算より弱く結合するため、被演算子位置では常に括弧が要る
         // (例: `(0..3) * 2`。括弧なしでは `0..3 * 2` = `0..(3 * 2)` と再解釈される)。
         ExprKind::Range { .. } => parent_prec >= 1,
+        // `if` 式は Primary として読まれるため被演算子位置でも括弧は不要
+        // (後置・二項は else ブロックの `}` の後に来る)。
+        ExprKind::If { .. } => false,
         _ => false,
     }
 }

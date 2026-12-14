@@ -273,13 +273,9 @@ impl Env {
         None
     }
 
+    /// 現在のブロックに束縛する (字句スコープ。外側の同名はシャドーイングされる
+    /// だけで更新されない。条件に応じた値は `if` 式で受け渡す)。
     fn bind(&mut self, name: &str, value: Value) {
-        for scope in self.scopes.iter_mut().rev() {
-            if scope.contains_key(name) {
-                scope.insert(name.to_owned(), value);
-                return;
-            }
-        }
         self.bind_current(name, value);
     }
 
@@ -401,6 +397,8 @@ struct Builder<'a> {
     generate_variants: bool,
     /// 発見したトグル param index (発見順、重複なし)。
     toggle_params: Vec<u32>,
+    /// ファイルスコープの `const` の評価値 (宣言順)。
+    consts: Vec<(String, Value)>,
 }
 
 impl<'a> Builder<'a> {
@@ -422,9 +420,10 @@ impl<'a> Builder<'a> {
                         aliases.insert(alias, u.path.join("."));
                     }
                 }
+                Item::Const(_) => {}
             }
         }
-        Builder {
+        let mut builder = Builder {
             file,
             schema,
             decls,
@@ -442,7 +441,58 @@ impl<'a> Builder<'a> {
             overrides: HashMap::new(),
             generate_variants: true,
             toggle_params: Vec::new(),
+            consts: Vec::new(),
+        };
+        builder.init_consts();
+        builder
+    }
+
+    /// `const` 宣言を宣言順に評価する (初期化式はコンパイル時定数のみ)。
+    /// 評価で生じたノード等の構築状態は捨て、値だけを残す。
+    fn init_consts(&mut self) {
+        let file = self.file;
+        let mut consts: Vec<(String, Value)> = Vec::new();
+        for item in &file.items {
+            let Item::Const(c) = item else { continue };
+            let mut env = Env::new();
+            for (n, v) in &consts {
+                env.bind_current(n, v.clone());
+            }
+            let v = self.eval_expr(&c.value, &mut env, None);
+            match v {
+                Value::Const(_) => consts.push((c.name.clone(), v)),
+                other => {
+                    self.diag(
+                        "CCP0314",
+                        c.value.span,
+                        format!(
+                            "const `{}` must be initialized with a compile-time constant",
+                            c.name
+                        ),
+                    );
+                    let _ = other;
+                    consts.push((c.name.clone(), Value::Unit));
+                }
+            }
         }
+        // 初期化式の評価で生じた構築状態 (ノード・ID カウンタ等) は捨てる。
+        self.nodes.clear();
+        self.outputs.clear();
+        self.params.clear();
+        self.counters.clear();
+        self.origins.clear();
+        self.no_cse.clear();
+        self.ctx.clear();
+        self.consts = consts;
+    }
+
+    /// `const` を基底に束縛した環境 (パラメータ等で上書きされる)。
+    fn const_env(&self) -> Env {
+        let mut env = Env::new();
+        for (n, v) in &self.consts {
+            env.bind_current(n, v.clone());
+        }
+        env
     }
 
     fn diag(&mut self, code: &str, span: Span, message: String) {
@@ -599,13 +649,13 @@ impl<'a> Builder<'a> {
 
     fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
         self.graph_name = decl.name.clone();
-        let mut env = Env::new();
+        let mut env = self.const_env();
         for (i, p) in decl.params.iter().enumerate() {
             let index = i as u32;
             let is_seed = param_is_seed(&p.ty);
             let default_value = match &p.default {
                 Some(e) => {
-                    let mut empty = Env::new();
+                    let mut empty = self.const_env();
                     self.eval_expr(e, &mut empty, None)
                 }
                 None => Value::Unit,
@@ -815,14 +865,16 @@ impl<'a> Builder<'a> {
         id
     }
 
-    fn lower_block(&mut self, block: &Block, env: &mut Env) {
+    /// ブロックを低下し、末尾式の値 (無ければ単位) を返す。
+    /// 文としてのブロックでは戻り値を捨てる。末尾式が呼び出しなら
+    /// 副作用 (出力ノード登録) のため必ず評価する。
+    fn lower_block(&mut self, block: &Block, env: &mut Env) -> Value {
         for stmt in &block.stmts {
             self.lower_stmt(stmt, env);
         }
-        if let Some(trailing) = &block.trailing {
-            // 戻り値は捨てる (グラフの根は出力ノード側で収集済み)。
-            // ただし末尾式が呼び出しなら副作用 (出力ノード登録) のため評価する。
-            self.eval_expr(trailing, env, None);
+        match &block.trailing {
+            Some(trailing) => self.eval_expr(trailing, env, None),
+            None => Value::Unit,
         }
     }
 
@@ -915,14 +967,15 @@ impl<'a> Builder<'a> {
                         format!("unroll limit exceeded ({} > {limit})", items.len()),
                     );
                 }
-                env.push_scope();
+                // 反復ごとに新しいスコープ (本体の束縛は反復をまたがない)
                 for (i, item) in items.into_iter().take(limit).enumerate() {
+                    env.push_scope();
                     self.ctx.push(format!("for[{i}]"));
                     env.bind_current(var, Value::Const(item));
                     self.lower_block(body, env);
                     self.ctx.pop();
+                    env.pop_scope();
                 }
-                env.pop_scope();
             }
             StmtKind::If {
                 cond,
@@ -950,13 +1003,18 @@ impl<'a> Builder<'a> {
                         }
                     }
                 };
+                // 枝は字句スコープ: 内側の `let` は外側を更新せず外に漏れない
+                // (条件に応じた値は `if` 式で受け渡す)。
                 if take_then {
-                    // 定数条件の枝は定義が外に漏れる (スコープを積まない)
+                    env.push_scope();
                     self.lower_block(then_block, env);
+                    env.pop_scope();
                 }
                 if take_else {
                     if let Some(eb) = else_block {
+                        env.push_scope();
                         self.lower_block(eb, env);
+                        env.pop_scope();
                     }
                 }
             }
@@ -970,6 +1028,43 @@ impl<'a> Builder<'a> {
             ExprKind::Str(s) => Value::Const(ConstValue::Str(s.clone())),
             ExprKind::Bool(b) => Value::Const(ConstValue::Bool(*b)),
             ExprKind::FString(raw) => self.eval_fstring(raw, expr.span, env),
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                // 条件の確定 (定数 / bool トグル param) は文 `if` と共通。
+                let taken = match self.bool_formula_branch(cond, env) {
+                    Some((take_then, _)) => Some(take_then),
+                    None => match self.eval_expr(cond, env, None) {
+                        Value::Const(ConstValue::Bool(b)) => Some(b),
+                        _ => {
+                            self.diag(
+                                "CCP0314",
+                                cond.span,
+                                "if condition must be a compile-time constant".to_owned(),
+                            );
+                            None
+                        }
+                    },
+                };
+                match taken {
+                    // 枝は字句スコープ。末尾式が値になる。
+                    Some(true) => {
+                        env.push_scope();
+                        let v = self.lower_block(then_block, env);
+                        env.pop_scope();
+                        v
+                    }
+                    Some(false) => {
+                        env.push_scope();
+                        let v = self.lower_block(else_block, env);
+                        env.pop_scope();
+                        v
+                    }
+                    None => Value::Unit,
+                }
+            }
             ExprKind::Ident(name) => match env.lookup(name) {
                 Some(v) => v,
                 None if name == "random" => Value::Seed(SeedKind::Random),
@@ -2287,7 +2382,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.depth += 1;
-        let mut fenv = Env::new();
+        let mut fenv = self.const_env();
         for p in &decl.params {
             let v = match bound.remove(&p.name) {
                 Some(v) => v,

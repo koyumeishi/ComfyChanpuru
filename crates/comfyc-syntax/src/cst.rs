@@ -32,6 +32,7 @@ pub enum SyntaxKind {
     In,
     If,
     Else,
+    Const,
     LParen,
     RParen,
     LBrace,
@@ -85,6 +86,8 @@ pub enum SyntaxKind {
     ArgList,
     Arg,
     Attr,
+    ConstDecl,
+    IfExpr,
 }
 
 impl SyntaxKind {
@@ -107,6 +110,7 @@ impl SyntaxKind {
                 | SyntaxKind::In
                 | SyntaxKind::If
                 | SyntaxKind::Else
+                | SyntaxKind::Const
         )
     }
 }
@@ -130,6 +134,7 @@ impl From<TokenKind> for SyntaxKind {
             TokenKind::In => SyntaxKind::In,
             TokenKind::If => SyntaxKind::If,
             TokenKind::Else => SyntaxKind::Else,
+            TokenKind::Const => SyntaxKind::Const,
             TokenKind::LParen => SyntaxKind::LParen,
             TokenKind::RParen => SyntaxKind::RParen,
             TokenKind::LBrace => SyntaxKind::LBrace,
@@ -437,6 +442,39 @@ impl Builder {
 
     // ---- 構文 (構造のみ。意味解釈は AST 低下側) ----
 
+    /// 属性の列の後に `const` が続くか (属性付き `const` を decl と誤認しないため)。
+    fn attrs_then_const(&self) -> bool {
+        let mut n = 0usize;
+        while self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::At) {
+            n += 2; // `@` と名前
+            if self
+                .sig_leaf(n)
+                .is_some_and(|l| l.kind == SyntaxKind::LParen)
+            {
+                let mut depth = 0usize;
+                while let Some(leaf) = self.sig_leaf(n) {
+                    n += 1;
+                    match leaf.kind {
+                        SyntaxKind::LParen => depth += 1,
+                        SyntaxKind::RParen => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // 属性の後に `pub const` の形も受ける
+        if self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::Pub) {
+            n += 1;
+        }
+        self.sig_leaf(n)
+            .is_some_and(|l| l.kind == SyntaxKind::Const)
+    }
+
     /// 属性の列の後に `use` が続くか (属性付き `use` を decl と誤認しないため)。
     fn attrs_then_use(&self) -> bool {
         let mut n = 0usize;
@@ -488,6 +526,14 @@ impl Builder {
             let before = self.pos;
             if self.at(SyntaxKind::Use) || self.attrs_then_use() {
                 self.use_decl();
+            } else if self.at(SyntaxKind::Const)
+                || (self.at(SyntaxKind::Pub)
+                    && self
+                        .sig_leaf(1)
+                        .is_some_and(|l| l.kind == SyntaxKind::Const))
+                || self.attrs_then_const()
+            {
+                self.const_decl();
             } else if self.at(SyntaxKind::Pub)
                 || self.at(SyntaxKind::Graph)
                 || self.at(SyntaxKind::Fn)
@@ -560,6 +606,33 @@ impl Builder {
             }
         }
         self.expect_semi("use declaration");
+        self.finish();
+    }
+
+    fn const_decl(&mut self) {
+        self.start(SyntaxKind::ConstDecl);
+        self.attrs();
+        self.eat(SyntaxKind::Pub);
+        self.bump(); // const
+        if self.at(SyntaxKind::Ident) {
+            self.bump();
+        } else {
+            let span = self.cur_span();
+            self.err("CCP0101", span, "expected constant name after 'const'");
+            self.finish();
+            return;
+        }
+        if self.eat(SyntaxKind::Colon) {
+            self.type_node();
+        }
+        if !self.eat(SyntaxKind::Eq) {
+            let span = self.cur_span();
+            self.err("CCP0101", span, "expected '=' in const declaration");
+            self.finish();
+            return;
+        }
+        self.expr(0);
+        self.expect_semi("const declaration");
         self.finish();
     }
 
@@ -826,10 +899,84 @@ impl Builder {
         self.finish();
     }
 
+    /// トークン列の先読みで `if` 構築 (条件 + 枝) の終端を探す。
+    /// `start` は `if` トークンの有意トークン位置。戻り値は
+    /// (else を伴うか, 構築直後の有意トークン位置)。
+    /// 末尾式として置ける `if` 式 (else 付きで直後に `}`) の判定にだけ使う。
+    fn scan_if_construct(&self, start: usize) -> Option<(bool, usize)> {
+        fn skip_block(b: &Builder, mut i: usize) -> Option<usize> {
+            // i は `{` の位置から数える
+            let mut depth = 0usize;
+            loop {
+                match b.sig_leaf(i).map(|l| l.kind)? {
+                    SyntaxKind::LBrace => depth += 1,
+                    SyntaxKind::RBrace => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        if !self
+            .sig_leaf(start)
+            .is_some_and(|l| l.kind == SyntaxKind::If)
+        {
+            return None;
+        }
+        // 条件を読み飛ばす: 全深さ 0 の `{` が then ブロックの開始。
+        let mut i = start + 1;
+        let (mut paren, mut bracket, mut brace) = (0usize, 0usize, 0usize);
+        loop {
+            match self.sig_leaf(i).map(|l| l.kind)? {
+                SyntaxKind::LParen => paren += 1,
+                SyntaxKind::RParen => paren = paren.saturating_sub(1),
+                SyntaxKind::LBracket => bracket += 1,
+                SyntaxKind::RBracket => bracket = bracket.saturating_sub(1),
+                SyntaxKind::LBrace => {
+                    if paren == 0 && bracket == 0 && brace == 0 {
+                        break;
+                    }
+                    brace += 1;
+                }
+                SyntaxKind::RBrace => brace = brace.checked_sub(1)?,
+                _ => {}
+            }
+            i += 1;
+        }
+        let after_then = skip_block(self, i)?;
+        if self
+            .sig_leaf(after_then)
+            .is_some_and(|l| l.kind == SyntaxKind::Else)
+        {
+            let j = after_then + 1;
+            if self.sig_leaf(j).is_some_and(|l| l.kind == SyntaxKind::If) {
+                let (_, after) = self.scan_if_construct(j)?;
+                return Some((true, after));
+            }
+            let after_else = skip_block(self, j)?;
+            return Some((true, after_else));
+        }
+        Some((false, after_then))
+    }
+
     fn stmt(&mut self, top: bool) -> StmtOutcome {
+        // 末尾位置の `if` 式 (else 付きで直後に `}`) は式として読む。
+        // else の無い末尾の `if` は従来通り文として読む。
+        let trailing_if = top
+            && self.at(SyntaxKind::If)
+            && self.scan_if_construct(0).is_some_and(|(has_else, after)| {
+                has_else
+                    && self
+                        .sig_leaf(after)
+                        .is_some_and(|l| l.kind == SyntaxKind::RBrace)
+            });
         let bare_expr = !self.at(SyntaxKind::At)
             && !self.at(SyntaxKind::For)
-            && !self.at(SyntaxKind::If)
+            && (!self.at(SyntaxKind::If) || trailing_if)
             && !self.at(SyntaxKind::Let)
             && !(self.at(SyntaxKind::Ident)
                 && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Eq));
@@ -986,8 +1133,35 @@ impl Builder {
         }
     }
 
+    /// `if` 式: `if` 条件 thenブロック `else` (ブロック | if式)。
+    /// 枝ブロックは末尾式を持てる (ブロックの値)。`else` は必須。
+    fn if_expr(&mut self) {
+        self.start(SyntaxKind::IfExpr);
+        self.bump(); // if
+        self.expr(0); // 条件
+        self.block(true); // then 枝 (末尾式可)
+        if self.eat(SyntaxKind::Else) {
+            if self.at(SyntaxKind::If) {
+                self.expr(0); // else if 連鎖
+            } else {
+                self.block(true);
+            }
+        } else {
+            let span = self.cur_span();
+            self.err(
+                "CCP0101",
+                span,
+                "if expression requires an `else` branch (write `else { ... }`, or use the statement form to discard the value)",
+            );
+        }
+        self.finish();
+    }
+
     fn prefix(&mut self) {
         match self.sig_leaf(0).map(|l| l.kind) {
+            Some(SyntaxKind::If) => {
+                self.if_expr();
+            }
             Some(SyntaxKind::Minus) | Some(SyntaxKind::Bang) => {
                 let checkpoint = self.green.checkpoint();
                 self.bump();

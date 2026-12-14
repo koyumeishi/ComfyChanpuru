@@ -302,6 +302,48 @@ fn math_positional_arguments_roundtrip() {
 }
 
 #[test]
+fn if_expression_and_const_format_stably() {
+    let src = r#"use comfy.nodes as n;
+const CKPT="m.safetensors";
+pub graph g(flag: bool = true) -> Image {
+let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+let latent = if flag { n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5) } else { latent };
+let ckpt = n.CheckpointLoaderSimple(ckpt_name = CKPT);
+let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+n.SaveImage(images = image, filename_prefix = "x");
+image
+}
+"#;
+    let expected = r#"use comfy.nodes as n;
+
+const CKPT = "m.safetensors";
+
+pub graph g(flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = if flag {
+        n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5)
+    } else {
+        latent
+    };
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = CKPT);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
+}
+
+#[test]
+fn else_if_chain_flattens_in_if_expression() {
+    let src = "pub fn f(a: bool, b: bool) -> int {\n    if a {\n        1\n    } else if b {\n        2\n    } else {\n        3\n    }\n}\n";
+    let out = fmt(src);
+    assert!(out.contains("} else if b {"), "else-if flatten: {out}");
+    assert_eq!(fmt(&out), out, "formatted output must be idempotent");
+}
+
+#[test]
 fn syntax_error_is_returned() {
     let err = format_source("pub graph g( { ");
     assert!(err.is_err());

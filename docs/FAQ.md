@@ -128,9 +128,11 @@ ON/OFF で値の差し替えではなくグラフ自体が切り替わります�
 ```chanpuru
 pub graph g(hires: bool = true) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
-    if hires {
-        let latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5);
-    }
+    let latent = if hires {
+        n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5)
+    } else {
+        latent
+    };
     // ...
 }
 ```
@@ -139,8 +141,9 @@ pub graph g(hires: bool = true) -> Image {
   param そのものの `let` エイリアスのみです（複合式の束縛や関数呼び出しは不可）。
 - 既定値の無い bool param を条件に書くと CCP0314 です（既定値を付けてください）。
 - トグルは最大4つまで（全組み合わせを recipe に同梱するため）。
-- 枝の中で作った新規変数は枝の外に漏れません（どちらのバリアントにも存在する
-  変数だけを枝の後で使えます。再束縛は外側を更新します）。
+- 枝は字句スコープであり、枝の中で作った変数は枝の外に漏れず、外側の束縛も
+  更新しません。条件に応じた値を外へ出す場合は上のように `if` 式で書きます
+  （`else` 必須で、枝の末尾式が値になります）。
 
 詳細は [`spec/language.md`](spec/language.md) §5.2 と
 [`design/03-json-format.md`](design/03-json-format.md) §4 を参照してください。

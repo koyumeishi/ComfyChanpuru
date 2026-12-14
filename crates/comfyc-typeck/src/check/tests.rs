@@ -611,15 +611,39 @@ pub graph g(flag: bool = true) -> Image {
 }
 
 #[test]
-fn bool_param_toggle_if_clean_when_rebinding_outer_name() {
-    // 外側の名前の再束縛は従来通り可視 (典型的なトグル分岐の形)。
+fn toggle_if_branch_let_is_scoped_to_branch() {
+    // 枝内の `let` は枝のローカルなシャドーイングであり、外側の束縛を
+    // 更新しない。枝の後のコードは外側の `latent` を見る。
     let src = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool = true) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     if flag {
         let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
+        let up = n.VAEDecode(samples = latent, vae = ckpt.vae);
+        n.SaveImage(images = up, filename_prefix = "branch");
     }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+}
+
+#[test]
+fn toggle_if_expr_rebinding_is_clean() {
+    // 条件に応じた値の差し替えは `if` 式で書く (旧来の枝内再束縛の移行形)。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = if flag {
+        n.EmptyLatentImage(width = 768, height = 768, batch_size = 1)
+    } else {
+        latent
+    };
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
     n.SaveImage(images = image, filename_prefix = "x");
@@ -627,6 +651,121 @@ pub graph g(flag: bool = true) -> Image {
 }
 "#;
     assert_clean(src);
+}
+
+#[test]
+fn if_expr_toggle_branch_type_mismatch_is_ccp0301() {
+    // トグル条件では両枝が実在し得るため型が合わなければ CCP0301。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(flag: bool = true) -> Image {
+    let image = n.LoadImage(image = "x.png");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let image = if flag {
+        image.image
+    } else {
+        latent
+    };
+    image
+}
+"#;
+    assert_has(src, "CCP0301");
+}
+
+#[test]
+fn if_expr_const_condition_folds_into_const_context() {
+    // 定数条件の `if` 式は定数へ畳まれる (`for` の反復対象に使える)。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    for i in if 1 < 2 { [1.5] } else { [2.5, 3.5] } {
+        let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = i);
+        n.SaveImage(images = n.VAEDecode(samples = up, vae = ckpt.vae), filename_prefix = "s");
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+}
+
+#[test]
+fn if_expr_int_float_branches_unify_to_float() {
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(flag: bool = true) -> Image {
+    let f: float = if flag { 1 } else { 2.5 };
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let up = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = f);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = up, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "s");
+    image
+}
+"#;
+    assert_clean(src);
+}
+
+#[test]
+fn const_decl_is_visible_and_shadowable() {
+    // ファイルスコープの `const` は全宣言から参照でき、パラメータで隠せる。
+    let src = r#"use comfy.nodes as n;
+
+const FACTOR = 1.5;
+const STEP_COUNT: int<1..=50> = 28;
+
+pub fn scale(img: Image) -> Image {
+    n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = FACTOR)
+}
+
+pub graph g(STEP_COUNT: int = 3) -> Image {
+    let img = n.LoadImage(image = "x.png");
+    let scaled = scale(img = img.image);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = STEP_COUNT);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = scaled, filename_prefix = "s");
+    image
+}
+"#;
+    let diags = check(src);
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.code == "CCP0201" || d.code == "CCP0206"),
+        "const must be visible and shadowed by param without dup error: {diags:?}"
+    );
+}
+
+#[test]
+fn const_decl_requires_compile_time_constant() {
+    let src = "use comfy.nodes as n;\nconst X = n.LoadImage(image = \"x.png\");\npub graph g() -> Image {\n    n.LoadImage(image = \"x.png\")\n}\n";
+    assert_has(src, "CCP0314");
+    // パラメータ参照も定数ではない。
+    let src2 = "const X = PARAM;\npub graph g() -> int {\n    1\n}\n";
+    assert_has(src2, "CCP0201");
+}
+
+#[test]
+fn const_decl_duplicate_and_forward_reference() {
+    // 同名 const の重複は CCP0206。
+    let dup = "const X = 1;\nconst X = 2;\npub fn g() -> int {\n    X\n}\n";
+    assert_has(dup, "CCP0206");
+    // 後続の const は参照できない (宣言順評価)。
+    let fwd = "const A = B;\nconst B = 1;\npub fn g() -> int {\n    A\n}\n";
+    assert_has(fwd, "CCP0201");
+    // const から先行 const への参照はできる。
+    let ok = "const B = 1;\nconst A = B + 1;\npub fn g() -> int {\n    A\n}\n";
+    assert_clean(ok);
+}
+
+#[test]
+fn const_decl_type_annotation_is_checked() {
+    let src = "const X: int<1..=10> = 99;\npub graph g() -> int {\n    X\n}\n";
+    assert_has(src, "CCP0307");
 }
 
 #[test]
@@ -669,9 +808,11 @@ fn toggle_compound_conditions_are_allowed() {
 
 pub graph g({params}) -> Image {{
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
-    if {cond} {{
-        let latent = n.EmptyLatentImage(width = 768, height = 768, batch_size = 1);
-    }}
+    let latent = if {cond} {{
+        n.EmptyLatentImage(width = 768, height = 768, batch_size = 1)
+    }} else {{
+        latent
+    }};
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
     n.SaveImage(images = image, filename_prefix = "x");
@@ -876,7 +1017,8 @@ pub graph g(prompt: str) -> Image {
 }
 
 #[test]
-fn const_if_branch_definitions_are_visible() {
+fn const_if_branch_definitions_do_not_leak() {
+    // 定数条件の枝でも束縛は枝の中だけ (字句スコープ)。枝の後の参照は CCP0201。
     let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
@@ -889,7 +1031,23 @@ pub graph g() -> Image {
     image
 }
 "#;
-    assert_clean(src);
+    assert_has(src, "CCP0201");
+    // 値を外へ出す形は `if` 式で書く。
+    let src_expr = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let latent = if 1 < 2 {
+        n.EmptyLatentImage(width = 512, height = 512, batch_size = 1)
+    } else {
+        n.EmptyLatentImage(width = 256, height = 256, batch_size = 1)
+    };
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src_expr);
 }
 
 #[test]
@@ -1034,7 +1192,7 @@ pub graph g(flag: bool = true) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
     if !flag {
-        let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+        n.SaveImage(images = image, filename_prefix = "alt");
     }
     n.SaveImage(images = image, filename_prefix = "x");
     image

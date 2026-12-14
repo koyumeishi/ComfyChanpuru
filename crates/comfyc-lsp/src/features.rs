@@ -1238,6 +1238,18 @@ fn infer_typed(
         ExprKind::Float(_) => Some(Ty::Float),
         ExprKind::Str(_) | ExprKind::FString(_) => Some(Ty::Str),
         ExprKind::Bool(_) => Some(Ty::Bool),
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            let branch_ty = |b: &Block, seen: &mut Vec<usize>| {
+                b.trailing
+                    .as_ref()
+                    .and_then(|t| infer_typed(t, bindings, file, schema, aliases, depth + 1, seen))
+            };
+            branch_ty(then_block, seen).or_else(|| branch_ty(else_block, seen))
+        }
         ExprKind::Ident(name) => {
             let Some(b) = bindings.iter().rev().find(|b| &b.name == name) else {
                 // 束縛が無い `random` は seed リテラル (typeck と同じ規則)。
@@ -1799,6 +1811,13 @@ fn scope_variables(source: &str, offset: usize) -> Vec<String> {
         }
     };
     for item in &file.items {
+        if let Item::Const(c) = item {
+            if c.span.start <= offset {
+                push(&mut names, &c.name);
+            }
+        }
+    }
+    for item in &file.items {
         let Item::Decl(d) = item else { continue };
         if !(d.span.start <= offset && offset <= d.span.end) {
             continue;
@@ -1817,10 +1836,11 @@ fn collect_block_vars(block: &Block, offset: usize, names: &mut Vec<String>) {
             continue;
         }
         match &stmt.kind {
-            StmtKind::Let { name, .. } => {
+            StmtKind::Let { name, value, .. } => {
                 if !names.iter().any(|n| n == name) {
                     names.push(name.clone());
                 }
+                collect_expr_vars(value, offset, names);
             }
             StmtKind::For { var, body, .. } => {
                 if stmt.span.start <= offset && offset <= stmt.span.end {
@@ -1842,8 +1862,64 @@ fn collect_block_vars(block: &Block, offset: usize, names: &mut Vec<String>) {
                     }
                 }
             }
-            StmtKind::Expr(_) => {}
+            StmtKind::Expr(e) => {
+                collect_expr_vars(e, offset, names);
+            }
         }
+    }
+}
+
+/// `if` 式の枝の中の束縛名を集める (カーソルが式の内側にあるときだけ)。
+fn collect_expr_vars(expr: &Expr, offset: usize, names: &mut Vec<String>) {
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_expr_vars(cond, offset, names);
+            if expr.span.start <= offset && offset <= expr.span.end {
+                collect_block_vars(then_block, offset, names);
+                collect_block_vars(else_block, offset, names);
+                if let Some(t) = &then_block.trailing {
+                    collect_expr_vars(t, offset, names);
+                }
+                if let Some(t) = &else_block.trailing {
+                    collect_expr_vars(t, offset, names);
+                }
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            collect_expr_vars(callee, offset, names);
+            for a in args {
+                collect_expr_vars(&a.value, offset, names);
+            }
+        }
+        ExprKind::Field { base, .. } => collect_expr_vars(base, offset, names),
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
+            for it in items {
+                collect_expr_vars(it, offset, names);
+            }
+        }
+        ExprKind::Record(fields) => {
+            for (_, _, v) in fields {
+                collect_expr_vars(v, offset, names);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            collect_expr_vars(base, offset, names);
+            collect_expr_vars(index, offset, names);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_vars(start, offset, names);
+            collect_expr_vars(end, offset, names);
+        }
+        ExprKind::Unary { expr: inner, .. } => collect_expr_vars(inner, offset, names),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr_vars(lhs, offset, names);
+            collect_expr_vars(rhs, offset, names);
+        }
+        _ => {}
     }
 }
 
@@ -2564,10 +2640,28 @@ fn aliases_of(file: &File) -> HashSet<String> {
     aliases
 }
 
+fn const_binding(c: &comfyc_syntax::ast::ConstDecl) -> BindingInfo {
+    BindingInfo {
+        name: c.name.clone(),
+        span: c.name_span,
+        kind: BindingKind::Let,
+        ty: c.ty.clone(),
+        init: Some(c.value.clone()),
+        iter: None,
+        default: None,
+        decl_name: String::new(),
+    }
+}
+
 /// `offset` を含む宣言のスコープで見える束縛を出現順に集める
-/// (パラメータ→文の順。入れ子はおよその近似でよい hover 用途)。
+/// (const→パラメータ→文の順。入れ子はおよその近似でよい hover 用途)。
 fn bindings_upto(_source: &str, file: &File, offset: usize) -> Vec<BindingInfo> {
     let mut out = Vec::new();
+    for item in &file.items {
+        if let Item::Const(c) = item {
+            out.push(const_binding(c));
+        }
+    }
     for item in &file.items {
         let Item::Decl(d) = item else { continue };
         if !(d.span.start <= offset && offset <= d.span.end) {
@@ -2611,6 +2705,7 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
                         decl_name: decl_name.to_owned(),
                     });
                 }
+                collect_expr_bindings(value, offset, decl_name, out);
             }
             StmtKind::For {
                 var,
@@ -2642,14 +2737,72 @@ fn collect_bindings(block: &Block, offset: usize, decl_name: &str, out: &mut Vec
                     collect_bindings(eb, offset, decl_name, out);
                 }
             }
-            StmtKind::Expr(_) => {}
+            StmtKind::Expr(e) => {
+                collect_expr_bindings(e, offset, decl_name, out);
+            }
         }
+    }
+}
+
+/// 式中の `if` 枝の束縛を集める (枝の `let` はカーソルが枝内にあるときだけ)。
+fn collect_expr_bindings(expr: &Expr, offset: usize, decl_name: &str, out: &mut Vec<BindingInfo>) {
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_expr_bindings(cond, offset, decl_name, out);
+            if expr.span.start <= offset && offset <= expr.span.end {
+                collect_bindings(then_block, offset, decl_name, out);
+                collect_bindings(else_block, offset, decl_name, out);
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            collect_expr_bindings(callee, offset, decl_name, out);
+            for a in args {
+                collect_expr_bindings(&a.value, offset, decl_name, out);
+            }
+        }
+        ExprKind::Field { base, .. } => collect_expr_bindings(base, offset, decl_name, out),
+        ExprKind::List(items) | ExprKind::Tuple(items) => {
+            for it in items {
+                collect_expr_bindings(it, offset, decl_name, out);
+            }
+        }
+        ExprKind::Record(fields) => {
+            for (_, _, v) in fields {
+                collect_expr_bindings(v, offset, decl_name, out);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            collect_expr_bindings(base, offset, decl_name, out);
+            collect_expr_bindings(index, offset, decl_name, out);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_bindings(start, offset, decl_name, out);
+            collect_expr_bindings(end, offset, decl_name, out);
+        }
+        ExprKind::Unary { expr: inner, .. } => collect_expr_bindings(inner, offset, decl_name, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr_bindings(lhs, offset, decl_name, out);
+            collect_expr_bindings(rhs, offset, decl_name, out);
+        }
+        _ => {}
     }
 }
 
 /// カーソルの単語を最も近い束縛へ解決する (宣言箇所そのものも含む)。
 fn binding_at(file: &File, word: &str, word_start: usize) -> Option<BindingInfo> {
     let mut best: Option<BindingInfo> = None;
+    for item in &file.items {
+        if let Item::Const(c) = item {
+            let b = const_binding(c);
+            if b.name == word && b.span.start <= word_start {
+                best = Some(b);
+            }
+        }
+    }
     for item in &file.items {
         let Item::Decl(d) = item else { continue };
         let mut all = Vec::new();
@@ -2957,6 +3110,18 @@ fn infer_ty(
         ExprKind::Float(_) => Some("float".to_owned()),
         ExprKind::Str(_) | ExprKind::FString(_) => Some("str".to_owned()),
         ExprKind::Bool(_) => Some("bool".to_owned()),
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            let branch_ty = |b: &Block, seen: &mut Vec<usize>| {
+                b.trailing
+                    .as_ref()
+                    .and_then(|t| infer_ty(t, bindings, file, schema, aliases, depth + 1, seen))
+            };
+            branch_ty(then_block, seen).or_else(|| branch_ty(else_block, seen))
+        }
         ExprKind::Ident(name) => {
             let b = bindings.iter().rev().find(|b| &b.name == name)?;
             if seen.contains(&b.span.start) {
@@ -3301,6 +3466,16 @@ pub fn document_symbols(source: &str) -> Vec<DocumentSymbol> {
                     range_of(source, u.span.start, u.span.end),
                     range_of(source, s, e),
                     None,
+                    None,
+                ));
+            }
+            Item::Const(c) => {
+                out.push(make_symbol(
+                    c.name.clone(),
+                    SymbolKind::CONSTANT,
+                    range_of(source, c.span.start, c.span.end),
+                    range_of(source, c.name_span.start, c.name_span.end),
+                    c.ty.as_ref().map(fmt_type),
                     None,
                 ));
             }
