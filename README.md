@@ -443,7 +443,7 @@ recipes/
    | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
    | 列挙型（名前付き enum） | `enum` | プルダウン |
    | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、`list<color>` は色見本になります（画像リストは `@ui(file_list, media = "image")` と明示します） |
-   | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | テキスト＋カラーピッカー。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
+   | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | カラーピッカー（同梱 plugin `color-picker`。plugin directory に無い場合は hex テキスト入力）。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
    | `@ui(...)` ヒント付きパラメータ | 宣言型（種別は descriptor の `widget`） | ヒントで宣言した種別のコントロール（推定なし）。値は宣言型のまま使います（具体例: [examples/recipe_widgets.chanpuru](examples/recipe_widgets.chanpuru)、仕様: [docs/spec/language.md](docs/spec/language.md) §7.4） |
    | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str 等>` | 複数行テキスト / セグメント状のラジオボタン群 / チップ入力 |
    | `@ui(custom, plugin = "<id>", ...)` | 宣言型（任意） | ユーザー定義ウィジェット。実体は recipe-dir の `widgets/<id>.js` sidecar plugin で、値は宣言型のまま（prompt / workflow の形は不変）plugin が無い場合は直接編集できる入力欄にフォールバックします（設計: [docs/design/10-custom-widgets.md](docs/design/10-custom-widgets.md)、実例: [examples/custom_widget.chanpuru](examples/custom_widget.chanpuru) と [recipes/widgets/xy-curve.js](recipes/widgets/xy-curve.js)） |

@@ -3,6 +3,8 @@
 > ステータス: 基盤を実装済み (branch `feat/custom-widgets`)。
 > `@ui(custom, plugin = "...", ...)` + generate の JS plugin registry + sidecar 配信。
 > あわせて宣言的な新コントロール `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` を追加した。
+> plugin は利用者が plugin directory へ自分の意志でインストールしたものだけを
+> 実行する前提に固定し、recipe.json への埋め込みは却下した (§5)。
 > 前提資料: [`08-generate-widgets.md`](08-generate-widgets.md) (descriptor 仕様・
 > workflow 互換性)、[`03-json-format.md`](03-json-format.md) §4 (recipe)、
 > 規範: [`../spec/language.md`](../spec/language.md) §7.4。
@@ -109,6 +111,10 @@ ComfycWidgets.register("xy-curve", function mount(el, ctx) {
 違反時は警告を出して無視する。同一 id の再登録は後勝ち
 (開発中の差し替えを容易にするため。スクリプトはページ読み込み単位でキャッシュされる)。
 
+登録する値は mount 関数そのものか `{ mount, ... }` のエントリオブジェクト
+(追加の公開点を持つ場合。例: color-picker の `openPicker`、§11) のどちらでもよい。
+`ctx.api` はホスト API bridge で、詳細は §10。
+
 ### 3.1 値のドメイン = 宣言型の値
 
 plugin が扱う値は、**宣言した型の recipe レベルの値そのもの**であり、
@@ -172,28 +178,30 @@ v1 の配布単位は **sidecar JS ファイル**である:
 
 将来の拡張候補 (v1 では実装しない):
 
-- **recipe への埋め込み**: plugin ソースを recipe.json に同梱して
-  単体配布する。共有された JS の実行問題 (§5) があるため、
-  sandbox iframe + 明示オプトインが前提になる。descriptor 側の拡張は
-  `type.plugin` の横にソース参照を足す形で後付けできる見込み。
 - **ComfyUI 側カスタムノード JS の取り込み**: §2.1 の互換層を
   plugin API の上に実装する形 (値変換アダプタを plugin 側に持つ)。
   object_info の socketless widget (CURVE 等) への対応と一緒に検討する。
 
+なお **recipe.json への plugin 埋め込みは却下**である (2026-12-14 決定)。
+plugin は利用者が plugin directory へインストールしたものだけを実行対象とする (§5)。
+
 ## 5. 信頼とセキュリティ
 
-v1 の plugin は **generate ページのオリジンで、そのまま実行される**
+plugin は **generate ページのオリジンで、そのまま実行される**
 (`<script src>` で読み込む)。これは ComfyUI フロントエンドが
-カスタムノード JS を扱う方式と同等だが、信頼境界が異なる:
+カスタムノード JS を扱う方式と同等である。
 
-- sidecar ファイルは **operator が自分のディスクに置いた** ローカルファイル
-  (recipe-dir は `--recipe-dir` / `$COMFYC_RECIPE_DIR` で明示された範囲) である。
-  `.chanpuru` 群と同じく「置いた人のコード」という前提。
-- 一方、**recipe.json に埋め込まれた JS は信頼できない入力**として扱う。
-  そのため v1 では埋め込み配信を実装しない (§4)。
-  埋め込みを入れる場合は、sandbox 属性 (`allow-scripts` のみ、
-  `allow-same-origin` なし) の iframe 内で plugin API の
-  postMessage 版を動かし、ホスト側の値検証 (§3.2) と同じ境界を二重化する必要がある。
+信頼の前提 (2026-12-14 決定):
+
+- 実行対象は **利用者が自分の意志で plugin directory へインストールした
+  sidecar ファイルだけ**である (`widgets/<id>.js`。recipe-dir は
+  `--recipe-dir` / `$COMFYC_RECIPE_DIR` で明示された範囲)。
+  「置いた人のコード」であり、`.chanpuru` 群と同じ信頼水準として扱う。
+- **recipe.json への埋め込みは却下**する。recipe は配布・共有される成果物
+  (値のデータ) であり、開いただけで任意 JS が実行される経路を作らない。
+  plugin を必要とする recipe は、plugin 本体を利用者側のインストールに委ね、
+  無い場合はフォールバック入力で動作する (§3.3) のみが互換形になる。
+  このため sandbox iframe 等の「信頼できない JS を安全に実行する」仕組みは持たない。
 
 ホスト側の防御 (v1 で実装):
 
@@ -202,10 +210,9 @@ v1 の plugin は **generate ページのオリジンで、そのまま実行さ
 - `onChange` 値の kind 検証 (§3.2)。plugin がホストの入力要素へ
   直接書き込む経路は持たない
 
-plugin からホスト API (サーバプロキシ、画像取得、アップロード等) を呼ぶ
-橋渡しは v1 では **提供しない**。値の編集だけでは足りない widget
-(例: 画像上に描くマスクエディタ) は、まず `ctx` への読み取り専用
-プロパティ追加で段階的に広げる想定であり、汎用 `fetch` の露出は避ける。
+plugin へのホスト API bridge (§10) は、この信頼前提の下では sandbox ではなく
+「サーバ URL やホスト内部を知らなくて済む API 表面」として提供する。
+汎用 `fetch` の露出は引き続き行わない (対応先は既存プロキシに限る)。
 
 ## 6. 言語側の仕様
 
@@ -264,16 +271,84 @@ custom widget を導入しても次は変わらない:
 | `comfyc-typeck` | `@ui` の新種別・`custom` の引数検証 (CCP0317) |
 | `comfyc-emit` (`recipe.rs`) | descriptor への `plugin` / `options` と新種別の反映 |
 | `comfyc-web` (`recipes.rs`, `main.rs`) | `GET /api/generate/widgets` 一覧と `<id>.js` 配信 |
-| `comfyc-web` (`generate.js`) | `ComfycWidgets` レジストリ、script 読み込み、値検証、新コントロール (textarea / radio / tags / custom) の描画 |
+| `comfyc-web` (`generate.js`) | `ComfycWidgets` レジストリ、script 読み込み、値検証、新コントロール (textarea / radio / tags / custom) の描画、ホスト API bridge (§10)、色ピッカーの plugin への委譲 (§11) |
 | `recipes/widgets/xy-curve.js`, `examples/custom_widget.chanpuru` | plugin の実例 (canvas カーブエディタ) と宣言例。既定の recipe-dir (`./recipes`) からそのまま配信される |
+| `recipes/widgets/color-picker.js` | 色ピッカー (旧 generate ビルトイン) を plugin として同梱したもの (§11) |
 
 ## 9. 今後の拡張候補
 
-- plugin へのホスト API 橋渡し (画像プレビュー URL、入力ファイル一覧など。
-  値を編集するのに必要な読み取り操作から順に、postMessage 経由の許可制で)
-- recipe 埋め込み plugin (sandbox iframe 前提。§4/§5)
-- 既存ビルトインコントロール (色ピッカー等) の plugin への段階移行
-  (ホストと plugin の境界を API として固定するため)
+- ComfyUI 側カスタムノード JS の取り込み (§2.1 の互換層。値変換アダプタを plugin 側に持つ)
 - SOCKETLESS widget (CURVE 等 object 値) の言語表現と plugin の組み合わせ
   (値は宣言型のまま、という §7 の不変条件を保てる範囲で)
 - Editor での plugin 定義の補完・hover (現状は generate 画面のみが描画する)
+- ホスト API bridge の追加メソッド (アップロード、ノード詳細など。§10 の未提供分)
+
+なお recipe.json への plugin 埋め込みは却下済み (§4/§5) で、候補には含めない。
+
+## 10. ホスト API bridge (`ctx.api`) 詳細
+
+plugin は値の編集だけでは足りない場面 (画像ファイルを選ぶ、マスクを描く、
+選択肢をサーバから取り直す) のために、ホスト (comfyc-web) の既存プロキシへ
+接続する受け口を `ctx.api` として受け取る。§5 の信頼前提のため、
+これはアクセス制御ではなく API 表面の提供であり、plugin は内部の
+サーバ URL やエンドポイント名を知らなくて済む。
+
+### 10.1 v1 で提供するもの (実装済み)
+
+| メソッド | 戻り値 | 裏側の経路 | 想定用途 |
+|---|---|---|---|
+| `api.server()` | 現在の ComfyUI サーバ URL (末尾 `/` 除去) | generate ページのサーバ入力 | 画像 URL などを組み立てる前の基準値。mount 時の固定値ではなく関数にしたのは、サーバ入力を変更した後でも最新値が要るため |
+| `api.listInputFiles(kind)` | `Promise<string[]>` (ファイル名一覧) | `GET /api/generate/input-files?server=&kind=` (ホスト内部のキャッシュ取得を再利用) | ファイル選択系の custom widget (独自レイアウトのピッカー等)。`kind` は `image` / `audio` / `video` / `file` |
+| `api.comboOptions(className, inputName)` | `Promise<string[]>` (選択肢) | `GET /api/generate/combo-options?server=&class=&input=` | 実行時に決まる選択肢 (checkpoint 一覧など) を引くラジオ/ピッカー系 widget。失敗時は reject する (呼び出し側でフォールバックを決める) |
+| `api.viewUrl(filename, subfolder, type)` | `/api/view?...` の URL 文字列 | ComfyUI `/view` のホストプロキシ (Origin 403 回避の既存経路) | プレビュー画像を持つ widget (マスク/バウンディングエディタ、before/after 比較など)。ネットワークは行わず URL を組み立てるだけ |
+| `api.notify(message)` | なし | generate の status 行への表示 | plugin 側の警告・進捗の表示。ホストの DOM へ直接触らせないための受け口 |
+
+提供しないもの (v1 時点の意図的な非提供):
+
+- 汎用 `fetch` と任意 URL へのアクセス (対応先は上記の既存プロキシに限る)
+- ComfyUI への直接 POST (`/prompt` 投入、画像アップロード) — これらは生成フローと
+  履歴記録に結び付いているため、widget が勝手に行う経路は作らない。
+  ファイル選択 widget がアップロードも要る場合は、ホスト側の既存
+  Upload UI (file param のツール) と同じ操作を `api` の追加メソッドとして
+  明示的に足す形にする (汎用化しない)。
+
+### 10.2 将来の追加候補 (順序の目安)
+
+1. `api.nodeInfo(className)` — `/api/node` プロキシ経由でノードの入出力詳細
+   (型・範囲・tooltip)。DYNAMICCOMBO のサブ入力のような「選択で入力が変わる」
+   widget を plugin 側で描くために要る。読み取りのみ。
+2. `api.uploadImage({name, dataUrl})` またはファイル選択 widget 専用の
+   アップロード補助 — 画像を描いて書き出す widget (マスク等) が
+   `LoadImage` で読める名前を返すために要る。書き込みは ComfyUI の
+   入力フォルダへのアップロードに限定し、成功時のファイル名だけを返す。
+3. `api.theme` — panel / accent 等の CSS 変数値のスナップショット。
+   同一オリジン実行のためプラグインは自分で読めるが、LLM 生成時に
+   「ホストの見た目に寄せる」定型が欲しいならば提供する価値がある。
+4. 生成結果への参照 (`api.latestOutput()`) — 直前の生成画像を初期値にする
+   widget (img2img のマスク等)。履歴の既存データを返す読み取りのみとし、
+   実行 (submit) の権限は渡さない。
+
+いずれも「読み取りと、値 (ファイル名) を返す書き込み」に閉じ、
+prompt の構築・投入・履歴操作はホスト (generate 画面) の領分として残す。
+
+## 11. 色ピッカーの plugin 移行
+
+従来 generate 本体に組み込まれていた色ピッカー (Oklch 面 + 色相バー、
+円環+三角、RGB/HSL/Oklch/CMYK フィールド、Alpha、EyeDropper) を、
+同梱 plugin `recipes/widgets/color-picker.js` へ移行した。
+
+- popover の DOM 構築・描画・変換ヘルパーは plugin ファイルに自己完結。
+  スタイルはホストの `generate.css` が持つ `.colorPop*` / `.colorSwatchBtn` /
+  `.colorRow` クラスを利用する (v1 の plugin の単一の利用先がこのページであるため)。
+- plugin は2つの公開点を持つ: 単一色パラメータ用の `mount` と、
+  色見本 (`list<color>`) からポップオーバーを開く `openPicker(anchor, value, onPick)`。
+  登録はエントリオブジェクト形式 `{ mount, openPicker }` (§3)。
+- ホスト側の委譲規則: `color` 型パラメータ (種別 `color`) は、まず
+  `color-picker` plugin の mount を試み、成功したらフォールバックの
+  テキスト入力を隠す。plugin が無い (plugin directory 未インストール等)
+  場合は hex テキスト入力だけが残り、色見本のスウォッチのクリック時は
+  status で plugin 不在を案内する。`applyValues` (プリセット/履歴の再利用) への
+  追随は mount 済みインスタンスへの `setValue` で行う。
+- 値は従来通り正規化 hex とし、`.to_str` / `.to_int` の形式変換は不変。
+- これは「既存ビルトインを plugin API の上に実装し直す」第一弾であり、
+  次のビルトイン移行 (例: 画像ファイル選択の汎用化) の際も同じ委譲規則に倣う。

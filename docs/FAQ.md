@@ -447,6 +447,9 @@ plugin の実体は comfyc-web の recipe-dir 配下の `widgets/<id>.js`
 （ルート直下または Recipe 置き場直下）で、値は宣言型のままなので
 prompt.json / workflow.json の形は変わりません。plugin が見つからない
 場合は値を直接編集できる入力欄にフォールバックします。
+plugin は利用者が plugin directory へ自分の意志でインストールしたものだけを
+実行し、recipe.json への埋め込みはしません（共有される recipe を開いただけで
+JS が実行される経路を作らないため）。色ピッカーも同梱 plugin です。
 組み込みの新しい種別として `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` もあります。
 設計と plugin API は [10-custom-widgets.md](design/10-custom-widgets.md)、
 実例は [examples/custom_widget.chanpuru](../examples/custom_widget.chanpuru) と

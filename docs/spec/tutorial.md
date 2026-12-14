@@ -258,6 +258,7 @@ pub graph g(
 - 固定種別に無い描画が要る場合は `@ui(custom, plugin = "<id>", ...)` で
   ユーザー定義ウィジェットを指定できます。実体は generate ページで読み込まれる
   JS plugin (`widgets/<id>.js`) で、値は宣言型のままなので prompt の形は変わりません。
+  plugin は利用者が plugin directory へ入れたものだけが実行され、recipe への埋め込みはしません。
   plugin が無い環境では、値を直接編集できる入力欄が残ります。
   設計と API は [10-custom-widgets.md](../design/10-custom-widgets.md)、実例は
   [examples/custom_widget.chanpuru](../../examples/custom_widget.chanpuru) と

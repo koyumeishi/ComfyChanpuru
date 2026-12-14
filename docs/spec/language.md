@@ -286,6 +286,10 @@ recipe の `meta.description` として取り込まれる。空行や他コー�
 | `int` / `float` (範囲なし) / `seed` | 数値欄 |
 | `list<T>` | list 編集器 (要素型に応じた編集器) |
 
+色コントロールの描画は同梱 plugin `color-picker`
+(`recipes/widgets/color-picker.js`) が担う。plugin が無い環境では
+hex テキスト入力にフォールバックする (設計 10 §11)。
+
 ### 7.3 色
 
 `color` はプリミティブ型である。値は色文字列リテラルで書き、**定数文字列が色として
@@ -340,6 +344,8 @@ recipe の `meta.description` として取り込まれる。空行や他コー�
 - 宣言型への制限は無い (graph パラメータに宣言できる型なら何でもよい)。
 - 値は常に宣言型の recipe レベルの値であり、prompt / workflow の形は変わらない。
   plugin が無い環境では、値を直接編集できるフォールバック入力が使われる。
+- plugin は、利用者が plugin directory (`widgets/<id>.js`) へ自分の意志で
+  インストールしたものだけが実行される。recipe.json への plugin の埋め込みはしない。
 
 ```chanpuru
 pub graph g(

@@ -635,6 +635,26 @@ widget 入力の拡充として、固定種別に無いコントロールを JS 
   plugin へのホスト API 橋渡し (画像プレビュー等)、Editor での plugin 定義補完、
   recipe 埋め込み plugin。いずれも 10 §9 の拡張候補として残す。
 
+## plugin 前提の固定・ホスト API bridge・色ピッカー移行 (2026-12-14 追加)
+
+前節の基盤に対する決定と追随実装 (branch `feat/custom-widgets` 続き、設計:
+[`design/10-custom-widgets.md`](design/10-custom-widgets.md) §5/§10/§11):
+
+- **recipe 埋め込みは却下**: plugin は利用者が plugin directory へ自分の意志で
+  インストールしたものだけを実行する前提に固定した。共有される recipe を
+  開いただけで JS が実行される経路は作らない (sandbox iframe での埋め込みもしない)。
+- **ホスト API bridge (`ctx.api`) v1 を実装**: `server()` / `listInputFiles(kind)` /
+  `comboOptions(class, input)` / `viewUrl(file, subfolder, type)` / `notify(msg)`。
+  対応先は既存の comfyc-web プロキシに限定し、汎用 fetch と prompt 投入・
+  アップロードの権限は渡さない (追加候補は 10 §10.2)。
+- **色ピッカーを plugin へ移行**: generate 本体の popover 実装
+  (Oklch 面・円環+三角・RGB/HSL/Oklch/CMYK・Alpha・EyeDropper) を
+  `recipes/widgets/color-picker.js` へ抽出し、`{mount, openPicker}` エントリとして登録。
+  `color` 型パラメータはこの plugin の mount を試み、色見本は
+  `hostOpenColorPicker` 経由で `openPicker` に委譲する。plugin directory に
+  無い場合は hex テキスト入力へフォールバックする。ホスト側に残した色ヘルパーは
+  検証・スウォッチ表示用の最小限 (`parseColorString` / `hexOf` / `setColorSwatch`) のみ。
+
 ## 次の作業順序（提案）
 
 1. （完了）DYNAMICCOMBO/DYNAMICGROUP のサブ入力表現を取り込んだ
