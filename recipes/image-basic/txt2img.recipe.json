@@ -233,6 +233,7 @@
     {
       "node": "txt2img/SaveImage#0",
       "kind": "image",
+      "type": "IMAGE",
       "json_id": "txt2img/SaveImage#0"
     }
   ],
@@ -241,7 +242,7 @@
     "description": "テキストから画像を生成する基本グラフ (image-basic)。\n宣言パラメータは recipe.json の param となり、generate ページの\n入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。",
     "source_format": "comfyc-source/1",
     "source_filename": "txt2img.chanpuru",
-    "source_sha256": "sha256:2e3f2e06e2925e047166cd1432bd20ec73d4f81a5d4ecfb19ee430a33c85968f"
+    "source_sha256": "sha256:c404d87f89dfb7c3e2ff62a88e0745a8c6a15e4f0ad0837b7984bbadd2076455"
   },
   "source": {
     "format": "comfyc-source/1",
@@ -249,8 +250,8 @@
     "graph": "txt2img",
     "comfyc_version": "0.1.0",
     "schema_fingerprint": "sha256:bbe5cff144c9ef7617c01b1c41ab18716943fb06f6e53afd87348af08bcf78ff",
-    "source_sha256": "sha256:2e3f2e06e2925e047166cd1432bd20ec73d4f81a5d4ecfb19ee430a33c85968f",
-    "source_bytes": 1164,
-    "text": "use comfy.std as n;\n\n// テキストから画像を生成する基本グラフ (image-basic)。\n// 宣言パラメータは recipe.json の param となり、generate ページの\n// 入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。\npub graph txt2img(\n    prompt: str,\n    negative_prompt: str = \"blurry, low quality\",\n    steps: int = 20,\n    cfg: float = 7.0,\n    seed: seed = random,\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip);\n    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);\n    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = steps,\n        cfg = cfg,\n        sampler_name = \"euler\",\n        scheduler = \"normal\",\n        denoise = 1.0,\n    );\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    n.SaveImage(images = image, filename_prefix = \"txt2img\");\n    image\n}\n"
+    "source_sha256": "sha256:c404d87f89dfb7c3e2ff62a88e0745a8c6a15e4f0ad0837b7984bbadd2076455",
+    "source_bytes": 1166,
+    "text": "use comfy.nodes as n;\n\n// テキストから画像を生成する基本グラフ (image-basic)。\n// 宣言パラメータは recipe.json の param となり、generate ページの\n// 入力フォームになる (prompt / negative_prompt / steps / cfg / seed)。\npub graph txt2img(\n    prompt: str,\n    negative_prompt: str = \"blurry, low quality\",\n    steps: int = 20,\n    cfg: float = 7.0,\n    seed: seed = random,\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = negative_prompt, clip = ckpt.clip);\n    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);\n    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = steps,\n        cfg = cfg,\n        sampler_name = \"euler\",\n        scheduler = \"normal\",\n        denoise = 1.0,\n    );\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    n.SaveImage(images = image, filename_prefix = \"txt2img\");\n    image\n}\n"
   }
 }

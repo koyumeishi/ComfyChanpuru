@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 /// ユーザー定義ウィジェット基盤の確認用サンプル
 /// (docs/design/10-custom-widgets.md)。

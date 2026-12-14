@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const MESSY: &str = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
-const CANONICAL: &str = r#"use comfy.std as n;
+const MESSY: &str = "use comfy.nodes as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
+const CANONICAL: &str = r#"use comfy.nodes as n;
 
 pub graph g(a: str, b: int = 3) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "x");

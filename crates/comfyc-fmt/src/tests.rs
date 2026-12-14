@@ -16,7 +16,7 @@ fn record_literal_formats_inline() {
 
 #[test]
 fn comments_are_preserved_in_place() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 /// 2 パス txt2img の例
 pub graph txt2img(prompt: str) -> Image {
@@ -27,7 +27,7 @@ pub graph txt2img(prompt: str) -> Image {
     pos  // 末尾補足
 }
 "#;
-    let expected = r#"use comfy.std as n;
+    let expected = r#"use comfy.nodes as n;
 
 /// 2 パス txt2img の例
 pub graph txt2img(prompt: str) -> Image {
@@ -46,7 +46,7 @@ pub graph txt2img(prompt: str) -> Image {
 fn comments_survive_in_all_positions() {
     let src = concat!(
             "// ファイル冒頭\n",
-            "use comfy.std as n // 標準ノード\n",
+            "use comfy.nodes as n // 標準ノード\n",
             "\n",
             "pub graph g() -> Image {\n",
             "    // 最初の文の前\n",
@@ -156,8 +156,8 @@ fn let_is_required_and_type_hint_is_preserved() {
 
 #[test]
 fn messy_input_becomes_canonical() {
-    let src = "use comfy.std as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
-    let expected = r#"use comfy.std as n;
+    let src = "use comfy.nodes as n\npub graph g( a:str,b:int=3 )->Image{ckpt=n.CheckpointLoaderSimple(ckpt_name=\"x\") image=n.VAEDecode(samples=ckpt.clip,vae=ckpt.vae) image}";
+    let expected = r#"use comfy.nodes as n;
 
 pub graph g(a: str, b: int = 3) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "x");
@@ -168,7 +168,7 @@ pub graph g(a: str, b: int = 3) -> Image {
     assert_eq!(fmt(src), expected);
 }
 
-const SAMPLE: &str = r#"use comfy.std as n;
+const SAMPLE: &str = r#"use comfy.nodes as n;
 
 /// 2 パス txt2img
 pub graph txt2img(

@@ -102,11 +102,122 @@ fn test_schema() -> SchemaSet {
                 "expression": ["STRING", {"default": "a + b"}],
                 "values": ["COMFY_AUTOGROW_V3", {"template": {
                     "input": {"required": {}, "optional": {"value": ["FLOAT,INT,BOOLEAN", {}]}},
-                    "names": ["a", "b"], "min": 1
+                    "names": ["a", "b", "c"], "min": 1
                 }}]
             }},
             "output": ["FLOAT", "INT", "BOOLEAN"],
             "output_name": ["FLOAT", "INT", "BOOL"]
+        },
+        "StringConcatenate": {
+            "input": { "required": {
+                "string_a": ["STRING", {"multiline": true}],
+                "string_b": ["STRING", {"multiline": true}],
+                "delimiter": ["STRING", {"default": "", "multiline": false}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "StringFormat": {
+            "input": { "required": {
+                "values": ["COMFY_AUTOGROW_V3", {"template": {
+                    "input": {"required": {}, "optional": {"value": ["*", {}]}},
+                    "names": ["a", "b", "c"], "min": 0
+                }}],
+                "f_string": ["STRING", {"default": "{a}", "multiline": true}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "StringSubstring": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "start": ["INT", {"default": 0}],
+                "end": ["INT", {"default": 10}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "StringLength": {
+            "input": { "required": { "string": ["STRING", {"multiline": true}] } },
+            "output": ["INT"],
+            "output_name": ["length"]
+        },
+        "StringTrim": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "mode": [["Both", "Left", "Right"]]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "CaseConverter": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "mode": [["UPPERCASE", "lowercase", "Capitalize", "Title Case"]]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "StringReplace": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "find": ["STRING", {"multiline": true}],
+                "replace": ["STRING", {"multiline": true}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "StringContains": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "substring": ["STRING", {"multiline": true}],
+                "case_sensitive": ["BOOLEAN", {"default": true}]
+            }},
+            "output": ["BOOLEAN"],
+            "output_name": ["contains"]
+        },
+        "StringCompare": {
+            "input": { "required": {
+                "string_a": ["STRING", {"multiline": true}],
+                "string_b": ["STRING", {"multiline": true}],
+                "mode": [["Starts With", "Ends With", "Equal"]],
+                "case_sensitive": ["BOOLEAN", {"default": true}]
+            }},
+            "output": ["BOOLEAN"],
+            "output_name": ["BOOLEAN"]
+        },
+        "RegexMatch": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "regex_pattern": ["STRING", {"multiline": true}],
+                "case_insensitive": ["BOOLEAN", {"default": true}],
+                "multiline": ["BOOLEAN", {"default": false}],
+                "dotall": ["BOOLEAN", {"default": false}]
+            }},
+            "output": ["BOOLEAN"],
+            "output_name": ["matches"]
+        },
+        "RegexExtract": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "regex_pattern": ["STRING", {"multiline": true}],
+                "mode": [["First Match", "All Matches", "First Group", "All Groups"]],
+                "case_insensitive": ["BOOLEAN", {"default": true}],
+                "multiline": ["BOOLEAN", {"default": false}],
+                "dotall": ["BOOLEAN", {"default": false}],
+                "group_index": ["INT", {"default": 1}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
+        },
+        "RegexReplace": {
+            "input": { "required": {
+                "string": ["STRING", {"multiline": true}],
+                "regex_pattern": ["STRING", {"multiline": true}],
+                "replace": ["STRING", {"multiline": true}]
+            }},
+            "output": ["STRING"],
+            "output_name": ["STRING"]
         },
         "LoraLoader": {
             "input": { "required": {
@@ -161,7 +272,7 @@ fn nodes_of<'a>(graph: &'a Graph, class: &str) -> Vec<&'a Node> {
     graph.nodes.iter().filter(|n| n.class == class).collect()
 }
 
-const TXT2IMG: &str = r#"use comfy.std as n;
+const TXT2IMG: &str = r#"use comfy.nodes as n;
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -255,7 +366,7 @@ fn lowers_txt2img_shape() {
 
 #[test]
 fn refined_param_range_and_list_element_are_kept() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(
     width: int<64..2048> = 512,
@@ -287,7 +398,7 @@ pub graph g(
 #[test]
 fn unchecked_param_ty_string_unwraps_inner_type() {
     // Unchecked<T> は内側の型名で recipe へ記録される。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(steps: Unchecked<int> = 0, scale: Unchecked<float> = 1.5) -> Image {
     let latent = n.EmptyLatentImage(width = steps, height = 512, batch_size = 1);
@@ -305,7 +416,7 @@ pub graph g(steps: Unchecked<int> = 0, scale: Unchecked<float> = 1.5) -> Image {
 
 #[test]
 fn cse_merges_identical_calls() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -350,7 +461,7 @@ pub graph g() -> Image {
 #[test]
 fn no_cse_attr_keeps_duplicates() {
     let src = r##"
-use comfy.std as n;
+use comfy.nodes as n;
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let a = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
@@ -377,7 +488,7 @@ pub graph g() -> Image {
 fn return_image_without_sink_gets_auto_preview() {
     // SaveImage のような出力ノード呼び出しが無くても、戻り値が IMAGE なら
     // PreviewImage が自動シンクとして合成される (冗長な SaveImage 不要)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -407,7 +518,7 @@ pub graph g() -> Image {
 #[test]
 fn return_matchtype_image_without_sink_gets_auto_preview() {
     // COMFY_MATCHTYPE_V3 の出力でも、入力リンクから IMAGE と解決できれば自動シンクする。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -431,7 +542,7 @@ pub graph g() -> Image {
 #[test]
 fn return_list_image_without_sink_gets_auto_preview_per_element() {
     // `list<Image>` の戻り値は要素ごとに PreviewImage が合成され、複数画像の出力になる。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> list<Image> {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -456,7 +567,7 @@ pub graph g() -> list<Image> {
 #[test]
 fn return_record_without_sink_gets_auto_preview_per_field() {
     // record 戻り値はフィールドごとにシンクされ、IMAGE フィールドだけが Preview になる。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -487,7 +598,7 @@ pub graph g() {
 #[test]
 fn tuple_positional_access_lowering() {
     // `(a, b).0` は先頭要素を指す (Rust 流の位置アクセス)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -510,7 +621,7 @@ pub graph g() -> Image {
 
 #[test]
 fn tuple_return_gets_auto_preview_per_element() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -531,7 +642,7 @@ pub graph g() {
 #[test]
 fn list_index_lowering() {
     // `xs[1]` はリストの2番目の要素を指す。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -558,7 +669,7 @@ pub graph g() -> Image {
 
 #[test]
 fn unreachable_nodes_are_pruned_with_ccp0402() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -580,7 +691,7 @@ pub graph g() -> Image {
 
 #[test]
 fn bypass_returns_pass_through_handle() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -611,7 +722,7 @@ pub graph g() -> Image {
 
 #[test]
 fn const_arithmetic_folds_in_lowering() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 fn doubled(x: int) -> int {
     x * 2
@@ -681,7 +792,7 @@ pub graph g() -> Image {
 
 #[test]
 fn const_arithmetic_failure_is_ccp0316_in_lowering() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -698,8 +809,8 @@ pub graph g() -> Image {
     );
 }
 
-const MATH_RUNTIME_SRC: &str = r#"use comfy.std as n;
-use comfy.math as math;
+const MATH_RUNTIME_SRC: &str = r#"use comfy.nodes as n;
+use math;
 
 pub graph g(width: int = 512) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -879,6 +990,280 @@ fn math_without_expression_node_in_schema_is_ccp0503() {
     assert!(
         diags.iter().any(|d| d.code == "CCP0503"),
         "missing ComfyMathExpression must be CCP0503, got {diags:?}"
+    );
+}
+
+#[test]
+fn math_expanded_runtime_result_slots() {
+    // sqrt(int) は FLOAT スロット (0) へリンクされる。
+    let src = MATH_RUNTIME_SRC
+        .replace("width: int = 512", "width: float = 512.0")
+        .replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = math.floor(a = math.sqrt(a = width))",
+        );
+    let (graph, diags) = lower(&src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let sqrt_node = nodes_of(&graph, "ComfyMathExpression")
+        .into_iter()
+        .find(|n| n.inputs["expression"] == InputValue::Const(ConstValue::Str("sqrt(a)".into())))
+        .expect("sqrt node");
+    assert_eq!(
+        sqrt_node.inputs["values.a"],
+        InputValue::Param { index: 0, format: None }
+    );
+    // floor は INT スロット (1) へリンクされる。
+    let latent = node(&graph, "EmptyLatentImage");
+    match &latent.inputs["width"] {
+        InputValue::Link { node, slot } => {
+            assert!(node.contains("ComfyMathExpression"), "{node}");
+            assert_eq!(*slot, 1);
+        }
+        other => panic!("width must link to math node INT output, got {other:?}"),
+    }
+    // clamp は values.c まで渡す。
+    let src2 = MATH_RUNTIME_SRC.replace(
+        "math.add(a = width, b = 768)",
+        "math.clamp(a = width, b = 64, c = 768)",
+    );
+    let (graph2, diags2) = lower(&src2);
+    assert!(diags2.is_empty(), "{diags2:?}");
+    let clamp_node = node(&graph2, "ComfyMathExpression");
+    assert_eq!(
+        clamp_node.inputs["expression"],
+        InputValue::Const(ConstValue::Str("min(max(a, b), c)".into()))
+    );
+    assert_eq!(
+        clamp_node.inputs["values.c"],
+        InputValue::Const(ConstValue::Int(768))
+    );
+}
+
+#[test]
+fn math_gcd_runtime_is_ccp0314_without_node() {
+    // gcd は定数専用: 実行時オペランドではノードを作らず CCP0314。
+    let src = MATH_RUNTIME_SRC.replace(
+        "math.add(a = width, b = 768)",
+        "math.gcd(a = width, b = 768)",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0314"),
+        "runtime gcd must be CCP0314, got {diags:?}"
+    );
+    assert_eq!(nodes_of(&graph, "ComfyMathExpression").len(), 0);
+}
+
+const STRING_RUNTIME_SRC: &str = r#"use comfy.nodes as n;
+use string;
+
+pub graph g(prompt: str = "cat") -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let sampled = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+
+#[test]
+fn string_runtime_trim_emits_node() {
+    let (graph, diags) = lower(STRING_RUNTIME_SRC);
+    assert!(diags.is_empty(), "{diags:?}");
+    let trim = node(&graph, "StringTrim");
+    assert_eq!(
+        trim.inputs["string"],
+        InputValue::Param { index: 0, format: None }
+    );
+    // mode の既定値が補完される。
+    assert_eq!(
+        trim.inputs["mode"],
+        InputValue::Const(ConstValue::Str("Both".into()))
+    );
+    let enc = node(&graph, "CLIPTextEncode");
+    match &enc.inputs["text"] {
+        InputValue::Link { node, slot } => {
+            assert!(node.contains("StringTrim"), "{node}");
+            assert_eq!(*slot, 0);
+        }
+        other => panic!("text must link to StringTrim, got {other:?}"),
+    }
+}
+
+#[test]
+fn string_const_operands_fold_without_node() {
+    let src = STRING_RUNTIME_SRC.replace(
+        "string.trim(string = prompt)",
+        "string.trim(string = \"  cat  \")",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(nodes_of(&graph, "StringTrim").len(), 0);
+    let enc = node(&graph, "CLIPTextEncode");
+    assert_eq!(
+        enc.inputs["text"],
+        InputValue::Const(ConstValue::Str("cat".into()))
+    );
+}
+
+#[test]
+fn string_format_runtime_values_expand_to_autogrow() {
+    let src = STRING_RUNTIME_SRC.replace(
+        "filename_prefix = \"x\"",
+        "filename_prefix = string.format(f_string = \"{a}_{b}\", values = [\"x\", prompt])",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let fmt = node(&graph, "StringFormat");
+    assert_eq!(
+        fmt.inputs["f_string"],
+        InputValue::Const(ConstValue::Str("{a}_{b}".into()))
+    );
+    assert_eq!(
+        fmt.inputs["values.a"],
+        InputValue::Const(ConstValue::Str("x".into()))
+    );
+    assert_eq!(
+        fmt.inputs["values.b"],
+        InputValue::Param { index: 0, format: None }
+    );
+    let save = node(&graph, "SaveImage");
+    match &save.inputs["filename_prefix"] {
+        InputValue::Link { node, slot } => {
+            assert!(node.contains("StringFormat"), "{node}");
+            assert_eq!(*slot, 0);
+        }
+        other => panic!("prefix must link to StringFormat, got {other:?}"),
+    }
+}
+
+#[test]
+fn string_join_runtime_chain_and_const_fold() {
+    // 要素が実行時でも StringConcatenate チェーンへ低下する。
+    let src = STRING_RUNTIME_SRC.replace(
+        "filename_prefix = \"x\"",
+        "filename_prefix = string.join(values = [prompt, \"tail\"], delimiter = \"-\")",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let cat = node(&graph, "StringConcatenate");
+    assert_eq!(
+        cat.inputs["string_a"],
+        InputValue::Param { index: 0, format: None }
+    );
+    assert_eq!(
+        cat.inputs["string_b"],
+        InputValue::Const(ConstValue::Str("tail".into()))
+    );
+    assert_eq!(
+        cat.inputs["delimiter"],
+        InputValue::Const(ConstValue::Str("-".into()))
+    );
+    // 定数リストは fold され、ノードは生えない。
+    let src2 = STRING_RUNTIME_SRC.replace(
+        "filename_prefix = \"x\"",
+        "filename_prefix = string.join(values = [\"a\", \"b\"])",
+    );
+    let (graph2, diags2) = lower(&src2);
+    assert!(diags2.is_empty(), "{diags2:?}");
+    assert_eq!(nodes_of(&graph2, "StringConcatenate").len(), 0);
+    let save2 = node(&graph2, "SaveImage");
+    assert_eq!(
+        save2.inputs["filename_prefix"],
+        InputValue::Const(ConstValue::Str("a, b".into()))
+    );
+}
+
+#[test]
+fn string_regex_runtime_only_emits_node_with_replace_input_name() {
+    let src = STRING_RUNTIME_SRC.replace(
+        "filename_prefix = \"x\"",
+        "filename_prefix = string.regex_replace(string = prompt, regex_pattern = \"a\", replacement = \"b\", count = 2)",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let re_node = node(&graph, "RegexReplace");
+    // replacement 引数はノード入力 `replace` へ写像される。
+    assert_eq!(
+        re_node.inputs["replace"],
+        InputValue::Const(ConstValue::Str("b".into()))
+    );
+    assert_eq!(
+        re_node.inputs["count"],
+        InputValue::Const(ConstValue::Int(2))
+    );
+    assert_eq!(
+        re_node.inputs["string"],
+        InputValue::Param { index: 0, format: None }
+    );
+}
+
+#[test]
+fn string_without_node_in_schema_is_ccp0503() {
+    // StringTrim を含まないスキーマでは実行時 string は CCP0503。
+    let schema = comfyc_schema::normalize_object_info(&json!({
+        "CheckpointLoaderSimple": {
+            "input": { "required": {
+                "ckpt_name": ["COMBO", {"options": ["v1-5-pruned-emaonly.safetensors"]}]
+            }},
+            "output": ["MODEL", "CLIP", "VAE"],
+            "output_name": ["MODEL", "CLIP", "VAE"]
+        },
+        "CLIPTextEncode": {
+            "input": { "required": {
+                "text": ["STRING", {"multiline": true, "default": ""}],
+                "clip": ["CLIP", {}]
+            }},
+            "output": ["CONDITIONING"],
+            "output_name": ["CONDITIONING"]
+        },
+        "EmptyLatentImage": {
+            "input": { "required": {
+                "width": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                "height": ["INT", {"default": 512, "min": 16, "max": 16384}],
+                "batch_size": ["INT", {"default": 1, "min": 1, "max": 4096}]
+            }},
+            "output": ["LATENT"],
+            "output_name": ["LATENT"]
+        },
+        "VAEDecode": {
+            "input": { "required": {
+                "samples": ["LATENT", {}],
+                "vae": ["VAE", {}]
+            }},
+            "output": ["IMAGE"],
+            "output_name": ["IMAGE"]
+        },
+        "SaveImage": {
+            "input": {
+                "required": { "images": ["IMAGE", {}] },
+                "optional": { "filename_prefix": ["STRING", {"default": "ComfyUI"}] }
+            },
+            "output": [],
+            "output_name": [],
+            "output_node": true
+        }
+    }));
+    let (file, parse_diags) = comfyc_syntax::parse_source(STRING_RUNTIME_SRC);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let (_graph, diags) = lower_file(&file, &schema, None);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0503"),
+        "missing StringTrim must be CCP0503, got {diags:?}"
     );
 }
 
@@ -1115,7 +1500,7 @@ fn bool_param_if_compound_condition_and_alias() {
 fn dynamiccombo_dotted_subs_lower_to_flat_keys() {
     // ドット付き kwarg は平坦ドットキーになり、autogrow 子は展開され、
     // 入れ子 DYNAMICCOMBO の子も解決される。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let out = n.DynExtender(
@@ -1164,7 +1549,7 @@ pub graph g() {
 
 #[test]
 fn dynamicgroup_rows_lower_to_indexed_keys() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let m = n.LoraLoader(

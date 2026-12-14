@@ -735,7 +735,7 @@ fn recipe_merges_widget_and_declared_ranges() {
     assert_eq!(cfg["type"]["step"], json!(0.1));
 }
 
-const SAMPLE_SOURCE: &str = r#"use comfy.std as n;
+const SAMPLE_SOURCE: &str = r#"use comfy.nodes as n;
 
 // SDXL txt2img のサンプル。
 /// 2行目。

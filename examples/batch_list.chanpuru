@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 /// list<IMAGE> とバッチ IMAGE の相互変換例。
 /// - list -> batch: BatchImagesNode の autogrow 入力へ list リテラルを渡す

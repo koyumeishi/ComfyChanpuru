@@ -31,7 +31,7 @@ fn unique_data_dir() -> std::path::PathBuf {
     ))
 }
 
-const EXAMPLE_SOURCE: &str = r#"use comfy.std as n;
+const EXAMPLE_SOURCE: &str = r#"use comfy.nodes as n;
 
 pub graph classical_upscale() -> Image {
     let img = n.LoadImage(image = "cfl_test.png");
@@ -462,7 +462,7 @@ fn app_check_compile_format_endpoints() {
     );
 
     // 不正なノード名は診断 (コード + 行列つき) が返る
-    let bad = r#"{"source":"use comfy.std as n\npub graph g() -> Image {\n    n.SaveImage(images = n.NoSuchNode(), filename_prefix = \"x\")\n}\n"}"#;
+    let bad = r#"{"source":"use comfy.nodes as n\npub graph g() -> Image {\n    n.SaveImage(images = n.NoSuchNode(), filename_prefix = \"x\")\n}\n"}"#;
     let resp = app.post_json("/api/check", bad);
     assert!(resp.contains("200"), "bad check response: {resp}");
     let b = json_body(&resp);
@@ -737,7 +737,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
     }
 
     // completion: `n.` の後にクラス名候補 (KSampler) が来る
-    let src = "use comfy.std as n\npub graph g() { let x = n.KS";
+    let src = "use comfy.nodes as n\npub graph g() { let x = n.KS";
     let body = serde_json::json!({"source": src, "offset": src.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "completion response: {resp}");
@@ -749,7 +749,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
     assert!(b.contains("\"kind\":\"class\""), "class kind: {b}");
 
     // completion: 呼び出し内では引数名候補
-    let src2 = "use comfy.std as n\npub graph g() { let x = n.KSampler(";
+    let src2 = "use comfy.nodes as n\npub graph g() { let x = n.KSampler(";
     let body = serde_json::json!({"source": src2, "offset": src2.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
     assert!(resp.contains("200"), "arg completion response: {resp}");
@@ -957,7 +957,7 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     .expect("write README");
     std::fs::write(
         recipe_dir.join("txt2img.chanpuru"),
-        "use comfy.std as n;\n\n// テスト用グラフ。\n// 2行目の説明。\npub graph txt2img(scale: float = 2.0) -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = scale);\n    n.SaveImage(images = up, filename_prefix = \"testpack\");\n    up\n}\n",
+        "use comfy.nodes as n;\n\n// テスト用グラフ。\n// 2行目の説明。\npub graph txt2img(scale: float = 2.0) -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = scale);\n    n.SaveImage(images = up, filename_prefix = \"testpack\");\n    up\n}\n",
     )
     .expect("write txt2img");
     // コンパイルできないエントリも一覧から落とさず error つきで残る。
@@ -1138,7 +1138,7 @@ fn app_completion_with_non_boundary_offset_does_not_crash_server() {
     // features.rs が char boundary panic でプロセスごと落ちていた。
     let mut app = App::spawn();
     let src = r"// 画像を拡大とか・日本語コメントです
-use comfy.std as n;
+use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KS;
@@ -1177,7 +1177,7 @@ fn app_member_completion_suggests_fields_and_methods() {
     // `.` の後のメンバー補完 (color のメソッド / ノード出力フィールド) と
     // `.to_str(fmt = ...)` の形式名候補が /api/completion 経由で返る。
     let mut app = App::spawn();
-    let src = "use comfy.std as n\npub graph g(tint: color = \"#ffffff\") { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\"); let a = tint. }";
+    let src = "use comfy.nodes as n\npub graph g(tint: color = \"#ffffff\") { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m.safetensors\"); let a = tint. }";
     let offset = src.find("tint.").unwrap() + 5;
     let body = serde_json::json!({"source": src, "offset": offset}).to_string();
     let resp = app.post_json("/api/completion", &body);
@@ -1248,7 +1248,7 @@ fn app_hover_definition_upload_chain_and_combo_endpoints() {
     let enc = comfy.replace(':', "%3A").replace('/', "%2F");
 
     // hover: クラス名上でノード情報の markdown が返る
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KSampler(seed = 1);
@@ -1276,7 +1276,7 @@ pub graph g() {
     assert!(b.contains("KSampler"), "hover markdown at token head: {b}");
 
     // definition: パラメータ使用箇所から宣言へジャンプできる
-    let src2 = r"use comfy.std as n;
+    let src2 = r"use comfy.nodes as n;
 
 pub graph g(prompt: str) {
     let t = n.CLIPTextEncode(text = prompt, clip = ckpt);
@@ -1357,7 +1357,7 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     // 置き場として認識されるには .chanpuru が 1 件要る。
     std::fs::write(
         pack_dir.join("txt2img.chanpuru"),
-        "use comfy.std as n;\n\npub graph txt2img() -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    n.SaveImage(images = img.image, filename_prefix = \"testpack\");\n    img.image\n}\n",
+        "use comfy.nodes as n;\n\npub graph txt2img() -> Image {\n    let img = n.LoadImage(image = \"example.png\");\n    n.SaveImage(images = img.image, filename_prefix = \"testpack\");\n    img.image\n}\n",
     )
     .expect("write recipe");
     // id 形式に合わないファイルは一覧にも載らない。
@@ -1437,13 +1437,13 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     std::fs::create_dir_all(&proj).expect("create project dir");
     std::fs::write(
         proj.join("image_ops.chanpuru"),
-        "use comfy.std as n;\n\npub fn scale_by(img: Image, factor: float) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = factor)\n}\n",
+        "use comfy.nodes as n;\n\npub fn scale_by(img: Image, factor: float) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = factor)\n}\n",
     )
     .expect("write library");
     let proj_str = proj.to_string_lossy().into_owned();
 
     // バッファ (エントリ) のソース。ライブラリを use している。
-    let entry = "use comfy.std as n;\nuse image_ops as ops;\n\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"cfl_test.png\");\n    let up = ops.scale_by(img = img.image, factor = 2.0);\n    n.SaveImage(images = up, filename_prefix = \"web_multi\");\n    up\n}\n";
+    let entry = "use comfy.nodes as n;\nuse image_ops as ops;\n\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"cfl_test.png\");\n    let up = ops.scale_by(img = img.image, factor = 2.0);\n    n.SaveImage(images = up, filename_prefix = \"web_multi\");\n    up\n}\n";
 
     // プロジェクト未指定では CCP0204 (モジュールを読めない案内) になる。
     let body = serde_json::json!({ "source": entry }).to_string();
@@ -1502,7 +1502,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // ライブラリ内エラーは external 診断としてファイル名つきで返る。
     std::fs::write(
         proj.join("bad_ops.chanpuru"),
-        "use comfy.std as n;\n\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
+        "use comfy.nodes as n;\n\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
     )
     .expect("write bad library");
     let entry_bad = entry.replace("image_ops as ops", "bad_ops as ops").replace(

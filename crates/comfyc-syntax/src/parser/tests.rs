@@ -1,7 +1,7 @@
 use super::*;
 
 const SAMPLE: &str = r##"
-use comfy.std as n;
+use comfy.nodes as n;
 
 /// 2 パス txt2img
 pub graph txt2img(
@@ -58,7 +58,7 @@ fn arg_value<'a>(args: &'a [Arg], name: &str) -> &'a Expr {
 fn dotted_arg_name_parses_as_single_name() {
     // DYNAMICCOMBO サブ入力用のドット付き kwarg 名 (`size_mode.width`) と
     // 通常のフィールドアクセス値 (`ckpt.model`) が混在する場合の切り分け。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m.safetensors");
     let out = n.GLSLShader(size_mode.width = 512, size_mode.height = 256,
@@ -99,7 +99,7 @@ pub graph g() {
 #[test]
 fn dotted_arg_name_with_index_segment_parses() {
     // DYNAMICGROUP の行フィールド (`loras.0.lora_name`) の数値セグメント。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 pub graph g() {
     let out = n.LoadLoraModel(loras.0.lora_name = "a.safetensors", loras.0.strength = 0.8, loras.10.enabled = true);
     out
@@ -134,7 +134,7 @@ fn parses_design_sample_without_diagnostics() {
     // use 宣言
     match &file.items[0] {
         Item::Use(u) => {
-            assert_eq!(u.path, vec!["comfy", "std"]);
+            assert_eq!(u.path, vec!["comfy", "nodes"]);
             assert_eq!(u.alias.as_deref(), Some("n"));
         }
         other => panic!("first item must be Use, got {other:?}"),
@@ -376,7 +376,7 @@ fn hex_int_literals_parse() {
 #[test]
 fn bare_statement_span_starts_at_statement() {
     // 裸の式文の span は前行のトリビアを含まず、文自身から始まる。
-    let src = "use comfy.std as n;\n\npub graph g() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    n.SaveImage(images = img.image);\n    img.image\n}\n";
+    let src = "use comfy.nodes as n;\n\npub graph g() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    n.SaveImage(images = img.image);\n    img.image\n}\n";
     let (file, diags) = crate::parse_source(src);
     assert!(diags.is_empty(), "{diags:?}");
     let decl = the_decl(&file);

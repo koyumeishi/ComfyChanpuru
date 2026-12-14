@@ -152,7 +152,7 @@ fn official_glsl_templates_generate_workflow() {
 
         // 1) template 通りの選択で生成できる (from_input はサブ入力なし)。
         let src = format!(
-            "use comfy.std as n;\n\
+            "use comfy.nodes as n;\n\
              pub graph g() {{\n    \
              let img = n.LoadImage(image = \"cfl_test.png\");\n    \
              let out = n.GLSLShader(fragment_shader = {}, size_mode = \"from_input\", images = [img.image]);\n    \
@@ -181,7 +181,7 @@ fn official_glsl_templates_generate_workflow() {
 
         // 2) custom 選択ではサブ入力がドットキーになり、workflow 値も親キーの直後に並ぶ。
         let src_custom = format!(
-            "use comfy.std as n;\n\
+            "use comfy.nodes as n;\n\
              pub graph g() {{\n    \
              let img = n.LoadImage(image = \"cfl_test.png\");\n    \
              let out = n.GLSLShader(fragment_shader = {}, size_mode = \"custom\", size_mode.width = 640, size_mode.height = 480, images = [img.image]);\n    \
@@ -252,7 +252,7 @@ fn official_resize_templates_generate_workflow() {
             sub_args.push_str(&format!("resize_type.{sub} = {}, ", lit(&widgets[1 + j])));
         }
         let src = format!(
-            "use comfy.std as n;\n\
+            "use comfy.nodes as n;\n\
              pub graph g() {{\n    \
              let img = n.LoadImage(image = \"cfl_test.png\");\n    \
              let out = n.ResizeImageMaskNode(input = img.image, resize_type = {}, {sub_args}scale_method = {});\n    \

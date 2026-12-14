@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // UI確認用ショーケース: generate ページのコントロールを一通り確認するための例です。
 // コンパイル成果物 (ui_showcase.recipe.json) を generate に読み込むと、

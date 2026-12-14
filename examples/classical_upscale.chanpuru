@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 古典的画像処理だけのグラフ (モデル不要・CPU実行用)。
 // 入力は ComfyUI/input/cfl_test.png (16x16 グラデーション)。

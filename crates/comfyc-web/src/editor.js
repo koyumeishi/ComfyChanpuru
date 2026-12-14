@@ -3,7 +3,7 @@ const sourceEl = $('source');
 const gutterEl = $('gutter');
 
 const SAMPLE = [
-  'use comfy.std as n;',
+  'use comfy.nodes as n;',
   '',
   '// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)',
   'pub graph classical_upscale() -> Image {',

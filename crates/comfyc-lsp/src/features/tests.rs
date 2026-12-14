@@ -48,7 +48,7 @@ fn completion_tolerates_non_boundary_and_utf16_offsets() {
     // UTF-16 単位のオフセット (旧 Web editor の selectionStart そのまま) が
     // 来ても panic しないこと (2026-12-10 の実機パニック再発防止)。
     let src = r"// 画像を拡大とか・日本語コメントです
-use comfy.std as n;
+use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KS;
@@ -73,7 +73,7 @@ pub graph g() {
 
 #[test]
 fn completes_classes_after_alias_dot() {
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KS;
@@ -87,17 +87,21 @@ pub graph g() {
 #[test]
 fn completes_math_library_functions_and_args() {
     let schema = test_schema();
-    let src = "use comfy.math as math\npub graph g(width: int = 512) { let x = math. }";
+    let src = "use math\npub graph g(width: int = 512) { let x = math. }";
     let offset = src.rfind("math.").unwrap() + 5;
     let items = completion_items(src, offset, Some(&schema));
     let got = labels(&items);
     assert!(got.contains(&"add"), "{got:?}");
     assert!(got.contains(&"mul"), "{got:?}");
     assert!(got.contains(&"neg"), "{got:?}");
+    // 拡充された関数も候補に出る。
+    assert!(got.contains(&"sqrt"), "{got:?}");
+    assert!(got.contains(&"clamp"), "{got:?}");
+    assert!(got.contains(&"gcd"), "{got:?}");
     assert!(!got.contains(&"KSampler"), "{got:?}");
 
     // 引数名位置では a/b が候補に出る。
-    let src2 = "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(";
+    let src2 = "use math\npub graph g(width: int = 512) { let x = math.add(";
     let items2 = completion_items(src2, src2.len(), Some(&schema));
     let got2 = labels(&items2);
     assert!(got2.contains(&"a"), "{got2:?}");
@@ -105,14 +109,48 @@ fn completes_math_library_functions_and_args() {
 
     // neg は a だけ提案される (a 使用済みの次引数位置では候補無し)。
     let src3 =
-        "use comfy.math as math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
+        "use math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
     let items3 = completion_items(src3, src3.len(), Some(&schema));
     assert!(labels(&items3).is_empty(), "{:?}", labels(&items3));
 }
 
 #[test]
+fn completes_string_library_functions_and_args() {
+    let schema = test_schema();
+    let src = "use string\npub graph g(prompt: str = \"x\") { let y = string. }";
+    let offset = src.rfind("string.").unwrap() + 7;
+    let items = completion_items(src, offset, Some(&schema));
+    let got = labels(&items);
+    assert!(got.contains(&"trim"), "{got:?}");
+    assert!(got.contains(&"contains"), "{got:?}");
+    assert!(got.contains(&"regex_match"), "{got:?}");
+    assert!(got.contains(&"join"), "{got:?}");
+    assert!(!got.contains(&"KSampler"), "{got:?}");
+
+    // 引数名位置では定義表のパラメータが候補に出る。
+    let src2 = "use string\npub graph g(prompt: str = \"x\") { let y = string.trim(";
+    let items2 = completion_items(src2, src2.len(), Some(&schema));
+    let got2 = labels(&items2);
+    assert!(got2.contains(&"string"), "{got2:?}");
+    assert!(got2.contains(&"mode"), "{got2:?}");
+
+    // signature help: string.trim のラベルと active parameter。
+    let src3 =
+        "use string\npub graph g(prompt: str = \"x\") { let y = string.trim(string = prompt, }";
+    let offset3 = src3.rfind(", }").unwrap() + 1;
+    let help = signature_help(src3, offset3, Some(&schema)).expect("string signature");
+    assert!(
+        help.signatures[0]
+            .label
+            .contains("string.trim(string, mode) -> str"),
+        "{help:?}"
+    );
+    assert_eq!(help.active_parameter, Some(1));
+}
+
+#[test]
 fn completes_arg_names_inside_call() {
-    let src = "use comfy.std as n\npub graph g() { let x = n.KSampler(";
+    let src = "use comfy.nodes as n\npub graph g() { let x = n.KSampler(";
     let items = completion_items(src, src.len(), Some(&test_schema()));
     let labels = labels(&items);
     assert!(labels.contains(&"model"), "{labels:?}");
@@ -124,7 +162,7 @@ fn completes_arg_names_inside_call() {
 fn completes_node_output_fields_after_dot() {
     let schema = test_schema();
     // let 変数経由 (`ckpt.` → model / clip / vae)
-    let src = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt. }";
+    let src = "use comfy.nodes as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); let c = ckpt. }";
     let offset = src.find("ckpt. }").unwrap() + "ckpt.".len();
     let items = completion_items(src, offset, Some(&schema));
     let got = labels(&items);
@@ -134,7 +172,7 @@ fn completes_node_output_fields_after_dot() {
     let model = items.iter().find(|i| i.label == "model").unwrap();
     assert_eq!(model.detail.as_deref(), Some("MODEL"), "{model:?}");
     // 絞り込み: `ckpt.cl` → clip のみ
-    let src2 = r#"use comfy.std as n;
+    let src2 = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
@@ -145,13 +183,13 @@ pub graph g() {
     let items2 = completion_items(src2, offset2, Some(&schema));
     assert_eq!(labels(&items2), vec!["clip"], "{:?}", labels(&items2));
     // ノード呼び出し直後 (`n.CheckpointLoaderSimple(...).`)
-    let src3 = "use comfy.std as n\npub graph g() { let c = n.CheckpointLoaderSimple(ckpt_name = \"m\"). }";
+    let src3 = "use comfy.nodes as n\npub graph g() { let c = n.CheckpointLoaderSimple(ckpt_name = \"m\"). }";
     let offset3 = src3.find("\").").unwrap() + 3;
     let items3 = completion_items(src3, offset3, Some(&schema));
     let got3 = labels(&items3);
     assert!(got3.contains(&"clip"), "{got3:?}");
     // ブロック末尾式 (`ckpt.` の回復で AST から消える位置) でもテキスト走査で拾う
-    let src4 = "use comfy.std as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); ckpt. }";
+    let src4 = "use comfy.nodes as n\npub graph g() { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"m\"); ckpt. }";
     let offset4 = src4.rfind("ckpt.").unwrap() + "ckpt.".len();
     let items4 = completion_items(src4, offset4, Some(&schema));
     assert!(labels(&items4).contains(&"vae"), "{:?}", labels(&items4));
@@ -280,7 +318,7 @@ fn signature_help_shows_methods_math_and_user_fn() {
     assert_eq!(help.active_parameter, Some(0));
     // math 関数: 2 番目の引数で active = 1
     let src3 =
-        "use comfy.math as math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
+        "use math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
     let offset3 = src3.rfind(", }").unwrap() + 1;
     let help3 = signature_help(src3, offset3, Some(&schema)).expect("math signature");
     assert!(help3.signatures[0].label.contains("math.add"), "{help3:?}");
@@ -300,7 +338,7 @@ fn signature_help_shows_methods_math_and_user_fn() {
 
 #[test]
 fn completes_enum_values_in_string() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KSampler(sampler_name = "eu");
@@ -313,7 +351,7 @@ pub graph g() {
 
 #[test]
 fn completes_variables_in_value_position() {
-    let src = "use comfy.std as n\npub graph g(prompt: str) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\")\n let x = n.CLIPTextEncode(text = prompt, clip = ) }";
+    let src = "use comfy.nodes as n\npub graph g(prompt: str) { let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5.safetensors\")\n let x = n.CLIPTextEncode(text = prompt, clip = ) }";
     let offset = src.find("clip = )").unwrap() + "clip = ".len();
     let items = completion_items(src, offset, Some(&test_schema()));
     let labels = labels(&items);
@@ -323,7 +361,7 @@ fn completes_variables_in_value_position() {
 
 #[test]
 fn hover_shows_class_documentation() {
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KSampler(seed = 1);
@@ -345,7 +383,7 @@ fn hover_at_token_start_boundary_shows_class_and_arg() {
     // クラス名頭は `.` の終了位置と一致するため、境界で前のトークンを
     // 掴むと情報が返らなくなる (実機報告の再現)。
     let schema = test_schema();
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.CLIPTextEncode(text = "x", clip = ckpt.clip);
@@ -364,7 +402,7 @@ pub graph g() {
 
 #[test]
 fn hover_shows_arg_documentation() {
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KSampler(seed = 1);
@@ -416,7 +454,7 @@ fn hover_shows_variable_usage_type_and_definition() {
     assert!(text.contains("512"), "{text}");
 
     // let 使用箇所: ノード呼び出しの出力型が推論される
-    let src2 = r#"use comfy.std as n;
+    let src2 = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
@@ -433,7 +471,7 @@ pub graph g() {
 #[test]
 fn hover_shows_field_output_type() {
     let schema = test_schema();
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "m");
@@ -450,7 +488,7 @@ pub graph g() {
 
 #[test]
 fn hover_shows_fn_signature_and_alias() {
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub fn helper(x: int) -> float {
     x
@@ -468,14 +506,14 @@ pub graph main() {
     // alias 基部
     let off2 = src.find("n.KSampler").unwrap();
     let text2 = hover_text(src, off2, None);
-    assert!(text2.contains("use comfy.std as n"), "{text2}");
+    assert!(text2.contains("use comfy.nodes as n"), "{text2}");
 }
 
 #[test]
 fn signature_help_tracks_current_arg() {
     let schema = test_schema();
     // seed の値位置 → active は seed (index 1)
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub graph g() {
     let x = n.KSampler(seed = 1);
@@ -489,7 +527,7 @@ pub graph g() {
         .contains("KSampler(model, seed, steps"));
 
     // カンマの後 (st...) → 次の未使用引数 steps (index 2)
-    let src2 = "use comfy.std as n\npub graph g() { let x = n.KSampler(model = m, st }";
+    let src2 = "use comfy.nodes as n\npub graph g() { let x = n.KSampler(model = m, st }";
     let offset2 = src2.find("st }").unwrap() + 2;
     let help2 = signature_help(src2, offset2, Some(&schema)).expect("signature help");
     assert_eq!(help2.active_parameter, Some(2));
@@ -509,7 +547,7 @@ fn offset_position_roundtrip() {
 
 #[test]
 fn definition_jumps_to_let_and_param() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(prompt: str) {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5.safetensors");
@@ -533,7 +571,7 @@ pub graph g(prompt: str) {
 
 #[test]
 fn definition_jumps_alias_and_decl() {
-    let src = r"use comfy.std as n;
+    let src = r"use comfy.nodes as n;
 
 pub fn helper(x: int) {
     x
@@ -549,7 +587,7 @@ pub graph main() {
     let (s, e) = definition_at(src, off).expect("alias def");
     assert_eq!(&src[s..e], "n");
     assert!(
-        src[..e].contains("use comfy.std as n"),
+        src[..e].contains("use comfy.nodes as n"),
         "alias def before use: s={s}"
     );
     // helper(...) → 宣言名
@@ -561,7 +599,7 @@ pub graph main() {
 
 #[test]
 fn document_symbols_are_hierarchical() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub fn helper(x: int) {
     x

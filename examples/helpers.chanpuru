@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // ヘルパー `fn` とコンパイル時 `for` 展開の例。
 // `fn` はコンパイル時にインライン展開され、`for` は静的に展開されるため、

@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // bool トグル例: `if` 条件の bool param は、コンパイル時は宣言既定値で
 // 決定的に1グラフへ低下し、recipe には両分岐のバリアントが同梱される。

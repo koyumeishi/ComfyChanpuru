@@ -5,7 +5,7 @@ fn root(source: &str) -> (SyntaxNode, Vec<Diagnostic>) {
     (SyntaxNode::new_root(green), diags)
 }
 
-const SAMPLE: &str = r#"use comfy.std as n;
+const SAMPLE: &str = r#"use comfy.nodes as n;
 
 /// 2 パス txt2img
 pub graph txt2img(prompt: str, width: int<64..=2048> = 512, seed: seed = random) -> Image {

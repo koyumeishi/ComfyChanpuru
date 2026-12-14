@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // テキストから画像を生成する基本グラフ (image-basic)。
 // 宣言パラメータは recipe.json の param となり、generate ページの

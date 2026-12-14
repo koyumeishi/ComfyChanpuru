@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // recipe パラメータの型カタログ例です。
 // pub graph の引数はそのまま generate の入力フォームになります:

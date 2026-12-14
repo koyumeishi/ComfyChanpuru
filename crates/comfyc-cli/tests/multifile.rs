@@ -62,7 +62,7 @@ fn args_of(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_owned()).collect()
 }
 
-const IMAGE_OPS: &str = r#"use comfy.std as n;
+const IMAGE_OPS: &str = r#"use comfy.nodes as n;
 
 fn scale_nearest(img: Image, factor: float) -> Image {
     n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = factor)
@@ -78,7 +78,7 @@ pub fn load_scaled(path: DynamicEnum, factor: float) -> Image {
 }
 "#;
 
-const PIPELINE: &str = r#"use comfy.std as n;
+const PIPELINE: &str = r#"use comfy.nodes as n;
 use image_ops as ops;
 
 pub fn upscale_file(path: DynamicEnum, factor: float) -> Image {
@@ -93,7 +93,7 @@ pub graph file_thumbnail(path: DynamicEnum, factor: float = 0.5) -> Image {
 }
 "#;
 
-const APP: &str = r#"use comfy.std as n;
+const APP: &str = r#"use comfy.nodes as n;
 use image_ops as ops;
 use pipeline as pipe;
 
@@ -241,7 +241,7 @@ fn check_private_access_is_ccp0205() {
     let entry = write(
         &dir,
         "app.chanpuru",
-        "use comfy.std as n;\nuse lib as lib;\npub graph app(path: DynamicEnum = \"test.png\") -> Image {\n    let img = n.LoadImage(image = path);\n    let s = lib.scale_nearest(img = img.image, factor = 2.0);\n    n.SaveImage(images = s, filename_prefix = \"x\");\n    s\n}\n",
+        "use comfy.nodes as n;\nuse lib as lib;\npub graph app(path: DynamicEnum = \"test.png\") -> Image {\n    let img = n.LoadImage(image = path);\n    let s = lib.scale_nearest(img = img.image, factor = 2.0);\n    n.SaveImage(images = s, filename_prefix = \"x\");\n    s\n}\n",
     );
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
         "check",
@@ -261,7 +261,7 @@ fn check_missing_module_is_ccp0204() {
     let entry = write(
         &dir,
         "app.chanpuru",
-        "use comfy.std as n;\nuse nope as nope;\npub graph app() -> Image {\n    n.LoadImage(image = \"test.png\")\n}\n",
+        "use comfy.nodes as n;\nuse nope as nope;\npub graph app() -> Image {\n    n.LoadImage(image = \"test.png\")\n}\n",
     );
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
         "check",
@@ -287,7 +287,7 @@ fn lib_path_flag_resolves_shared_library() {
     let entry = write(
         &dir,
         "app.chanpuru",
-        "use comfy.std as n;\nuse prompt_ops as p;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"test.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0);\n    n.SaveImage(images = up, filename_prefix = p.quality_prompt(base = \"x\"));\n    up\n}\n",
+        "use comfy.nodes as n;\nuse prompt_ops as p;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"test.png\");\n    let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = 2.0);\n    n.SaveImage(images = up, filename_prefix = p.quality_prompt(base = \"x\"));\n    up\n}\n",
     );
     // --lib-path 無しでは解決できない。
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
@@ -319,12 +319,12 @@ fn type_error_in_library_points_at_library_file() {
     write(
         &dir,
         "lib.chanpuru",
-        "use comfy.std as n;\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
+        "use comfy.nodes as n;\npub fn broken(img: Image) -> Image {\n    n.ImageScaleBy(image = img, upscale_method = \"nearest-exact\", scale_by = \"wide\")\n}\n",
     );
     let entry = write(
         &dir,
         "app.chanpuru",
-        "use comfy.std as n;\nuse lib as lib;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"test.png\");\n    let s = lib.broken(img = img.image);\n    n.SaveImage(images = s, filename_prefix = \"x\");\n    s\n}\n",
+        "use comfy.nodes as n;\nuse lib as lib;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"test.png\");\n    let s = lib.broken(img = img.image);\n    n.SaveImage(images = s, filename_prefix = \"x\");\n    s\n}\n",
     );
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
         "check",

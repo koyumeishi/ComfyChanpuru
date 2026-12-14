@@ -135,7 +135,7 @@ const SCHEMA_JSON: &str = r#"{
   }
 }"#;
 
-const VALID_SOURCE: &str = r#"use comfy.std as n;
+const VALID_SOURCE: &str = r#"use comfy.nodes as n;
 
 pub graph txt2img() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -281,7 +281,7 @@ fn compile_debug_map_writes_step_table() {
 fn compile_autogrow_and_raw_string_expand_to_dotted_inputs() {
     let dir = test_dir("autogrow");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let img = n.LoadImage(image = "test.png");
@@ -332,7 +332,7 @@ fn compile_dynamiccombo_custom_subs_and_default_fill() {
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
     let mk_src = |extra: &str| {
         format!(
-            r#"use comfy.std as n;
+            r#"use comfy.nodes as n;
 
 pub graph g() {{
     let img = n.LoadImage(image = "test.png");
@@ -406,7 +406,7 @@ fn compile_dynamiccombo_missing_socket_sub_needs_allow() {
     let mk_src = |allow: bool| {
         let attr = if allow { "    @allow(CCP0508)\n" } else { "" };
         format!(
-            r#"use comfy.std as n;
+            r#"use comfy.nodes as n;
 
 pub graph g() {{
 {attr}    let out = n.Extender(model = "a", model.prompt = "hi");
@@ -448,7 +448,7 @@ pub graph g() {{
 fn compile_dynamicgroup_rows_fill_defaults() {
     let dir = test_dir("dyngroup");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -790,7 +790,7 @@ fn compile_runtime_string_concat_and_numeric_conversion() {
     let source = write(
         &dir,
         "g.chanpuru",
-        r#"use comfy.std as n;
+        r#"use comfy.nodes as n;
 
 pub graph g(prompt: str, wf: float = 512.0) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");

@@ -75,15 +75,17 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// 組み込み名前空間 (`comfy.std` / `comfy.math` 等) のパスか。
-/// `comfy.*` 配下は予約されており、ユーザー モジュール名には使えない。
+/// 組み込み名前空間 (`comfy.nodes` / `math` / `string`) のパスか。
+/// `comfy.*` 配下と裸の予約名 (`math` / `string`) は予約されており、
+/// ユーザー モジュール名には使えない。
 pub fn is_builtin_namespace(path: &[String]) -> bool {
     path.first().is_some_and(|s| s == "comfy")
+        || (path.len() == 1 && matches!(path[0].as_str(), "math" | "string"))
 }
 
-/// 組み込み名前空間のパスの文字列判定 (`comfy.math` 等)。
+/// 組み込み名前空間のパスの文字列判定 (`comfy.nodes` / `math` 等)。
 pub fn is_builtin_path_str(path: &str) -> bool {
-    path == "comfy" || path.starts_with("comfy.")
+    path == "comfy" || path.starts_with("comfy.") || path == "math" || path == "string"
 }
 
 impl Project {
@@ -137,7 +139,7 @@ impl Project {
 
 #[derive(Debug, Clone, PartialEq)]
 enum AliasKind {
-    /// 組み込み名前空間 (`comfy.std` 等)。マージ時にエイリアス衝突を解消する。
+    /// 組み込み名前空間 (`comfy.nodes` 等)。マージ時にエイリアス衝突を解消する。
     Builtin,
     /// ユーザー モジュール (ファイル番号)。
     Module(usize),
@@ -422,7 +424,7 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
     // 組み込みエイリアス (合成名 → パス文字列) で衝突を解消する。
     let mut merged_builtin_aliases: HashMap<String, String> = HashMap::new();
     // 同一 (合成エイリアス, パス) の組み込み use は合成へ1件だけ載せる
-    // (各ファイルが `use comfy.std as n;` と書くため。重複させると
+    // (各ファイルが `use comfy.nodes as n;` と書くため。重複させると
     // 型検査側が CCP0206 (重複エイリアス) を出してしまう)。
     let mut emitted_builtin: HashSet<(String, String)> = HashSet::new();
 

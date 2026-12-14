@@ -306,11 +306,17 @@ pub fn completion_items(
             .unwrap_or("");
         let aliases = file_aliases(source);
         if aliases.contains(base) {
-            // `comfy.math` 名前空間なら組み込み math 関数を候補にする。
+            // `math` 名前空間なら組み込み math 関数を候補にする。
             if alias_paths(source).get(base).map(String::as_str)
                 == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
             {
                 return math_builtin_items(&prefix);
+            }
+            // `string` 名前空間なら組み込み string 関数を候補にする。
+            if alias_paths(source).get(base).map(String::as_str)
+                == Some(comfyc_graph::STRING_LIBRARY_NAMESPACE)
+            {
+                return string_builtin_items(&prefix);
             }
             if let Some(schema) = schema {
                 return class_items(schema, &prefix);
@@ -349,7 +355,42 @@ pub fn completion_items(
                     {
                         if let Some(b) = comfyc_graph::math_builtin(&fname) {
                             if after_open_or_comma || on_name_token {
-                                let params: &[&str] = if b.unary { &["a"] } else { &["a", "b"] };
+                                let params: &[&str] = b.params;
+                                let mut used: HashSet<String> = HashSet::new();
+                                for elem in sig_children(arg_list) {
+                                    if let NodeOrToken::Node(n) = &elem {
+                                        if n.kind() == SyntaxKind::Arg {
+                                            if let Some((n2, _)) = arg_name(n) {
+                                                used.insert(n2);
+                                            }
+                                        }
+                                    }
+                                }
+                                let detail = if b.kind.int_only_operands() {
+                                    "int"
+                                } else {
+                                    "int | float"
+                                };
+                                return params
+                                    .iter()
+                                    .filter(|p| !used.contains(**p))
+                                    .map(|p| CompletionItem {
+                                        label: (*p).to_owned(),
+                                        kind: Some(CompletionItemKind::PROPERTY),
+                                        detail: Some(detail.to_owned()),
+                                        ..Default::default()
+                                    })
+                                    .collect();
+                            }
+                            return variable_items(source, offset, &prefix);
+                        }
+                    }
+                    if alias_paths(source).get(&alias).map(String::as_str)
+                        == Some(comfyc_graph::STRING_LIBRARY_NAMESPACE)
+                    {
+                        if let Some(b) = comfyc_graph::string_builtin(&fname) {
+                            if after_open_or_comma || on_name_token {
+                                let params: &[&str] = b.params;
                                 let mut used: HashSet<String> = HashSet::new();
                                 for elem in sig_children(arg_list) {
                                     if let NodeOrToken::Node(n) = &elem {
@@ -366,7 +407,7 @@ pub fn completion_items(
                                     .map(|p| CompletionItem {
                                         label: (*p).to_owned(),
                                         kind: Some(CompletionItemKind::PROPERTY),
-                                        detail: Some("int | float".to_owned()),
+                                        detail: Some(string_param_detail(b.kind, p)),
                                         ..Default::default()
                                     })
                                     .collect();
@@ -529,7 +570,7 @@ fn file_aliases(source: &str) -> HashSet<String> {
     aliases
 }
 
-/// `use` エイリアス → パス (`comfy.math` 判定用)。
+/// `use` エイリアス → パス (`math` 判定用)。
 fn alias_paths(source: &str) -> HashMap<String, String> {
     let (file, _diags) = comfyc_syntax::parse_source(source);
     let mut paths = HashMap::new();
@@ -548,22 +589,105 @@ fn alias_paths(source: &str) -> HashMap<String, String> {
     paths
 }
 
+/// math 関数の結果型ラベル。
+fn math_result_label(b: &comfyc_graph::MathBuiltin) -> &'static str {
+    if b.kind.result_always_float() {
+        "float"
+    } else if b.kind.result_always_int() {
+        "int"
+    } else {
+        "int | float"
+    }
+}
+
 /// math ライブラリ組み込み関数の補完候補。
 fn math_builtin_items(prefix: &str) -> Vec<CompletionItem> {
     comfyc_graph::MATH_BUILTINS
         .iter()
         .filter(|b| b.name.starts_with(prefix))
         .map(|b| {
-            let params = if b.unary { "a" } else { "a, b" };
-            CompletionItem {
-                label: b.name.to_owned(),
-                kind: Some(CompletionItemKind::FUNCTION),
-                detail: Some(format!("math.{}({params}) -> int | float", b.name)),
-                documentation: markdown_doc(&format!(
+            let params = b.params.join(", ");
+            let doc = if b.kind.const_only() {
+                format!(
+                    "ComfyChanpuru math library (`{}`). Constant operands only \
+                     (no runtime lowering).",
+                    b.name
+                )
+            } else {
+                format!(
                     "ComfyChanpuru math library (`{}`). Constant operands fold at \
                      compile time; runtime operands lower to a \
                      `ComfyMathExpression` node.",
                     b.expression
+                )
+            };
+            CompletionItem {
+                label: b.name.to_owned(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some(format!(
+                    "math.{}({params}) -> {}",
+                    b.name,
+                    math_result_label(&b)
+                )),
+                documentation: markdown_doc(&doc),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// string パラメータの型ラベル (補完・signature help 用)。
+fn string_param_detail(kind: comfyc_graph::StringKind, param: &str) -> String {
+    if comfyc_graph::string_param_is_list(kind, param) {
+        return "list<str>".to_owned();
+    }
+    match (kind, param) {
+        (comfyc_graph::StringKind::Substring, "start" | "end")
+        | (comfyc_graph::StringKind::RegexExtract, "group_index")
+        | (comfyc_graph::StringKind::RegexReplace, "count") => "int".to_owned(),
+        (_, "case_sensitive" | "case_insensitive" | "multiline" | "dotall") => {
+            "bool".to_owned()
+        }
+        (_, "mode") => match comfyc_graph::string_mode_options(kind) {
+            Some(opts) => format!("str ({})", opts.join(" | ")),
+            None => "str".to_owned(),
+        },
+        _ => "str".to_owned(),
+    }
+}
+
+/// string 関数の結果型ラベル。
+fn string_ret_label(b: &comfyc_graph::StringBuiltin) -> &'static str {
+    match b.ret {
+        comfyc_graph::StringRet::Str => "str",
+        comfyc_graph::StringRet::Int => "int",
+        comfyc_graph::StringRet::Bool => "bool",
+    }
+}
+
+/// string ライブラリ組み込み関数の補完候補。
+fn string_builtin_items(prefix: &str) -> Vec<CompletionItem> {
+    comfyc_graph::STRING_BUILTINS
+        .iter()
+        .filter(|b| b.name.starts_with(prefix))
+        .map(|b| {
+            let params = b.params.join(", ");
+            CompletionItem {
+                label: b.name.to_owned(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some(format!(
+                    "string.{}({params}) -> {}",
+                    b.name,
+                    string_ret_label(&b)
+                )),
+                documentation: markdown_doc(&format!(
+                    "ComfyChanpuru string library. Constant operands fold at \
+                     compile time; runtime operands lower to a `{}` node.",
+                    if b.node.is_empty() {
+                        "StringConcatenate (chain)"
+                    } else {
+                        b.node
+                    }
                 )),
                 ..Default::default()
             }
@@ -1224,7 +1348,15 @@ fn infer_typed(
                             if alias_path_of(file, alias).as_deref()
                                 == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
                             {
-                                // math 関数の戻り値 (int | float の近似)
+                                // math 関数の戻り値を結果型規則で決める。
+                                if let Some(b) = comfyc_graph::math_builtin(name) {
+                                    if b.kind.result_always_float() {
+                                        return Some(Ty::Float);
+                                    }
+                                    if b.kind.result_always_int() {
+                                        return Some(Ty::Int);
+                                    }
+                                }
                                 let any_float = args.iter().any(|a| {
                                     matches!(
                                         infer_typed(
@@ -1240,6 +1372,18 @@ fn infer_typed(
                                     )
                                 });
                                 return Some(if any_float { Ty::Float } else { Ty::Int });
+                            }
+                            if alias_path_of(file, alias).as_deref()
+                                == Some(comfyc_graph::STRING_LIBRARY_NAMESPACE)
+                            {
+                                if let Some(b) = comfyc_graph::string_builtin(name) {
+                                    return Some(match b.ret {
+                                        comfyc_graph::StringRet::Str => Ty::Str,
+                                        comfyc_graph::StringRet::Int => Ty::Int,
+                                        comfyc_graph::StringRet::Bool => Ty::Bool,
+                                    });
+                                }
+                                return None;
                             }
                             let schema = schema?;
                             return node_call_ty(name, schema);
@@ -1897,11 +2041,7 @@ fn method_or_fn_signature_help(
                 == Some(comfyc_graph::MATH_LIBRARY_NAMESPACE)
             {
                 if let Some(b) = comfyc_graph::math_builtin(fname) {
-                    let names: Vec<String> = if b.unary {
-                        vec!["a".to_owned()]
-                    } else {
-                        vec!["a".to_owned(), "b".to_owned()]
-                    };
+                    let names: Vec<String> = b.params.iter().map(|p| (*p).to_owned()).collect();
                     let active = active_param_index(path, arg_list, offset, &names);
                     let params = names
                         .iter()
@@ -1911,12 +2051,51 @@ fn method_or_fn_signature_help(
                         })
                         .collect();
                     return Some(make_signature_help(
-                        format!("math.{fname}({}) -> int | float", names.join(", ")),
+                        format!(
+                            "math.{fname}({}) -> {}",
+                            names.join(", "),
+                            math_result_label(&b)
+                        ),
                         Some(format!(
                             "ComfyChanpuru math library (`{}`). Constant operands fold at \
                              compile time; runtime operands lower to a \
                              `ComfyMathExpression` node.",
                             b.expression
+                        )),
+                        params,
+                        active,
+                    ));
+                }
+                return None;
+            }
+            // string ライブラリ関数
+            if alias_path_of_source(source, alias).as_deref()
+                == Some(comfyc_graph::STRING_LIBRARY_NAMESPACE)
+            {
+                if let Some(b) = comfyc_graph::string_builtin(fname) {
+                    let names: Vec<String> = b.params.iter().map(|p| (*p).to_owned()).collect();
+                    let active = active_param_index(path, arg_list, offset, &names);
+                    let params = names
+                        .iter()
+                        .map(|nm| ParameterInformation {
+                            label: ParameterLabel::Simple(nm.clone()),
+                            documentation: markdown_doc(&string_param_detail(b.kind, nm)),
+                        })
+                        .collect();
+                    return Some(make_signature_help(
+                        format!(
+                            "string.{fname}({}) -> {}",
+                            names.join(", "),
+                            string_ret_label(&b)
+                        ),
+                        Some(format!(
+                            "ComfyChanpuru string library. Constant operands fold at \
+                             compile time; runtime operands lower to a `{}` node.",
+                            if b.node.is_empty() {
+                                "StringConcatenate (chain)"
+                            } else {
+                                b.node
+                            }
                         )),
                         params,
                         active,

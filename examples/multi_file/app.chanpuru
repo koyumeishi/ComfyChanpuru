@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 use image_ops as ops;
 use pipeline as pipe;
 

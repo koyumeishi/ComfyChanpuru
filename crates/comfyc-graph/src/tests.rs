@@ -128,14 +128,175 @@ fn math_builtin_const_eval() {
         Ok(ConstValue::Float(3.5))
     );
     let neg = math_builtin("neg").expect("neg");
-    assert!(neg.unary);
+    assert_eq!(neg.params, &["a"]);
     assert_eq!(eval_math_const(&neg, &[i(5)]), Ok(ConstValue::Int(-5)));
     assert_eq!(
         eval_math_const(&div, &[i(1), i(0)]),
         Err(ConstEvalError::DivisionByZero)
     );
-    assert!(math_builtin("pow").is_none());
-    assert_eq!(MATH_LIBRARY_NAMESPACE, "comfy.math");
+    let pow = math_builtin("pow").expect("pow");
+    assert_eq!(pow.expression, "pow(a, b)");
+    assert_eq!(MATH_LIBRARY_NAMESPACE, "math");
+    assert_eq!(STRING_LIBRARY_NAMESPACE, "string");
+}
+
+#[test]
+fn math_expanded_builtins_const_eval() {
+    let i = ConstValue::Int;
+    let f = ConstValue::Float;
+    let ev = |name: &str, args: &[ConstValue]| {
+        eval_math_const(&math_builtin(name).expect(name), args)
+    };
+    // abs / min / max / clamp は型を保ち、混合時は float へ昇格する。
+    assert_eq!(ev("abs", &[i(-3)]), Ok(i(3)));
+    assert_eq!(ev("abs", &[f(-1.5)]), Ok(f(1.5)));
+    assert_eq!(ev("abs", &[i(i64::MIN)]), Err(ConstEvalError::Overflow));
+    assert_eq!(ev("min", &[i(2), i(3)]), Ok(i(2)));
+    assert_eq!(ev("min", &[i(2), f(1.5)]), Ok(f(1.5)));
+    assert_eq!(ev("max", &[f(2.0), i(3)]), Ok(f(3.0)));
+    assert_eq!(ev("clamp", &[i(15), i(0), i(10)]), Ok(i(10)));
+    assert_eq!(ev("clamp", &[f(-1.0), i(0), i(10)]), Ok(f(0.0)));
+    assert_eq!(ev("clamp", &[i(5), i(0), i(10)]), Ok(i(5)));
+    // sqrt / pow / 三角・対数は常に float。
+    assert_eq!(ev("sqrt", &[i(16)]), Ok(f(4.0)));
+    assert_eq!(ev("sqrt", &[i(-1)]), Err(ConstEvalError::NonFiniteResult));
+    assert_eq!(ev("pow", &[i(2), i(10)]), Ok(f(1024.0)));
+    assert_eq!(ev("log2", &[i(8)]), Ok(f(3.0)));
+    assert_eq!(ev("sin", &[i(0)]), Ok(f(0.0)));
+    // floor / ceil / round は int。round は Python と同じ ties-to-even。
+    assert_eq!(ev("floor", &[f(-1.5)]), Ok(i(-2)));
+    assert_eq!(ev("ceil", &[f(-1.5)]), Ok(i(-1)));
+    assert_eq!(ev("round", &[f(2.5)]), Ok(i(2)));
+    assert_eq!(ev("round", &[f(3.5)]), Ok(i(4)));
+    assert_eq!(ev("floor", &[f(1e30)]), Err(ConstEvalError::Overflow));
+    // gcd / lcm は int 専用 (定数専用)。
+    assert_eq!(ev("gcd", &[i(12), i(18)]), Ok(i(6)));
+    assert_eq!(ev("gcd", &[i(-12), i(18)]), Ok(i(6)));
+    assert_eq!(ev("gcd", &[i(0), i(0)]), Ok(i(0)));
+    assert_eq!(ev("lcm", &[i(4), i(6)]), Ok(i(12)));
+    assert_eq!(ev("lcm", &[i(0), i(6)]), Ok(i(0)));
+    assert_eq!(
+        ev("lcm", &[i(i64::MAX), i(2)]),
+        Err(ConstEvalError::Overflow)
+    );
+    assert_eq!(
+        ev("gcd", &[f(1.0), i(2)]),
+        Err(ConstEvalError::UnsupportedOperands)
+    );
+    // 結果型規則。
+    assert!(math_builtin("sqrt").unwrap().kind.result_is_float(false));
+    assert!(!math_builtin("floor").unwrap().kind.result_is_float(true));
+    assert!(math_builtin("abs").unwrap().kind.result_is_float(true));
+    assert!(!math_builtin("abs").unwrap().kind.result_is_float(false));
+    assert!(math_builtin("gcd").unwrap().kind.const_only());
+    assert_eq!(math_builtin("clamp").unwrap().params, &["a", "b", "c"]);
+}
+
+#[test]
+fn string_builtin_const_eval() {
+    let s = |v: &str| ConstValue::Str(v.to_owned());
+    let ev = |name: &str, args: &[ConstValue]| {
+        let b = string_builtin(name).expect(name);
+        eval_string_const(b.kind, args)
+    };
+    assert_eq!(
+        ev("concat", &[s("a"), s("b"), s("-")]),
+        Some(Ok(s("a-b")))
+    );
+    // substring は Python スライス (負添字・範囲外クランプ)。
+    assert_eq!(
+        ev("substring", &[s("hello"), ConstValue::Int(1), ConstValue::Int(3)]),
+        Some(Ok(s("el")))
+    );
+    assert_eq!(
+        ev("substring", &[s("hello"), ConstValue::Int(-3), ConstValue::Int(99)]),
+        Some(Ok(s("llo")))
+    );
+    assert_eq!(
+        ev("substring", &[s("hello"), ConstValue::Int(3), ConstValue::Int(1)]),
+        Some(Ok(s("")))
+    );
+    // length はコードポイント数。
+    assert_eq!(
+        ev("length", &[s("あいう")]),
+        Some(Ok(ConstValue::Int(3)))
+    );
+    assert_eq!(ev("trim", &[s("  x\n"), s("Both")]), Some(Ok(s("x"))));
+    assert_eq!(ev("trim", &[s("  x  "), s("Left")]), Some(Ok(s("x  "))));
+    assert_eq!(
+        ev("convert_case", &[s("AbC"), s("lowercase")]),
+        Some(Ok(s("abc")))
+    );
+    assert_eq!(
+        ev("convert_case", &[s("aBC"), s("UPPERCASE")]),
+        Some(Ok(s("ABC")))
+    );
+    assert_eq!(
+        ev("convert_case", &[s("hELLO"), s("Capitalize")]),
+        Some(Ok(s("Hello")))
+    );
+    // Title Case は畳まない (ノードへ低下)。
+    assert_eq!(ev("convert_case", &[s("hi there"), s("Title Case")]), None);
+    assert_eq!(
+        ev("replace", &[s("aaa"), s("a"), s("b")]),
+        Some(Ok(s("bbb")))
+    );
+    assert_eq!(
+        ev(
+            "contains",
+            &[s("Hello"), s("ELL"), ConstValue::Bool(false)]
+        ),
+        Some(Ok(ConstValue::Bool(true)))
+    );
+    assert_eq!(
+        ev("compare", &[s("abc"), s("ab"), s("Starts With"), ConstValue::Bool(true)]),
+        Some(Ok(ConstValue::Bool(true)))
+    );
+    assert_eq!(
+        ev(
+            "join",
+            &[
+                ConstValue::List(vec![s("a"), s("b")]),
+                s(", ")
+            ]
+        ),
+        Some(Ok(s("a, b")))
+    );
+    // format は単純プレースホルダのみ畳む。書式指定は畳まない。
+    assert_eq!(
+        ev(
+            "format",
+            &[s("{a} and {b}"), ConstValue::List(vec![s("x"), s("y")])]
+        ),
+        Some(Ok(s("x and y")))
+    );
+    assert_eq!(
+        ev("format", &[s("{{a}}"), ConstValue::List(vec![])]),
+        Some(Ok(s("{a}")))
+    );
+    assert_eq!(
+        ev("format", &[s("{a:>5}"), ConstValue::List(vec![s("x")])]),
+        None
+    );
+    // 正規表現系は常にノード低下。
+    assert_eq!(
+        ev("regex_match", &[s("abc"), s("b"), ConstValue::Bool(true)]),
+        None
+    );
+    // パラメータ既定値と mode 語彙。
+    assert_eq!(
+        string_param_default(StringKind::Trim, "mode"),
+        Some(s("Both"))
+    );
+    assert_eq!(
+        string_mode_options(StringKind::Compare),
+        Some(&["Starts With", "Ends With", "Equal"][..])
+    );
+    assert!(string_param_is_list(StringKind::Join, "values"));
+    assert_eq!(
+        string_node_input_name(StringKind::Replace, "replacement"),
+        "replace"
+    );
 }
 
 #[test]

@@ -38,7 +38,7 @@ fn decl_names(project: &Project) -> Vec<String> {
         .collect()
 }
 
-const IMAGE_OPS: &str = r#"use comfy.std as n;
+const IMAGE_OPS: &str = r#"use comfy.nodes as n;
 fn clamp_factor(f: float) -> float {
     f
 }
@@ -55,12 +55,12 @@ fn sibling_and_transitive_imports_merge() {
     write(
             &dir,
             "pipeline.chanpuru",
-            "use comfy.std as n;\nuse image_ops as ops;\npub fn go(img: Image) -> Image {\n    ops.scale_by(img = img, factor = 2.0)\n}\n",
+            "use comfy.nodes as n;\nuse image_ops as ops;\npub fn go(img: Image) -> Image {\n    ops.scale_by(img = img, factor = 2.0)\n}\n",
         );
     let entry = write(
             &dir,
             "app.chanpuru",
-            "use comfy.std as n;\nuse pipeline as pipe;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    pipe.go(img = img.image)\n}\n",
+            "use comfy.nodes as n;\nuse pipeline as pipe;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    pipe.go(img = img.image)\n}\n",
         );
     let project = load_project(&entry, &[]).expect("load project");
     assert_eq!(project.files.len(), 3, "files: {:?}", codes(&project));
@@ -98,12 +98,36 @@ fn missing_module_is_ccp0204() {
     let entry = write(
             &dir,
             "app.chanpuru",
-            "use comfy.std as n;\nuse nope as nope;\npub graph app() -> Image {\n    n.LoadImage(image = \"x.png\")\n}\n",
+            "use comfy.nodes as n;\nuse nope as nope;\npub graph app() -> Image {\n    n.LoadImage(image = \"x.png\")\n}\n",
         );
     let project = load_project(&entry, &[]).expect("load project");
     let cs = codes(&project);
     assert!(cs.contains(&"CCP0204".to_string()), "{cs:?}");
     assert_eq!(project.diagnostics[0].file_index, 0);
+}
+
+#[test]
+fn bare_builtin_namespaces_do_not_resolve_to_files() {
+    // `use math;` / `use string;` は組み込み名前空間であり、
+    // ファイル解決の対象にならない (CCP0204 にならない)。
+    let dir = test_dir("bare-builtins");
+    let entry = write(
+            &dir,
+            "app.chanpuru",
+            "use comfy.nodes as n;\nuse math;\nuse string;\npub graph app() -> Image {\n    n.LoadImage(image = \"x.png\")\n}\n",
+        );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert_eq!(project.files.len(), 1, "files: {:?}", codes(&project));
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    assert!(is_builtin_namespace(&["math".to_owned()]));
+    assert!(is_builtin_namespace(&["string".to_owned()]));
+    assert!(is_builtin_path_str("math"));
+    assert!(is_builtin_path_str("string"));
+    assert!(!is_builtin_namespace(&["math".to_owned(), "foo".to_owned()]));
 }
 
 #[test]
@@ -113,7 +137,7 @@ fn private_access_is_ccp0205_and_missing_export_is_ccp0202() {
     let entry = write(
             &dir,
             "app.chanpuru",
-            "use comfy.std as n;\nuse lib as lib;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    lib.clamp_factor(f = 1.0);\n    lib.no_such(f = 1.0)\n}\n",
+            "use comfy.nodes as n;\nuse lib as lib;\npub graph app() -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    lib.clamp_factor(f = 1.0);\n    lib.no_such(f = 1.0)\n}\n",
         );
     let project = load_project(&entry, &[]).expect("load project");
     let cs = codes(&project);
@@ -188,7 +212,7 @@ fn load_from_source_resolves_disk_siblings() {
     // 依存モジュールはそのディレクトリの実ファイルから読まれる。
     let dir = test_dir("from-source");
     write(&dir, "image_ops.chanpuru", IMAGE_OPS);
-    let entry_text = "use comfy.std as n;\nuse image_ops as ops;\npub graph app() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"x.png\"), factor = 2.0)\n}\n".to_string();
+    let entry_text = "use comfy.nodes as n;\nuse image_ops as ops;\npub graph app() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"x.png\"), factor = 2.0)\n}\n".to_string();
     let project =
         load_project_from_source(dir.join("virtual_main.chanpuru"), entry_text.clone(), &[]);
     assert_eq!(project.files.len(), 2, "diags: {:?}", project.diagnostics);

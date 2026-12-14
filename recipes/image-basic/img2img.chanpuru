@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 入力画像を再描画する img2img グラフ (image-basic)。
 // denoise (0.0〜1.0) で「元画像からの変化量」を調整する。

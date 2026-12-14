@@ -160,7 +160,7 @@ fn test_schema() -> SchemaSet {
     }))
 }
 
-const VALID: &str = r#"use comfy.std as n;
+const VALID: &str = r#"use comfy.nodes as n;
 
 pub graph txt2img(prompt: str, seed: seed = random) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -217,7 +217,7 @@ fn assert_has(src: &str, code: &str) {
 #[test]
 fn return_image_without_sink_is_not_ccp0401() {
     // 出力ノード呼び出しが無くても戻り値が IMAGE なら自動シンク前提で診断しない。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -235,7 +235,7 @@ pub graph g() -> Image {
 
 #[test]
 fn return_list_image_without_sink_is_not_ccp0401() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> list<Image> {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -254,7 +254,7 @@ pub graph g() -> list<Image> {
 
 #[test]
 fn return_record_with_image_without_sink_is_not_ccp0401() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -273,7 +273,7 @@ pub graph g() {
 #[test]
 fn tuple_positional_and_list_index_access() {
     // tuple の `.0` と list の `[i]` で要素を取り出せる (どちらも IMAGE)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -296,7 +296,7 @@ pub graph g() -> Image {
 #[test]
 fn return_latent_without_sink_is_ccp0401() {
     // 戻り値がファイル出力でない型なら従来どおり CCP0401。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Latent {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -314,7 +314,7 @@ fn valid_txt2img_is_clean() {
 #[test]
 fn fn_record_literal_multi_return_is_clean() {
     // fn の複数戻り値: レコード型注釈 + レコードリテラル + フィールドアクセス。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub fn pair(f: DynamicEnum) -> {image: IMAGE, path: str} {
     let r = n.LoadImage(image = f);
@@ -332,7 +332,7 @@ pub graph g(p: DynamicEnum = "test.png") -> Image {
 
 #[test]
 fn record_literal_duplicate_field_is_ccp0206() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub fn pair(f: DynamicEnum) -> {image: IMAGE, image2: IMAGE} {
     let r = n.LoadImage(image = f);
@@ -348,7 +348,7 @@ pub graph g(p: DynamicEnum = "test.png") -> Image {
 
 #[test]
 fn record_literal_unknown_field_is_ccp0313() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub fn pair(f: DynamicEnum) -> {image: IMAGE, path: str} {
     let r = n.LoadImage(image = f);
@@ -367,7 +367,7 @@ fn user_module_import_in_single_file_mode_is_ccp0204() {
     // `comfy.*` でない名前空間はユーザー モジュール (仕様 §11)。
     // 単一ファイル検査 (LSP / Web) では読み込めず、案内付きで落とす。
     // ファイルベースのコンパイル (comfyc-project) では解決済みに書き換わる。
-    let src = "use comfy.std as n;\nuse mylib.ops as ops;\npub graph g() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"test.png\"))\n}\n";
+    let src = "use comfy.nodes as n;\nuse mylib.ops as ops;\npub graph g() -> Image {\n    ops.scale_by(img = n.LoadImage(image = \"test.png\"))\n}\n";
     assert_has(src, "CCP0204");
 }
 
@@ -403,7 +403,7 @@ fn invalid_enum_is_ccp0306() {
 
 fn dyn_src(body: &str) -> String {
     format!(
-            "use comfy.std as n;\npub graph g() -> Image {{\n    let img = n.LoadImage(image = \"x.png\");\n{body}\n    img.image\n}}\n"
+            "use comfy.nodes as n;\npub graph g() -> Image {{\n    let img = n.LoadImage(image = \"x.png\");\n{body}\n    img.image\n}}\n"
         )
 }
 
@@ -463,7 +463,7 @@ fn allow_annotation_suppresses_ccp0508_on_stmt() {
 
 #[test]
 fn allow_annotation_on_decl_suppresses_in_body() {
-    let src = "use comfy.std as n;\n@allow(CCP0508)\npub graph g() -> Image {\n    let out = n.Extender(model = \"a\");\n    n.SaveImage(images = out);\n    out\n}\n";
+    let src = "use comfy.nodes as n;\n@allow(CCP0508)\npub graph g() -> Image {\n    let out = n.Extender(model = \"a\");\n    n.SaveImage(images = out);\n    out\n}\n";
     let diags = check(src);
     assert!(
         !diags.iter().any(|d| d.code == "CCP0508"),
@@ -481,7 +481,7 @@ fn allow_with_invalid_code_is_ccp0209() {
 
 #[test]
 fn allow_on_param_is_ccp0209() {
-    let src = "use comfy.std as n;\npub graph g(@allow(CCP0508) mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    img.image\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g(@allow(CCP0508) mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    img.image\n}\n";
     assert_has(src, "CCP0209");
 }
 
@@ -502,7 +502,7 @@ fn matchtype_output_follows_mask_input() {
 
 #[test]
 fn matchtype_input_rejects_unlisted_type() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let out = n.ImageBlur(image = ckpt.model);\n    out\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let out = n.ImageBlur(image = ckpt.model);\n    out\n}\n";
     assert_has(src, "CCP0302");
 }
 
@@ -517,50 +517,50 @@ fn matchtype_switch_output_follows_selected_input() {
 #[test]
 fn dynamicgroup_rows_clean_and_defaults_fillable() {
     // strength/enabled は既定値があるため省略可 (emit で補完)。
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let _m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.1.lora_name = \"a.safetensors\", loras.1.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    n.SaveImage(images = out);\n    out\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let _m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.1.lora_name = \"a.safetensors\", loras.1.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    n.SaveImage(images = out);\n    out\n}\n";
     assert_clean(src);
 }
 
 #[test]
 fn dynamicgroup_missing_required_field_is_ccp0511() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    out\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.strength = 0.5);\n    let out = n.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);\n    out\n}\n";
     assert_has(src, "CCP0511");
 }
 
 #[test]
 fn dynamicgroup_no_rows_is_ccp0303() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model);\n    m\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model);\n    m\n}\n";
     // min=1 のため必須扱い (戻り値型の不一致は別途出る可能性があるため CCP0303 の有無だけ見る)
     assert_has(src, "CCP0303");
 }
 
 #[test]
 fn dynamicgroup_plain_value_is_ccp0511() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras = 1);\n    m\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras = 1);\n    m\n}\n";
     assert_has(src, "CCP0511");
 }
 
 #[test]
 fn dynamicgroup_bad_index_and_field_are_ccp0304() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.01.lora_name = \"a.safetensors\", loras.0.bogus = 1);\n    m\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.01.lora_name = \"a.safetensors\", loras.0.bogus = 1);\n    m\n}\n";
     assert_has(src, "CCP0304");
 }
 
 #[test]
 fn dynamicgroup_index_overflow_is_ccp0511() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.20.lora_name = \"a.safetensors\");\n    m\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.20.lora_name = \"a.safetensors\");\n    m\n}\n";
     assert_has(src, "CCP0511");
 }
 
 #[test]
 fn dynamicgroup_field_type_mismatch_is_ccp0302() {
-    let src = "use comfy.std as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.0.strength = \"x\");\n    m\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g() -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let m = n.LoraLoader(model = ckpt.model, loras.0.lora_name = \"a.safetensors\", loras.0.strength = \"x\");\n    m\n}\n";
     assert_has(src, "CCP0302");
 }
 
 #[test]
 fn dynamiccombo_nonconst_key_with_subs_warns_ccp0509() {
-    let src = "use comfy.std as n;\npub graph g(mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    let out = n.Shader(size_mode = mode, size_mode.width = 640, images = [img.image]);\n    n.SaveImage(images = out);\n    out\n}\n";
+    let src = "use comfy.nodes as n;\npub graph g(mode: DynamicEnum) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    let out = n.Shader(size_mode = mode, size_mode.width = 640, images = [img.image]);\n    n.SaveImage(images = out);\n    out\n}\n";
     assert_has(src, "CCP0509");
 }
 
@@ -590,7 +590,7 @@ fn bool_param_if_with_default_is_toggle_not_ccp0314() {
     // 既定値つき bool param の `if` はトグルとして許可される。
     // ただし枝内の新規束縛はバリアントによって存在しないため漏れない
     // (この例では枝の後の `latent` 参照が CCP0201 になる)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool = true) -> Image {
     if flag {
@@ -613,7 +613,7 @@ pub graph g(flag: bool = true) -> Image {
 #[test]
 fn bool_param_toggle_if_clean_when_rebinding_outer_name() {
     // 外側の名前の再束縛は従来通り可視 (典型的なトグル分岐の形)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool = true) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -631,7 +631,7 @@ pub graph g(flag: bool = true) -> Image {
 
 #[test]
 fn bool_param_if_without_default_is_ccp0314_with_guidance() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -665,7 +665,7 @@ fn toggle_compound_conditions_are_allowed() {
         ("a == true", "a: bool = true"),
     ] {
         let src = format!(
-            r##"use comfy.std as n;
+            r##"use comfy.nodes as n;
 
 pub graph g({params}) -> Image {{
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -688,7 +688,7 @@ fn color_format_conflict_is_ccp0317_at_check() {
     // 同一 color param への異なる形式は `check` 時点で CCP0317 (低下層だけにしない)。
     let mk = |fmt2: &str| {
         format!(
-            r##"use comfy.std as n;
+            r##"use comfy.nodes as n;
 
 pub graph g(c1: color = "#ff8800") -> Image {{
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -717,7 +717,7 @@ pub graph g(c1: color = "#ff8800") -> Image {{
 fn autogrow_runtime_list_param_is_ccp0314_at_check() {
     // 実行時 list param を autogrow へ渡すと `check` で CCP0314
     // (`compile` で初めて落ちる不一致をなくす)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
     let e = n.ComfyMathExpression(expression = "a", values = gains);
@@ -752,7 +752,7 @@ pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
 
 #[test]
 fn unused_param_and_let_warn_ccp0403() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(unused_param: int = 42) -> Image {
     let src = n.LoadImage(image = "cfl_test.png");
@@ -821,7 +821,7 @@ fn did_you_mean_suggestions_in_diagnostics() {
 #[test]
 fn positional_args_do_not_cascade_missing_required() {
     // 位置引数には CCP0106 のみ。必須入力欠落 (CCP0303) を重ねない。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -859,7 +859,7 @@ fn range_messages_do_not_leak_debug_format() {
 #[test]
 fn nonconst_if_condition_is_ccp0314() {
     // bool param 以外の非定数条件 (文字列 param) は従来通り CCP0314。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(prompt: str) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -877,7 +877,7 @@ pub graph g(prompt: str) -> Image {
 
 #[test]
 fn const_if_branch_definitions_are_visible() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     if 1 < 2 {
@@ -922,7 +922,7 @@ fn runtime_string_concat_is_allowed() {
 #[test]
 fn len_on_const_list_string_and_tuple() {
     // 定数リスト・文字列・タプルの `.len` は定数として折り込まれる。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g() -> Image {
     let widths = [256, 512, 1024];
@@ -936,7 +936,7 @@ pub graph g() -> Image {
 "#;
     assert_clean(src);
     // 実行時 list パラメータの `.len` は CCP0314。
-    let src2 = r#"use comfy.std as n;
+    let src2 = r#"use comfy.nodes as n;
 
 pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
     let latent = n.EmptyLatentImage(width = gains.len * 100, height = 512, batch_size = 1);
@@ -991,7 +991,7 @@ fn reversed_range_is_ccp0316() {
 
 #[test]
 fn unknown_comfy_namespace_is_ccp0203() {
-    let src = VALID.replace("use comfy.std as n;", "use comfy.nonexistent_std as n;");
+    let src = VALID.replace("use comfy.nodes as n;", "use comfy.nonexistent_std as n;");
     let diags = check(&src);
     assert!(
         diags.iter().any(|d| d.code == "CCP0203"
@@ -1004,7 +1004,7 @@ fn unknown_comfy_namespace_is_ccp0203() {
 #[test]
 fn runtime_neg_is_allowed_but_not_is_ccp0314() {
     // 単項 `-` は数値の実行時オペランド可 (math ノードへ低下)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(width: int = 512) -> Image {
     let latent = n.EmptyLatentImage(width = -width, height = 512, batch_size = 1);
@@ -1016,7 +1016,7 @@ pub graph g(width: int = 512) -> Image {
 "#;
     assert_clean(src);
     // `!` はコンパイル時定数のみ (bool トグル条件を除く)。
-    let src_not = r#"use comfy.std as n;
+    let src_not = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool = true) -> Image {
     let b = !flag;
@@ -1027,7 +1027,7 @@ pub graph g(flag: bool = true) -> Image {
 "#;
     assert_has(src_not, "CCP0314");
     // `if !flag` は §5.2 のトグル条件として許可される (複合条件は別テスト)。
-    let src_toggle = r#"use comfy.std as n;
+    let src_toggle = r#"use comfy.nodes as n;
 
 pub graph g(flag: bool = true) -> Image {
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
@@ -1076,7 +1076,7 @@ fn runtime_param_operand_arithmetic_is_allowed() {
 fn runtime_arithmetic_in_const_contexts_is_ccp0314() {
     // コンパイル時文脈 (for 反復回数・範囲・if 条件・f-string 補間) では
     // 実行時演算の結果は使えない。
-    let for_src = r#"use comfy.std as n;
+    let for_src = r#"use comfy.nodes as n;
 
 pub graph g(width: int = 512) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -1090,7 +1090,7 @@ pub graph g(width: int = 512) -> Image {
 }
 "#;
     assert_has(for_src, "CCP0314");
-    let if_src = r#"use comfy.std as n;
+    let if_src = r#"use comfy.nodes as n;
 
 pub graph g(width: int = 512) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -1150,7 +1150,7 @@ fn const_arithmetic_div_zero_overflow_nonfinite_are_ccp0316() {
 
 #[test]
 fn fn_const_arithmetic_propagates_to_callers() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 fn doubled(x: int) -> int {
     x * 2
@@ -1193,7 +1193,7 @@ pub graph g() -> Image {
 
 #[test]
 fn fn_arithmetic_with_runtime_arg_is_allowed() {
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 fn doubled(x: int) -> int {
     x * 2
@@ -1214,7 +1214,7 @@ pub graph g(width: int = 512) -> Image {
 #[test]
 fn prim_socket_outputs_link_to_widgets_and_runtime_arith() {
     // ComfyMathExpression の INT 出力は int ウィジェットへ繋げられる (実行時値)。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 pub graph g(width: int = 512) -> Image {
     let wide = n.ComfyMathExpression(expression = "a * 2", values = [width]);
@@ -1238,8 +1238,8 @@ fn range_bound_arithmetic_without_parens_is_clean() {
     assert_clean(&src);
 }
 
-const MATH_GRAPH: &str = r#"use comfy.std as n;
-use comfy.math as math;
+const MATH_GRAPH: &str = r#"use comfy.nodes as n;
+use math;
 
 pub graph g(width: int = 512, seed: seed = random) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -1281,9 +1281,46 @@ fn math_library_errors() {
     assert_has(
         &MATH_GRAPH.replace(
             "math.add(a = width, b = 768)",
-            "math.pow(a = width, b = 768)",
+            "math.nope(a = width, b = 768)",
         ),
         "CCP0202",
+    );
+    // sqrt は常に float を返すため int widget (width) へは CCP0308。
+    assert_has(
+        &MATH_GRAPH.replace(
+            "math.add(a = width, b = 768)",
+            "math.sqrt(a = width)",
+        ),
+        "CCP0308",
+    );
+    // gcd は int 専用: float オペランドは CCP0308。
+    assert_has(
+        &MATH_GRAPH.replace(
+            "math.add(a = width, b = 768)",
+            "math.gcd(a = 1.5, b = 768)",
+        ),
+        "CCP0308",
+    );
+    // gcd は定数専用: 実行時オペランドは CCP0314。
+    assert_has(
+        &MATH_GRAPH.replace(
+            "math.add(a = width, b = 768)",
+            "math.gcd(a = width, b = 768)",
+        ),
+        "CCP0314",
+    );
+    // 定数 gcd は折り込まれて使える (steps = gcd(40, 20) = 2)。
+    assert_clean(
+        &MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.gcd(a = 40, b = 20)"),
+    );
+    // clamp / floor は int 結果を保ち範囲検査も折り込み後に効く。
+    assert_clean(&MATH_GRAPH.replace(
+        "math.add(a = width, b = 768)",
+        "math.clamp(a = width, b = 64, c = 2048)",
+    ));
+    assert_has(
+        &MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.floor(a = 20000.5)"),
+        "CCP0307",
     );
     // 引数不足
     assert_has(
@@ -1321,6 +1358,152 @@ fn math_library_errors() {
     );
 }
 
+const STRING_GRAPH: &str = r#"use comfy.nodes as n;
+use string;
+
+pub graph g(prompt: str = "cat", tags: list<str> = ["a"], seed: seed = random) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = string.trim(string = tags[0]), clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let sampled = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = seed,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = sampled, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = string.format(f_string = "{a}_{b}", values = ["x", prompt]));
+    image
+}
+"#;
+
+#[test]
+fn string_library_runtime_operands_are_clean() {
+    // 実行時 prompt の trim と format (リテラル values) は診断なし。
+    assert_clean(STRING_GRAPH);
+    // join はリストリテラルの要素が実行時でもよい (結合チェーンへ低下)。
+    assert_clean(&STRING_GRAPH.replace(
+        "string.format(f_string = \"{a}_{b}\", values = [\"x\", prompt])",
+        "string.join(values = [prompt, \"tail\"], delimiter = \"-\")",
+    ));
+    // 定数折り込み: length / substring の結果が範囲式 (定数必須文脈) に使える。
+    assert_clean(&STRING_GRAPH.replace(
+        "let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);",
+        "for i in 0..string.length(string = string.substring(string = \"hello\", start = 1, end = 3)) {\n        let _p = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    }\n    let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);",
+    ));
+    // 定数 trim + length も定数文脈 (範囲辺) に使える。
+    assert_clean(&STRING_GRAPH.replace(
+        "let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);",
+        "for i in 0..string.length(string = string.trim(string = \" x \")) {\n        let _p = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    }\n    let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);",
+    ));
+}
+
+#[test]
+fn string_library_errors() {
+    // 未知の関数
+    assert_has(
+        &STRING_GRAPH.replace("string.trim(", "string.nope("),
+        "CCP0202",
+    );
+    // 必須引数不足 (string は既定値なし)
+    assert_has(
+        &STRING_GRAPH.replace("string.trim(string = prompt)", "string.trim(mode = \"Both\")"),
+        "CCP0303",
+    );
+    // 未知の引数名
+    assert_has(
+        &STRING_GRAPH.replace("string.trim(string = prompt)", "string.trim(s = prompt)"),
+        "CCP0304",
+    );
+    // 型違い (str 引数へ int)
+    assert_has(
+        &STRING_GRAPH.replace("string.trim(string = prompt)", "string.trim(string = 42)"),
+        "CCP0301",
+    );
+    // int 引数へ str
+    assert_has(
+        &STRING_GRAPH.replace(
+            "string.trim(string = prompt)",
+            "string.substring(string = prompt, start = \"x\", end = 1)",
+        ),
+        "CCP0301",
+    );
+    // mode の語彙外 (定数)
+    assert_has(
+        &STRING_GRAPH.replace(
+            "string.trim(string = prompt)",
+            "string.trim(string = prompt, mode = \"both\")",
+        ),
+        "CCP0306",
+    );
+    // format の values はリストリテラル必須
+    assert_has(
+        &STRING_GRAPH.replace(
+            "string.format(f_string = \"{a}_{b}\", values = [\"x\", prompt])",
+            "string.format(f_string = \"{a}\", values = prompt)",
+        ),
+        "CCP0314",
+    );
+    // format の values 要素型違い
+    assert_has(
+        &STRING_GRAPH.replace(
+            "string.format(f_string = \"{a}_{b}\", values = [\"x\", prompt])",
+            "string.format(f_string = \"{a}\", values = [42])",
+        ),
+        "CCP0301",
+    );
+    // join の実行時リスト param は CCP0314 (長さがコンパイル時に決まらない)
+    assert_has(
+        &STRING_GRAPH.replace(
+            "string.format(f_string = \"{a}_{b}\", values = [\"x\", prompt])",
+            "string.join(values = tags)",
+        ),
+        "CCP0314",
+    );
+    // 正規表現系は常にノード低下のため、結果を定数文脈 (範囲辺) に使うと CCP0314
+    assert_has(
+        &STRING_GRAPH.replace(
+            "let pos = n.CLIPTextEncode(text = string.trim(string = prompt), clip = ckpt.clip);",
+            "for i in 0..string.length(string = string.regex_extract(string = \"abc\", regex_pattern = \"b\")) {\n        let _p = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    }\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);",
+        ),
+        "CCP0314",
+    );
+    // 位置引数も可 (組み込み関数の規則)
+    assert_clean(&STRING_GRAPH.replace(
+        "string.trim(string = prompt)",
+        "string.trim(prompt)",
+    ));
+}
+
+#[test]
+fn builtin_namespace_renames_are_diagnosed() {
+    // 旧名 comfy.std / comfy.math は未知の組み込み名前空間として CCP0203。
+    assert_has(
+        &STRING_GRAPH.replace("use comfy.nodes as n;", "use comfy.std as n;"),
+        "CCP0203",
+    );
+    assert_has(
+        &MATH_GRAPH.replace("use math;", "use comfy.math as math;"),
+        "CCP0203",
+    );
+    // 予約名配下の名前空間も CCP0203。
+    assert_has(
+        &STRING_GRAPH.replace("use string;", "use string.foo as s;"),
+        "CCP0203",
+    );
+    assert_has(
+        &MATH_GRAPH.replace("use math;", "use math.foo as m;"),
+        "CCP0203",
+    );
+}
+
 #[test]
 fn math_positional_arguments_are_allowed() {
     // math 関数は位置引数可 (キーワードとの混在も可)。
@@ -1345,7 +1528,7 @@ fn node_and_user_positional_arguments_are_ccp0106() {
     // ノード呼び出しの位置引数は従来通り禁止。
     assert_has(&VALID.replace("steps = 20", "20"), "CCP0106");
     // ユーザー fn 呼び出しも禁止。
-    let src = r#"use comfy.std as n;
+    let src = r#"use comfy.nodes as n;
 
 fn doubled(x: int) -> int {
     x * 2
@@ -1371,7 +1554,7 @@ fn math_inside_fn_propagates_const_to_callers() {
             "let latent = n.EmptyLatentImage(width = doubled(x = 256), height = 512, batch_size = 1)",
         );
     let src = format!(
-            "use comfy.std as n;\nuse comfy.math as math;\nfn doubled(x: int) -> int {{\n    math.mul(a = x, b = 2)\n}}\n{}",
+            "use comfy.nodes as n;\nuse math;\nfn doubled(x: int) -> int {{\n    math.mul(a = x, b = 2)\n}}\n{}",
             src.splitn(3, '\n').nth(2).unwrap_or("")
         );
     assert_clean(&src);
@@ -1385,7 +1568,7 @@ fn math_inside_fn_propagates_const_to_callers() {
     );
 }
 
-const DYNAMIC_ENUM_GRAPH: &str = r#"use comfy.std as n;
+const DYNAMIC_ENUM_GRAPH: &str = r#"use comfy.nodes as n;
 
 pub graph g(
     ckpt: DynamicEnum = "not-in-list.safetensors",

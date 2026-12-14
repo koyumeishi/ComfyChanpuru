@@ -64,7 +64,7 @@ const SCHEMA_JSON: &str = r#"{
   }
 }"#;
 
-const SOURCE: &str = r#"use comfy.std as n;
+const SOURCE: &str = r#"use comfy.nodes as n;
 
 pub graph txt2img() -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");

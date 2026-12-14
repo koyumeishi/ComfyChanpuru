@@ -1,4 +1,4 @@
-use comfy.std as n;
+use comfy.nodes as n;
 
 // 複数の画像入力 (DynamicEnum) の例です。
 // generate ではパラメータごとに画像ファイルの候補選択とプレビューが付きます。

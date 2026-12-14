@@ -225,6 +225,7 @@
     {
       "node": "img2img/SaveImage#0",
       "kind": "image",
+      "type": "IMAGE",
       "json_id": "img2img/SaveImage#0"
     }
   ],
@@ -233,7 +234,7 @@
     "description": "入力画像を再描画する img2img グラフ (image-basic)。\ndenoise (0.0〜1.0) で「元画像からの変化量」を調整する。",
     "source_format": "comfyc-source/1",
     "source_filename": "img2img.chanpuru",
-    "source_sha256": "sha256:618c0c4cb3484bdaac1cb115f22d38c33bca254944a1aa51a8e535e5657f3206"
+    "source_sha256": "sha256:8fe7d6bbe99517a0c54adb08f2117e4449471a9ad8b271b9182caf779e921e46"
   },
   "source": {
     "format": "comfyc-source/1",
@@ -241,8 +242,8 @@
     "graph": "img2img",
     "comfyc_version": "0.1.0",
     "schema_fingerprint": "sha256:bbe5cff144c9ef7617c01b1c41ab18716943fb06f6e53afd87348af08bcf78ff",
-    "source_sha256": "sha256:618c0c4cb3484bdaac1cb115f22d38c33bca254944a1aa51a8e535e5657f3206",
-    "source_bytes": 1078,
-    "text": "use comfy.std as n;\n\n// 入力画像を再描画する img2img グラフ (image-basic)。\n// denoise (0.0〜1.0) で「元画像からの変化量」を調整する。\npub graph img2img(\n    prompt: str,\n    image: DynamicEnum = \"example.png\",\n    denoise: float = 0.6,\n    seed: seed = random,\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let img = n.LoadImage(image = image);\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip);\n    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae);\n    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = 20,\n        cfg = 7.0,\n        sampler_name = \"euler\",\n        scheduler = \"normal\",\n        denoise = denoise,\n    );\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    n.SaveImage(images = image, filename_prefix = \"img2img\");\n    image\n}\n"
+    "source_sha256": "sha256:8fe7d6bbe99517a0c54adb08f2117e4449471a9ad8b271b9182caf779e921e46",
+    "source_bytes": 1080,
+    "text": "use comfy.nodes as n;\n\n// 入力画像を再描画する img2img グラフ (image-basic)。\n// denoise (0.0〜1.0) で「元画像からの変化量」を調整する。\npub graph img2img(\n    prompt: str,\n    image: DynamicEnum = \"example.png\",\n    denoise: float = 0.6,\n    seed: seed = random,\n) -> Image {\n    let ckpt = n.CheckpointLoaderSimple(ckpt_name = \"v1-5-pruned-emaonly.safetensors\");\n    let img = n.LoadImage(image = image);\n    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);\n    let neg = n.CLIPTextEncode(text = \"blurry, low quality\", clip = ckpt.clip);\n    let latent = n.VAEEncode(pixels = img.image, vae = ckpt.vae);\n    let latent = n.KSampler(\n        model = ckpt.model,\n        positive = pos,\n        negative = neg,\n        latent_image = latent,\n        seed = seed,\n        steps = 20,\n        cfg = 7.0,\n        sampler_name = \"euler\",\n        scheduler = \"normal\",\n        denoise = denoise,\n    );\n    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);\n    n.SaveImage(images = image, filename_prefix = \"img2img\");\n    image\n}\n"
   }
 }
