@@ -233,6 +233,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "comfyc-licenses"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "comfyc-lsp"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "comfyc-licenses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Collect third-party license notices (cargo metadata -> THIRD_PARTY_LICENSES.txt / licenses.json / CycloneDX SBOM) for binary distribution"
+
+[[bin]]
+name = "comfyc-licenses"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

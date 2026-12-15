@@ -537,8 +537,7 @@ recipes/
 cargo test --workspace
 ```
 
-- ビルド出力先は `.cargo/config.toml` で `C:\comfyc-target` を指定しています
-  （グローバル設定の共有 target と分離するため）。
+- ビルド出力先は Cargo 標準の `target/` です（`.cargo/config.toml` に固定指定はなし）。
 - 変更は小さく区切ってコミットします（スキーマ / 型検査 / テスト / ドキュメント等）。
 
 ## ドキュメント
@@ -556,6 +555,7 @@ cargo test --workspace
 | [docs/design/04-diagnostics.md](docs/design/04-diagnostics.md) | 診断コード一覧 |
 | [docs/design/07-roadmap.md](docs/design/07-roadmap.md) | マイルストーン |
 | [docs/research/](docs/research/) | 先行事例・API 実体の調査メモ |
+| [docs/licensing.md](docs/licensing.md) | ライセンス整理・依存ライセンス自動収集・リリース（証明付き配布）の仕組み |
 
 ## 現在のステータスと制限
 
@@ -568,4 +568,8 @@ M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行って
 
 ## ライセンス
 
-未定です。
+MIT License（[LICENSE](LICENSE) 参照）。
+
+バイナリ配布時に同梱される依存クレートのライセンス全文集・SBOM の自動生成と
+GitHub Actions によるリリース（チェックサム＋出所証明付き）の仕組みは
+[docs/licensing.md](docs/licensing.md) を参照してください。

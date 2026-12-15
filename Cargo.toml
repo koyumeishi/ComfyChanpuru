@@ -12,11 +12,14 @@ members = [
     "crates/comfyc-client",
     "crates/comfyc-web",
     "crates/comfyc-project",
+    "crates/comfyc-licenses",
 ]
 
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/koyumeishi/ComfyChanpuru"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
