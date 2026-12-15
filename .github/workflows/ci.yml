@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: Format check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: cargo fmt --check
+        run: cargo fmt --check --all
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.os }}
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+  licenses:
+    name: Licenses (strict, all release targets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Every workspace package declares a license
+        run: |
+          cargo metadata --format-version 1 --locked --no-deps \
+            | jq -e '[.packages[] | select(.license == null and .license_file == null)] | length == 0'
+      - name: Collect third-party licenses for all release targets
+        run: |
+          for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+            cargo run -q --locked -p comfyc-licenses -- \
+              --target "$target" --out-dir "dist/licenses/$target" --strict
+          done

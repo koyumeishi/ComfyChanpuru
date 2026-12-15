@@ -1,0 +1,174 @@
+name: Release
+
+# Cut a release by pushing a `v*` tag (e.g. v0.1.0), or run this workflow
+# manually with an existing tag name. Each platform archive gets a GitHub
+# build-provenance attestation (see docs/licensing.md).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark this release as a prerelease"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Resolve tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          PRE="${INPUT_PRERELEASE:-false}"
+          case "$TAG" in *-*) PRE=true ;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (prerelease=$PRE)"
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build release binaries
+        run: cargo build --locked --release --target "$TARGET" -p comfyc-cli -p comfyc-lsp -p comfyc-web
+      - name: Collect third-party licenses (strict)
+        run: cargo run --locked --release -p comfyc-licenses -- --target "$TARGET" --out-dir dist/licenses --strict
+      - name: Stage bundle
+        shell: bash
+        run: scripts/package-bundle.sh "$TAG" "$TARGET"
+      - name: Archive (zip, Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bundle = "comfy-chanpuru-$env:TAG-$env:TARGET"
+          Compress-Archive -Path "dist/$bundle" -DestinationPath "dist/$bundle.zip"
+          $hash = (Get-FileHash "dist/$bundle.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $bundle.zip" | Out-File -Encoding ascii "dist/$bundle.sha256"
+      - name: Archive (tar.gz, Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bundle="comfy-chanpuru-$TAG-$TARGET"
+          tar -czf "dist/$bundle.tar.gz" -C dist "$bundle"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "$bundle.tar.gz" > "$bundle.sha256")
+          else
+            (cd dist && shasum -a 256 "$bundle.tar.gz" > "$bundle.sha256")
+          fi
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Merge per-target checksums
+        shell: bash
+        run: |
+          cd dist
+          cat comfy-chanpuru-*.sha256 > SHA256SUMS.txt
+          rm -f comfy-chanpuru-*.sha256
+          cat SHA256SUMS.txt
+      - name: Write release notes
+        shell: bash
+        run: |
+          cat > release-notes.md <<EOF
+          ## ComfyChanpuru $TAG
+
+          Binaries built by GitHub Actions for Windows (x86_64), Linux (x86_64) and macOS (Apple silicon).
+          Each archive contains the \`comfyc\` / \`comfyc-lsp\` / \`comfyc-web\` binaries, \`LICENSE\` (MIT),
+          \`THIRD_PARTY_LICENSES.txt\` (full third-party license texts), \`licenses.json\`, \`sbom.cyclonedx.json\`, \`README.md\` and sample \`.chanpuru\` files.
+
+          ### Verify the download
+
+          1. Check the SHA256 checksum against \`SHA256SUMS.txt\` (e.g. \`Get-FileHash <archive> -Algorithm SHA256\` on Windows, \`sha256sum -c SHA256SUMS.txt\` on Linux/macOS).
+          2. Verify the build provenance attestation (requires the GitHub CLI):
+
+          \`\`\`
+          gh attestation verify <archive> --repo koyumeishi/ComfyChanpuru
+          \`\`\`
+
+          See docs/licensing.md in the repository for details.
+          EOF
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ComfyChanpuru ${{ env.TAG }}
+          body_path: release-notes.md
+          prerelease: ${{ needs.meta.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
