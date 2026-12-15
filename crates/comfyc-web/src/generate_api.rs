@@ -32,10 +32,7 @@ pub(crate) fn invalidate_object_info(server: &str) {
 }
 
 /// キャッシュ付きで `/object_info` を取得する。失敗時はメッセージを返す。
-fn fetch_object_info_cached(
-    server: &str,
-    headers: &[(String, String)],
-) -> Result<Value, String> {
+fn fetch_object_info_cached(server: &str, headers: &[(String, String)]) -> Result<Value, String> {
     let key = server.trim_end_matches('/').to_owned();
     if let Ok(cache) = object_info_cache().lock() {
         if let Some((at, value)) = cache.get(&key) {
@@ -45,11 +42,8 @@ fn fetch_object_info_cached(
         }
     }
     let url = format!("{key}/object_info");
-    let resp = apply_upstream_headers(
-        ureq::get(&url).timeout(Duration::from_secs(30)),
-        headers,
-    )
-    .call();
+    let resp =
+        apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), headers).call();
     let value: Value = match resp {
         Ok(r) => r
             .into_json()

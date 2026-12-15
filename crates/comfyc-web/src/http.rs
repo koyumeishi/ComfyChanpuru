@@ -20,8 +20,7 @@ pub(crate) fn read_json(request: &mut Request) -> Result<Value, String> {
 #[allow(dead_code)]
 pub(crate) fn read_json_limited(request: &mut Request, limit: usize) -> Result<Value, String> {
     let bytes = read_bytes(request, limit)?;
-    let body =
-        String::from_utf8(bytes).map_err(|e| format!("request body is not UTF-8: {e}"))?;
+    let body = String::from_utf8(bytes).map_err(|e| format!("request body is not UTF-8: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
 }
 
@@ -95,9 +94,7 @@ pub(crate) fn respond_json_headers(
     let body = value.to_string();
     let mut resp = Response::from_data(body.into_bytes())
         .with_status_code(status)
-        .with_header(
-            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
-        )
+        .with_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap())
         .with_header(Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap())
         .with_chunked_threshold(usize::MAX);
     for (name, val) in extra {

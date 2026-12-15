@@ -1256,12 +1256,7 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     note.widget = Some("textarea".into());
     let mut sel = widget_param(1, "sel", "DynamicEnum", Some(C::Str("euler".into())));
     sel.widget = Some("radio".into());
-    let mut tags = widget_param(
-        2,
-        "tags",
-        "list",
-        Some(C::List(vec![C::Str("a".into())])),
-    );
+    let mut tags = widget_param(2, "tags", "list", Some(C::List(vec![C::Str("a".into())])));
     tags.element_ty = Some("str".into());
     tags.widget = Some("tags".into());
     let mut curve = widget_param(
@@ -1301,7 +1296,10 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     assert_eq!(cw["type"]["widget"], "custom");
     assert_eq!(cw["type"]["kind"], "list");
     assert_eq!(cw["type"]["plugin"], "xy-curve");
-    assert_eq!(cw["type"]["options"], json!({"width": 220, "bounds": {"min": 0.0, "max": 1.0}}));
+    assert_eq!(
+        cw["type"]["options"],
+        json!({"width": 220, "bounds": {"min": 0.0, "max": 1.0}})
+    );
     // 既定値は従来通り (10 §7 の不変条件)。
     assert_eq!(cw["default"], json!([0.0, 1.0]));
 }

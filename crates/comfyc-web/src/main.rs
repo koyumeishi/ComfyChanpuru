@@ -464,8 +464,7 @@ fn os_user_dir() -> Option<PathBuf> {
             return Some(p.join("ComfyChanpuru"));
         }
     }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".config").join("ComfyChanpuru"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("ComfyChanpuru"))
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -553,7 +552,23 @@ pub(crate) fn validate_comfy_headers(
             && name.len() <= 128
             && name.chars().all(|c| {
                 c.is_ascii_alphanumeric()
-                    || matches!(c, '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~')
+                    || matches!(
+                        c,
+                        '!' | '#'
+                            | '$'
+                            | '%'
+                            | '&'
+                            | '\''
+                            | '*'
+                            | '+'
+                            | '-'
+                            | '.'
+                            | '^'
+                            | '_'
+                            | '`'
+                            | '|'
+                            | '~'
+                    )
             });
         if !valid_name {
             return Err(format!("invalid header name: `{name}`"));
@@ -601,7 +616,8 @@ fn comfy_headers_from_config_value(v: &Value) -> Option<Vec<(String, String)>> {
 /// config.json の `comfyHeaders` を読む (キーがあれば Some)。
 fn load_comfy_headers(user_dir: &std::path::Path) -> Option<Vec<(String, String)>> {
     let cfg = read_user_config(user_dir);
-    cfg.get("comfyHeaders").and_then(comfy_headers_from_config_value)
+    cfg.get("comfyHeaders")
+        .and_then(comfy_headers_from_config_value)
 }
 
 /// 起動時のカスタムヘッダ決定: config.json の保存値 > `--comfy-header` / 環境変数。
@@ -670,7 +686,10 @@ pub(crate) fn apply_upstream_headers(
 
 /// 基本プロジェクト directory の決定: 引数 > 環境変数 > config.json >
 /// ユーザー directory の `projects/` (ユーザー directory が無ければ None)。
-fn resolve_project_dir(arg: Option<PathBuf>, user_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+fn resolve_project_dir(
+    arg: Option<PathBuf>,
+    user_dir: Option<&std::path::Path>,
+) -> Option<PathBuf> {
     if let Some(p) = arg {
         return Some(p);
     }
@@ -839,9 +858,7 @@ fn handle(request: Request, state: &State) {
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
         }
-        (Method::Get, "/api/generate/widgets") => {
-            recipes::handle_widget_list(request, state)
-        }
+        (Method::Get, "/api/generate/widgets") => recipes::handle_widget_list(request, state),
         (Method::Get, p) if p.starts_with("/api/generate/widgets/") => {
             recipes::handle_widget_script(request, state, &p["/api/generate/widgets/".len()..]);
         }
@@ -885,9 +902,7 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/api/ext/v1/health") => ext_api::handle_health(request, state),
         (Method::Get, "/api/ext/v1/recipes") => ext_api::handle_recipes(request, state),
         (Method::Post, "/api/ext/v1/uploads") => ext_api::handle_upload(request, state, &query),
-        (Method::Post, "/api/ext/v1/generations") => {
-            ext_api::handle_create(request, state, &query)
-        }
+        (Method::Post, "/api/ext/v1/generations") => ext_api::handle_create(request, state, &query),
         (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/tree/") => {
             ext_api::handle_descriptor_tree(request, state, &p["/api/ext/v1/recipes/tree/".len()..])
         }
@@ -899,7 +914,12 @@ fn handle(request: Request, state: &State) {
             )
         }
         (Method::Get, p) if p.starts_with("/api/ext/v1/generations/") => {
-            ext_api::handle_get_generation(request, state, &p["/api/ext/v1/generations/".len()..], &query)
+            ext_api::handle_get_generation(
+                request,
+                state,
+                &p["/api/ext/v1/generations/".len()..],
+                &query,
+            )
         }
         (Method::Delete, p) if p.starts_with("/api/ext/v1/generations/") => {
             ext_api::handle_cancel(request, state, &p["/api/ext/v1/generations/".len()..])

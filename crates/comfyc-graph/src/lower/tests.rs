@@ -506,7 +506,11 @@ pub graph g() -> Image {
         "diags: {diags:?}"
     );
     let pv = node(&graph, "PreviewImage");
-    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    assert!(
+        graph.outputs.contains(&pv.id),
+        "outputs: {:?}",
+        graph.outputs
+    );
     assert!(
         matches!(pv.inputs.get("images"), Some(InputValue::Link { .. })),
         "preview inputs: {:?}",
@@ -536,7 +540,11 @@ pub graph g() -> Image {
         "diags: {diags:?}"
     );
     let pv = node(&graph, "PreviewImage");
-    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    assert!(
+        graph.outputs.contains(&pv.id),
+        "outputs: {:?}",
+        graph.outputs
+    );
 }
 
 #[test]
@@ -560,7 +568,11 @@ pub graph g() -> list<Image> {
     let previews = nodes_of(&graph, "PreviewImage");
     assert_eq!(previews.len(), 2, "outputs: {:?}", graph.outputs);
     for pv in &previews {
-        assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+        assert!(
+            graph.outputs.contains(&pv.id),
+            "outputs: {:?}",
+            graph.outputs
+        );
     }
 }
 
@@ -586,10 +598,7 @@ pub graph g() {
     assert_eq!(previews.len(), 2, "outputs: {:?}", graph.outputs);
     // latent フィールドはシンクされない (出力は Preview のみ)。
     assert!(
-        graph
-            .outputs
-            .iter()
-            .all(|id| id.contains("PreviewImage")),
+        graph.outputs.iter().all(|id| id.contains("PreviewImage")),
         "outputs: {:?}",
         graph.outputs
     );
@@ -614,7 +623,11 @@ pub graph g() -> Image {
         "diags: {diags:?}"
     );
     let pv = node(&graph, "PreviewImage");
-    assert!(graph.outputs.contains(&pv.id), "outputs: {:?}", graph.outputs);
+    assert!(
+        graph.outputs.contains(&pv.id),
+        "outputs: {:?}",
+        graph.outputs
+    );
     // pair.0 は img (VAEDecode) を指すので、Sharpen は到達不能として落ちる。
     assert!(nodes_of(&graph, "ImageSharpen").is_empty());
 }
@@ -1010,7 +1023,10 @@ fn math_expanded_runtime_result_slots() {
         .expect("sqrt node");
     assert_eq!(
         sqrt_node.inputs["values.a"],
-        InputValue::Param { index: 0, format: None }
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
     );
     // floor は INT スロット (1) へリンクされる。
     let latent = node(&graph, "EmptyLatentImage");
@@ -1087,7 +1103,10 @@ fn string_runtime_trim_emits_node() {
     let trim = node(&graph, "StringTrim");
     assert_eq!(
         trim.inputs["string"],
-        InputValue::Param { index: 0, format: None }
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
     );
     // mode の既定値が補完される。
     assert_eq!(
@@ -1139,7 +1158,10 @@ fn string_format_runtime_values_expand_to_autogrow() {
     );
     assert_eq!(
         fmt.inputs["values.b"],
-        InputValue::Param { index: 0, format: None }
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
     );
     let save = node(&graph, "SaveImage");
     match &save.inputs["filename_prefix"] {
@@ -1163,7 +1185,10 @@ fn string_join_runtime_chain_and_const_fold() {
     let cat = node(&graph, "StringConcatenate");
     assert_eq!(
         cat.inputs["string_a"],
-        InputValue::Param { index: 0, format: None }
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
     );
     assert_eq!(
         cat.inputs["string_b"],
@@ -1208,7 +1233,10 @@ fn string_regex_runtime_only_emits_node_with_replace_input_name() {
     );
     assert_eq!(
         re_node.inputs["string"],
-        InputValue::Param { index: 0, format: None }
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
     );
 }
 
@@ -1628,9 +1656,17 @@ pub graph g() -> Image {
     };
     let first = &ups[0].id;
     let second = &ups[1].id;
-    assert_eq!(&link_of(ups[1]), first, "second upscale must chain from first");
+    assert_eq!(
+        &link_of(ups[1]),
+        first,
+        "second upscale must chain from first"
+    );
     let decode = node(&graph, "VAEDecode");
-    assert_eq!(&link_of(decode), second, "decode must consume the accumulated latent");
+    assert_eq!(
+        &link_of(decode),
+        second,
+        "decode must consume the accumulated latent"
+    );
 }
 
 #[test]

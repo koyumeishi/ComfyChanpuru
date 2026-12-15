@@ -286,7 +286,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"newTabBtn\"",
         "comfyc-editor-tabs-v1",
         "openTab",
-        "makeUntitledTab", // 最後のタブを閉じたときに作る空バッファのタブ
+        "makeUntitledTab",    // 最後のタブを閉じたときに作る空バッファのタブ
         "middleClosedTabIds", // ミドルクリック閉じ (mousedown button===1)
         "ComfyUI Connected",
         "id=\"openComfyBtn\"",
@@ -1373,7 +1373,10 @@ pub graph g(prompt: str) {
         json_body(&resp).contains("\"value\":\"comfyc-web/my pic.png[temp]\""),
         "temp uploaded value: {resp}"
     );
-    assert!(json_body(&resp).contains("\"ephemeral\":true"), "ephemeral flag: {resp}");
+    assert!(
+        json_body(&resp).contains("\"ephemeral\":true"),
+        "ephemeral flag: {resp}"
+    );
 
     // persist=1 のときだけ input へ永続化され、value は従来のファイル名になる
     let req = format!(
@@ -1385,7 +1388,10 @@ pub graph g(prompt: str) {
         json_body(&resp).contains("\"value\":\"my pic.png\""),
         "persisted value: {resp}"
     );
-    assert!(json_body(&resp).contains("\"ephemeral\":false"), "persist flag: {resp}");
+    assert!(
+        json_body(&resp).contains("\"ephemeral\":false"),
+        "persist flag: {resp}"
+    );
 
     // use-as-input: 生成済み画像 (output) を input へコピーして名前が返る
     let body = serde_json::json!({
@@ -1430,11 +1436,8 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
         "window.ComfycWidgets.register('xy-curve', function () { return {}; });\n",
     )
     .expect("write xy-curve plugin");
-    std::fs::write(
-        pack_widgets.join("grad.js"),
-        "// grad plugin marker\n",
-    )
-    .expect("write grad plugin");
+    std::fs::write(pack_widgets.join("grad.js"), "// grad plugin marker\n")
+        .expect("write grad plugin");
     // 置き場として認識されるには .chanpuru が 1 件要る。
     std::fs::write(
         pack_dir.join("txt2img.chanpuru"),
@@ -1452,17 +1455,26 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     let body = json_body(&resp);
     assert!(body.contains("\"xy-curve\""), "root widget listed: {body}");
     assert!(body.contains("\"grad\""), "pack widget listed: {body}");
-    assert!(!body.contains("XY-Bad"), "invalid id must not be listed: {body}");
+    assert!(
+        !body.contains("XY-Bad"),
+        "invalid id must not be listed: {body}"
+    );
 
     let resp = app.get("/api/generate/widgets/xy-curve.js");
     assert!(resp.contains("200"), "widget script: {resp}");
-    assert!(resp.contains("text/javascript"), "widget content type: {resp}");
+    assert!(
+        resp.contains("text/javascript"),
+        "widget content type: {resp}"
+    );
     assert!(resp.contains("nosniff"), "widget nosniff: {resp}");
     assert!(resp.contains("xy-curve"), "widget body: {resp}");
 
     let resp = app.get("/api/generate/widgets/grad.js");
     assert!(resp.contains("200"), "pack widget script: {resp}");
-    assert!(resp.contains("grad plugin marker"), "pack widget body: {resp}");
+    assert!(
+        resp.contains("grad plugin marker"),
+        "pack widget body: {resp}"
+    );
 
     // 未知の id は 404、形式違い (拡張子なし・大文字・パス要素) は 400。
     let resp = app.get("/api/generate/widgets/nope.js");
@@ -1481,21 +1493,27 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     // 色ピッカーは plugin として配布され (10 §11)、既定の recipe-dir から見つかる。
     let repo_recipes = format!("{}/../../recipes", env!("CARGO_MANIFEST_DIR"));
     let data_dir2 = unique_data_dir();
-    let mut app2 = App::spawn_with_recipe_dir(
-        &data_dir2,
-        &std::path::PathBuf::from(&repo_recipes),
-    );
+    let mut app2 = App::spawn_with_recipe_dir(&data_dir2, &std::path::PathBuf::from(&repo_recipes));
     let resp = app2.get("/api/generate/widgets");
     let body = json_body(&resp);
-    assert!(body.contains("\"color-picker\""), "bundled color-picker listed: {body}");
-    assert!(body.contains("\"xy-curve\""), "bundled xy-curve listed: {body}");
+    assert!(
+        body.contains("\"color-picker\""),
+        "bundled color-picker listed: {body}"
+    );
+    assert!(
+        body.contains("\"xy-curve\""),
+        "bundled xy-curve listed: {body}"
+    );
     let resp = app2.get("/api/generate/widgets/color-picker.js");
     assert!(resp.contains("200"), "color-picker script: {resp}");
     assert!(
         resp.contains("register('color-picker'"),
         "color-picker registers itself: {resp}"
     );
-    assert!(resp.contains("Hue wheel"), "picker surface toggle present: {resp}");
+    assert!(
+        resp.contains("Hue wheel"),
+        "picker surface toggle present: {resp}"
+    );
     // v3: HSV 面・gamut マッピング・最近色・実測配置が同梱されていること。
     for needle in [
         "HSV square",
@@ -1506,7 +1524,10 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
         "alphaChecker",
         "scheduleRefreshColorPop",
     ] {
-        assert!(resp.contains(needle), "color-picker must contain {needle}: {resp}");
+        assert!(
+            resp.contains(needle),
+            "color-picker must contain {needle}: {resp}"
+        );
     }
     app2.stop();
 }
@@ -1556,10 +1577,14 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     let proj_json: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("project json");
     assert_eq!(
-        proj_json["projectDir"], default_proj_str.as_str(),
+        proj_json["projectDir"],
+        default_proj_str.as_str(),
         "default project dir under user dir: {resp}"
     );
-    assert!(default_proj.is_dir(), "default projects dir created at startup");
+    assert!(
+        default_proj.is_dir(),
+        "default projects dir created at startup"
+    );
     assert!(
         json_body(&resp).contains("userDir"),
         "userDir reported: {resp}"
@@ -1722,8 +1747,14 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     // health
     let resp = app.get("/api/ext/v1/health");
     assert!(resp.contains("200"), "health: {resp}");
-    assert!(json_body(&resp).contains("\"apiVersion\":\"v1\""), "health body: {resp}");
-    assert!(json_body(&resp).contains("\"connected\":true"), "comfy connected (mock system_stats): {resp}");
+    assert!(
+        json_body(&resp).contains("\"apiVersion\":\"v1\""),
+        "health body: {resp}"
+    );
+    assert!(
+        json_body(&resp).contains("\"connected\":true"),
+        "comfy connected (mock system_stats): {resp}"
+    );
 
     // 一覧と descriptor
     let resp = app.get("/api/ext/v1/recipes");
@@ -1742,15 +1773,23 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
         "image param in descriptor: {desc}"
     );
     assert!(
-        params.iter().any(|p| p["name"] == "gain" && p["kind"] == "float"),
+        params
+            .iter()
+            .any(|p| p["name"] == "gain" && p["kind"] == "float"),
         "gain param in descriptor: {desc}"
     );
     assert_eq!(desc["outputs"][0]["sink"], "save", "SaveImage sink: {desc}");
-    assert_eq!(desc["outputs"][0]["persistent"], true, "SaveImage persists: {desc}");
+    assert_eq!(
+        desc["outputs"][0]["persistent"], true,
+        "SaveImage persists: {desc}"
+    );
 
     // generate ページに永続化オプションがあること
     let page = app.get("/generate");
-    assert!(page.contains("persistUpload"), "persist option in generate page");
+    assert!(
+        page.contains("persistUpload"),
+        "persist option in generate page"
+    );
 
     // ephemeral upload (生バイト → temp 配置)
     let png = tiny_png();
@@ -1762,7 +1801,10 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     assert!(resp.contains("201"), "ext upload: {resp}");
     let upload: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("upload json");
     let upload_id = upload["uploadId"].as_str().expect("uploadId").to_owned();
-    assert!(upload_id.starts_with("comfyc-api-"), "server-generated name: {upload_id}");
+    assert!(
+        upload_id.starts_with("comfyc-api-"),
+        "server-generated name: {upload_id}"
+    );
     assert_eq!(upload["ephemeral"], true);
     assert_eq!(upload["type"], "temp");
 
@@ -1778,26 +1820,44 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     assert!(resp.contains("202"), "create generation: {resp}");
     let job_id = extract_string(json_body(&resp), "id")
         .unwrap_or_else(|| panic!("generation id missing; resp: {resp}"));
-    assert!(resp.contains(&format!("/api/ext/v1/generations/{job_id}")), "Location-less body fallback: {resp}");
+    assert!(
+        resp.contains(&format!("/api/ext/v1/generations/{job_id}")),
+        "Location-less body fallback: {resp}"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut last = String::new();
     loop {
-        assert!(Instant::now() < deadline, "generation did not finish: {last}");
+        assert!(
+            Instant::now() < deadline,
+            "generation did not finish: {last}"
+        );
         last = app.get(&format!("/api/ext/v1/generations/{job_id}"));
         if last.contains("\"status\":\"succeeded\"") {
             break;
         }
-        assert!(!last.contains("\"status\":\"failed\""), "generation failed: {last}");
+        assert!(
+            !last.contains("\"status\":\"failed\""),
+            "generation failed: {last}"
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(last.contains("\"persistent\":true"), "save sink persistent in manifest: {last}");
-    assert!(last.contains("\"filename\":\"o_00001_.png\""), "output collected: {last}");
+    assert!(
+        last.contains("\"persistent\":true"),
+        "save sink persistent in manifest: {last}"
+    );
+    assert!(
+        last.contains("\"filename\":\"o_00001_.png\""),
+        "output collected: {last}"
+    );
 
     let out = app.get(&format!("/api/ext/v1/generations/{job_id}/outputs/0"));
     assert!(out.contains("200"), "output fetch: {out}");
     assert!(out.contains("PNGDATA"), "output bytes: {out}");
-    assert!(out.to_ascii_lowercase().contains("etag:"), "etag header: {out}");
+    assert!(
+        out.to_ascii_lowercase().contains("etag:"),
+        "etag header: {out}"
+    );
 
     // 同期ショートカット (?wait=) でバイナリ直返し
     let body2 = serde_json::json!({
@@ -1810,7 +1870,10 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     let resp = app.post_with_headers(
         "/api/ext/v1/generations?wait=15",
         body2.as_bytes(),
-        &[("Content-Type", "application/json"), ("Accept", "image/png")],
+        &[
+            ("Content-Type", "application/json"),
+            ("Accept", "image/png"),
+        ],
     );
     assert!(resp.contains("200"), "sync generation: {resp}");
     assert!(resp.contains("image/png"), "binary content type: {resp}");
@@ -1865,13 +1928,19 @@ fn app_comfy_headers_setting_applies_to_run() {
         "/api/comfy-headers",
         r#"{"headers":[{"name":"Bad Name","value":"x"}]}"#,
     );
-    assert!(resp.contains("400"), "invalid header name must be 400: {resp}");
+    assert!(
+        resp.contains("400"),
+        "invalid header name must be 400: {resp}"
+    );
     let resp = app.post_json(
         "/api/comfy-headers",
         r#"{"headers":[{"name":"Content-Type","value":"text/plain"}]}"#,
     );
     assert!(resp.contains("400"), "blocked header must be 400: {resp}");
-    assert!(resp.contains("cannot be overridden"), "blocked detail: {resp}");
+    assert!(
+        resp.contains("cannot be overridden"),
+        "blocked detail: {resp}"
+    );
 
     // 有効なヘッダを設定 → 取得できる。
     let body = serde_json::json!({"headers": [
@@ -1883,13 +1952,22 @@ fn app_comfy_headers_setting_applies_to_run() {
     assert!(resp.contains("200"), "set headers: {resp}");
     let resp = app.get("/api/comfy-headers");
     assert!(resp.contains("200"), "get headers: {resp}");
-    assert!(json_body(&resp).contains("secret-token"), "headers roundtrip: {resp}");
+    assert!(
+        json_body(&resp).contains("secret-token"),
+        "headers roundtrip: {resp}"
+    );
 
     // config.json へ永続化されている。
     let cfg_text =
         std::fs::read_to_string(app.user_dir.join("config.json")).expect("config.json written");
-    assert!(cfg_text.contains("comfyHeaders"), "persisted key: {cfg_text}");
-    assert!(cfg_text.contains("Authorization"), "persisted header: {cfg_text}");
+    assert!(
+        cfg_text.contains("comfyHeaders"),
+        "persisted key: {cfg_text}"
+    );
+    assert!(
+        cfg_text.contains("Authorization"),
+        "persisted header: {cfg_text}"
+    );
 
     // run の POST /prompt へヘッダが付加される。
     let body = format!(
@@ -1909,15 +1987,18 @@ fn app_comfy_headers_setting_applies_to_run() {
         if last.contains("\"status\":\"succeeded\"") {
             break;
         }
-        assert!(!last.contains("\"status\":\"failed\""), "job failed: {last}");
+        assert!(
+            !last.contains("\"status\":\"failed\""),
+            "job failed: {last}"
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
 
     let recorded = log.lock().unwrap();
     assert!(
-        recorded
-            .iter()
-            .any(|r| r.to_ascii_lowercase().contains("authorization: bearer secret-token")),
+        recorded.iter().any(|r| r
+            .to_ascii_lowercase()
+            .contains("authorization: bearer secret-token")),
         "authorization header must be sent to ComfyUI: {recorded:?}"
     );
     assert!(

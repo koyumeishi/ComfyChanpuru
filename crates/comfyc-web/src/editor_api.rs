@@ -65,7 +65,11 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
                 raw.push(pair);
             }
         } else {
-            respond_json(request, 400, json!({"error": "each header must be {name, value} or \"名前: 値\""}));
+            respond_json(
+                request,
+                400,
+                json!({"error": "each header must be {name, value} or \"名前: 値\""}),
+            );
             return;
         }
     }
@@ -194,11 +198,8 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
     }
     let url = format!("{server}/object_info");
     let headers = comfy_headers_snapshot(state);
-    let resp = apply_upstream_headers(
-        ureq::get(&url).timeout(Duration::from_secs(30)),
-        &headers,
-    )
-    .call();
+    let resp =
+        apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), &headers).call();
     let value: Value = match resp {
         Ok(r) => match r.into_json() {
             Ok(v) => v,

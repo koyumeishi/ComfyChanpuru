@@ -266,34 +266,144 @@ pub struct MathBuiltin {
 
 /// math ライブラリの組み込み関数一覧。
 pub const MATH_BUILTINS: &[MathBuiltin] = &[
-    MathBuiltin { name: "add", expression: "a + b", params: &["a", "b"], kind: MathKind::Add },
-    MathBuiltin { name: "sub", expression: "a - b", params: &["a", "b"], kind: MathKind::Sub },
-    MathBuiltin { name: "mul", expression: "a * b", params: &["a", "b"], kind: MathKind::Mul },
-    MathBuiltin { name: "div", expression: "a / b", params: &["a", "b"], kind: MathKind::Div },
-    MathBuiltin { name: "mod", expression: "a % b", params: &["a", "b"], kind: MathKind::Mod },
-    MathBuiltin { name: "neg", expression: "-a", params: &["a"], kind: MathKind::Neg },
-    MathBuiltin { name: "abs", expression: "abs(a)", params: &["a"], kind: MathKind::Abs },
-    MathBuiltin { name: "min", expression: "min(a, b)", params: &["a", "b"], kind: MathKind::Min },
-    MathBuiltin { name: "max", expression: "max(a, b)", params: &["a", "b"], kind: MathKind::Max },
+    MathBuiltin {
+        name: "add",
+        expression: "a + b",
+        params: &["a", "b"],
+        kind: MathKind::Add,
+    },
+    MathBuiltin {
+        name: "sub",
+        expression: "a - b",
+        params: &["a", "b"],
+        kind: MathKind::Sub,
+    },
+    MathBuiltin {
+        name: "mul",
+        expression: "a * b",
+        params: &["a", "b"],
+        kind: MathKind::Mul,
+    },
+    MathBuiltin {
+        name: "div",
+        expression: "a / b",
+        params: &["a", "b"],
+        kind: MathKind::Div,
+    },
+    MathBuiltin {
+        name: "mod",
+        expression: "a % b",
+        params: &["a", "b"],
+        kind: MathKind::Mod,
+    },
+    MathBuiltin {
+        name: "neg",
+        expression: "-a",
+        params: &["a"],
+        kind: MathKind::Neg,
+    },
+    MathBuiltin {
+        name: "abs",
+        expression: "abs(a)",
+        params: &["a"],
+        kind: MathKind::Abs,
+    },
+    MathBuiltin {
+        name: "min",
+        expression: "min(a, b)",
+        params: &["a", "b"],
+        kind: MathKind::Min,
+    },
+    MathBuiltin {
+        name: "max",
+        expression: "max(a, b)",
+        params: &["a", "b"],
+        kind: MathKind::Max,
+    },
     MathBuiltin {
         name: "clamp",
         expression: "min(max(a, b), c)",
         params: &["a", "b", "c"],
         kind: MathKind::Clamp,
     },
-    MathBuiltin { name: "sqrt", expression: "sqrt(a)", params: &["a"], kind: MathKind::Sqrt },
-    MathBuiltin { name: "floor", expression: "floor(a)", params: &["a"], kind: MathKind::Floor },
-    MathBuiltin { name: "ceil", expression: "ceil(a)", params: &["a"], kind: MathKind::Ceil },
-    MathBuiltin { name: "round", expression: "round(a)", params: &["a"], kind: MathKind::Round },
-    MathBuiltin { name: "pow", expression: "pow(a, b)", params: &["a", "b"], kind: MathKind::Pow },
-    MathBuiltin { name: "log", expression: "log(a)", params: &["a"], kind: MathKind::Log },
-    MathBuiltin { name: "log2", expression: "log2(a)", params: &["a"], kind: MathKind::Log2 },
-    MathBuiltin { name: "log10", expression: "log10(a)", params: &["a"], kind: MathKind::Log10 },
-    MathBuiltin { name: "sin", expression: "sin(a)", params: &["a"], kind: MathKind::Sin },
-    MathBuiltin { name: "cos", expression: "cos(a)", params: &["a"], kind: MathKind::Cos },
-    MathBuiltin { name: "tan", expression: "tan(a)", params: &["a"], kind: MathKind::Tan },
-    MathBuiltin { name: "gcd", expression: "", params: &["a", "b"], kind: MathKind::Gcd },
-    MathBuiltin { name: "lcm", expression: "", params: &["a", "b"], kind: MathKind::Lcm },
+    MathBuiltin {
+        name: "sqrt",
+        expression: "sqrt(a)",
+        params: &["a"],
+        kind: MathKind::Sqrt,
+    },
+    MathBuiltin {
+        name: "floor",
+        expression: "floor(a)",
+        params: &["a"],
+        kind: MathKind::Floor,
+    },
+    MathBuiltin {
+        name: "ceil",
+        expression: "ceil(a)",
+        params: &["a"],
+        kind: MathKind::Ceil,
+    },
+    MathBuiltin {
+        name: "round",
+        expression: "round(a)",
+        params: &["a"],
+        kind: MathKind::Round,
+    },
+    MathBuiltin {
+        name: "pow",
+        expression: "pow(a, b)",
+        params: &["a", "b"],
+        kind: MathKind::Pow,
+    },
+    MathBuiltin {
+        name: "log",
+        expression: "log(a)",
+        params: &["a"],
+        kind: MathKind::Log,
+    },
+    MathBuiltin {
+        name: "log2",
+        expression: "log2(a)",
+        params: &["a"],
+        kind: MathKind::Log2,
+    },
+    MathBuiltin {
+        name: "log10",
+        expression: "log10(a)",
+        params: &["a"],
+        kind: MathKind::Log10,
+    },
+    MathBuiltin {
+        name: "sin",
+        expression: "sin(a)",
+        params: &["a"],
+        kind: MathKind::Sin,
+    },
+    MathBuiltin {
+        name: "cos",
+        expression: "cos(a)",
+        params: &["a"],
+        kind: MathKind::Cos,
+    },
+    MathBuiltin {
+        name: "tan",
+        expression: "tan(a)",
+        params: &["a"],
+        kind: MathKind::Tan,
+    },
+    MathBuiltin {
+        name: "gcd",
+        expression: "",
+        params: &["a", "b"],
+        kind: MathKind::Gcd,
+    },
+    MathBuiltin {
+        name: "lcm",
+        expression: "",
+        params: &["a", "b"],
+        kind: MathKind::Lcm,
+    },
 ];
 
 /// 名前から math 組み込み関数の定義を引く。
@@ -388,7 +498,8 @@ pub fn eval_math_const(
                 } else {
                     ord != std::cmp::Ordering::Less
                 };
-                let to_float = matches!(a, ConstValue::Float(_)) || matches!(b, ConstValue::Float(_));
+                let to_float =
+                    matches!(a, ConstValue::Float(_)) || matches!(b, ConstValue::Float(_));
                 Ok(promote_const(if pick_a { a } else { b }, to_float))
             }
             _ => Err(ConstEvalError::UnsupportedOperands),
@@ -400,9 +511,18 @@ pub fn eval_math_const(
                     .any(|v| matches!(v, ConstValue::Float(_)));
                 // min(max(x, lo), hi) と同じ意味 (lo > hi のときは hi)。
                 let vs_lo = compare_consts(x, lo).ok_or(ConstEvalError::UnsupportedOperands)?;
-                let raised = if vs_lo == std::cmp::Ordering::Less { lo } else { x };
-                let vs_hi = compare_consts(raised, hi).ok_or(ConstEvalError::UnsupportedOperands)?;
-                let picked = if vs_hi == std::cmp::Ordering::Greater { hi } else { raised };
+                let raised = if vs_lo == std::cmp::Ordering::Less {
+                    lo
+                } else {
+                    x
+                };
+                let vs_hi =
+                    compare_consts(raised, hi).ok_or(ConstEvalError::UnsupportedOperands)?;
+                let picked = if vs_hi == std::cmp::Ordering::Greater {
+                    hi
+                } else {
+                    raised
+                };
                 Ok(promote_const(picked, to_float))
             }
             _ => Err(ConstEvalError::UnsupportedOperands),
@@ -454,7 +574,9 @@ pub fn eval_math_const(
         Gcd => match operands {
             [ConstValue::Int(a), ConstValue::Int(b)] => {
                 let g = gcd_u64(a.unsigned_abs(), b.unsigned_abs());
-                i64::try_from(g).map(ConstValue::Int).map_err(|_| ConstEvalError::Overflow)
+                i64::try_from(g)
+                    .map(ConstValue::Int)
+                    .map_err(|_| ConstEvalError::Overflow)
             }
             _ => Err(ConstEvalError::UnsupportedOperands),
         },
@@ -594,7 +716,13 @@ pub const STRING_BUILTINS: &[StringBuiltin] = &[
     StringBuiltin {
         name: "regex_match",
         node: "RegexMatch",
-        params: &["string", "regex_pattern", "case_insensitive", "multiline", "dotall"],
+        params: &[
+            "string",
+            "regex_pattern",
+            "case_insensitive",
+            "multiline",
+            "dotall",
+        ],
         kind: StringKind::RegexMatch,
         ret: StringRet::Bool,
     },
@@ -740,8 +868,7 @@ fn fold_format(template: &str, values: &[ConstValue]) -> Option<String> {
                 if !closed || name.len() != 1 {
                     return None;
                 }
-                let idx = (name.chars().next()? as u32)
-                    .checked_sub('a' as u32)? as usize;
+                let idx = (name.chars().next()? as u32).checked_sub('a' as u32)? as usize;
                 out.push_str(const_str(values.get(idx)?)?);
             }
             '}' => {
@@ -791,9 +918,7 @@ pub fn eval_string_const(
                 ok_str(chars[from..to].iter().collect())
             }
         }
-        (Length, [ConstValue::Str(s)]) => {
-            Some(Ok(ConstValue::Int(s.chars().count() as i64)))
-        }
+        (Length, [ConstValue::Str(s)]) => Some(Ok(ConstValue::Int(s.chars().count() as i64))),
         (Trim, [ConstValue::Str(s), ConstValue::Str(mode)]) => match mode.as_str() {
             "Both" => ok_str(s.trim().to_owned()),
             "Left" => ok_str(s.trim_start().to_owned()),
@@ -826,7 +951,10 @@ pub fn eval_string_const(
             };
             Some(Ok(ConstValue::Bool(found)))
         }
-        (Compare, [ConstValue::Str(a), ConstValue::Str(b), ConstValue::Str(mode), ConstValue::Bool(sensitive)]) => {
+        (
+            Compare,
+            [ConstValue::Str(a), ConstValue::Str(b), ConstValue::Str(mode), ConstValue::Bool(sensitive)],
+        ) => {
             let (a2, b2) = if *sensitive {
                 (a.clone(), b.clone())
             } else {

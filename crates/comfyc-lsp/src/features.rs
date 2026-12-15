@@ -645,9 +645,7 @@ fn string_param_detail(kind: comfyc_graph::StringKind, param: &str) -> String {
         (comfyc_graph::StringKind::Substring, "start" | "end")
         | (comfyc_graph::StringKind::RegexExtract, "group_index")
         | (comfyc_graph::StringKind::RegexReplace, "count") => "int".to_owned(),
-        (_, "case_sensitive" | "case_insensitive" | "multiline" | "dotall") => {
-            "bool".to_owned()
-        }
+        (_, "case_sensitive" | "case_insensitive" | "multiline" | "dotall") => "bool".to_owned(),
         (_, "mode") => match comfyc_graph::string_mode_options(kind) {
             Some(opts) => format!("str ({})", opts.join(" | ")),
             None => "str".to_owned(),

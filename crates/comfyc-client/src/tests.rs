@@ -591,5 +591,9 @@ fn custom_headers_are_sent_on_submit() {
         "authorization header sent: {}",
         requests[0]
     );
-    assert!(lowered.contains("x-api-key: key-1"), "x-api-key sent: {}", requests[0]);
+    assert!(
+        lowered.contains("x-api-key: key-1"),
+        "x-api-key sent: {}",
+        requests[0]
+    );
 }

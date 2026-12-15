@@ -367,10 +367,7 @@ fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: 
                     ));
                 }
                 None => {
-                    lines.push(format!(
-                        "{pad}{decl} {name} = {};",
-                        fmt_expr(value, indent)
-                    ));
+                    lines.push(format!("{pad}{decl} {name} = {};", fmt_expr(value, indent)));
                 }
             }
         }

@@ -78,10 +78,7 @@ impl Client {
     /// カスタムヘッダ付きで作る (ComfyUI が認証やプロキシ配下にある場合用)。
     /// ヘッダは prompt 投入・履歴・view・upload・WebSocket ハンドシェイクの
     /// 全リクエストへ付加される。
-    pub fn new_with_headers(
-        base_url: impl Into<String>,
-        headers: Vec<(String, String)>,
-    ) -> Self {
+    pub fn new_with_headers(base_url: impl Into<String>, headers: Vec<(String, String)>) -> Self {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -416,9 +413,7 @@ impl Client {
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
         let resp = self
-            .apply_headers(
-                ureq::post(&self.url("/upload/image")).timeout(Duration::from_secs(60)),
-            )
+            .apply_headers(ureq::post(&self.url("/upload/image")).timeout(Duration::from_secs(60)))
             .set(
                 "Content-Type",
                 &format!("multipart/form-data; boundary={boundary}"),

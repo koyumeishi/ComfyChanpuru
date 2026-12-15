@@ -626,7 +626,11 @@ pub(crate) fn handle_widget_list(request: Request, state: &State) {
 pub(crate) fn handle_widget_script(request: Request, state: &State, rest: &str) {
     let decoded = percent_decode(rest);
     let Some(stem) = decoded.strip_suffix(".js") else {
-        respond_json(request, 400, json!({"error": "widget script must be <id>.js"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "widget script must be <id>.js"}),
+        );
         return;
     };
     let Some(id) = sanitize_widget_id(stem) else {

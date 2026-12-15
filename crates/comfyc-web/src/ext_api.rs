@@ -127,7 +127,11 @@ impl ExtConfig {
                 .map(|h| host_part(h).to_owned())
                 .collect()
         } else if loopback {
-            vec!["127.0.0.1".to_owned(), "localhost".to_owned(), "::1".to_owned()]
+            vec![
+                "127.0.0.1".to_owned(),
+                "localhost".to_owned(),
+                "::1".to_owned(),
+            ]
         } else {
             Vec::new()
         };
@@ -186,10 +190,9 @@ fn resolve_server(
     let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(state.ext.server.clone());
     };
-    let Some(normalized) =
-        normalize_server(raw) else {
-            return Err((400, "bad_request", "invalid `server` URL".to_owned()));
-        };
+    let Some(normalized) = normalize_server(raw) else {
+        return Err((400, "bad_request", "invalid `server` URL".to_owned()));
+    };
     if normalized == state.ext.server || state.ext.allow_servers.contains(&normalized) {
         Ok(normalized)
     } else {
@@ -305,7 +308,11 @@ fn authorize(request: &Request, state: &State, method: &Method) -> Result<AuthOk
             diff == 0
         };
         // 未設定トークンとの空一致を避けるため、設定済みのトークンだけを比較する。
-        let token_ok = state.ext.token.as_ref().is_some_and(|t| eq(&presented, &format!("Bearer {t}")))
+        let token_ok = state
+            .ext
+            .token
+            .as_ref()
+            .is_some_and(|t| eq(&presented, &format!("Bearer {t}")))
             || state
                 .ext
                 .previous_token
@@ -316,7 +323,11 @@ fn authorize(request: &Request, state: &State, method: &Method) -> Result<AuthOk
                 fingerprint: state.ext.token_fingerprint(),
             });
         }
-        return Err(problem_tuple(401, "unauthorized", "invalid or missing API token"));
+        return Err(problem_tuple(
+            401,
+            "unauthorized",
+            "invalid or missing API token",
+        ));
     }
     if state.ext.bind_is_loopback {
         return Ok(AuthOk {
@@ -351,11 +362,22 @@ fn random_hex(bytes: usize) -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let mut hasher = Sha256::new();
-    hasher.update(format!("{}:{nanos}:{seq}:{}", std::process::id(), BASE64.encode([0u8; 8])).as_bytes());
+    hasher.update(
+        format!(
+            "{}:{nanos}:{seq}:{}",
+            std::process::id(),
+            BASE64.encode([0u8; 8])
+        )
+        .as_bytes(),
+    );
     hasher.update(nanos.to_le_bytes());
     hasher.update(seq.to_le_bytes());
     let digest = hasher.finalize();
-    digest.iter().take(bytes).map(|b| format!("{b:02x}")).collect()
+    digest
+        .iter()
+        .take(bytes)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -383,7 +405,6 @@ fn le16(b: &[u8], off: usize) -> u64 {
     u16::from_le_bytes([b[off], b[off + 1]]) as u64
 }
 
-
 /// マジックバイトでメディア種別と寸法 (読める範囲) を判定する。
 fn sniff_media(bytes: &[u8]) -> Option<MediaInfo> {
     if bytes.len() >= 24 && bytes[..8] == [0x89, b'P', b'N', b'G', b'\r', 0x0A, 0x1A, 0x0A] {
@@ -394,7 +415,9 @@ fn sniff_media(bytes: &[u8]) -> Option<MediaInfo> {
             height: be32(bytes, 20),
         });
     }
-    if bytes.len() >= 10 && &bytes[..6] == b"GIF87a" || bytes.len() >= 10 && &bytes[..6] == b"GIF89a" {
+    if bytes.len() >= 10 && &bytes[..6] == b"GIF87a"
+        || bytes.len() >= 10 && &bytes[..6] == b"GIF89a"
+    {
         return Some(MediaInfo {
             ext: "gif".into(),
             media_type: "image/gif".into(),
@@ -494,7 +517,8 @@ fn sniff_media(bytes: &[u8]) -> Option<MediaInfo> {
             height: 0,
         });
     }
-    if bytes.len() >= 3 && (&bytes[..3] == b"ID3" || (bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0)) {
+    if bytes.len() >= 3 && (&bytes[..3] == b"ID3" || (bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0))
+    {
         return Some(MediaInfo {
             ext: "mp3".into(),
             media_type: "audio/mpeg".into(),
@@ -514,18 +538,17 @@ fn sniff_media(bytes: &[u8]) -> Option<MediaInfo> {
 }
 
 /// Content-Type のヒントとマジックバイトの整合を検証する。
-fn validate_media(
-    bytes: &[u8],
-    content_type_hint: &str,
-) -> Result<MediaInfo, ProblemTuple> {
-    let hint = content_type_hint.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+fn validate_media(bytes: &[u8], content_type_hint: &str) -> Result<MediaInfo, ProblemTuple> {
+    let hint = content_type_hint
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if let Some(info) = sniff_media(bytes) {
         let hint_family = hint.split('/').next().unwrap_or("");
         let info_family = info.media_type.split('/').next().unwrap_or("");
-        if !hint.is_empty()
-            && hint != "application/octet-stream"
-            && hint_family != info_family
-        {
+        if !hint.is_empty() && hint != "application/octet-stream" && hint_family != info_family {
             return Err(problem_tuple(
                 415,
                 "unsupported_media_type",
@@ -545,7 +568,11 @@ fn validate_media(
     }
     if hint.starts_with("text/") || hint == "application/json" {
         if std::str::from_utf8(bytes).is_err() {
-            return Err(problem_tuple(400, "bad_request", "text body is not valid UTF-8"));
+            return Err(problem_tuple(
+                400,
+                "bad_request",
+                "text body is not valid UTF-8",
+            ));
         }
         let ext = match hint.as_str() {
             "text/plain" => "txt",
@@ -556,7 +583,11 @@ fn validate_media(
         };
         return Ok(MediaInfo {
             ext: ext.into(),
-            media_type: if hint.is_empty() { "text/plain".into() } else { hint },
+            media_type: if hint.is_empty() {
+                "text/plain".into()
+            } else {
+                hint
+            },
             width: 0,
             height: 0,
         });
@@ -595,7 +626,10 @@ fn check_pixel_limits(info: &MediaInfo) -> Result<(), ProblemTuple> {
 
 fn sink_of(recipe: &Value, node_id: &str) -> (&'static str, bool) {
     let class = recipe
-        .pointer(&format!("/graph/{}/class_type", json_pointer_escape(node_id)))
+        .pointer(&format!(
+            "/graph/{}/class_type",
+            json_pointer_escape(node_id)
+        ))
         .and_then(Value::as_str)
         .unwrap_or("");
     if class.starts_with("Preview") {
@@ -647,7 +681,19 @@ fn project_params(recipe: &Value, params: &[Value]) -> Vec<Value> {
                 "default": p.get("default").cloned().unwrap_or(Value::Null),
                 "required": p.get("default").is_none(),
             });
-            for key in ["media", "on", "off", "format", "options", "min", "max", "max_exclusive", "step", "element_widget", "element_kind"] {
+            for key in [
+                "media",
+                "on",
+                "off",
+                "format",
+                "options",
+                "min",
+                "max",
+                "max_exclusive",
+                "step",
+                "element_widget",
+                "element_kind",
+            ] {
                 if let Some(v) = ty.get(key) {
                     obj[key] = v.clone();
                 }
@@ -671,34 +717,48 @@ fn input_schema_for(params: &[Value]) -> Value {
     let mut properties = Map::new();
     let mut required: Vec<Value> = Vec::new();
     for p in params {
-        let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+        let name = p
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         if name.is_empty() {
             continue;
         }
         let kind = p.get("kind").and_then(Value::as_str).unwrap_or("str");
-        let is_file = p.get("widget").and_then(Value::as_str) == Some("file")
-            || p.get("media").is_some();
+        let is_file =
+            p.get("widget").and_then(Value::as_str) == Some("file") || p.get("media").is_some();
         let schema = if is_file {
             json!({"type": "string", "description": "file reference (filename or uploadId via inputs)"})
         } else {
             match kind {
                 "int" | "seed" => {
                     let mut s = json!({"type": "integer"});
-                    if let Some(v) = p.get("min") { s["minimum"] = v.clone(); }
-                    if let Some(v) = p.get("max") { s["maximum"] = v.clone(); }
+                    if let Some(v) = p.get("min") {
+                        s["minimum"] = v.clone();
+                    }
+                    if let Some(v) = p.get("max") {
+                        s["maximum"] = v.clone();
+                    }
                     s
                 }
                 "float" => {
                     let mut s = json!({"type": "number"});
-                    if let Some(v) = p.get("min") { s["minimum"] = v.clone(); }
-                    if let Some(v) = p.get("max") { s["maximum"] = v.clone(); }
+                    if let Some(v) = p.get("min") {
+                        s["minimum"] = v.clone();
+                    }
+                    if let Some(v) = p.get("max") {
+                        s["maximum"] = v.clone();
+                    }
                     s
                 }
                 "bool" => json!({"type": "boolean"}),
                 "color" => json!({"type": "string", "format": "color-hex"}),
                 "enum" => {
                     let mut s = json!({"type": "string"});
-                    if let Some(opts) = p.get("options") { s["enum"] = opts.clone(); }
+                    if let Some(opts) = p.get("options") {
+                        s["enum"] = opts.clone();
+                    }
                     s
                 }
                 "list" => json!({"type": "array"}),
@@ -766,8 +826,14 @@ fn output_projection_of(recipe: &Value, variant: &Value) -> Vec<Value> {
 fn descriptor_etag(recipe_ref: &str, recipe: &Value) -> String {
     let material = format!(
         "{recipe_ref}:{}:{}",
-        recipe.pointer("/meta/source_sha256").and_then(Value::as_str).unwrap_or(""),
-        recipe.pointer("/meta/schema_fingerprint").and_then(Value::as_str).unwrap_or("")
+        recipe
+            .pointer("/meta/source_sha256")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        recipe
+            .pointer("/meta/schema_fingerprint")
+            .and_then(Value::as_str)
+            .unwrap_or("")
     );
     format!("\"{}\"", sha256_hex(material.as_bytes()))
 }
@@ -776,10 +842,7 @@ fn descriptor_etag(recipe_ref: &str, recipe: &Value) -> String {
 // recipe 解決
 // ---------------------------------------------------------------------------
 
-fn resolve_tree_recipe(
-    state: &State,
-    recipe_id: &str,
-) -> Result<(String, Value), ProblemTuple> {
+fn resolve_tree_recipe(state: &State, recipe_id: &str) -> Result<(String, Value), ProblemTuple> {
     let segs: Vec<&str> = recipe_id.split('/').collect();
     let Some(stem) = segs.last().and_then(|s| sanitize_recipe_segment(s)) else {
         return Err(problem_tuple(400, "bad_request", "invalid recipe id"));
@@ -829,12 +892,10 @@ fn resolve_ref(state: &State, recipe_ref: &str) -> Result<(String, Value), Probl
 pub(crate) fn handle_health(request: Request, state: &State) {
     let url = format!("{}/system_stats", state.ext.server.trim_end_matches('/'));
     let headers = comfy_headers_snapshot(state);
-    let connected = apply_upstream_headers(
-        ureq::get(&url).timeout(Duration::from_secs(2)),
-        &headers,
-    )
-    .call()
-    .is_ok();
+    let connected =
+        apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(2)), &headers)
+            .call()
+            .is_ok();
     respond_json(
         request,
         200,
@@ -853,7 +914,11 @@ pub(crate) fn handle_recipes(request: Request, state: &State) {
     }
     let mut recipes: Vec<Value> = Vec::new();
     for entry in discover_recipes(state) {
-        let id = entry.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         if id.is_empty() {
             continue;
         }
@@ -897,7 +962,8 @@ fn handle_descriptor(
         Err(p) => return respond_problem_tuple(request, p),
     };
     let etag = descriptor_etag(recipe_ref, &recipe);
-    if request_header(&request, "If-None-Match").map(|v| v.trim().to_owned()) == Some(etag.clone()) {
+    if request_header(&request, "If-None-Match").map(|v| v.trim().to_owned()) == Some(etag.clone())
+    {
         return respond_empty(request, 304, &[("ETag", etag)]);
     }
     let descriptor = make_descriptor(recipe_ref, &name, &recipe);
@@ -984,11 +1050,31 @@ pub(crate) fn handle_upload(mut request: Request, state: &State, query: &str) {
         Ok(b) => b,
         Err(e) => {
             let status = if e.contains("too large") { 413 } else { 400 };
-            return respond_problem(request, status, if status == 413 { "payload_too_large" } else { "bad_request" }, &e, false, None, None);
+            return respond_problem(
+                request,
+                status,
+                if status == 413 {
+                    "payload_too_large"
+                } else {
+                    "bad_request"
+                },
+                &e,
+                false,
+                None,
+                None,
+            );
         }
     };
     if bytes.is_empty() {
-        return respond_problem(request, 400, "bad_request", "empty upload body", false, None, None);
+        return respond_problem(
+            request,
+            400,
+            "bad_request",
+            "empty upload body",
+            false,
+            None,
+            None,
+        );
     }
     let info = match validate_media(&bytes, &content_type) {
         Ok(i) => i,
@@ -1054,11 +1140,18 @@ fn param_usage_classes(recipe: &Value, p: &Value) -> Vec<String> {
     }
     let mut classes = Vec::new();
     for path in &paths {
-        let Some(node_id) = path.as_array().and_then(|a| a.first()).and_then(Value::as_str) else {
+        let Some(node_id) = path
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+        else {
             continue;
         };
         if let Some(class) = recipe
-            .pointer(&format!("/graph/{}/class_type", json_pointer_escape(node_id)))
+            .pointer(&format!(
+                "/graph/{}/class_type",
+                json_pointer_escape(node_id)
+            ))
             .and_then(Value::as_str)
         {
             classes.push(class.to_owned());
@@ -1119,10 +1212,10 @@ fn select_params(recipe: &Value, values: &Map<String, Value>) -> Vec<Value> {
         let Some(when) = variant.get("when").and_then(Value::as_object) else {
             continue;
         };
-        if when
-            .iter()
-            .all(|(name, want)| want.as_bool().is_some_and(|w| resolve_bool(name) == Some(w)))
-        {
+        if when.iter().all(|(name, want)| {
+            want.as_bool()
+                .is_some_and(|w| resolve_bool(name) == Some(w))
+        }) {
             if let Some(params) = variant.get("params").and_then(Value::as_array) {
                 return params.clone();
             }
@@ -1177,10 +1270,12 @@ fn validate_static(
         })
         .collect();
     let lookup = |name: &str| -> Option<Value> {
-        selected_by_name
-            .get(name)
-            .cloned()
-            .or_else(|| union_params.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name)).cloned())
+        selected_by_name.get(name).cloned().or_else(|| {
+            union_params
+                .iter()
+                .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
+                .cloned()
+        })
     };
 
     let mut errors = Map::new();
@@ -1228,25 +1323,21 @@ fn validate_static(
                     err(name, "invalid color value (expected #rrggbb)");
                 }
             }
-            "str" => {
-                match value.as_str() {
-                    None => err(name, "expected string"),
-                    Some(s) if s.chars().count() > 10000 => err(name, "string too long"),
-                    _ => {}
-                }
-            }
-            "enum" => {
-                match value.as_str() {
-                    None => err(name, "expected string"),
-                    Some(_) => {
-                        if let Some(opts) = ty.get("options").and_then(Value::as_array) {
-                            if !opts.is_empty() && !opts.contains(value) {
-                                err(name, "value not in options");
-                            }
+            "str" => match value.as_str() {
+                None => err(name, "expected string"),
+                Some(s) if s.chars().count() > 10000 => err(name, "string too long"),
+                _ => {}
+            },
+            "enum" => match value.as_str() {
+                None => err(name, "expected string"),
+                Some(_) => {
+                    if let Some(opts) = ty.get("options").and_then(Value::as_array) {
+                        if !opts.is_empty() && !opts.contains(value) {
+                            err(name, "value not in options");
                         }
                     }
                 }
-            }
+            },
             "int" | "seed" => {
                 let Some(n) = value.as_i64().or_else(|| value.as_u64().map(|u| u as i64)) else {
                     err(name, "expected integer");
@@ -1262,7 +1353,10 @@ fn validate_static(
                     }
                 }
                 if let Some(max) = ty.get("max").and_then(Value::as_f64) {
-                    let exclusive = ty.get("max_exclusive").and_then(Value::as_bool).unwrap_or(false);
+                    let exclusive = ty
+                        .get("max_exclusive")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     if exclusive {
                         if (n as f64) >= max {
                             err(name, "at or above exclusive maximum");
@@ -1287,7 +1381,10 @@ fn validate_static(
                     }
                 }
                 if let Some(max) = ty.get("max").and_then(Value::as_f64) {
-                    let exclusive = ty.get("max_exclusive").and_then(Value::as_bool).unwrap_or(false);
+                    let exclusive = ty
+                        .get("max_exclusive")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     if exclusive {
                         if n >= max {
                             err(name, "at or above exclusive maximum");
@@ -1306,14 +1403,17 @@ fn validate_static(
                     err(name, "list too long");
                     continue;
                 }
-                let element_kind = ty
-                    .get("element_kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let element_kind = ty.get("element_kind").and_then(Value::as_str).unwrap_or("");
                 for item in arr {
                     match element_kind {
-                        "bool" if !item.is_boolean() => err(name, "list<bool> elements must be bool"),
-                        "color" if item.as_str().is_none_or(|s| comfyc_graph::format_color_value(s, "hex").is_none()) => {
+                        "bool" if !item.is_boolean() => {
+                            err(name, "list<bool> elements must be bool")
+                        }
+                        "color"
+                            if item.as_str().is_none_or(|s| {
+                                comfyc_graph::format_color_value(s, "hex").is_none()
+                            }) =>
+                        {
                             err(name, "invalid color in list")
                         }
                         _ => {}
@@ -1331,7 +1431,9 @@ fn validate_static(
 
     // 必須チェック (既定値キーの無い param)。
     for p in &selected {
-        let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
+        let Some(name) = p.get("name").and_then(Value::as_str) else {
+            continue;
+        };
         if p.get("default").is_none() && !values.contains_key(name) && !inputs.contains_key(name) {
             err(name, "required param missing");
         }
@@ -1393,16 +1495,25 @@ fn bind_one_ref(
                 let stripped: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
                 let max_chars = (state.ext.max_input_bytes / 3 + 1) * 4;
                 if stripped.len() > max_chars {
-                    return Err(problem_tuple(413, "payload_too_large", "base64 input too large"));
+                    return Err(problem_tuple(
+                        413,
+                        "payload_too_large",
+                        "base64 input too large",
+                    ));
                 }
                 let bytes = BASE64
                     .decode(stripped.as_bytes())
                     .map_err(|_| problem_tuple(422, "validation_failed", "invalid base64"))?;
                 if bytes.len() > state.ext.max_input_bytes {
-                    return Err(problem_tuple(413, "payload_too_large", "decoded input too large"));
+                    return Err(problem_tuple(
+                        413,
+                        "payload_too_large",
+                        "decoded input too large",
+                    ));
                 }
-                let info = validate_media(&bytes, media_hint)
-                    .map_err(|_| problem_tuple(422, "validation_failed", "invalid media in base64"))?;
+                let info = validate_media(&bytes, media_hint).map_err(|_| {
+                    problem_tuple(422, "validation_failed", "invalid media in base64")
+                })?;
                 check_pixel_limits(&info)?;
                 if !temp_subfolders.iter().any(|s| s == job_subfolder) {
                     temp_subfolders.push(job_subfolder.to_owned());
@@ -1450,11 +1561,16 @@ fn bind_inputs(
     let mut bindings = Map::new();
     let mut temp_subfolders: Vec<String> = Vec::new();
     for (name, reference) in inputs {
-        let Some(p) = selected.iter().find(|p| {
-            p.get("name").and_then(Value::as_str) == Some(name.as_str())
-        }) else {
+        let Some(p) = selected
+            .iter()
+            .find(|p| p.get("name").and_then(Value::as_str) == Some(name.as_str()))
+        else {
             let _ = recipe;
-            return Err(problem_tuple(422, "validation_failed", "unknown file param"));
+            return Err(problem_tuple(
+                422,
+                "validation_failed",
+                "unknown file param",
+            ));
         };
         let ty = param_type(p);
         let is_list_file = ty.get("kind").and_then(Value::as_str) == Some("list");
@@ -1503,7 +1619,11 @@ fn ext_job_manifest(job_id: &str, job: &Job, meta: Option<&ExtJobMeta>) -> Value
     let mut outputs: Vec<Value> = Vec::new();
     if let Some(entry) = &job.entry {
         for (index, image) in images_from_entry(entry).into_iter().enumerate() {
-            let filename = image.get("filename").and_then(Value::as_str).unwrap_or("").to_owned();
+            let filename = image
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
             let node = image.get("node").cloned().unwrap_or(Value::Null);
             let (sink, persistent) = meta
                 .and_then(|m| {
@@ -1522,8 +1642,13 @@ fn ext_job_manifest(job_id: &str, job: &Job, meta: Option<&ExtJobMeta>) -> Value
                 })
                 .map(|o| {
                     (
-                        o.get("sink").and_then(Value::as_str).unwrap_or("other").to_owned(),
-                        o.get("persistent").and_then(Value::as_bool).unwrap_or(false),
+                        o.get("sink")
+                            .and_then(Value::as_str)
+                            .unwrap_or("other")
+                            .to_owned(),
+                        o.get("persistent")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     )
                 })
                 .unwrap_or_else(|| ("other".to_owned(), false));
@@ -1592,7 +1717,9 @@ fn maybe_cleanup_temp(state: &State, job_id: &str) {
     };
     let subfolders = {
         let mut map = state.ext_jobs.lock().unwrap();
-        let Some(meta) = map.get_mut(job_id) else { return };
+        let Some(meta) = map.get_mut(job_id) else {
+            return;
+        };
         if meta.cleaned {
             return;
         }
@@ -1610,7 +1737,15 @@ fn maybe_cleanup_temp(state: &State, job_id: &str) {
 
 fn respond_manifest(request: Request, state: &State, job_id: &str) {
     let Some(job) = get_job(state, job_id) else {
-        return respond_problem(request, 404, "not_found", "job not found", false, None, None);
+        return respond_problem(
+            request,
+            404,
+            "not_found",
+            "job not found",
+            false,
+            None,
+            None,
+        );
     };
     let (manifest, terminal) = {
         let j = job.lock().unwrap();
@@ -1641,18 +1776,46 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
         Ok(b) => b,
         Err(e) => {
             let status = if e.contains("too large") { 413 } else { 400 };
-            return respond_problem(request, status, if status == 413 { "payload_too_large" } else { "bad_request" }, &e, false, None, None);
+            return respond_problem(
+                request,
+                status,
+                if status == 413 {
+                    "payload_too_large"
+                } else {
+                    "bad_request"
+                },
+                &e,
+                false,
+                None,
+                None,
+            );
         }
     };
     let parsed: Value = match serde_json::from_slice(&raw) {
         Ok(v) => v,
         Err(e) => {
-            return respond_problem(request, 400, "bad_request", &format!("invalid JSON: {e}"), false, None, None)
+            return respond_problem(
+                request,
+                400,
+                "bad_request",
+                &format!("invalid JSON: {e}"),
+                false,
+                None,
+                None,
+            )
         }
     };
     let has_base64 = parsed.to_string().contains("$base64");
     if !has_base64 && raw.len() > 1024 * 1024 {
-        return respond_problem(request, 413, "payload_too_large", "JSON body too large", false, None, None);
+        return respond_problem(
+            request,
+            413,
+            "payload_too_large",
+            "JSON body too large",
+            false,
+            None,
+            None,
+        );
     }
     if parsed.get("prompt").is_some() {
         return respond_problem(
@@ -1665,13 +1828,23 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
             None,
         );
     }
-    let recipe_ref_in = parsed.get("recipeRef").and_then(Value::as_str).map(str::to_owned);
+    let recipe_ref_in = parsed
+        .get("recipeRef")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let inline_recipe_in = parsed.get("recipe").cloned();
-    let source_in = parsed.get("source").and_then(Value::as_str).map(str::to_owned);
-    let specified = [recipe_ref_in.is_some(), inline_recipe_in.is_some(), source_in.is_some()]
-        .into_iter()
-        .filter(|b| *b)
-        .count();
+    let source_in = parsed
+        .get("source")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let specified = [
+        recipe_ref_in.is_some(),
+        inline_recipe_in.is_some(),
+        source_in.is_some(),
+    ]
+    .into_iter()
+    .filter(|b| *b)
+    .count();
     if specified != 1 {
         return respond_problem(
             request,
@@ -1685,95 +1858,117 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
     }
 
     // recipe 解決。
-    let (recipe_ref_label, recipe_name, recipe): (String, String, Value) =
-        if let Some(recipe_ref) = &recipe_ref_in {
-            match resolve_ref(state, recipe_ref) {
-                Ok((name, recipe)) => (recipe_ref.clone(), name, recipe),
-                Err(p) => return respond_problem_tuple(request, p),
+    let (recipe_ref_label, recipe_name, recipe): (String, String, Value) = if let Some(recipe_ref) =
+        &recipe_ref_in
+    {
+        match resolve_ref(state, recipe_ref) {
+            Ok((name, recipe)) => (recipe_ref.clone(), name, recipe),
+            Err(p) => return respond_problem_tuple(request, p),
+        }
+    } else if let Some(inline) = &inline_recipe_in {
+        if !state.ext.allow_inline_recipe {
+            return respond_problem(
+                request,
+                403,
+                "inline_recipe_not_allowed",
+                "inline `recipe` requires --allow-inline-recipe",
+                false,
+                None,
+                None,
+            );
+        }
+        let recipe = match validate_recipe(inline) {
+            Ok(r) => r,
+            Err(e) => {
+                return respond_problem(request, 422, "validation_failed", &e, false, None, None)
             }
-        } else if let Some(inline) = &inline_recipe_in {
-            if !state.ext.allow_inline_recipe {
-                return respond_problem(
-                    request,
-                    403,
-                    "inline_recipe_not_allowed",
-                    "inline `recipe` requires --allow-inline-recipe",
-                    false,
-                    None,
-                    None,
-                );
-            }
-            let recipe = match validate_recipe(inline) {
-                Ok(r) => r,
-                Err(e) => {
-                    return respond_problem(request, 422, "validation_failed", &e, false, None, None)
-                }
-            };
-            // 全 class_type がロード済みスキーマに存在すること。
-            if let Some(schema) = current_schema(state) {
-                if let Some(graph) = recipe.get("graph").and_then(Value::as_object) {
-                    for node in graph.values() {
-                        if let Some(class) = node.get("class_type").and_then(Value::as_str) {
-                            if schema.get(class).is_none() {
-                                return respond_problem(
-                                    request,
-                                    422,
-                                    "validation_failed",
-                                    &format!("unknown node class `{class}`"),
-                                    false,
-                                    None,
-                                    None,
-                                );
-                            }
+        };
+        // 全 class_type がロード済みスキーマに存在すること。
+        if let Some(schema) = current_schema(state) {
+            if let Some(graph) = recipe.get("graph").and_then(Value::as_object) {
+                for node in graph.values() {
+                    if let Some(class) = node.get("class_type").and_then(Value::as_str) {
+                        if schema.get(class).is_none() {
+                            return respond_problem(
+                                request,
+                                422,
+                                "validation_failed",
+                                &format!("unknown node class `{class}`"),
+                                false,
+                                None,
+                                None,
+                            );
                         }
                     }
                 }
             }
-            let name = crate::store::recipe_display_name(&recipe, "");
-            ("inline".to_owned(), name, recipe)
-        } else {
-            // source (.chanpuru) → コンパイル。
-            if !state.ext.allow_inline_recipe {
+        }
+        let name = crate::store::recipe_display_name(&recipe, "");
+        ("inline".to_owned(), name, recipe)
+    } else {
+        // source (.chanpuru) → コンパイル。
+        if !state.ext.allow_inline_recipe {
+            return respond_problem(
+                request,
+                403,
+                "inline_recipe_not_allowed",
+                "`source` requires --allow-inline-recipe",
+                false,
+                None,
+                None,
+            );
+        }
+        let Some(schema) = current_schema(state) else {
+            return respond_problem(
+                request,
+                409,
+                "schema_not_loaded",
+                "no node schema loaded",
+                false,
+                None,
+                None,
+            );
+        };
+        let ctx = ProjectContext {
+            dir: None,
+            lib_paths: recipe_lib_paths(state),
+            filename: None,
+        };
+        match compile_source(
+            source_in.as_deref().unwrap_or(""),
+            &schema,
+            None,
+            false,
+            true,
+            &ctx,
+        ) {
+            Ok(ok) => {
+                let recipe = ok
+                    .recipe
+                    .unwrap_or_else(|| json!({"graph": ok.prompt, "params": []}));
+                (
+                    format!("source:{}", ok.graph_name),
+                    ok.graph_name.clone(),
+                    recipe,
+                )
+            }
+            Err(diags) => {
+                let diag_json: Vec<Value> = diags
+                    .iter()
+                    .map(|d| json!({"code": d.code, "message": d.message}))
+                    .collect();
                 return respond_problem(
                     request,
-                    403,
-                    "inline_recipe_not_allowed",
-                    "`source` requires --allow-inline-recipe",
+                    422,
+                    "compile_failed",
+                    "compile failed",
                     false,
                     None,
-                    None,
+                    Some(json!({"diagnostics": diag_json})),
                 );
             }
-            let Some(schema) = current_schema(state) else {
-                return respond_problem(request, 409, "schema_not_loaded", "no node schema loaded", false, None, None);
-            };
-            let ctx = ProjectContext {
-                dir: None,
-                lib_paths: recipe_lib_paths(state),
-                filename: None,
-            };
-            match compile_source(source_in.as_deref().unwrap_or(""), &schema, None, false, true, &ctx) {
-                Ok(ok) => {
-                    let recipe = ok.recipe.unwrap_or_else(|| json!({"graph": ok.prompt, "params": []}));
-                    (format!("source:{}", ok.graph_name), ok.graph_name.clone(), recipe)
-                }
-                Err(diags) => {
-                    let diag_json: Vec<Value> = diags
-                        .iter()
-                        .map(|d| json!({"code": d.code, "message": d.message}))
-                        .collect();
-                    return respond_problem(
-                        request,
-                        422,
-                        "compile_failed",
-                        "compile failed",
-                        false,
-                        None,
-                        Some(json!({"diagnostics": diag_json})),
-                    );
-                }
-            }
-        };
+        }
+    };
 
     let server = match resolve_server(state, parsed.get("server").and_then(Value::as_str)) {
         Ok(s) => s,
@@ -1844,11 +2039,18 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
     // 入力束縛 (base64 → temp 配置など)。
     let job_uuid = random_hex(8);
     let job_subfolder = format!("comfyc-ext/{job_uuid}");
-    let (bindings, temp_subfolders) =
-        match bind_inputs(state, &server, &recipe, &selected, &inputs_obj, &auth.fingerprint, &job_subfolder) {
-            Ok(v) => v,
-            Err(p) => return respond_problem_tuple(request, p),
-        };
+    let (bindings, temp_subfolders) = match bind_inputs(
+        state,
+        &server,
+        &recipe,
+        &selected,
+        &inputs_obj,
+        &auth.fingerprint,
+        &job_subfolder,
+    ) {
+        Ok(v) => v,
+        Err(p) => return respond_problem_tuple(request, p),
+    };
 
     let mut merged = values_obj.clone();
     for (k, v) in bindings {
@@ -1856,9 +2058,7 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
     }
     let prompt = match comfyc_client::apply_params(&recipe, &merged) {
         Ok(p) => p,
-        Err(e) => {
-            return respond_problem(request, 422, "validation_failed", &e, false, None, None)
-        }
+        Err(e) => return respond_problem(request, 422, "validation_failed", &e, false, None, None),
     };
     let timeout_secs = parsed
         .get("timeoutSecs")
@@ -1992,19 +2192,22 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
 // ハンドラ: ジョブ取得・出力・キャンセル
 // ---------------------------------------------------------------------------
 
-pub(crate) fn handle_get_generation(
-    request: Request,
-    state: &State,
-    rest: &str,
-    query: &str,
-) {
+pub(crate) fn handle_get_generation(request: Request, state: &State, rest: &str, query: &str) {
     if let Err(p) = authorize_or_respond(&request, state, &Method::Get) {
         return respond_problem_tuple(request, p);
     }
     let decoded = percent_decode(rest);
     let segs: Vec<&str> = decoded.split('/').filter(|s| !s.is_empty()).collect();
     if segs.is_empty() {
-        return respond_problem(request, 404, "not_found", "job not found", false, None, None);
+        return respond_problem(
+            request,
+            404,
+            "not_found",
+            "job not found",
+            false,
+            None,
+            None,
+        );
     }
     let job_id = segs[0].to_owned();
     if segs.len() >= 3 && segs[1] == "outputs" {
@@ -2021,7 +2224,15 @@ pub(crate) fn handle_get_generation(
             );
         }
         let Ok(index) = segs[2].parse::<usize>() else {
-            return respond_problem(request, 400, "bad_request", "invalid output index", false, None, None);
+            return respond_problem(
+                request,
+                400,
+                "bad_request",
+                "invalid output index",
+                false,
+                None,
+                None,
+            );
         };
         return respond_output_binary(request, state, &job_id, index);
     }
@@ -2055,24 +2266,65 @@ pub(crate) fn handle_get_generation(
 
 fn respond_output_binary(request: Request, state: &State, job_id: &str, index: usize) {
     let Some(job) = get_job(state, job_id) else {
-        return respond_problem(request, 404, "not_found", "job not found", false, None, None);
+        return respond_problem(
+            request,
+            404,
+            "not_found",
+            "job not found",
+            false,
+            None,
+            None,
+        );
     };
     let (entry, server) = {
         let j = job.lock().unwrap();
         (j.entry.clone(), j.server.clone())
     };
     let Some(entry) = entry else {
-        return respond_problem(request, 409, "not_ready", "job has no result yet", false, None, None);
+        return respond_problem(
+            request,
+            409,
+            "not_ready",
+            "job has no result yet",
+            false,
+            None,
+            None,
+        );
     };
     let outputs = images_from_entry(&entry);
     let Some(image) = outputs.get(index) else {
-        return respond_problem(request, 404, "not_found", "output not found", false, None, None);
+        return respond_problem(
+            request,
+            404,
+            "not_found",
+            "output not found",
+            false,
+            None,
+            None,
+        );
     };
-    let filename = image.get("filename").and_then(Value::as_str).unwrap_or("").to_owned();
-    let subfolder = image.get("subfolder").and_then(Value::as_str).unwrap_or("").to_owned();
-    let ty = image.get("type").and_then(Value::as_str).unwrap_or("output").to_owned();
+    let filename = image
+        .get("filename")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let subfolder = image
+        .get("subfolder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let ty = image
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("output")
+        .to_owned();
     let client = comfy_client(state, server);
-    let bytes = match client.download_view_limited(&filename, &subfolder, &ty, state.ext.max_output_bytes) {
+    let bytes = match client.download_view_limited(
+        &filename,
+        &subfolder,
+        &ty,
+        state.ext.max_output_bytes,
+    ) {
         Ok(b) => b,
         Err(e) => {
             let msg = e.to_string();
@@ -2083,7 +2335,8 @@ fn respond_output_binary(request: Request, state: &State, job_id: &str, index: u
         }
     };
     let etag = format!("\"{}\"", sha256_hex(&bytes));
-    if request_header(&request, "If-None-Match").map(|v| v.trim().to_owned()) == Some(etag.clone()) {
+    if request_header(&request, "If-None-Match").map(|v| v.trim().to_owned()) == Some(etag.clone())
+    {
         return respond_empty(request, 304, &[("ETag", etag)]);
     }
     let content_type = content_type_for(&filename);
@@ -2093,12 +2346,12 @@ fn respond_output_binary(request: Request, state: &State, job_id: &str, index: u
     );
     let mut resp = Response::from_data(bytes)
         .with_header(Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap())
-        .with_header(Header::from_bytes(&b"Content-Disposition"[..], disposition.as_bytes()).unwrap())
+        .with_header(
+            Header::from_bytes(&b"Content-Disposition"[..], disposition.as_bytes()).unwrap(),
+        )
         .with_header(Header::from_bytes(&b"ETag"[..], etag.as_bytes()).unwrap())
         .with_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap())
-        .with_header(
-            Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap(),
-        )
+        .with_header(Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap())
         .with_header(Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap())
         .with_chunked_threshold(usize::MAX);
     let _ = &mut resp;

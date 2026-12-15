@@ -14,10 +14,10 @@ use std::collections::{HashMap, HashSet};
 
 use comfyc_graph::{
     eval_binary_const, eval_math_const, eval_string_const, eval_unary_const,
-    format_color_int_value, format_color_value, math_builtin, string_builtin,
-    string_mode_options, string_param_default, string_param_is_list, valid_widget_plugin_id,
-    ConstEvalError, ConstValue, StringRet, COLOR_FORMATS, COLOR_INT_FORMATS, MATH_BUILTINS,
-    MATH_LIBRARY_NAMESPACE, STRING_BUILTINS, STRING_LIBRARY_NAMESPACE,
+    format_color_int_value, format_color_value, math_builtin, string_builtin, string_mode_options,
+    string_param_default, string_param_is_list, valid_widget_plugin_id, ConstEvalError, ConstValue,
+    StringRet, COLOR_FORMATS, COLOR_INT_FORMATS, MATH_BUILTINS, MATH_LIBRARY_NAMESPACE,
+    STRING_BUILTINS, STRING_LIBRARY_NAMESPACE,
 };
 use comfyc_schema::{
     ConstValue as SchemaConst, DynamicComboChoice, InputKind, InputSpec, SchemaSet,
@@ -1992,7 +1992,14 @@ impl<'a> Checker<'a> {
                             );
                         }
                         env.push_scope();
-                        env.bind_current(var, Typed::unknown(), *var_span, "variable", false, false);
+                        env.bind_current(
+                            var,
+                            Typed::unknown(),
+                            *var_span,
+                            "variable",
+                            false,
+                            false,
+                        );
                         self.check_block(body, env);
                         let dead = env.pop_scope();
                         self.warn_unused_bindings(dead);
@@ -3065,8 +3072,7 @@ impl<'a> Checker<'a> {
                     if self.aliases.get(alias).map(String::as_str) == Some(MATH_LIBRARY_NAMESPACE) {
                         return self.check_math_call(class, args, whole.span, env);
                     }
-                    if self.aliases.get(alias).map(String::as_str)
-                        == Some(STRING_LIBRARY_NAMESPACE)
+                    if self.aliases.get(alias).map(String::as_str) == Some(STRING_LIBRARY_NAMESPACE)
                     {
                         return self.check_string_call(class, args, whole.span, env);
                     }
@@ -3427,10 +3433,7 @@ impl<'a> Checker<'a> {
                 self.diag(
                     "CCP0308",
                     *span,
-                    format!(
-                        "`math.{name}` operands must be int, found `{}`",
-                        typed.ty
-                    ),
+                    format!("`math.{name}` operands must be int, found `{}`", typed.ty),
                 );
                 all_numeric = false;
             }
@@ -3452,9 +3455,7 @@ impl<'a> Checker<'a> {
             self.diag(
                 "CCP0314",
                 call_span,
-                format!(
-                    "`math.{name}` requires constant operands (it has no runtime lowering)"
-                ),
+                format!("`math.{name}` requires constant operands (it has no runtime lowering)"),
             );
             return Typed::new(result_ty);
         }
@@ -3561,10 +3562,8 @@ impl<'a> Checker<'a> {
                             ConstValue::Bool(_) => Ty::Bool,
                             ConstValue::List(_) => Ty::List(Box::new(Ty::Str)),
                         };
-                        operands.insert(
-                            (*p).to_owned(),
-                            (Typed::constant(ty, def), call_span, true),
-                        );
+                        operands
+                            .insert((*p).to_owned(), (Typed::constant(ty, def), call_span, true));
                     }
                     None => {
                         self.diag(

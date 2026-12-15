@@ -108,8 +108,7 @@ fn completes_math_library_functions_and_args() {
     assert!(got2.contains(&"b"), "{got2:?}");
 
     // neg は a だけ提案される (a 使用済みの次引数位置では候補無し)。
-    let src3 =
-        "use math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
+    let src3 = "use math\npub graph g(width: int = 512) { let x = math.neg(a = width,";
     let items3 = completion_items(src3, src3.len(), Some(&schema));
     assert!(labels(&items3).is_empty(), "{:?}", labels(&items3));
 }
@@ -317,8 +316,7 @@ fn signature_help_shows_methods_math_and_user_fn() {
     );
     assert_eq!(help.active_parameter, Some(0));
     // math 関数: 2 番目の引数で active = 1
-    let src3 =
-        "use math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
+    let src3 = "use math\npub graph g(width: int = 512) { let x = math.add(a = width, }";
     let offset3 = src3.rfind(", }").unwrap() + 1;
     let help3 = signature_help(src3, offset3, Some(&schema)).expect("math signature");
     assert!(help3.signatures[0].label.contains("math.add"), "{help3:?}");

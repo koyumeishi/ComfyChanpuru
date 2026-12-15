@@ -799,7 +799,9 @@ fn assign_to_nonmut_or_undefined_is_ccp0107() {
     let src3 = "pub fn g() -> int {\n    y = 2;\n    0\n}\n";
     let diags = check(src3);
     assert!(
-        diags.iter().any(|d| d.code == "CCP0107" && d.message.contains("let mut")),
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0107" && d.message.contains("let mut")),
         "undefined assign must guide to let mut: {diags:?}"
     );
 }
@@ -1517,18 +1519,12 @@ fn math_library_errors() {
     );
     // sqrt は常に float を返すため int widget (width) へは CCP0308。
     assert_has(
-        &MATH_GRAPH.replace(
-            "math.add(a = width, b = 768)",
-            "math.sqrt(a = width)",
-        ),
+        &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.sqrt(a = width)"),
         "CCP0308",
     );
     // gcd は int 専用: float オペランドは CCP0308。
     assert_has(
-        &MATH_GRAPH.replace(
-            "math.add(a = width, b = 768)",
-            "math.gcd(a = 1.5, b = 768)",
-        ),
+        &MATH_GRAPH.replace("math.add(a = width, b = 768)", "math.gcd(a = 1.5, b = 768)"),
         "CCP0308",
     );
     // gcd は定数専用: 実行時オペランドは CCP0314。
@@ -1540,9 +1536,7 @@ fn math_library_errors() {
         "CCP0314",
     );
     // 定数 gcd は折り込まれて使える (steps = gcd(40, 20) = 2)。
-    assert_clean(
-        &MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.gcd(a = 40, b = 20)"),
-    );
+    assert_clean(&MATH_GRAPH.replace("math.div(a = 40, b = 2)", "math.gcd(a = 40, b = 20)"));
     // clamp / floor は int 結果を保ち範囲検査も折り込み後に効く。
     assert_clean(&MATH_GRAPH.replace(
         "math.add(a = width, b = 768)",
@@ -1644,7 +1638,10 @@ fn string_library_errors() {
     );
     // 必須引数不足 (string は既定値なし)
     assert_has(
-        &STRING_GRAPH.replace("string.trim(string = prompt)", "string.trim(mode = \"Both\")"),
+        &STRING_GRAPH.replace(
+            "string.trim(string = prompt)",
+            "string.trim(mode = \"Both\")",
+        ),
         "CCP0303",
     );
     // 未知の引数名
@@ -1706,10 +1703,7 @@ fn string_library_errors() {
         "CCP0314",
     );
     // 位置引数も可 (組み込み関数の規則)
-    assert_clean(&STRING_GRAPH.replace(
-        "string.trim(string = prompt)",
-        "string.trim(prompt)",
-    ));
+    assert_clean(&STRING_GRAPH.replace("string.trim(string = prompt)", "string.trim(prompt)"));
 }
 
 #[test]
@@ -2048,14 +2042,19 @@ fn ui_textarea_radio_tags_and_custom_hints() {
     assert_clean(&with_param(
         "@ui(custom, plugin = \"xy-curve\", width = 220, height = 80.5, label = \"curve\", on = true, points = [0.0, 1.0], bounds = {min: 0.0, max: 1.0}, neg = -3, media = \"curve\") _curve: list<float> = [0.0, 0.0]",
     ));
-    assert_clean(&with_param("@ui(custom, plugin = \"xy-curve\") _n: int = 3"));
+    assert_clean(&with_param(
+        "@ui(custom, plugin = \"xy-curve\") _n: int = 3",
+    ));
     assert_clean(&with_param("@ui(custom, plugin = \"x\") _f: bool = true"));
     assert_clean(&with_param(
         "@ui(custom, plugin = \"x\") _c: color = \"#ff0000\"",
     ));
     // plugin は必須で、id 形式 ([a-z0-9][a-z0-9_-]{0,63}) でなければならない。
     assert_has(&with_param("@ui(custom) _x: int = 1"), "CCP0317");
-    assert_has(&with_param("@ui(custom, plugin = 42) _x: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(custom, plugin = 42) _x: int = 1"),
+        "CCP0317",
+    );
     assert_has(
         &with_param("@ui(custom, plugin = \"XY-Curve\") _x: int = 1"),
         "CCP0317",
@@ -2064,7 +2063,10 @@ fn ui_textarea_radio_tags_and_custom_hints() {
         &with_param("@ui(custom, plugin = \"../evil\") _x: int = 1"),
         "CCP0317",
     );
-    assert_has(&with_param("@ui(custom, plugin = \"\") _x: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(custom, plugin = \"\") _x: int = 1"),
+        "CCP0317",
+    );
     assert_has(
         &with_param("@ui(custom, plugin = \"-lead\") _x: int = 1"),
         "CCP0317",
@@ -2092,7 +2094,9 @@ fn ui_textarea_radio_tags_and_custom_hints() {
         "CCP0317",
     );
     assert_has(
-        &with_param("@ui(file, media = \"image\", media = \"image\") img_w: DynamicEnum = \"a.png\""),
+        &with_param(
+            "@ui(file, media = \"image\", media = \"image\") img_w: DynamicEnum = \"a.png\"",
+        ),
         "CCP0317",
     );
     // custom でも graph パラメータに宣言できない型は従来通り CCP0315。

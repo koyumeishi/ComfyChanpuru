@@ -144,9 +144,8 @@ fn math_builtin_const_eval() {
 fn math_expanded_builtins_const_eval() {
     let i = ConstValue::Int;
     let f = ConstValue::Float;
-    let ev = |name: &str, args: &[ConstValue]| {
-        eval_math_const(&math_builtin(name).expect(name), args)
-    };
+    let ev =
+        |name: &str, args: &[ConstValue]| eval_math_const(&math_builtin(name).expect(name), args);
     // abs / min / max / clamp は型を保ち、混合時は float へ昇格する。
     assert_eq!(ev("abs", &[i(-3)]), Ok(i(3)));
     assert_eq!(ev("abs", &[f(-1.5)]), Ok(f(1.5)));
@@ -199,28 +198,31 @@ fn string_builtin_const_eval() {
         let b = string_builtin(name).expect(name);
         eval_string_const(b.kind, args)
     };
-    assert_eq!(
-        ev("concat", &[s("a"), s("b"), s("-")]),
-        Some(Ok(s("a-b")))
-    );
+    assert_eq!(ev("concat", &[s("a"), s("b"), s("-")]), Some(Ok(s("a-b"))));
     // substring は Python スライス (負添字・範囲外クランプ)。
     assert_eq!(
-        ev("substring", &[s("hello"), ConstValue::Int(1), ConstValue::Int(3)]),
+        ev(
+            "substring",
+            &[s("hello"), ConstValue::Int(1), ConstValue::Int(3)]
+        ),
         Some(Ok(s("el")))
     );
     assert_eq!(
-        ev("substring", &[s("hello"), ConstValue::Int(-3), ConstValue::Int(99)]),
+        ev(
+            "substring",
+            &[s("hello"), ConstValue::Int(-3), ConstValue::Int(99)]
+        ),
         Some(Ok(s("llo")))
     );
     assert_eq!(
-        ev("substring", &[s("hello"), ConstValue::Int(3), ConstValue::Int(1)]),
+        ev(
+            "substring",
+            &[s("hello"), ConstValue::Int(3), ConstValue::Int(1)]
+        ),
         Some(Ok(s("")))
     );
     // length はコードポイント数。
-    assert_eq!(
-        ev("length", &[s("あいう")]),
-        Some(Ok(ConstValue::Int(3)))
-    );
+    assert_eq!(ev("length", &[s("あいう")]), Some(Ok(ConstValue::Int(3))));
     assert_eq!(ev("trim", &[s("  x\n"), s("Both")]), Some(Ok(s("x"))));
     assert_eq!(ev("trim", &[s("  x  "), s("Left")]), Some(Ok(s("x  "))));
     assert_eq!(
@@ -242,24 +244,18 @@ fn string_builtin_const_eval() {
         Some(Ok(s("bbb")))
     );
     assert_eq!(
-        ev(
-            "contains",
-            &[s("Hello"), s("ELL"), ConstValue::Bool(false)]
-        ),
-        Some(Ok(ConstValue::Bool(true)))
-    );
-    assert_eq!(
-        ev("compare", &[s("abc"), s("ab"), s("Starts With"), ConstValue::Bool(true)]),
+        ev("contains", &[s("Hello"), s("ELL"), ConstValue::Bool(false)]),
         Some(Ok(ConstValue::Bool(true)))
     );
     assert_eq!(
         ev(
-            "join",
-            &[
-                ConstValue::List(vec![s("a"), s("b")]),
-                s(", ")
-            ]
+            "compare",
+            &[s("abc"), s("ab"), s("Starts With"), ConstValue::Bool(true)]
         ),
+        Some(Ok(ConstValue::Bool(true)))
+    );
+    assert_eq!(
+        ev("join", &[ConstValue::List(vec![s("a"), s("b")]), s(", ")]),
         Some(Ok(s("a, b")))
     );
     // format は単純プレースホルダのみ畳む。書式指定は畳まない。

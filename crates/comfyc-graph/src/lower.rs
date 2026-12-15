@@ -1949,9 +1949,7 @@ impl<'a> Builder<'a> {
             self.diag(
                 "CCP0314",
                 span,
-                format!(
-                    "`math.{name}` requires constant operands (it has no runtime lowering)"
-                ),
+                format!("`math.{name}` requires constant operands (it has no runtime lowering)"),
             );
             return Value::Unit;
         }
@@ -2024,8 +2022,10 @@ impl<'a> Builder<'a> {
             // list<str> パラメータは要素を個別に評価する (長さを解決するため)。
             if crate::string_param_is_list(builtin.kind, p) {
                 if let ExprKind::List(items) = &a.value.kind {
-                    let elems: Vec<Value> =
-                        items.iter().map(|it| self.eval_expr(it, env, None)).collect();
+                    let elems: Vec<Value> = items
+                        .iter()
+                        .map(|it| self.eval_expr(it, env, None))
+                        .collect();
                     let all_const = elems.iter().all(|v| matches!(v, Value::Const(_)));
                     let placeholder = if all_const {
                         Value::Const(ConstValue::List(
@@ -2815,10 +2815,10 @@ fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
 /// CCP0317 として診断済みなので、ここでは該当部分を無視する。
 fn ui_custom_widget(attrs: &[Attr]) -> Option<CustomWidget> {
     let attr = attrs.iter().find(|a| a.name == "ui")?;
-    let is_custom = attr.args.iter().any(|a| {
-        a.name.is_none()
-            && matches!(&a.value.kind, ExprKind::Ident(n) if n == "custom")
-    });
+    let is_custom = attr
+        .args
+        .iter()
+        .any(|a| a.name.is_none() && matches!(&a.value.kind, ExprKind::Ident(n) if n == "custom"));
     if !is_custom {
         return None;
     }
