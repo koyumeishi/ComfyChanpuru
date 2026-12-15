@@ -6,6 +6,8 @@ LSP で型検査しながら実行可能な JSON へコンパイルするツー�
 ComfyUI のワークフローは本質的に「型付きノードの入出力を繋いだグラフ」であり、
 JSON にシリアライズして API に投げているだけです。ComfyChanpuru はそのグラフを
 テキストで書き、編集時に型エラーや接続ミスを即座に検出できるようにします。
+初めての方は、実画面のスクリーンショットつきでインストールから最初の生成までを案内する
+[ユーザーガイド](docs/user-guide/README.md) から始めるのがおすすめです。
 
 ```chanpuru
 use comfy.nodes as n;
@@ -543,6 +545,7 @@ cargo test --workspace
 
 | ファイル | 内容 |
 |---|---|
+| [docs/user-guide/README.md](docs/user-guide/README.md) | 利用者向けガイド（セットアップから CLI / Web エディタ / Generate の使い方まで。実 ComfyUI での検証スクリーンショットつき） |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 現在の到達点・既知制限・次の作業順序 |
 | [docs/FAQ.md](docs/FAQ.md) | よくある疑問（文字列・複数出力・ファイル読み込み・debug 等） |
 | [docs/design/00-overview.md](docs/design/00-overview.md) | 概要とロードマップ要約 |
