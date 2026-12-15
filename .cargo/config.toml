@@ -1,6 +1,3 @@
-# プロジェクト専用の target-dir。
-# グローバル設定 (~/.cargo/config.toml) の C:\target は他プロジェクトと共有されるため、
-# このワークスペースでは使わない (プロジェクト側の設定がグローバルより優先される)。
-# パスは sccache の都合で浅く保つ。
-[build]
-target-dir = "C:\\comfyc-target"
+# target-dir は Cargo 標準の `<workspace>/target` を使う (指定なし)。
+# 以前は sccache の都合で `C:\comfyc-target` を指定していたが、
+# CI でのビルドや他環境への移植性を優先して標準位置に戻した。

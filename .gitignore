@@ -1,6 +1,9 @@
-# ビルド成果物 (target-dir は .cargo/config.toml で C:\comfyc-target を指定)
+# ビルド成果物 (Cargo 標準の target/)
 target/
 **/target/
+
+# リリースパッケージングの作業ディレクトリ (comfyc-licenses の出力・ステージング)
+dist/
 
 # 一時作業ファイル (検査スクリプト・生成物)
 /tmp/
