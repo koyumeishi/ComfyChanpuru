@@ -77,7 +77,14 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
     };
 
     let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
-    let job_id = spawn_run_job(state, server, compiled.prompt, timeout_secs, meta);
+    let job_id = spawn_run_job(
+        state,
+        server,
+        compiled.prompt,
+        timeout_secs,
+        meta,
+        comfy_headers_snapshot(state),
+    );
     respond_json(request, 202, json!({"jobId": job_id, "status": "running"}));
 }
 
@@ -90,6 +97,7 @@ pub(crate) fn spawn_run_job(
     prompt: Value,
     timeout_secs: u64,
     meta: Option<Value>,
+    headers: Vec<(String, String)>,
 ) -> String {
     let seq = state.job_seq.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -108,6 +116,7 @@ pub(crate) fn spawn_run_job(
         message: "submitting…".to_owned(),
         server: server.clone(),
         meta,
+        created_at: now_unix(),
         ..Job::default()
     }));
     state
@@ -122,6 +131,7 @@ pub(crate) fn spawn_run_job(
             prompt,
             Duration::from_secs(timeout_secs),
             history_ctx,
+            headers,
         );
     });
     job_id
@@ -174,7 +184,14 @@ pub(crate) fn handle_submit(mut request: Request, state: &State) {
         .unwrap_or(600)
         .clamp(1, 3600);
     let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
-    let job_id = spawn_run_job(state, server, prompt, timeout_secs, meta);
+    let job_id = spawn_run_job(
+        state,
+        server,
+        prompt,
+        timeout_secs,
+        meta,
+        comfy_headers_snapshot(state),
+    );
     respond_json(request, 202, json!({"jobId": job_id, "status": "running"}));
 }
 
@@ -189,8 +206,9 @@ pub(crate) fn run_job(
     prompt: Value,
     timeout: Duration,
     history_ctx: Option<HistoryCtx>,
+    headers: Vec<(String, String)>,
 ) {
-    let client = comfyc_client::Client::new(server.clone());
+    let client = comfyc_client::Client::new_with_headers(server.clone(), headers);
     let progress_job = job.clone();
     let result = client.submit_and_wait_with_progress(&prompt, timeout, &mut |ev| {
         let mut j = progress_job.lock().unwrap();
@@ -301,6 +319,7 @@ pub(crate) fn run_job(
             }
             set_job(&job, |j| {
                 j.status = "succeeded";
+                j.finished_at = Some(now_unix());
                 j.message = "done".to_owned();
                 if j.prompt_id.is_none() {
                     j.prompt_id = pid_from_entry;
@@ -311,6 +330,7 @@ pub(crate) fn run_job(
         Err(e) => {
             set_job(&job, |j| {
                 j.status = "failed";
+                j.finished_at = Some(now_unix());
                 j.message = "failed".to_owned();
                 j.error = Some(e.to_string());
             });
@@ -412,10 +432,41 @@ pub(crate) fn job_to_json(job_id: &str, job: &Job) -> Value {
         "error": job.error,
         "entry": job.entry,
         "images": images,
+        "createdAt": job.created_at,
+        "finishedAt": job.finished_at,
     })
 }
 
+/// 終了済みジョブの遅延掃除 (design/11 §14.1): 終了から1時間を超えたものと、
+/// 上限 (200件) を超えた古い順の終了済みジョブを落とす。実行中は落とさない。
+pub(crate) fn prune_jobs(state: &State) {
+    let now = now_unix();
+    let mut jobs = state.jobs.lock().unwrap();
+    jobs.retain(|_, job| {
+        let j = job.lock().unwrap();
+        match j.finished_at {
+            None => true,
+            Some(finished) => finished + 3600 > now,
+        }
+    });
+    if jobs.len() > 200 {
+        let mut finished: Vec<(u64, String)> = jobs
+            .iter()
+            .filter_map(|(id, job)| {
+                let j = job.lock().unwrap();
+                j.finished_at.map(|f| (f, id.clone()))
+            })
+            .collect();
+        finished.sort();
+        let excess = jobs.len() - 200;
+        for (_, id) in finished.into_iter().take(excess) {
+            jobs.remove(&id);
+        }
+    }
+}
+
 pub(crate) fn handle_job(request: Request, state: &State, job_id: &str) {
+    prune_jobs(state);
     let found = {
         let jobs = state.jobs.lock().unwrap();
         jobs.get(job_id).cloned()
@@ -475,7 +526,7 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
     };
     let subfolder = params.get("subfolder").map(String::as_str).unwrap_or("");
     let ty = params.get("type").map(String::as_str).unwrap_or("output");
-    let client = comfyc_client::Client::new(server);
+    let client = comfy_client(state, server);
     match client.download_view(filename, subfolder, ty) {
         Ok(bytes) => {
             let header =

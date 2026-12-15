@@ -24,7 +24,7 @@ fn object_info_cache() -> &'static Mutex<std::collections::HashMap<String, (Inst
     CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-fn invalidate_object_info(server: &str) {
+pub(crate) fn invalidate_object_info(server: &str) {
     let key = server.trim_end_matches('/').to_owned();
     if let Ok(mut cache) = object_info_cache().lock() {
         cache.remove(&key);
@@ -32,7 +32,10 @@ fn invalidate_object_info(server: &str) {
 }
 
 /// キャッシュ付きで `/object_info` を取得する。失敗時はメッセージを返す。
-fn fetch_object_info_cached(server: &str) -> Result<Value, String> {
+fn fetch_object_info_cached(
+    server: &str,
+    headers: &[(String, String)],
+) -> Result<Value, String> {
     let key = server.trim_end_matches('/').to_owned();
     if let Ok(cache) = object_info_cache().lock() {
         if let Some((at, value)) = cache.get(&key) {
@@ -42,7 +45,11 @@ fn fetch_object_info_cached(server: &str) -> Result<Value, String> {
         }
     }
     let url = format!("{key}/object_info");
-    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let resp = apply_upstream_headers(
+        ureq::get(&url).timeout(Duration::from_secs(30)),
+        headers,
+    )
+    .call();
     let value: Value = match resp {
         Ok(r) => r
             .into_json()
@@ -399,7 +406,7 @@ pub(crate) fn input_files_from_object_info(v: &Value, kind: &str) -> Vec<String>
 /// `GET /api/generate/input-files?server=<url>&kind=<image|audio|video|all>`
 /// 指定サーバの `/object_info` を叩き、ファイル入力が選べるメディアファイル一覧を返す。
 /// generate フォームのファイル系パラメータ (enum / str) の選択肢を最新化するために使う。
-pub(crate) fn handle_input_files(request: Request, query: &str) {
+pub(crate) fn handle_input_files(request: Request, query: &str, state: &State) {
     let params = query_params(query);
     let server = params
         .get("server")
@@ -413,7 +420,8 @@ pub(crate) fn handle_input_files(request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "invalid server url"}));
         return;
     }
-    let value = match fetch_object_info_cached(&server) {
+    let headers = comfy_headers_snapshot(state);
+    let value = match fetch_object_info_cached(&server, &headers) {
         Ok(v) => v,
         Err(e) => {
             respond_json(request, 502, json!({"error": e}));
@@ -435,9 +443,14 @@ pub(crate) fn handle_input_files(request: Request, query: &str) {
     );
 }
 
-/// `POST /api/generate/upload-image?server=<url>&filename=<name>`
+/// `POST /api/generate/upload-image?server=<url>&filename=<name>[&type=temp|input][&persist=1]`
 /// 本文は画像バイト列そのもの。ComfyUI の `/upload/image` へ中継する。
-pub(crate) fn handle_upload_image(mut request: Request, query: &str) {
+///
+/// 既定は **temp 配置 (ephemeral)** で、応答 `value` は
+/// `comfyc-web/<name>[temp]` 注釈形になる (ComfyUI 起動時に消去される)。
+/// `persist=1` または `type=input` のときだけ input へ永続配置し、
+/// 応答 `value` は従来どおり `<name>` になる (design/11 §6.1 と同じ方針)。
+pub(crate) fn handle_upload_image(mut request: Request, query: &str, state: &State) {
     let params = query_params(query);
     let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
         respond_json(
@@ -469,12 +482,50 @@ pub(crate) fn handle_upload_image(mut request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "empty image body"}));
         return;
     }
-    let client = comfyc_client::Client::new(server.clone());
-    match client.upload_image(&filename, &bytes, "", true) {
+    // 配置先: 既定 temp (ephemeral)。persist=1 / type=input のみ永続化する。
+    let persist = params
+        .get("persist")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+        || params.get("type").map(|v| v == "input").unwrap_or(false);
+    let (upload_type, subfolder) = if persist {
+        ("input", "")
+    } else {
+        ("temp", "comfyc-web")
+    };
+    let client = comfy_client(state, server.clone());
+    match client.upload_image_typed(&filename, &bytes, subfolder, true, upload_type) {
         Ok(uploaded) => {
             invalidate_object_info(&server);
             let size = bytes.len();
-            respond_json(request, 200, upload_response(&uploaded, size));
+            let mut resp = upload_response(&uploaded, size);
+            let name = uploaded
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(&filename)
+                .to_owned();
+            let resp_subfolder = uploaded
+                .get("subfolder")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(subfolder)
+                .to_owned();
+            resp["placement"] = json!(upload_type);
+            resp["type"] = json!(upload_type);
+            resp["ephemeral"] = json!(!persist);
+            resp["subfolder"] = json!(resp_subfolder);
+            resp["value"] = json!(if persist {
+                if resp_subfolder.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{resp_subfolder}/{name}")
+                }
+            } else if resp_subfolder.is_empty() {
+                format!("{name}[temp]")
+            } else {
+                format!("{resp_subfolder}/{name}[temp]")
+            });
+            respond_json(request, 200, resp);
         }
         Err(e) => respond_json(request, 502, json!({"error": e.to_string()})),
     }
@@ -561,7 +612,7 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
         respond_json(request, 400, json!({"error": "missing `filename`"}));
         return;
     }
-    let client = comfyc_client::Client::new(server.clone());
+    let client = comfy_client(state, server.clone());
     let bytes = match client.download_view(&filename, &subfolder, &ty) {
         Ok(b) => b,
         Err(e) => {
@@ -589,7 +640,7 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
 
 /// `GET /api/generate/combo-options?server=<url>&class=<Class>&input=<name>`
 /// 指定ノード入力の COMBO 選択肢をサーバから取得し直す (モデル一覧の更新用)。
-pub(crate) fn handle_combo_options(request: Request, query: &str) {
+pub(crate) fn handle_combo_options(request: Request, query: &str, state: &State) {
     let params = query_params(query);
     let Some(server) = params.get("server").and_then(|s| valid_server_url(s)) else {
         respond_json(
@@ -605,7 +656,8 @@ pub(crate) fn handle_combo_options(request: Request, query: &str) {
         respond_json(request, 400, json!({"error": "missing `class` or `input`"}));
         return;
     }
-    let value = match fetch_object_info_cached(&server) {
+    let headers = comfy_headers_snapshot(state);
+    let value = match fetch_object_info_cached(&server, &headers) {
         Ok(v) => v,
         Err(e) => {
             respond_json(request, 502, json!({"error": e}));

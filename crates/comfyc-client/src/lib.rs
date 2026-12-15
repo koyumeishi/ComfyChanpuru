@@ -52,6 +52,8 @@ fn io_err(e: ureq::Error) -> ClientError {
 pub struct Client {
     base: String,
     client_id: String,
+    /// 全リクエストへ付加するカスタムヘッダ (認証ヘッダ等)。
+    headers: Vec<(String, String)>,
 }
 
 impl Client {
@@ -69,7 +71,47 @@ impl Client {
         Client {
             base: base_url.into().trim_end_matches('/').to_owned(),
             client_id: client_id.into(),
+            headers: Vec::new(),
         }
+    }
+
+    /// カスタムヘッダ付きで作る (ComfyUI が認証やプロキシ配下にある場合用)。
+    /// ヘッダは prompt 投入・履歴・view・upload・WebSocket ハンドシェイクの
+    /// 全リクエストへ付加される。
+    pub fn new_with_headers(
+        base_url: impl Into<String>,
+        headers: Vec<(String, String)>,
+    ) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        Self::with_client_id_and_headers(
+            base_url,
+            format!("comfyc-{}-{nanos}", std::process::id()),
+            headers,
+        )
+    }
+
+    pub fn with_client_id_and_headers(
+        base_url: impl Into<String>,
+        client_id: impl Into<String>,
+        headers: Vec<(String, String)>,
+    ) -> Self {
+        Client {
+            base: base_url.into().trim_end_matches('/').to_owned(),
+            client_id: client_id.into(),
+            headers,
+        }
+    }
+
+    /// 設定済みカスタムヘッダを ureq リクエストへ付加する。
+    fn apply_headers(&self, req: ureq::Request) -> ureq::Request {
+        let mut req = req;
+        for (name, value) in &self.headers {
+            req = req.set(name, value);
+        }
+        req
     }
 
     fn url(&self, path: &str) -> String {
@@ -79,8 +121,8 @@ impl Client {
     /// prompt.json を投入し、prompt_id を返す。
     pub fn submit_prompt(&self, prompt: &Value) -> Result<String, ClientError> {
         let body = json!({ "prompt": prompt, "client_id": self.client_id });
-        let resp = ureq::post(&self.url("/prompt"))
-            .timeout(Duration::from_secs(30))
+        let resp = self
+            .apply_headers(ureq::post(&self.url("/prompt")).timeout(Duration::from_secs(30)))
             .send_json(&body);
         match resp {
             Ok(resp) => {
@@ -103,8 +145,11 @@ impl Client {
 
     /// 履歴エントリを1件取得する (無ければ None)。
     pub fn history(&self, prompt_id: &str) -> Result<Option<Value>, ClientError> {
-        let resp = ureq::get(&self.url(&format!("/history/{prompt_id}")))
-            .timeout(Duration::from_secs(30))
+        let resp = self
+            .apply_headers(
+                ureq::get(&self.url(&format!("/history/{prompt_id}")))
+                    .timeout(Duration::from_secs(30)),
+            )
             .call()
             .map_err(io_err)?;
         let v: Value = resp
@@ -157,7 +202,7 @@ impl Client {
             .set_read_timeout(Some(Duration::from_millis(500)))
             .ok();
         stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
-        let request = tungstenite::http::Request::builder()
+        let mut builder = tungstenite::http::Request::builder()
             .method("GET")
             .uri(&url)
             .header("Host", &addr)
@@ -167,7 +212,13 @@ impl Client {
             .header(
                 "Sec-WebSocket-Key",
                 tungstenite::handshake::client::generate_key(),
-            )
+            );
+        for (name, value) in &self.headers {
+            if !name.eq_ignore_ascii_case("host") {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+        }
+        let request = builder
             .body(())
             .map_err(|e| ClientError::WebSocket(e.to_string()))?;
         let (socket, _resp) = tungstenite::client::client(request, stream)
@@ -268,6 +319,18 @@ impl Client {
         subfolder: &str,
         ty: &str,
     ) -> Result<Vec<u8>, ClientError> {
+        self.download_view_limited(filename, subfolder, ty, usize::MAX)
+    }
+
+    /// 上限付きで `/view` を取得する。超過時は Http エラーを返す
+    /// (外部 API の出力上限用。動画出力等の無制限読みで OOM しないため)。
+    pub fn download_view_limited(
+        &self,
+        filename: &str,
+        subfolder: &str,
+        ty: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, ClientError> {
         let url = format!(
             "{}/view?filename={}&subfolder={}&type={}",
             self.base,
@@ -275,29 +338,50 @@ impl Client {
             percent_encode(subfolder),
             percent_encode(ty)
         );
-        let resp = ureq::get(&url)
-            .timeout(Duration::from_secs(60))
+        let resp = self
+            .apply_headers(ureq::get(&url).timeout(Duration::from_secs(60)))
             .call()
             .map_err(io_err)?;
         let mut bytes = Vec::new();
         resp.into_reader()
+            .take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|e| ClientError::Http(e.to_string()))?;
+        if bytes.len() > limit {
+            return Err(ClientError::Http(format!(
+                "downloaded file too large (limit {limit} bytes)"
+            )));
+        }
         Ok(bytes)
     }
 
     /// ComfyUI の `POST /upload/image` へ multipart で画像をアップロードする。
     ///
-    /// `type=input` 固定で ComfyUI の入力フォルダへ置く (LoadImage が
-    /// 読める場所)。返り値はサーバの応答 JSON
-    /// (`{name, subfolder, type}`) のまま。multipart 本体は手組みする
-    /// (workspace に multipart クレートが無いため)。
+    /// `type=input` で ComfyUI の入力フォルダへ永続配置する。
+    /// 一時配置が要る場合は [`Self::upload_image_typed`] で `type=temp` を使う。
     pub fn upload_image(
         &self,
         filename: &str,
         bytes: &[u8],
         subfolder: &str,
         overwrite: bool,
+    ) -> Result<Value, ClientError> {
+        self.upload_image_typed(filename, bytes, subfolder, overwrite, "input")
+    }
+
+    /// 配置先種別 (`input` / `temp` / `output`) を指定してアップロードする。
+    ///
+    /// `temp` は ComfyUI 起動時に消去されるスクラッチ領域への ephemeral 配置であり、
+    /// prompt 側では `<subfolder>/<name>[temp]` 注釈形で LoadImage が読める。
+    /// 返り値はサーバの応答 JSON (`{name, subfolder, type}`) のまま。
+    /// multipart 本体は手組みする (workspace に multipart クレートが無いため)。
+    pub fn upload_image_typed(
+        &self,
+        filename: &str,
+        bytes: &[u8],
+        subfolder: &str,
+        overwrite: bool,
+        ty: &str,
     ) -> Result<Value, ClientError> {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -322,7 +406,7 @@ impl Client {
         body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
         body.extend_from_slice(bytes);
         body.extend_from_slice(b"\r\n");
-        field(&mut body, "type", "input");
+        field(&mut body, "type", ty);
         field(&mut body, "subfolder", subfolder);
         field(
             &mut body,
@@ -331,8 +415,10 @@ impl Client {
         );
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-        let resp = ureq::post(&self.url("/upload/image"))
-            .timeout(Duration::from_secs(60))
+        let resp = self
+            .apply_headers(
+                ureq::post(&self.url("/upload/image")).timeout(Duration::from_secs(60)),
+            )
             .set(
                 "Content-Type",
                 &format!("multipart/form-data; boundary={boundary}"),

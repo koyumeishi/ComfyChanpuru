@@ -15,6 +15,26 @@ pub(crate) fn read_json(request: &mut Request) -> Result<Value, String> {
     serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
 }
 
+/// 上限付きで JSON を読む (外部 API 用)。
+/// 超過時は `"request body too large"` を返し、呼び出し側で 413 に寄せる。
+#[allow(dead_code)]
+pub(crate) fn read_json_limited(request: &mut Request, limit: usize) -> Result<Value, String> {
+    let bytes = read_bytes(request, limit)?;
+    let body =
+        String::from_utf8(bytes).map_err(|e| format!("request body is not UTF-8: {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
+}
+
+/// リクエストヘッダを1つ取得する (名前は大文字小文字を無視)。
+pub(crate) fn request_header(request: &Request, name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    request
+        .headers()
+        .iter()
+        .find(|h| format!("{}", h.field).to_ascii_lowercase() == lower)
+        .map(|h| h.value.as_str().to_owned())
+}
+
 /// バイナリ body (画像 upload 用) を上限付きで読む。
 pub(crate) const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 
@@ -65,20 +85,70 @@ pub(crate) fn respond_json(request: Request, status: u16, value: Value) {
     respond_text(request, status, "application/json", &body);
 }
 
+/// 追加ヘッダ付きで JSON を返す (外部 API の Location / Retry-After 等)。
+pub(crate) fn respond_json_headers(
+    request: Request,
+    status: u16,
+    value: Value,
+    extra: &[(&str, String)],
+) {
+    let body = value.to_string();
+    let mut resp = Response::from_data(body.into_bytes())
+        .with_status_code(status)
+        .with_header(
+            Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
+        )
+        .with_header(Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap())
+        .with_chunked_threshold(usize::MAX);
+    for (name, val) in extra {
+        if let Ok(h) = Header::from_bytes(name.as_bytes(), val.as_bytes()) {
+            resp = resp.with_header(h);
+        }
+    }
+    let _ = request.respond(resp);
+}
+
+/// 空ボディの応答 (304 等)。
+pub(crate) fn respond_empty(request: Request, status: u16, extra: &[(&str, String)]) {
+    let mut resp = Response::empty(status)
+        .with_header(Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap())
+        .with_chunked_threshold(usize::MAX);
+    for (name, val) in extra {
+        if let Ok(h) = Header::from_bytes(name.as_bytes(), val.as_bytes()) {
+            resp = resp.with_header(h);
+        }
+    }
+    let _ = request.respond(resp);
+}
+
 pub(crate) fn content_type_for(filename: &str) -> &'static str {
     let lower = filename.to_ascii_lowercase();
-    if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg"
-    } else if lower.ends_with(".webp") {
-        "image/webp"
-    } else if lower.ends_with(".gif") {
-        "image/gif"
-    } else if lower.ends_with(".mp4") {
-        "video/mp4"
-    } else {
-        "application/octet-stream"
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "txt" => "text/plain; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "json" => "application/json",
+        "csv" => "text/csv; charset=utf-8",
+        "srt" => "application/x-subrip",
+        "vtt" => "text/vtt; charset=utf-8",
+        _ => "application/octet-stream",
     }
 }
 

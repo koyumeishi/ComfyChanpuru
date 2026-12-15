@@ -30,11 +30,68 @@ pub(crate) fn handle_schema_info(request: Request, state: &State) {
     }
 }
 
+/// `GET /api/comfy-headers` — ComfyUI へ付加するカスタムヘッダ設定 (Settings 用)。
+pub(crate) fn handle_comfy_headers_get(request: Request, state: &State) {
+    let headers: Vec<Value> = comfy_headers_snapshot(state)
+        .iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    respond_json(request, 200, json!({"headers": headers}));
+}
+
+/// `POST /api/comfy-headers` Body: `{headers: [{name, value} ...]}` または
+/// `{headers: ["名前: 値", ...]}`。検証して config.json へ保存し、即時適用する。
+pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    let Some(arr) = parsed.get("headers").and_then(Value::as_array) else {
+        respond_json(request, 400, json!({"error": "missing `headers` array"}));
+        return;
+    };
+    let mut raw: Vec<(String, String)> = Vec::new();
+    for item in arr {
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            let value = item.get("value").and_then(Value::as_str).unwrap_or("");
+            if !name.trim().is_empty() {
+                raw.push((name.to_owned(), value.to_owned()));
+            }
+        } else if let Some(s) = item.as_str() {
+            if let Some(pair) = parse_comfy_header_entry(s) {
+                raw.push(pair);
+            }
+        } else {
+            respond_json(request, 400, json!({"error": "each header must be {name, value} or \"名前: 値\""}));
+            return;
+        }
+    }
+    let validated = match validate_comfy_headers(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e}));
+            return;
+        }
+    };
+    *state.comfy_headers.lock().unwrap() = validated.clone();
+    if let Some(user_dir) = &state.user_dir {
+        store_comfy_headers(user_dir, &validated);
+    }
+    let headers: Vec<Value> = validated
+        .iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    respond_json(request, 200, json!({"headers": headers}));
+}
+
 /// `GET /api/backend?server=<urlencoded>` — ComfyUI バックエンドの死活確認。
 /// エディタのステータスバーが定期的に叩き、接続が切れたら即座に表示へ反映する
 /// (サーバ停止後に "Connected" のまま固まる問題の対策)。応答は常に 200 で
 /// `{connected, error}` を返す。
-pub(crate) fn handle_backend_status(request: Request, query: &str) {
+pub(crate) fn handle_backend_status(request: Request, query: &str, state: &State) {
     let server = query
         .split('&')
         .find_map(|kv| kv.split_once('='))
@@ -50,7 +107,8 @@ pub(crate) fn handle_backend_status(request: Request, query: &str) {
         return;
     }
     let url = format!("{server}/system_stats");
-    match ureq::get(&url).timeout(Duration::from_secs(3)).call() {
+    let headers = comfy_headers_snapshot(state);
+    match apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(3)), &headers).call() {
         Ok(_) => respond_json(request, 200, json!({"connected": true, "error": null})),
         // HTTP ステータスエラー応答があるサーバは「到達可能」として扱う。
         Err(ureq::Error::Status(_, _)) => {
@@ -135,7 +193,12 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
         return;
     }
     let url = format!("{server}/object_info");
-    let resp = ureq::get(&url).timeout(Duration::from_secs(30)).call();
+    let headers = comfy_headers_snapshot(state);
+    let resp = apply_upstream_headers(
+        ureq::get(&url).timeout(Duration::from_secs(30)),
+        &headers,
+    )
+    .call();
     let value: Value = match resp {
         Ok(r) => match r.into_json() {
             Ok(v) => v,

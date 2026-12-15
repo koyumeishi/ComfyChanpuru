@@ -8,6 +8,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct App {
@@ -61,6 +62,22 @@ impl App {
                 recipe_dir.to_string_lossy().into_owned(),
             ],
         )
+    }
+
+    fn spawn_ext(
+        data_dir: &std::path::Path,
+        recipe_dir: &std::path::Path,
+        comfy_server: &str,
+        extra: &[&str],
+    ) -> App {
+        let mut args: Vec<String> = vec![
+            "--recipe-dir".to_owned(),
+            recipe_dir.to_string_lossy().into_owned(),
+            "--comfy-server".to_owned(),
+            comfy_server.to_owned(),
+        ];
+        args.extend(extra.iter().map(|s| s.to_string()));
+        Self::spawn_inner(data_dir, &args)
     }
 
     fn spawn_inner(data_dir: &std::path::Path, extra_args: &[String]) -> App {
@@ -140,6 +157,25 @@ impl App {
             body
         );
         self.request(&req)
+    }
+
+    fn post_with_headers(&self, path: &str, body: &[u8], headers: &[(&str, &str)]) -> String {
+        let mut req = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n",
+            body.len()
+        );
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        req.push_str("\r\n");
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", self.port)).expect("connect to comfyc-web");
+        stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
+        stream.write_all(req.as_bytes()).expect("write request");
+        stream.write_all(body).expect("write body");
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        resp
     }
 
     fn delete(&self, path: &str) -> String {
@@ -553,6 +589,15 @@ fn app_check_compile_format_endpoints() {
 
 /// HTTP のみ (WS は切断する) のモック ComfyUI。
 fn spawn_mock_comfyui() -> String {
+    spawn_mock_comfyui_inner(None)
+}
+
+/// POST /prompt のリクエスト全文を記録するモック (カスタムヘッダ検証用)。
+fn spawn_mock_comfyui_recording(log: Arc<Mutex<Vec<String>>>) -> String {
+    spawn_mock_comfyui_inner(Some(log))
+}
+
+fn spawn_mock_comfyui_inner(log: Option<Arc<Mutex<Vec<String>>>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock comfyui");
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || loop {
@@ -593,6 +638,11 @@ fn spawn_mock_comfyui() -> String {
             continue;
         }
         let req = String::from_utf8_lossy(&raw).into_owned();
+        if req.starts_with("POST /prompt") {
+            if let Some(log) = &log {
+                log.lock().unwrap().push(req.clone());
+            }
+        }
         let first = req.lines().next().unwrap_or("");
         let (status, body) = if first.contains("/ws?") || first.contains("/ws ") {
             // WebSocket ハンドシェイクに応答せず切断 → クライアントはポーリングへ
@@ -604,16 +654,25 @@ fn spawn_mock_comfyui() -> String {
                 r#"{"prompt_id":"mock-prompt-1","number":0,"node_errors":{}}"#.to_owned(),
             )
         } else if first.starts_with("POST /upload/image") {
-            // multipart の filename="..." をそのまま返す (アップロード成功の代替)
+            // multipart の filename="..." をそのまま返す (アップロード成功の代替)。
+            // type フィールドも写して temp 配置を検証できるようにする。
             let name = req
                 .split("filename=\"")
                 .nth(1)
                 .and_then(|rest| rest.split('"').next())
                 .unwrap_or("uploaded.png");
+            let ty = req
+                .split("name=\"type\"")
+                .nth(1)
+                .and_then(|rest| rest.split("\r\n\r\n").nth(1))
+                .and_then(|rest| rest.split("\r\n").next())
+                .unwrap_or("input");
             (
                 200,
-                format!(r#"{{"name":"{name}","subfolder":"","type":"input"}}"#),
+                format!(r#"{{"name":"{name}","subfolder":"","type":"{ty}"}}"#),
             )
+        } else if first.starts_with("GET /system_stats") {
+            (200, r#"{"system":{}}"#.to_owned())
         } else if first.starts_with("GET /object_info") {
             (
                 200,
@@ -1304,16 +1363,29 @@ pub graph g(prompt: str) {
         "definition must precede use: start={def_start} use={use_off}"
     );
 
-    // upload-image: 生バイト列を ComfyUI /upload/image へ中継する
+    // upload-image: 既定は temp 配置 (ephemeral) で、value は [temp] 注釈形になる
     let req = format!(
         "POST /api/generate/upload-image?server={enc}&filename=my%20pic.png HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA"
     );
     let resp = app.request(&req);
     assert!(resp.contains("200"), "upload response: {resp}");
     assert!(
-        json_body(&resp).contains("\"value\":\"my pic.png\""),
-        "uploaded value: {resp}"
+        json_body(&resp).contains("\"value\":\"comfyc-web/my pic.png[temp]\""),
+        "temp uploaded value: {resp}"
     );
+    assert!(json_body(&resp).contains("\"ephemeral\":true"), "ephemeral flag: {resp}");
+
+    // persist=1 のときだけ input へ永続化され、value は従来のファイル名になる
+    let req = format!(
+        "POST /api/generate/upload-image?server={enc}&filename=my%20pic.png&type=input HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA"
+    );
+    let resp = app.request(&req);
+    assert!(resp.contains("200"), "persist upload response: {resp}");
+    assert!(
+        json_body(&resp).contains("\"value\":\"my pic.png\""),
+        "persisted value: {resp}"
+    );
+    assert!(json_body(&resp).contains("\"ephemeral\":false"), "persist flag: {resp}");
 
     // use-as-input: 生成済み画像 (output) を input へコピーして名前が返る
     let body = serde_json::json!({
@@ -1612,4 +1684,248 @@ fn user_dir_default_project_and_config_persistence() {
 
     app2.stop();
     let _ = std::fs::remove_dir_all(&proj);
+}
+
+/// 1x1 PNG (最小ヘッダ含む有効な PNG バイト列)。
+fn tiny_png() -> Vec<u8> {
+    let mut png = vec![0x89, b'P', b'N', b'G', b'\r', 0x0A, 0x1A, 0x0A];
+    png.extend_from_slice(&[0, 0, 0, 13]);
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&1u32.to_be_bytes());
+    png.extend_from_slice(&1u32.to_be_bytes());
+    png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+    png
+}
+
+#[test]
+fn app_ext_api_roundtrip_temp_upload_and_generation() {
+    let comfy = spawn_mock_comfyui();
+    // recipe ツリーを用意する (category/testpack/tone)。
+    let recipe_root = unique_data_dir();
+    let recipe_dir = recipe_root.join("category").join("testpack");
+    std::fs::create_dir_all(&recipe_dir).expect("create recipe dir");
+    std::fs::write(
+        recipe_dir.join("tone.chanpuru"),
+        "use comfy.nodes as n;\n\
+         \n\
+         pub graph tone(@ui(file, media = \"image\") image: DynamicEnum = \"example.png\", gain: float = 1.0) -> Image {\n\
+         \x20   let img = n.LoadImage(image = image);\n\
+         \x20   let up = n.ImageScaleBy(image = img.image, upscale_method = \"nearest-exact\", scale_by = gain);\n\
+         \x20   n.SaveImage(images = up, filename_prefix = \"tone\");\n\
+         \x20   up\n\
+         }\n",
+    )
+    .expect("write recipe");
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_ext(&data_dir, &recipe_root, &comfy, &[]);
+
+    // health
+    let resp = app.get("/api/ext/v1/health");
+    assert!(resp.contains("200"), "health: {resp}");
+    assert!(json_body(&resp).contains("\"apiVersion\":\"v1\""), "health body: {resp}");
+    assert!(json_body(&resp).contains("\"connected\":true"), "comfy connected (mock system_stats): {resp}");
+
+    // 一覧と descriptor
+    let resp = app.get("/api/ext/v1/recipes");
+    assert!(resp.contains("200"), "recipes: {resp}");
+    assert!(
+        json_body(&resp).contains("\"ref\":\"tree:category/testpack/tone\""),
+        "tree ref listed: {resp}"
+    );
+    let resp = app.get("/api/ext/v1/recipes/tree/category%2Ftestpack%2Ftone/descriptor");
+    assert!(resp.contains("200"), "descriptor: {resp}");
+    let desc: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("descriptor json");
+    assert_eq!(desc["ref"], "tree:category/testpack/tone");
+    let params = desc["params"].as_array().expect("params array");
+    assert!(
+        params.iter().any(|p| p["name"] == "image"),
+        "image param in descriptor: {desc}"
+    );
+    assert!(
+        params.iter().any(|p| p["name"] == "gain" && p["kind"] == "float"),
+        "gain param in descriptor: {desc}"
+    );
+    assert_eq!(desc["outputs"][0]["sink"], "save", "SaveImage sink: {desc}");
+    assert_eq!(desc["outputs"][0]["persistent"], true, "SaveImage persists: {desc}");
+
+    // generate ページに永続化オプションがあること
+    let page = app.get("/generate");
+    assert!(page.contains("persistUpload"), "persist option in generate page");
+
+    // ephemeral upload (生バイト → temp 配置)
+    let png = tiny_png();
+    let resp = app.post_with_headers(
+        "/api/ext/v1/uploads",
+        &png,
+        &[("Content-Type", "image/png")],
+    );
+    assert!(resp.contains("201"), "ext upload: {resp}");
+    let upload: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("upload json");
+    let upload_id = upload["uploadId"].as_str().expect("uploadId").to_owned();
+    assert!(upload_id.starts_with("comfyc-api-"), "server-generated name: {upload_id}");
+    assert_eq!(upload["ephemeral"], true);
+    assert_eq!(upload["type"], "temp");
+
+    // 非同期生成 → ポーリング → 出力バイト列
+    let body = serde_json::json!({
+        "recipeRef": "tree:category/testpack/tone",
+        "values": { "gain": 1.5 },
+        "inputs": { "image": { "uploadId": upload_id } },
+        "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_json("/api/ext/v1/generations", &body);
+    assert!(resp.contains("202"), "create generation: {resp}");
+    let job_id = extract_string(json_body(&resp), "id")
+        .unwrap_or_else(|| panic!("generation id missing; resp: {resp}"));
+    assert!(resp.contains(&format!("/api/ext/v1/generations/{job_id}")), "Location-less body fallback: {resp}");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut last = String::new();
+    loop {
+        assert!(Instant::now() < deadline, "generation did not finish: {last}");
+        last = app.get(&format!("/api/ext/v1/generations/{job_id}"));
+        if last.contains("\"status\":\"succeeded\"") {
+            break;
+        }
+        assert!(!last.contains("\"status\":\"failed\""), "generation failed: {last}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(last.contains("\"persistent\":true"), "save sink persistent in manifest: {last}");
+    assert!(last.contains("\"filename\":\"o_00001_.png\""), "output collected: {last}");
+
+    let out = app.get(&format!("/api/ext/v1/generations/{job_id}/outputs/0"));
+    assert!(out.contains("200"), "output fetch: {out}");
+    assert!(out.contains("PNGDATA"), "output bytes: {out}");
+    assert!(out.to_ascii_lowercase().contains("etag:"), "etag header: {out}");
+
+    // 同期ショートカット (?wait=) でバイナリ直返し
+    let body2 = serde_json::json!({
+        "recipeRef": "tree:category/testpack/tone",
+        "values": { "gain": 1.0 },
+        "inputs": { "image": { "$base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=", "mediaType": "image/png" } },
+        "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_with_headers(
+        "/api/ext/v1/generations?wait=15",
+        body2.as_bytes(),
+        &[("Content-Type", "application/json"), ("Accept", "image/png")],
+    );
+    assert!(resp.contains("200"), "sync generation: {resp}");
+    assert!(resp.contains("image/png"), "binary content type: {resp}");
+    assert!(resp.contains("PNGDATA"), "sync binary body: {resp}");
+
+    // 未知 param は 422 + Problem Details
+    let body3 = serde_json::json!({
+        "recipeRef": "tree:category/testpack/tone",
+        "values": { "nope": 1 },
+        "inputs": { "image": { "filename": "example.png" } },
+    })
+    .to_string();
+    let resp = app.post_json("/api/ext/v1/generations", &body3);
+    assert!(resp.contains("422"), "unknown param must be 422: {resp}");
+    assert!(resp.contains("validation_failed"), "problem code: {resp}");
+    assert!(resp.contains("unknown param"), "param error detail: {resp}");
+
+    app.stop();
+    let _ = std::fs::remove_dir_all(&recipe_root);
+}
+
+#[test]
+fn app_ext_api_requires_token_when_configured() {
+    let comfy = spawn_mock_comfyui();
+    let recipe_root = unique_data_dir();
+    std::fs::create_dir_all(&recipe_root).expect("create recipe root");
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_ext(
+        &data_dir,
+        &recipe_root,
+        &comfy,
+        &["--api-token", "secret-token-123"],
+    );
+    let resp = app.get("/api/ext/v1/recipes");
+    assert!(resp.contains("401"), "no token must be 401: {resp}");
+    let resp = app.request(
+        "GET /api/ext/v1/recipes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-token-123\r\nConnection: close\r\n\r\n",
+    );
+    assert!(resp.contains("200"), "valid token must pass: {resp}");
+    app.stop();
+    let _ = std::fs::remove_dir_all(&recipe_root);
+}
+
+#[test]
+fn app_comfy_headers_setting_applies_to_run() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let comfy = spawn_mock_comfyui_recording(log.clone());
+    let mut app = App::spawn();
+
+    // 不正なヘッダ名と上書き禁止ヘッダは 400。
+    let resp = app.post_json(
+        "/api/comfy-headers",
+        r#"{"headers":[{"name":"Bad Name","value":"x"}]}"#,
+    );
+    assert!(resp.contains("400"), "invalid header name must be 400: {resp}");
+    let resp = app.post_json(
+        "/api/comfy-headers",
+        r#"{"headers":[{"name":"Content-Type","value":"text/plain"}]}"#,
+    );
+    assert!(resp.contains("400"), "blocked header must be 400: {resp}");
+    assert!(resp.contains("cannot be overridden"), "blocked detail: {resp}");
+
+    // 有効なヘッダを設定 → 取得できる。
+    let body = serde_json::json!({"headers": [
+        {"name": "Authorization", "value": "Bearer secret-token"},
+        {"name": "X-Api-Key", "value": "k1"},
+    ]})
+    .to_string();
+    let resp = app.post_json("/api/comfy-headers", &body);
+    assert!(resp.contains("200"), "set headers: {resp}");
+    let resp = app.get("/api/comfy-headers");
+    assert!(resp.contains("200"), "get headers: {resp}");
+    assert!(json_body(&resp).contains("secret-token"), "headers roundtrip: {resp}");
+
+    // config.json へ永続化されている。
+    let cfg_text =
+        std::fs::read_to_string(app.user_dir.join("config.json")).expect("config.json written");
+    assert!(cfg_text.contains("comfyHeaders"), "persisted key: {cfg_text}");
+    assert!(cfg_text.contains("Authorization"), "persisted header: {cfg_text}");
+
+    // run の POST /prompt へヘッダが付加される。
+    let body = format!(
+        "{{\"source\":{},\"server\":\"{}\",\"timeoutSecs\":30}}",
+        serde_json::to_string(EXAMPLE_SOURCE).unwrap(),
+        comfy
+    );
+    let resp = app.post_json("/api/run", &body);
+    assert!(resp.contains("202"), "run must accept: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut last = String::new();
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish: {last}");
+        last = app.get(&format!("/api/jobs/{job_id}"));
+        if last.contains("\"status\":\"succeeded\"") {
+            break;
+        }
+        assert!(!last.contains("\"status\":\"failed\""), "job failed: {last}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let recorded = log.lock().unwrap();
+    assert!(
+        recorded
+            .iter()
+            .any(|r| r.to_ascii_lowercase().contains("authorization: bearer secret-token")),
+        "authorization header must be sent to ComfyUI: {recorded:?}"
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|r| r.to_ascii_lowercase().contains("x-api-key: k1")),
+        "x-api-key header must be sent: {recorded:?}"
+    );
+
+    app.stop();
 }

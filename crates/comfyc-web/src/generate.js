@@ -319,6 +319,51 @@ $('server').addEventListener('change', () => {
   if (recipe) populateFileSelects();
 });
 
+// ---------- upload の永続化設定 (既定は temp 配置 = ephemeral) ----------
+function persistUploadEnabled() {
+  const el = $('persistUpload');
+  return !!(el && el.checked);
+}
+try {
+  if (localStorage.getItem('comfyc-generate-persist-upload') === '1' && $('persistUpload')) {
+    $('persistUpload').checked = true;
+  }
+} catch (e) {}
+if ($('persistUpload')) {
+  $('persistUpload').addEventListener('change', () => {
+    try { localStorage.setItem('comfyc-generate-persist-upload', $('persistUpload').checked ? '1' : '0'); } catch (e) {}
+  });
+}
+
+// ---------- ComfyUI 向けカスタムヘッダ設定 (サーバ側 config.json に永続化) ----------
+async function loadComfyHeaders() {
+  const el = $('comfyHeaders');
+  if (!el) return;
+  try {
+    const resp = await fetch('/api/comfy-headers');
+    const data = await resp.json().catch(() => null);
+    if (data && Array.isArray(data.headers)) {
+      el.value = data.headers.map(h => h.name + ': ' + h.value).join('\n');
+    }
+  } catch (e) {}
+}
+async function saveComfyHeaders() {
+  const el = $('comfyHeaders');
+  if (!el) return;
+  const lines = (el.value || '').split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+  const resp = await fetch('/api/comfy-headers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ headers: lines }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    status('error: custom headers invalid: ' + ((data && data.error) || ('HTTP ' + resp.status)));
+    throw new Error('custom headers invalid');
+  }
+}
+loadComfyHeaders();
+
 // ---------- backend 接続状態 (GET /api/backend, 10秒ポーリング) ----------
 async function pollBackendStatus() {
   const el = $('backendStatus');
@@ -355,7 +400,9 @@ function setGenSettingsOpen(open) {
 $('genSettingsBtn').addEventListener('click', () => setGenSettingsOpen(true));
 $('backendStatus').addEventListener('click', () => setGenSettingsOpen(true));
 $('genSettingsClose').addEventListener('click', () => setGenSettingsOpen(false));
-$('genSettingsDone').addEventListener('click', () => setGenSettingsOpen(false));
+$('genSettingsDone').addEventListener('click', () => {
+  saveComfyHeaders().catch(() => {}).finally(() => setGenSettingsOpen(false));
+});
 $('genSettingsModal').addEventListener('click', (e) => {
   if (e.target === $('genSettingsModal')) setGenSettingsOpen(false);
 });
@@ -971,12 +1018,32 @@ const MEDIA_EXTS = {
   video: ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'],
 };
 function mediaKindOfFilename(name) {
-  const m = String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  const m = String(name || '').toLowerCase().replace(/\[(temp|input|output)\]\s*$/, '')
+    .match(/\.([a-z0-9]+)$/);
   if (!m) return null;
   for (const kind of Object.keys(MEDIA_EXTS)) {
     if (MEDIA_EXTS[kind].includes(m[1])) return kind;
   }
   return null;
+}
+// "sub/name.png[temp]" / "name.png" のようなファイル参照を分解する。
+function fileRefParts(v) {
+  let s = String(v || '');
+  let type = 'input';
+  const m = s.match(/\[(temp|input|output)\]\s*$/);
+  if (m) { type = m[1]; s = s.slice(0, m.index); }
+  const slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  if (slash >= 0) {
+    return { name: s.slice(slash + 1), subfolder: s.slice(0, slash), type };
+  }
+  return { name: s, subfolder: '', type };
+}
+function fileRefViewUrl(server, v) {
+  const parts = fileRefParts(v);
+  return '/api/view?server=' + encodeURIComponent(server)
+    + '&filename=' + encodeURIComponent(parts.name)
+    + '&subfolder=' + encodeURIComponent(parts.subfolder)
+    + '&type=' + encodeURIComponent(parts.type);
 }
 // メディア種別は descriptor の media 指定だけで決まる (推定はしない)。
 function mediaKindOfParam(p) {
@@ -1116,11 +1183,10 @@ function syncListFileRow(name, idx) {
   if (thumb) {
     const p = paramByName(name);
     const pk = p ? mediaKindOfParam(p) : 'file';
-    const vk = mediaKindOfFilename(v);
+    const vk = mediaKindOfFilename(fileRefParts(v).name);
     if (v && vk && (pk === 'file' || pk === vk) && thumbTagMatches(thumb, vk)) {
       const server = $('server').value.replace(/\/+$/, '');
-      thumb.src = '/api/view?server=' + encodeURIComponent(server)
-        + '&filename=' + encodeURIComponent(v) + '&subfolder=&type=input';
+      thumb.src = fileRefViewUrl(server, v);
       thumb.hidden = false;
     } else {
       thumb.hidden = true;
@@ -1744,11 +1810,10 @@ function updateFileThumb(name) {
   const v = el.value || '';
   const p = paramByName(name);
   const pk = p ? mediaKindOfParam(p) : 'file';
-  const vk = mediaKindOfFilename(v);
+  const vk = mediaKindOfFilename(fileRefParts(v).name);
   if (v && vk && (pk === 'file' || pk === vk) && thumbTagMatches(thumb, vk)) {
     const server = $('server').value.replace(/\/+$/, '');
-    thumb.src = '/api/view?server=' + encodeURIComponent(server)
-      + '&filename=' + encodeURIComponent(v) + '&subfolder=&type=input';
+    thumb.src = fileRefViewUrl(server, v);
     thumb.hidden = false;
   } else {
     thumb.hidden = true;
@@ -1857,7 +1922,10 @@ function defaultUploadName(file) {
 }
 async function uploadImageRaw(file) {
   const server = $('server').value.replace(/\/+$/, '');
+  // 既定は temp 配置 (ephemeral)。"永続化する" 設定のときだけ input へ保存する。
+  const placement = persistUploadEnabled() ? 'input' : 'temp';
   const resp = await fetch('/api/generate/upload-image?server=' + encodeURIComponent(server)
+    + '&type=' + placement
     + '&filename=' + encodeURIComponent(file.name || defaultUploadName(file)), {
     method: 'POST',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -1870,19 +1938,19 @@ async function uploadImageRaw(file) {
   return data.value;
 }
 async function uploadImageFileToParam(name, file, sourceLabel) {
-  status('uploading ' + (file.name || 'image') + ' to the ComfyUI input folder…');
+  status('uploading ' + (file.name || 'image') + '…');
   try {
     const value = await uploadImageRaw(file);
     setFileParamValue(name, value);
     refreshAllFileCandidates();
-    status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
+    status('uploaded → ' + value + ' (' + (sourceLabel || file.name) + ')');
   } catch (e) {
     status('error: upload failed: ' + e.message);
   }
 }
 // 画像リストの要素 (index 指定) または末尾へアップロード結果を入れる。
 async function uploadImageFileToList(name, file, sourceLabel, index) {
-  status('uploading ' + (file.name || 'image') + ' to the ComfyUI input folder…');
+  status('uploading ' + (file.name || 'image') + '…');
   try {
     const value = await uploadImageRaw(file);
     const p = paramByName(name);
@@ -1899,7 +1967,7 @@ async function uploadImageFileToList(name, file, sourceLabel, index) {
     syncListHidden(name);
     scheduleStoreValues();
     refreshAllFileCandidates();
-    status('uploaded → input/' + value + ' (' + (sourceLabel || file.name) + ')');
+    status('uploaded → ' + value + ' (' + (sourceLabel || file.name) + ')');
   } catch (e) {
     status('error: upload failed: ' + e.message);
   }

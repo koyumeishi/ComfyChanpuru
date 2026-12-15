@@ -103,6 +103,55 @@ struct Args {
     /// 省略時は `$COMFYC_RECIPE_DIR`、無ければ `./recipes` (design/03 §4.1)。
     #[arg(long = "recipe-dir")]
     recipe_dir: Vec<PathBuf>,
+    /// 外部 API (`/api/ext/v1/*`, design/11) の固定 ComfyUI サーバ。
+    /// 省略時は `$COMFYC_COMFY_SERVER`、無ければ `http://127.0.0.1:8188`。
+    /// リクエスト側の server 指定はこの値か `--allow-server` 一致時のみ受理する。
+    #[arg(long = "comfy-server")]
+    comfy_server: Option<String>,
+    /// 外部 API でリクエスト側から指定を許可する ComfyUI サーバ (完全一致、複数指定可)。
+    /// 省略時は `$COMFYC_ALLOW_SERVER` (OS 区切り)。
+    #[arg(long = "allow-server")]
+    allow_server: Vec<String>,
+    /// 外部 API の Bearer トークン。省略時は `$COMFYC_API_TOKEN`。
+    /// 非 loopback bind では未設定なら起動を失敗させる (`--allow-unauthenticated-remote` 例外)。
+    #[arg(long = "api-token")]
+    api_token: Option<String>,
+    /// ローテーション猶予用の前トークン (`$COMFYC_API_TOKEN_PREVIOUS`)。
+    #[arg(long = "previous-api-token")]
+    previous_api_token: Option<String>,
+    /// 非 loopback bind でもトークンなし起動を明示許可する (危険)。
+    #[arg(long = "allow-unauthenticated-remote")]
+    allow_unauthenticated_remote: bool,
+    /// 外部 API の Host 検証で許可するホスト名 (複数指定可)。省略時は bind から導出。
+    #[arg(long = "allowed-host")]
+    allowed_host: Vec<String>,
+    /// 外部 API でインライン recipe / `.chanpuru` ソース指定を許可する (危険)。
+    #[arg(long = "allow-inline-recipe")]
+    allow_inline_recipe: bool,
+    /// 外部 API の生成を generate UI の履歴にも記録する (既定は記録しない)。
+    #[arg(long = "record-history")]
+    record_history: bool,
+    /// ComfyUI の temp ディレクトリ (同一FS運用時の ephemeral ファイル後片付け用)。
+    /// 省略時は `$COMFYC_COMFY_TEMP_DIR`。未設定時は次回 ComfyUI 起動時の消去に委ねる。
+    #[arg(long = "comfy-temp-dir")]
+    comfy_temp_dir: Option<PathBuf>,
+    /// 外部 API の同時実行数 (既定 2、超過はキューに入りさらに超過で 429)。
+    #[arg(long = "max-concurrent", default_value_t = 2)]
+    max_concurrent: usize,
+    /// 外部 API のキュー長 (既定 8)。
+    #[arg(long = "max-queue", default_value_t = 8)]
+    max_queue: usize,
+    /// 外部 API の入力バイト上限 (既定 32MiB)。
+    #[arg(long = "max-input-bytes", default_value_t = 32 * 1024 * 1024)]
+    max_input_bytes: usize,
+    /// 外部 API の出力1ファイル上限 (既定 64MiB)。
+    #[arg(long = "max-output-bytes", default_value_t = 64 * 1024 * 1024)]
+    max_output_bytes: usize,
+    /// ComfyUI への全リクエストへ付加するカスタムヘッダ (複数指定可、`名前: 値` 形式)。
+    /// 省略時は `$COMFYC_COMFY_HEADER` (`;` 区切り)。Web アプリの Settings で保存した
+    /// 設定 (config.json の `comfyHeaders`) があればそちらが優先される。
+    #[arg(long = "comfy-header")]
+    comfy_header: Vec<String>,
 }
 
 /// 複数ファイルプロジェクトの設定 (実行時に変更可能)。
@@ -133,6 +182,18 @@ struct State {
     /// /api/compile の成功応答キャッシュ (キー = ソース+依存ファイル+スキーマの指紋)。
     /// 未変更の再ビルドを即応答するためのもので、最大件数を超えたら全消しする。
     compile_cache: Arc<Mutex<HashMap<String, Value>>>,
+    /// 外部 API (design/11) の設定。
+    ext: Arc<ext_api::ExtConfig>,
+    /// 外部 API の実行中ジョブ数 (セマフォ)。
+    ext_inflight: Arc<std::sync::atomic::AtomicUsize>,
+    /// Idempotency-Key → (本文ハッシュ, job_id)。
+    ext_idem: Arc<Mutex<HashMap<String, (String, String)>>>,
+    /// 外部ジョブの付随情報 (recipe / server / temp サブフォルダ等)。
+    ext_jobs: Arc<Mutex<HashMap<String, ext_api::ExtJobMeta>>>,
+    /// ephemeral upload のレジストリ (uploadId → 配置先)。
+    ext_uploads: Arc<Mutex<HashMap<String, ext_api::UploadReg>>>,
+    /// ComfyUI への全リクエストへ付加するカスタムヘッダ (認証等、Settings で設定)。
+    comfy_headers: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 #[derive(Default)]
@@ -147,6 +208,9 @@ struct Job {
     /// generate 投入時のメタ情報 ({recipeName, recipeId, label, values})。
     /// 成功時に履歴へ記録される。editor の run では None。
     meta: Option<Value>,
+    /// 掃除 (prune) 用の作成・終了時刻 (unix 秒)。
+    created_at: u64,
+    finished_at: Option<u64>,
 }
 
 /// editor から generate へ渡す recipe (リダイレクト直後に1回だけ取得できる)。
@@ -180,6 +244,7 @@ fn main() {
         }
     }
     let recipe_dirs = resolve_recipe_dirs(&args.recipe_dir, user_dir.as_deref());
+    let initial_headers = initial_comfy_headers(&args, user_dir.as_deref());
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
         schema_path,
@@ -195,7 +260,25 @@ fn main() {
         user_dir,
         recipe_dirs,
         compile_cache: Arc::new(Mutex::new(HashMap::new())),
+        ext: Arc::new(ext_api::ExtConfig::from_args(&args)),
+        ext_inflight: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        ext_idem: Arc::new(Mutex::new(HashMap::new())),
+        ext_jobs: Arc::new(Mutex::new(HashMap::new())),
+        ext_uploads: Arc::new(Mutex::new(HashMap::new())),
+        comfy_headers: Arc::new(Mutex::new(initial_headers)),
     });
+    // 非 loopback bind では外部 API のトークン必須 (fail-closed, design/11 §12.1)。
+    if !ext_api::is_loopback_host(&args.host)
+        && state.ext.token.is_none()
+        && !args.allow_unauthenticated_remote
+    {
+        eprintln!(
+            "refusing to start: --host {} is not loopback but no API token is configured \
+             (set COMFYC_API_TOKEN / --api-token, or pass --allow-unauthenticated-remote)",
+            args.host
+        );
+        std::process::exit(2);
+    }
     let server = Server::http((args.host.as_str(), args.port)).expect("bind comfyc-web server");
     // 起動ログは stdout へベストエフォートで出す (パイプ切断時に落とさない)
     {
@@ -447,6 +530,144 @@ fn store_config_project_dir(user_dir: &std::path::Path, dir: Option<&std::path::
     }
 }
 
+/// ComfyUI へ付加するカスタムヘッダの検証 (Settings 保存時と起動時で共用)。
+/// 衝突を起こす標準ヘッダ (`Host` / `Content-Type` 等) の上書きは拒否する。
+pub(crate) const BLOCKED_UPSTREAM_HEADERS: [&str; 5] = [
+    "host",
+    "content-length",
+    "content-type",
+    "connection",
+    "transfer-encoding",
+];
+
+pub(crate) fn validate_comfy_headers(
+    raw: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    if raw.len() > 20 {
+        return Err("too many custom headers (max 20)".to_owned());
+    }
+    let mut out = Vec::new();
+    for (name, value) in raw {
+        let name = name.trim();
+        let valid_name = !name.is_empty()
+            && name.len() <= 128
+            && name.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~')
+            });
+        if !valid_name {
+            return Err(format!("invalid header name: `{name}`"));
+        }
+        if BLOCKED_UPSTREAM_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+            return Err(format!("header `{name}` cannot be overridden"));
+        }
+        if value.contains(['\r', '\n']) {
+            return Err(format!("header `{name}` value contains CR/LF"));
+        }
+        if value.len() > 4096 {
+            return Err(format!("header `{name}` value too long"));
+        }
+        out.push((name.to_owned(), value.trim().to_owned()));
+    }
+    Ok(out)
+}
+
+/// `名前: 値` (または `名前=値`) 形式の1エントリを分解する。
+pub(crate) fn parse_comfy_header_entry(entry: &str) -> Option<(String, String)> {
+    let entry = entry.trim();
+    if entry.is_empty() || entry.starts_with('#') {
+        return None;
+    }
+    let (name, value) = entry.split_once(':').or_else(|| entry.split_once('='))?;
+    Some((name.trim().to_owned(), value.trim().to_owned()))
+}
+
+fn comfy_headers_from_config_value(v: &Value) -> Option<Vec<(String, String)>> {
+    let arr = v.as_array()?;
+    let mut raw: Vec<(String, String)> = Vec::new();
+    for item in arr {
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            let value = item.get("value").and_then(Value::as_str).unwrap_or("");
+            raw.push((name.to_owned(), value.to_owned()));
+        } else if let Some(s) = item.as_str() {
+            if let Some(pair) = parse_comfy_header_entry(s) {
+                raw.push(pair);
+            }
+        }
+    }
+    validate_comfy_headers(&raw).ok()
+}
+
+/// config.json の `comfyHeaders` を読む (キーがあれば Some)。
+fn load_comfy_headers(user_dir: &std::path::Path) -> Option<Vec<(String, String)>> {
+    let cfg = read_user_config(user_dir);
+    cfg.get("comfyHeaders").and_then(comfy_headers_from_config_value)
+}
+
+/// 起動時のカスタムヘッダ決定: config.json の保存値 > `--comfy-header` / 環境変数。
+fn initial_comfy_headers(args: &Args, user_dir: Option<&std::path::Path>) -> Vec<(String, String)> {
+    if let Some(dir) = user_dir {
+        if let Some(headers) = load_comfy_headers(dir) {
+            return headers;
+        }
+    }
+    let mut entries: Vec<String> = args.comfy_header.clone();
+    if let Some(env) = ext_api::env_nonempty("COMFYC_COMFY_HEADER") {
+        entries.extend(env.split(';').map(|s| s.to_owned()));
+    }
+    let raw: Vec<(String, String)> = entries
+        .iter()
+        .filter_map(|e| parse_comfy_header_entry(e))
+        .collect();
+    match validate_comfy_headers(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("warning: ignoring invalid --comfy-header configuration: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// カスタムヘッダを config.json へ保存する (best effort。他のキーは保持)。
+pub(crate) fn store_comfy_headers(user_dir: &std::path::Path, headers: &[(String, String)]) {
+    let _ = std::fs::create_dir_all(user_dir);
+    let mut cfg = read_user_config(user_dir);
+    if headers.is_empty() {
+        if let Some(obj) = cfg.as_object_mut() {
+            obj.remove("comfyHeaders");
+        }
+    } else {
+        cfg["comfyHeaders"] = json!(headers
+            .iter()
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect::<Vec<_>>());
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&cfg) {
+        let _ = std::fs::write(user_config_path(user_dir), text + "\n");
+    }
+}
+
+/// 現在設定されている ComfyUI 向けカスタムヘッダの複写。
+pub(crate) fn comfy_headers_snapshot(state: &State) -> Vec<(String, String)> {
+    state.comfy_headers.lock().unwrap().clone()
+}
+
+/// 設定済みヘッダ付きの ComfyUI クライアントを作る。
+pub(crate) fn comfy_client(state: &State, server: String) -> comfyc_client::Client {
+    comfyc_client::Client::new_with_headers(server, comfy_headers_snapshot(state))
+}
+
+/// ureq リクエストへ設定済みヘッダを付加する (Client を使わない直接呼び出し用)。
+pub(crate) fn apply_upstream_headers(
+    mut req: ureq::Request,
+    headers: &[(String, String)],
+) -> ureq::Request {
+    for (name, value) in headers {
+        req = req.set(name, value);
+    }
+    req
+}
+
 /// 基本プロジェクト directory の決定: 引数 > 環境変数 > config.json >
 /// ユーザー directory の `projects/` (ユーザー directory が無ければ None)。
 fn resolve_project_dir(arg: Option<PathBuf>, user_dir: Option<&std::path::Path>) -> Option<PathBuf> {
@@ -546,6 +767,7 @@ fn query_params(query: &str) -> HashMap<String, String> {
 
 mod compile;
 mod editor_api;
+mod ext_api;
 mod generate_api;
 mod http;
 mod jobs;
@@ -585,13 +807,13 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/hover") => editor_api::handle_hover(request, state),
         (Method::Post, "/api/definition") => editor_api::handle_definition(request, state),
         (Method::Post, "/api/generate/upload-image") => {
-            generate_api::handle_upload_image(request, &query)
+            generate_api::handle_upload_image(request, &query, state)
         }
         (Method::Post, "/api/generate/use-as-input") => {
             generate_api::handle_use_as_input(request, state)
         }
         (Method::Get, "/api/generate/combo-options") => {
-            generate_api::handle_combo_options(request, &query)
+            generate_api::handle_combo_options(request, &query, state)
         }
         (Method::Get, "/api/node") => editor_api::handle_node_detail(request, state, &query),
         (Method::Get, "/api/samples") => editor_api::handle_samples(request),
@@ -600,7 +822,11 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/nodes/sync") => editor_api::handle_nodes_sync(request, state),
         (Method::Post, "/api/schema") => editor_api::handle_schema_upload(request, state),
         (Method::Get, "/api/schema") => editor_api::handle_schema_info(request, state),
-        (Method::Get, "/api/backend") => editor_api::handle_backend_status(request, &query),
+        (Method::Get, "/api/backend") => editor_api::handle_backend_status(request, &query, state),
+        (Method::Get, "/api/comfy-headers") => editor_api::handle_comfy_headers_get(request, state),
+        (Method::Post, "/api/comfy-headers") => {
+            editor_api::handle_comfy_headers_post(request, state)
+        }
         (Method::Get, "/api/project") => compile::handle_get_project(request, state),
         (Method::Post, "/api/project") => compile::handle_set_project(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
@@ -620,7 +846,7 @@ fn handle(request: Request, state: &State) {
             recipes::handle_widget_script(request, state, &p["/api/generate/widgets/".len()..]);
         }
         (Method::Get, "/api/generate/input-files") => {
-            generate_api::handle_input_files(request, &query)
+            generate_api::handle_input_files(request, &query, state)
         }
         (Method::Get, "/api/generate/history") => generate_api::handle_history_list(request, state),
         (Method::Post, "/api/generate/history/clear") => {
@@ -655,6 +881,28 @@ fn handle(request: Request, state: &State) {
         }
         (Method::Get, p) if p.starts_with("/api/generate/handoff/") => {
             generate_api::handle_handoff_get(request, state, &p["/api/generate/handoff/".len()..]);
+        }
+        (Method::Get, "/api/ext/v1/health") => ext_api::handle_health(request, state),
+        (Method::Get, "/api/ext/v1/recipes") => ext_api::handle_recipes(request, state),
+        (Method::Post, "/api/ext/v1/uploads") => ext_api::handle_upload(request, state, &query),
+        (Method::Post, "/api/ext/v1/generations") => {
+            ext_api::handle_create(request, state, &query)
+        }
+        (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/tree/") => {
+            ext_api::handle_descriptor_tree(request, state, &p["/api/ext/v1/recipes/tree/".len()..])
+        }
+        (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/library/") => {
+            ext_api::handle_descriptor_library(
+                request,
+                state,
+                &p["/api/ext/v1/recipes/library/".len()..],
+            )
+        }
+        (Method::Get, p) if p.starts_with("/api/ext/v1/generations/") => {
+            ext_api::handle_get_generation(request, state, &p["/api/ext/v1/generations/".len()..], &query)
+        }
+        (Method::Delete, p) if p.starts_with("/api/ext/v1/generations/") => {
+            ext_api::handle_cancel(request, state, &p["/api/ext/v1/generations/".len()..])
         }
         (Method::Get, p) if p.starts_with("/api/jobs/") => {
             jobs::handle_job(request, state, &p["/api/jobs/".len()..]);
@@ -812,6 +1060,8 @@ mod tests {
             error: None,
             server: "http://127.0.0.1:8188/".to_owned(),
             meta: None,
+            created_at: 0,
+            finished_at: None,
         };
         let v = job_to_json("job-1", &job);
         assert_eq!(v["status"], "succeeded");
@@ -841,6 +1091,8 @@ mod tests {
             error: None,
             server: "http://127.0.0.1:8188/".to_owned(),
             meta: None,
+            created_at: 0,
+            finished_at: None,
         };
         let v = job_to_json("job-1", &job);
         let kinds: Vec<&str> = v["images"]

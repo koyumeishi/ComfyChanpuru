@@ -292,6 +292,37 @@ function restoreLocal() {
     if (prj) $('projectDir').value = prj;
   } catch (e) {}
 }
+// ComfyUI 向けカスタムヘッダ設定 (サーバ側 config.json に永続化、generate と共有)。
+async function loadComfyHeaders() {
+  const el = $('comfyHeaders');
+  if (!el) return;
+  try {
+    const resp = await fetch('/api/comfy-headers');
+    const data = await resp.json().catch(() => null);
+    if (data && Array.isArray(data.headers)) {
+      el.value = data.headers.map(h => h.name + ': ' + h.value).join('\n');
+    }
+  } catch (e) {}
+}
+async function saveComfyHeaders() {
+  const el = $('comfyHeaders');
+  if (!el) return;
+  const lines = (el.value || '').split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
+  const resp = await fetch('/api/comfy-headers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ headers: lines }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    const msg = 'custom headers invalid: ' + ((data && data.error) || ('HTTP ' + resp.status));
+    const info = $('schemaInfo');
+    if (info) info.textContent = msg;
+    throw new Error(msg);
+  }
+}
+loadComfyHeaders();
+
 // 複数ファイルプロジェクト用: 空ならサーバ側の既定 (--project-dir) を使う。
 function projectFields() {
   const v = $('projectDir').value.trim();
@@ -2136,7 +2167,9 @@ function setSettingsOpen(open) {
 $('settingsBtn').addEventListener('click', () => setSettingsOpen(true));
 $('expSettingsLink').addEventListener('click', () => setSettingsOpen(true));
 $('settingsClose').addEventListener('click', () => setSettingsOpen(false));
-$('settingsDone').addEventListener('click', () => setSettingsOpen(false));
+$('settingsDone').addEventListener('click', () => {
+  saveComfyHeaders().catch(() => {}).finally(() => setSettingsOpen(false));
+});
 $('settingsModal').addEventListener('click', (e) => {
   if (e.target === $('settingsModal')) setSettingsOpen(false);
 });

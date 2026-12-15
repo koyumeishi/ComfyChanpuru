@@ -8,6 +8,21 @@ struct MockServer {
 
 /// (メソッド, パス接頭辞, ステータス, 本体) の列に順に応答するサーバを立てる。
 fn serve(routes: Vec<(&'static str, &'static str, u16, String)>) -> MockServer {
+    serve_inner(routes, None)
+}
+
+/// 受信リクエスト全文を記録するモック (ヘッダ検証用)。
+fn serve_capture(
+    routes: Vec<(&'static str, &'static str, u16, String)>,
+    capture: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) -> MockServer {
+    serve_inner(routes, Some(capture))
+}
+
+fn serve_inner(
+    routes: Vec<(&'static str, &'static str, u16, String)>,
+    capture: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+) -> MockServer {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -49,6 +64,9 @@ fn serve(routes: Vec<(&'static str, &'static str, u16, String)>) -> MockServer {
                 }
             }
             let req_text = String::from_utf8_lossy(&req).into_owned();
+            if let Some(capture) = &capture {
+                capture.lock().unwrap().push(req_text.clone());
+            }
             let first_line = req_text.lines().next().unwrap_or("");
             assert!(
                 first_line.starts_with(method) && first_line.contains(prefix),
@@ -540,4 +558,38 @@ fn ws_progress_flow() {
             .any(|e| matches!(e, ProgressEvent::ExecutionSuccess { .. })),
         "execution_success event expected, got: {events:?}"
     );
+}
+
+#[test]
+fn custom_headers_are_sent_on_submit() {
+    let capture = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = serve_capture(
+        vec![(
+            "POST",
+            "/prompt",
+            200,
+            r#"{"prompt_id":"test-1","number":0,"node_errors":{}}"#.to_owned(),
+        )],
+        capture.clone(),
+    );
+    let client = Client::new_with_headers(
+        server.base,
+        vec![
+            ("Authorization".to_owned(), "Bearer secret-token".to_owned()),
+            ("X-Api-Key".to_owned(), "key-1".to_owned()),
+        ],
+    );
+    let id = client
+        .submit_prompt(&json!({"1": {"class_type": "SaveImage", "inputs": {}}}))
+        .expect("submit");
+    assert_eq!(id, "test-1");
+    let requests = capture.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let lowered = requests[0].to_ascii_lowercase();
+    assert!(
+        lowered.contains("authorization: bearer secret-token"),
+        "authorization header sent: {}",
+        requests[0]
+    );
+    assert!(lowered.contains("x-api-key: key-1"), "x-api-key sent: {}", requests[0]);
 }

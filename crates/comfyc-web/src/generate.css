@@ -55,6 +55,7 @@
   .genSettingsRow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
   .genSettingsRow label { color: var(--muted); font-size: .83rem; min-width: 120px; }
   .genSettingsRow input { flex: 1; min-width: 200px; }
+  .genSettingsRow textarea { flex: 1; min-width: 200px; }
   .genSettingsHint { font-size: .78rem; line-height: 1.55; }
   .genSettingsFoot { display: flex; justify-content: flex-end; padding: .8rem 1rem; border-top: 1px solid var(--border); }
   .hidden { display: none !important; }

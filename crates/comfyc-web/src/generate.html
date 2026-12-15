@@ -33,6 +33,16 @@ __COMFYC_CSS__
         <label for="server">ComfyUI server URL</label>
         <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
       </div>
+      <div class="genSettingsRow">
+        <label for="persistUpload">アップロード画像</label>
+        <label><input type="checkbox" id="persistUpload"> ComfyUI の input フォルダに永続化する</label>
+      </div>
+      <div class="genSettingsRow">
+        <label for="comfyHeaders">ComfyUI request headers</label>
+        <textarea id="comfyHeaders" rows="3" spellcheck="false" placeholder="Authorization: Bearer token"></textarea>
+      </div>
+      <p class="muted genSettingsHint">ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。</p>
+      <p class="muted genSettingsHint">既定ではアップロード画像は一時領域 (temp) に置かれ、次回 ComfyUI 起動時に消去されます。チェックすると input フォルダへ永続保存されます。</p>
       <p class="muted genSettingsHint">接続状態はトップバーに表示されます。URL を変更すると再接続確認します。</p>
     </div>
     <div class="genSettingsFoot">

@@ -203,6 +203,11 @@ __COMFYC_CSS__
         <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
       </div>
       <div class="settingsRow">
+        <label for="comfyHeaders">ComfyUI request headers</label>
+        <textarea id="comfyHeaders" rows="3" spellcheck="false" placeholder="Authorization: Bearer token"></textarea>
+      </div>
+      <p class="muted settingsHint">ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。</p>
+      <div class="settingsRow">
         <button id="syncBtn" title="Fetch /object_info from the server and use it as the node schema">Sync nodes</button>
         <label class="filelab" for="schemaFile">Load schema file…</label>
         <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">

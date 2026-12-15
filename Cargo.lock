@@ -287,6 +287,7 @@ dependencies = [
 name = "comfyc-web"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "clap",
  "comfyc-client",
  "comfyc-emit",
@@ -298,6 +299,7 @@ dependencies = [
  "comfyc-syntax",
  "comfyc-typeck",
  "serde_json",
+ "sha2",
  "tiny_http",
  "ureq",
 ]

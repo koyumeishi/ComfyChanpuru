@@ -55,6 +55,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | [05-stack.md](05-stack.md) | 実装言語・クレート選定 |
 | [06-stdlib.md](06-stdlib.md) | 標準ライブラリ (ヘルパ関数) の方針 |
 | [07-roadmap.md](07-roadmap.md) | マイルストーン |
+| [11-external-rest-api.md](11-external-rest-api.md) | 外部ソフト向け REST API (recipe 生成 POST → 結果 buffer) の設計案 |
 | `../research/` | 調査メモ (先行事例・API 実体・型規則) |
 
 ---
