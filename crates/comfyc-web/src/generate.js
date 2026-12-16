@@ -30,6 +30,13 @@ const COMFYC_I18N = {
     headersHint: 'Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.',
     persistUploadLongHint: 'By default, uploaded images go to a temporary area (temp) and are deleted on the next ComfyUI startup. Check the box to persist them in the input folder.',
     connectionHint: 'The connection state is shown in the top bar. Changing the URL re-checks the connection.',
+    directoriesSection: 'Directories (fixed locations)',
+    userDirectory: 'User directory', dataDirectory: 'Data (generate store)', projectsDirectory: 'Projects (.chanpuru)',
+    recipesDirectory: 'Recipes', libraryDirectory: 'Library (.chanpuru modules)', inputsDirectory: 'Input assets', outputsDirectory: 'Outputs (run results)',
+    openDir: 'Open', openDirTitle: 'Open this directory on the server host',
+    dirsHint: 'Fixed locations under the OS-standard user directory by default. Library / Recipes / Inputs / Outputs can be moved: type a new path here (applies on Done), or set COMFYC_*_DIR env vars / config.json keys. Empty resets to the default.',
+    saveToOutputs: 'Save to outputs', savedToOutputs: 'Saved to outputs: {path}', saveOutputFailed: 'Save failed: {msg}',
+    inputAssets: 'Input assets', useAsset: 'Use asset', noInputAssets: 'No input assets yet — put frequently used images in the inputs directory (Settings → Open)',
     done: 'Done', recipeSummaryTitle: 'Select, save, and load recipes (click to expand/collapse)',
     bannerNote: 'Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.',
     saveAs: 'Save as', recipeNamePlaceholder: '(recipe name)', saveToLibrary: 'Save to library',
@@ -95,6 +102,13 @@ const COMFYC_I18N = {
     headersHint: 'ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。',
     persistUploadLongHint: '既定ではアップロード画像は一時領域 (temp) に置かれ、次回 ComfyUI 起動時に消去されます。チェックすると input フォルダへ永続保存されます。',
     connectionHint: '接続状態はトップバーに表示されます。URL を変更すると再接続確認します。',
+    directoriesSection: 'ディレクトリ (固定の保存場所)',
+    userDirectory: 'ユーザー directory', dataDirectory: 'データ (生成ストア)', projectsDirectory: 'プロジェクト (.chanpuru)',
+    recipesDirectory: 'レシピ', libraryDirectory: 'ライブラリ (.chanpuru モジュール)', inputsDirectory: '入力アセット', outputsDirectory: '出力 (run 結果)',
+    openDir: '開く', openDirTitle: 'サーバーホスト上でこのディレクトリを開きます',
+    dirsHint: '既定では OS 標準のユーザー directory 配下に固定されます。ライブラリ / レシピ / 入力アセット / 出力はここに新しいパスを書いて移動できます (Done で適用)。環境変数 COMFYC_*_DIR や config.json でも指定でき、空欄で既定に戻ります。',
+    saveToOutputs: '出力先へ保存', savedToOutputs: '出力先へ保存しました: {path}', saveOutputFailed: '保存に失敗しました: {msg}',
+    inputAssets: '入力アセット', useAsset: 'アセットを使う', noInputAssets: '入力アセットはまだありません — よく使う画像を inputs ディレクトリへ置いてください (Settings → Open)',
     done: '閉じる', recipeSummaryTitle: 'Recipe の選択・保存・読み込み (クリックで開閉)',
     bannerNote: 'サイドバーでレシピを選ぶか、.recipe.json ファイルを開く / JSON を貼り付けてください。',
     saveAs: '名前を付けて保存', recipeNamePlaceholder: '(レシピ名)', saveToLibrary: 'ライブラリへ保存',
@@ -520,6 +534,100 @@ async function saveComfyHeaders() {
 }
 loadComfyHeaders();
 
+// ---------- 固定ディレクトリ (Settings の Directories セクション) ----------
+let lastDirs = null;
+async function loadDirs() {
+  try {
+    const resp = await fetch('/api/dirs');
+    const data = await resp.json().catch(() => null);
+    if (!data) return;
+    lastDirs = data;
+    const setText = (id, v) => { const el = $(id); if (el) el.textContent = v || '(none)'; };
+    const setVal = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v || ''; };
+    setText('genDirUser', data.userDir);
+    setText('genDirData', data.dataDir);
+    setText('genDirProjects', data.projectDir || data.projectsDir);
+    setVal('genDirLibInput', data.libDir);
+    setVal('genDirRecipesInput', data.recipesDir);
+    setVal('genDirInputsInput', data.inputsDir);
+    setVal('genDirOutputsInput', data.outputsDir);
+  } catch (e) {}
+}
+async function saveDirs() {
+  if (!lastDirs) return;
+  const body = {};
+  const put = (key, id, current) => {
+    const v = $(id).value.trim();
+    if (v !== (current || '')) body[key] = v;
+  };
+  put('inputsDir', 'genDirInputsInput', lastDirs.inputsDir);
+  put('outputsDir', 'genDirOutputsInput', lastDirs.outputsDir);
+  put('libDir', 'genDirLibInput', lastDirs.libDir);
+  put('recipesDir', 'genDirRecipesInput', lastDirs.recipesDir);
+  if (!Object.keys(body).length) return;
+  const resp = await fetch('/api/dirs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    status('error: directories invalid: ' + ((data && data.error) || ('HTTP ' + resp.status)));
+    throw new Error('directories invalid');
+  }
+  lastDirs = data;
+}
+document.querySelectorAll('.openDirBtn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const kind = btn.getAttribute('data-kind');
+    try {
+      const resp = await fetch('/api/open-directory?kind=' + encodeURIComponent(kind));
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) status('error: ' + t('saveOutputFailed', { msg: (data && data.error) || ('HTTP ' + resp.status) }));
+    } catch (e) {
+      status('error: ' + t('saveOutputFailed', { msg: e.message }));
+    }
+  });
+});
+loadDirs();
+
+// ---------- 入力アセット (固定 inputs ディレクトリ) ----------
+let inputAssetsCache = null;
+async function loadInputAssets() {
+  if (inputAssetsCache) return inputAssetsCache;
+  try {
+    const resp = await fetch('/api/generate/input-assets');
+    const data = await resp.json().catch(() => null);
+    inputAssetsCache = (data && Array.isArray(data.assets)) ? data.assets : [];
+  } catch (e) {
+    inputAssetsCache = [];
+  }
+  fillAssetSelects();
+  return inputAssetsCache;
+}
+function fillAssetSelects() {
+  document.querySelectorAll('.assetSelect').forEach((sel) => {
+    const kind = sel.dataset.assetKind || 'file';
+    const cur = sel.value;
+    sel.innerHTML = '';
+    const head = document.createElement('option');
+    head.value = '';
+    head.textContent = inputAssetsCache && inputAssetsCache.length
+      ? t('inputAssets') + '…'
+      : t('noInputAssets');
+    sel.appendChild(head);
+    for (const a of (inputAssetsCache || [])) {
+      const ak = mediaKindOfFilename(a.name);
+      if (!ak || kind === 'file' || ak === kind) {
+        const o = document.createElement('option');
+        o.value = a.name; o.textContent = a.name;
+        sel.appendChild(o);
+      }
+    }
+    if (cur) sel.value = cur;
+  });
+}
+
 // ---------- backend 接続状態 (GET /api/backend, 10秒ポーリング) ----------
 async function pollBackendStatus() {
   const el = $('backendStatus');
@@ -551,13 +659,16 @@ setInterval(pollBackendStatus, 10000);
 // ---------- Settings モーダル (ComfyUI URL はここに収める) ----------
 function setGenSettingsOpen(open) {
   $('genSettingsModal').classList.toggle('hidden', !open);
-  if (open) $('server').focus();
+  if (open) { loadDirs().catch(() => {}); $('server').focus(); }
 }
 $('genSettingsBtn').addEventListener('click', () => setGenSettingsOpen(true));
 $('backendStatus').addEventListener('click', () => setGenSettingsOpen(true));
 $('genSettingsClose').addEventListener('click', () => setGenSettingsOpen(false));
 $('genSettingsDone').addEventListener('click', () => {
-  saveComfyHeaders().catch(() => {}).finally(() => setGenSettingsOpen(false));
+  Promise.all([
+    saveComfyHeaders().catch(() => {}),
+    saveDirs().catch(() => {}),
+  ]).finally(() => setGenSettingsOpen(false));
 });
 $('genSettingsModal').addEventListener('click', (e) => {
   if (e.target === $('genSettingsModal')) setGenSettingsOpen(false);
@@ -1946,6 +2057,48 @@ function buildFileTools(p) {
   latest.textContent = 'Use latest output';
   latest.title = 'Copy the most recent generated media into the input folder and select it';
   tools.appendChild(latest);
+  // 固定 inputs ディレクトリからのアセット選択 (よく使う画像等)。
+  const assetSel = document.createElement('select');
+  assetSel.className = 'assetSelect';
+  assetSel.dataset.assetFor = p.name;
+  assetSel.dataset.assetKind = kind;
+  assetSel.title = t('inputsDirectory') + ' (' + t('openDirTitle') + ')';
+  const assetHead = document.createElement('option');
+  assetHead.value = '';
+  assetHead.textContent = t('inputAssets') + '…';
+  assetSel.appendChild(assetHead);
+  tools.appendChild(assetSel);
+  const assetBtn = document.createElement('button');
+  assetBtn.type = 'button'; assetBtn.className = 'miniBtn';
+  assetBtn.dataset.useAsset = p.name;
+  assetBtn.textContent = t('useAsset');
+  assetBtn.title = 'Upload an asset from the fixed inputs directory to ComfyUI and select it';
+  assetBtn.addEventListener('click', async () => {
+    const name = assetSel.value;
+    if (!name) { status(t('noInputAssets')); return; }
+    const server = $('server').value.replace(/\/+$/, '');
+    assetBtn.disabled = true;
+    try {
+      const resp = await fetch('/api/generate/upload-asset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ server, name, persist: persistUploadEnabled() }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.value) {
+        throw new Error((data && data.error) || ('HTTP ' + resp.status));
+      }
+      setFileParamValue(p.name, data.value);
+      status('');
+    } catch (e) {
+      status('error: ' + t('saveOutputFailed', { msg: e.message }));
+    } finally {
+      assetBtn.disabled = false;
+    }
+  });
+  tools.appendChild(assetBtn);
+  if (inputAssetsCache) fillAssetSelects();
+  else loadInputAssets().catch(() => {});
   const hint = document.createElement('span');
   hint.className = 'muted';
   hint.textContent = 'or drop / paste (Ctrl+V) a file';
@@ -3246,6 +3399,25 @@ function renderHistory() {
         a.click();
         a.remove();
       }));
+      const saveBtn = mkBtn(t('saveToOutputs'), async () => {
+        saveBtn.disabled = true;
+        try {
+          const resp = await fetch('/api/outputs/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ historyId: entry.id, imageIndex: 0 }),
+          });
+          const data = await resp.json().catch(() => null);
+          if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+          saveBtn.textContent = 'Saved ✓';
+          saveBtn.title = data.path || '';
+          status(t('savedToOutputs', { path: data.path || '' }));
+        } catch (e) {
+          saveBtn.disabled = false;
+          status('error: ' + t('saveOutputFailed', { msg: e.message }));
+        }
+      }, {title: 'Fetch this output from ComfyUI and save it into the fixed outputs directory on the server host'});
+      actions.appendChild(saveBtn);
     }
 
     // 入力一覧とコピーは詳細ビューに集約する (カードには Details のみ置く)。

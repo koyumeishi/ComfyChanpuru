@@ -1729,7 +1729,13 @@ fn maybe_cleanup_temp(state: &State, job_id: &str) {
     for sub in subfolders {
         let path = temp_dir.join(&sub);
         // 削除対象は comfyc-ext 配下に限る (誤削除防止)。
-        if sub.starts_with("comfyc-ext/") {
+        // 文字列プレフィックスだけでなく、正規化後も temp_dir 配下に
+        // 収まることを確認する (応答由来の subfolder に `..` が混ざっても
+        // 領域外を消さない)。
+        if sub.starts_with("comfyc-ext/")
+            && comfyc_dirs::is_within(&path, &temp_dir)
+            && comfyc_dirs::is_within(&path, &temp_dir.join("comfyc-ext"))
+        {
             let _ = std::fs::remove_dir_all(&path);
         }
     }

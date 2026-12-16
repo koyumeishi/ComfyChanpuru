@@ -37,6 +37,10 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
         );
         return;
     }
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e, "diagnostics": []}));
+        return;
+    }
     let graph_name = parsed
         .get("graph")
         .and_then(Value::as_str)
@@ -176,6 +180,10 @@ pub(crate) fn handle_submit(mut request: Request, state: &State) {
         .to_owned();
     if server.is_empty() {
         respond_json(request, 400, json!({"error": "missing `server`"}));
+        return;
+    }
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e}));
         return;
     }
     let timeout_secs = parsed
@@ -526,6 +534,10 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
     };
     let subfolder = params.get("subfolder").map(String::as_str).unwrap_or("");
     let ty = params.get("type").map(String::as_str).unwrap_or("output");
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_text(request, 403, "text/plain; charset=utf-8", &e);
+        return;
+    }
     let client = comfy_client(state, server);
     match client.download_view(filename, subfolder, ty) {
         Ok(bytes) => {

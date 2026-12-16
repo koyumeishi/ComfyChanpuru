@@ -2010,3 +2010,123 @@ fn app_comfy_headers_setting_applies_to_run() {
 
     app.stop();
 }
+
+#[test]
+fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_data_dir(&data_dir);
+    let user_dir = app.user_dir.clone();
+    let comfy = spawn_mock_comfyui();
+
+    // /api/dirs: 固定レイアウト (user_dir 配下) が解決されている。
+    let resp = app.get("/api/dirs");
+    assert!(resp.contains("200"), "dirs: {resp}");
+    let dirs: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("dirs json");
+    let inputs_dir = std::path::PathBuf::from(dirs["inputsDir"].as_str().expect("inputsDir"));
+    let outputs_dir = std::path::PathBuf::from(dirs["outputsDir"].as_str().expect("outputsDir"));
+    assert_eq!(inputs_dir, user_dir.join("inputs"));
+    assert_eq!(outputs_dir, user_dir.join("outputs"));
+    assert!(inputs_dir.is_dir() && outputs_dir.is_dir());
+    assert_eq!(dirs["sources"]["inputsDir"], "default");
+    assert_eq!(dirs["restrictFs"], false);
+
+    // 入力アセット: inputs/ へ置いたファイルが一覧に出る。
+    std::fs::write(inputs_dir.join("ref.png"), b"fakepng").expect("write asset");
+    let resp = app.get("/api/generate/input-assets");
+    assert!(resp.contains("200"), "assets: {resp}");
+    assert!(json_body(&resp).contains("ref.png"), "asset listed: {resp}");
+
+    // upload-asset: inputs 内のファイルが ComfyUI へ中継される。
+    let body = serde_json::json!({"server": comfy, "name": "ref.png"}).to_string();
+    let resp = app.post_json("/api/generate/upload-asset", &body);
+    assert!(resp.contains("200"), "upload asset: {resp}");
+    assert!(
+        json_body(&resp).contains("ref.png"),
+        "uploaded name: {resp}"
+    );
+
+    // パストラバーサルは 404 (領域外)。
+    let body = serde_json::json!({"server": comfy, "name": "../secret.png"}).to_string();
+    let resp = app.post_json("/api/generate/upload-asset", &body);
+    assert!(resp.contains("404"), "traversal must be 404: {resp}");
+
+    // outputs/save: モック ComfyUI の /view 応答が outputs/ へ保存される。
+    let enc = comfy.replace(':', "%3A").replace('/', "%2F");
+    let body = serde_json::json!({
+        "server": comfy, "filename": "o_00001_.png", "subfolder": "", "type": "output"
+    })
+    .to_string();
+    let resp = app.post_json("/api/outputs/save", &body);
+    assert!(resp.contains("200"), "save output: {resp}");
+    let saved = outputs_dir.join("o_00001_.png");
+    assert_eq!(std::fs::read(&saved).expect("saved file"), b"PNGDATA");
+    let _ = enc;
+
+    // POST /api/dirs で outputsDir を変更すると config.json に保存され、
+    // 以後の /api/dirs に反映される。
+    let new_outputs = unique_data_dir().join("elsewhere");
+    let body = serde_json::json!({"outputsDir": new_outputs.to_string_lossy()}).to_string();
+    let resp = app.post_json("/api/dirs", &body);
+    assert!(resp.contains("200"), "set outputsDir: {resp}");
+    let dirs2: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("dirs json after set");
+    assert_eq!(
+        dirs2["outputsDir"],
+        new_outputs.to_string_lossy().into_owned().as_str()
+    );
+    assert_eq!(dirs2["sources"]["outputsDir"], "config");
+    let cfg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(user_dir.join("config.json")).unwrap())
+            .expect("config");
+    assert_eq!(
+        cfg["outputsDir"],
+        new_outputs.to_string_lossy().into_owned().as_str()
+    );
+
+    // open-directory は種別ホワイトリストのみ (任意パスは受け付けない)。
+    let resp = app.get("/api/open-directory?kind=%.2e%2e%2fetc");
+    assert!(resp.contains("400"), "unknown kind must be 400: {resp}");
+
+    app.stop();
+    let _ = std::fs::remove_dir_all(&new_outputs);
+}
+
+#[test]
+fn app_restrict_fs_denies_non_allowlisted_server() {
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_inner(&data_dir, &["--restrict-fs".to_owned()]);
+    // loopback の ComfyUI は許可される (モックへ run が届く)。
+    let comfy = spawn_mock_comfyui();
+    let body = serde_json::json!({
+        "source": EXAMPLE_SOURCE, "server": comfy, "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_json("/api/run", &body);
+    assert!(
+        resp.contains("202"),
+        "loopback run must be accepted: {resp}"
+    );
+
+    // 許可リスト外のサーバ (非 loopback) は 403。
+    let body = serde_json::json!({
+        "source": EXAMPLE_SOURCE,
+        "server": "http://192.0.2.123:8188",
+        "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_json("/api/run", &body);
+    assert!(
+        resp.contains("403"),
+        "non-allowlisted server must be 403: {resp}"
+    );
+
+    // プロジェクト設定も許可領域外は 403。
+    let body = serde_json::json!({"projectDir": "C:\\Windows"}).to_string();
+    let resp = app.post_json("/api/project", &body);
+    assert!(
+        resp.contains("403"),
+        "outside projectDir must be 403: {resp}"
+    );
+
+    app.stop();
+}

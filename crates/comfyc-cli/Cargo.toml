@@ -9,7 +9,12 @@ repository.workspace = true
 name = "comfyc"
 path = "src/main.rs"
 
+[features]
+# Windows MXC (Microsoft Execution Containers) 制限レイヤー (実験的)。
+mxc = ["comfyc-dirs/mxc"]
+
 [dependencies]
+comfyc-dirs = { path = "../comfyc-dirs" }
 comfyc-client = { path = "../comfyc-client" }
 comfyc-emit = { path = "../comfyc-emit" }
 comfyc-fmt = { path = "../comfyc-fmt" }

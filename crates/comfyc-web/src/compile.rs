@@ -221,11 +221,25 @@ impl ProjectContext {
             .get("filename")
             .and_then(Value::as_str)
             .map(sanitize_entry_filename);
-        ProjectContext {
+        let mut ctx = ProjectContext {
             dir,
             lib_paths,
             filename,
+        };
+        // 制限モード: リクエスト指定のプロジェクト/lib が許可領域外なら
+        // 設定済みの値へ戻す (lib は許可分だけ残す)。
+        if state.restrict_fs {
+            let settings_dir = settings.dir.clone();
+            drop(settings);
+            let policy = crate::current_policy(state);
+            if let Some(d) = &ctx.dir {
+                if policy.check_read(d).is_err() {
+                    ctx.dir = settings_dir.filter(|d| policy.check_read(d).is_ok());
+                }
+            }
+            ctx.lib_paths.retain(|p| policy.check_read(p).is_ok());
         }
+        ctx
     }
 }
 
@@ -301,13 +315,14 @@ pub(crate) fn emit_web_diag(message: String, source: &str) -> WebDiag {
 
 pub(crate) fn handle_get_project(request: Request, state: &State) {
     let settings = state.project.lock().unwrap();
+    let user_dir = state.dirs.lock().unwrap().user_dir.clone();
     respond_json(
         request,
         200,
         json!({
             "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
             "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-            "userDir": state.user_dir.as_ref().map(|p| p.display().to_string()),
+            "userDir": user_dir.map(|p| p.display().to_string()),
         }),
     );
 }
@@ -321,6 +336,15 @@ pub(crate) fn handle_set_project(mut request: Request, state: &State) {
         }
     };
     let mut settings = state.project.lock().unwrap();
+    // 制限モードではポリシー外のディレクトリ設定を拒否する
+    // (設定ロックを保持したまま current_policy は呼べないため、
+    //  固定ディレクトリから直接ポリシーを組み立てる)。
+    let restrict_policy = state.restrict_fs.then(|| {
+        let dirs = crate::dirs_snapshot(state);
+        let mut servers = vec![state.ext.server.clone()];
+        servers.extend(state.ext.allow_servers.iter().cloned());
+        comfyc_dirs::AccessPolicy::from_dirs(&dirs, &settings.lib_paths, &[], &servers)
+    });
     if let Some(v) = parsed.get("projectDir") {
         if v.is_null() {
             settings.dir = None;
@@ -337,6 +361,12 @@ pub(crate) fn handle_set_project(mut request: Request, state: &State) {
                         json!({"error": format!("projectDir is not a directory: {t}")}),
                     );
                     return;
+                }
+                if let Some(policy) = &restrict_policy {
+                    if let Err(e) = policy.check_read(&p) {
+                        respond_json(request, 403, json!({"error": e}));
+                        return;
+                    }
                 }
                 settings.dir = Some(p);
             }
@@ -369,6 +399,12 @@ pub(crate) fn handle_set_project(mut request: Request, state: &State) {
                 );
                 return;
             }
+            if let Some(policy) = &restrict_policy {
+                if let Err(e) = policy.check_read(&p) {
+                    respond_json(request, 403, json!({"error": e}));
+                    return;
+                }
+            }
             out.push(p);
         }
         settings.lib_paths = out;
@@ -376,13 +412,13 @@ pub(crate) fn handle_set_project(mut request: Request, state: &State) {
     let resp = json!({
         "projectDir": settings.dir.as_ref().map(|p| p.display().to_string()),
         "libPaths": settings.lib_paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-        "userDir": state.user_dir.as_ref().map(|p| p.display().to_string()),
+        "userDir": state.dirs.lock().unwrap().user_dir.as_ref().map(|p| p.display().to_string()),
     });
     let new_dir = settings.dir.clone();
     drop(settings);
     // 設定をユーザー directory の config.json へ永続化する (次回起動時の既定になる)。
-    if let Some(user_dir) = &state.user_dir {
-        crate::store_config_project_dir(user_dir, new_dir.as_deref());
+    if let Some(user_dir) = crate::user_dir_snapshot(state) {
+        crate::store_config_project_dir(&user_dir, new_dir.as_deref());
     }
     respond_json(request, 200, resp);
 }
@@ -675,7 +711,12 @@ pub(crate) fn project_files_fingerprint(dirs: &[&std::path::Path]) -> Option<u64
     use std::hash::{Hash, Hasher};
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<PathBuf> = dirs.iter().map(|d| d.to_path_buf()).collect();
+    // symlink の循環で無限に辿らないよう訪問済みを覚える。
+    let mut visited: HashSet<PathBuf> = HashSet::new();
     while let Some(dir) = stack.pop() {
+        if !visited.insert(comfyc_dirs::normalize_path(&dir)) {
+            continue;
+        }
         let entries = std::fs::read_dir(&dir).ok()?;
         for entry in entries.flatten() {
             let p = entry.path();

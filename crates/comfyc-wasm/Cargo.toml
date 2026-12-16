@@ -1,0 +1,19 @@
+[package]
+name = "comfyc-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ComfyChanpuru compiler as a dependency-free WebAssembly module (single-file .chanpuru -> workflow.json/prompt.json for the GitHub Pages editor)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+comfyc-syntax = { path = "../comfyc-syntax" }
+comfyc-schema = { path = "../comfyc-schema" }
+comfyc-typeck = { path = "../comfyc-typeck" }
+comfyc-graph = { path = "../comfyc-graph" }
+comfyc-emit = { path = "../comfyc-emit" }
+serde_json.workspace = true

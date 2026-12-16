@@ -1,0 +1,83 @@
+name: Pages (WASM web editor)
+
+# Builds the ComfyChanpuru compiler to WebAssembly (crates/comfyc-wasm) and
+# deploys the static single-file editor in webapp/ to GitHub Pages.
+# Requires the repository's Pages source to be set to "GitHub Actions"
+# (Settings → Pages). Pull requests only verify the build.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "webapp/**"
+      - "crates/comfyc-wasm/**"
+      - "crates/comfyc-syntax/**"
+      - "crates/comfyc-schema/**"
+      - "crates/comfyc-typeck/**"
+      - "crates/comfyc-graph/**"
+      - "crates/comfyc-emit/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "webapp/**"
+      - "crates/comfyc-wasm/**"
+      - "crates/comfyc-syntax/**"
+      - "crates/comfyc-schema/**"
+      - "crates/comfyc-typeck/**"
+      - "crates/comfyc-graph/**"
+      - "crates/comfyc-emit/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build WASM site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-pages
+      - name: Build comfyc-wasm (wasm32)
+        run: cargo build --locked --release --target wasm32-unknown-unknown -p comfyc-wasm
+      - name: Host-side logic tests
+        run: cargo test --locked -p comfyc-wasm
+      - name: Stage site
+        shell: bash
+        run: |
+          mkdir -p _site
+          cp webapp/index.html webapp/app.js webapp/sample-schema.json _site/
+          cp target/wasm32-unknown-unknown/release/comfyc_wasm.wasm _site/
+          touch _site/.nojekyll
+          ls -la _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

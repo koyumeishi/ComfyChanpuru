@@ -44,6 +44,12 @@ const COMFYC_I18N = {
     serverDefault: '(server default)',
     projectHintA: 'For multi-file projects. Leave empty to use the server default (startup argument ',
     projectHintB: ' / environment variable, otherwise ', projectHintC: ' under your user directory).',
+    directoriesSection: 'Directories (fixed locations)',
+    userDirectory: 'User directory', dataDirectory: 'Data (generate store)', projectsDirectory: 'Projects (.chanpuru)',
+    recipesDirectory: 'Recipes', libraryDirectory: 'Library (.chanpuru modules)', inputsDirectory: 'Input assets', outputsDirectory: 'Outputs (run results)',
+    openDir: 'Open', openDirTitle: 'Open this directory on the server host',
+    dirsHint: 'Fixed locations under the OS-standard user directory by default. Library / Recipes / Inputs / Outputs can be moved: type a new path here (applies on Done), or set COMFYC_*_DIR env vars / config.json keys. Empty resets to the default.',
+    saveOutput: 'Save to outputs', savingOutput: 'Saving…', savedOutput: 'Saved ✓', saveOutputFailed: 'Save failed: {msg}',
     hlVimHint: 'Toggle Highlight / Vim from the toggles at the top of the editor.',
     done: 'Done', closeSettings: 'Close settings', sourceAria: 'ComfyChanpuru source',
     sampleClassicalComment: '// A graph using only classical image processing (no model needed, CPU only)',
@@ -101,6 +107,12 @@ const COMFYC_I18N = {
     serverDefault: '(サーバーの既定)',
     projectHintA: '複数ファイルプロジェクト用。空欄ならサーバー側の既定を使います (起動引数 ',
     projectHintB: ' / 環境変数、無ければユーザー directory 配下の ', projectHintC: ')。',
+    directoriesSection: 'ディレクトリ (固定の保存場所)',
+    userDirectory: 'ユーザー directory', dataDirectory: 'データ (生成ストア)', projectsDirectory: 'プロジェクト (.chanpuru)',
+    recipesDirectory: 'レシピ', libraryDirectory: 'ライブラリ (.chanpuru モジュール)', inputsDirectory: '入力アセット', outputsDirectory: '出力 (run 結果)',
+    openDir: '開く', openDirTitle: 'サーバーホスト上でこのディレクトリを開きます',
+    dirsHint: '既定では OS 標準のユーザー directory 配下に固定されます。ライブラリ / レシピ / 入力アセット / 出力はここに新しいパスを書いて移動できます (Done で適用)。環境変数 COMFYC_*_DIR や config.json でも指定でき、空欄で既定に戻ります。',
+    saveOutput: '出力先へ保存', savingOutput: '保存中…', savedOutput: '保存済み ✓', saveOutputFailed: '保存に失敗しました: {msg}',
     hlVimHint: 'Highlight / Vim の切替はエディタ上部のトグルから。',
     done: '閉じる', closeSettings: '設定を閉じる', sourceAria: 'ComfyChanpuru ソース',
     sampleClassicalComment: '// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)',
@@ -461,6 +473,65 @@ async function saveComfyHeaders() {
   }
 }
 loadComfyHeaders();
+
+// ---------- 固定ディレクトリ (Settings の Directories セクション) ----------
+let lastDirs = null;
+async function loadDirs() {
+  try {
+    const resp = await fetch('/api/dirs');
+    const data = await resp.json().catch(() => null);
+    if (!data) return;
+    lastDirs = data;
+    const setText = (id, v) => { const el = $(id); if (el) el.textContent = v || '(none)'; };
+    const setVal = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v || ''; };
+    setText('dirUserPathVal', data.userDir);
+    setText('dirDataPathVal', data.dataDir);
+    setText('dirProjectsPathVal', data.projectDir || data.projectsDir);
+    setVal('dirLibInput', data.libDir);
+    setVal('dirRecipesInput', data.recipesDir);
+    setVal('dirInputsInput', data.inputsDir);
+    setVal('dirOutputsInput', data.outputsDir);
+  } catch (e) {}
+}
+async function saveDirs() {
+  if (!lastDirs) return;
+  const body = {};
+  const put = (key, id, current) => {
+    const v = $(id).value.trim();
+    if (v !== (current || '')) body[key] = v;
+  };
+  put('inputsDir', 'dirInputsInput', lastDirs.inputsDir);
+  put('outputsDir', 'dirOutputsInput', lastDirs.outputsDir);
+  put('libDir', 'dirLibInput', lastDirs.libDir);
+  put('recipesDir', 'dirRecipesInput', lastDirs.recipesDir);
+  if (!Object.keys(body).length) return;
+  const resp = await fetch('/api/dirs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    const msg = 'directories invalid: ' + ((data && data.error) || ('HTTP ' + resp.status));
+    const info = $('schemaInfo');
+    if (info) info.textContent = msg;
+    throw new Error(msg);
+  }
+  lastDirs = data;
+}
+document.querySelectorAll('.openDirBtn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const kind = btn.getAttribute('data-kind');
+    try {
+      const resp = await fetch('/api/open-directory?kind=' + encodeURIComponent(kind));
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) logConsole(t('saveOutputFailed', { msg: (data && data.error) || ('HTTP ' + resp.status) }), 'logErr');
+    } catch (e) {
+      logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
+    }
+  });
+});
+loadDirs();
 
 // 複数ファイルプロジェクト用: 空ならサーバ側の既定 (--project-dir) を使う。
 function projectFields() {
@@ -1074,7 +1145,40 @@ async function run() {
             el.src = img.url; el.alt = img.filename;
           }
           el.title = img.filename;
-          $('gallery').prepend(el);
+          const item = document.createElement('div');
+          item.className = 'resultItem';
+          item.appendChild(el);
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'resultSaveBtn secondary';
+          saveBtn.textContent = t('saveOutput');
+          saveBtn.title = t('saveOutput');
+          saveBtn.addEventListener('click', async () => {
+            saveBtn.disabled = true;
+            saveBtn.textContent = t('savingOutput');
+            try {
+              const resp = await fetch('/api/outputs/save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  server: job.server || server,
+                  filename: img.filename,
+                  subfolder: img.subfolder || '',
+                  type: img.type || 'output',
+                }),
+              });
+              const data = await resp.json().catch(() => null);
+              if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+              saveBtn.textContent = t('savedOutput');
+              if (data.path) saveBtn.title = data.path;
+            } catch (e) {
+              saveBtn.textContent = t('saveOutput');
+              saveBtn.disabled = false;
+              logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
+            }
+          });
+          item.appendChild(saveBtn);
+          $('gallery').prepend(item);
         }
         if (!(job.images || []).length) {
           $('runStatus').textContent += ' (no file outputs)';
@@ -2301,13 +2405,16 @@ $('viewApiBtn').addEventListener('click', () => setSidebarView('api'));
 // Settings (backend URL / project dir / schema live here, not in the toolbar)
 function setSettingsOpen(open) {
   $('settingsModal').classList.toggle('hidden', !open);
-  if (open) $('server').focus();
+  if (open) { loadDirs().catch(() => {}); $('server').focus(); }
 }
 $('settingsBtn').addEventListener('click', () => setSettingsOpen(true));
 $('expSettingsLink').addEventListener('click', () => setSettingsOpen(true));
 $('settingsClose').addEventListener('click', () => setSettingsOpen(false));
 $('settingsDone').addEventListener('click', () => {
-  saveComfyHeaders().catch(() => {}).finally(() => setSettingsOpen(false));
+  Promise.all([
+    saveComfyHeaders().catch(() => {}),
+    saveDirs().catch(() => {}),
+  ]).finally(() => setSettingsOpen(false));
 });
 $('settingsModal').addEventListener('click', (e) => {
   if (e.target === $('settingsModal')) setSettingsOpen(false);

@@ -223,6 +223,45 @@ __COMFYC_CSS__
       </div>
       <p class="muted settingsHint"><span data-i18n="projectHintA">For multi-file projects. Leave empty to use the server default (startup argument </span><code>--project-dir</code><span data-i18n="projectHintB"> / environment variable, otherwise </span><code>projects/</code><span data-i18n="projectHintC"> under your user directory).</span></p>
     </div>
+    <div class="settingsSection">
+      <div class="settingsLabel" data-i18n="directoriesSection">Directories (fixed locations)</div>
+      <div class="settingsRow">
+        <label data-i18n="userDirectory">User directory</label>
+        <span id="dirUserPathVal" class="dirPath">(loading…)</span>
+        <button type="button" class="openDirBtn" data-kind="user" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label data-i18n="dataDirectory">Data (generate store)</label>
+        <span id="dirDataPathVal" class="dirPath">(loading…)</span>
+        <button type="button" class="openDirBtn" data-kind="data" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label data-i18n="projectsDirectory">Projects (.chanpuru)</label>
+        <span id="dirProjectsPathVal" class="dirPath">(loading…)</span>
+        <button type="button" class="openDirBtn" data-kind="projects" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label for="dirLibInput" data-i18n="libraryDirectory">Library (.chanpuru modules)</label>
+        <input type="text" id="dirLibInput" spellcheck="false">
+        <button type="button" class="openDirBtn" data-kind="lib" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label for="dirRecipesInput" data-i18n="recipesDirectory">Recipes</label>
+        <input type="text" id="dirRecipesInput" spellcheck="false">
+        <button type="button" class="openDirBtn" data-kind="recipes" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label for="dirInputsInput" data-i18n="inputsDirectory">Input assets</label>
+        <input type="text" id="dirInputsInput" spellcheck="false">
+        <button type="button" class="openDirBtn" data-kind="inputs" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="settingsRow">
+        <label for="dirOutputsInput" data-i18n="outputsDirectory">Outputs (run results)</label>
+        <input type="text" id="dirOutputsInput" spellcheck="false">
+        <button type="button" class="openDirBtn" data-kind="outputs" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <p class="muted settingsHint" data-i18n="dirsHint">Fixed locations under the OS-standard user directory by default. Library / Recipes / Inputs / Outputs can be moved: type a new path here (applies on Done), or set COMFYC_*_DIR env vars / config.json keys. Empty resets to the default.</p>
+    </div>
     <div class="settingsFoot">
       <span class="muted" data-i18n="hlVimHint">Toggle Highlight / Vim from the toggles at the top of the editor.</span>
       <button id="settingsDone" class="primaryBtn" data-i18n="done">Done</button>

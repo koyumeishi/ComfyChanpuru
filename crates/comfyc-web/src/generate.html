@@ -45,6 +45,43 @@ __COMFYC_CSS__
       <p class="muted genSettingsHint" data-i18n="headersHint">Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.</p>
       <p class="muted genSettingsHint" data-i18n="persistUploadLongHint">By default, uploaded images go to a temporary area (temp) and are deleted on the next ComfyUI startup. Check the box to persist them in the input folder.</p>
       <p class="muted genSettingsHint" data-i18n="connectionHint">The connection state is shown in the top bar. Changing the URL re-checks the connection.</p>
+      <div class="genSettingsLabel" data-i18n="directoriesSection" style="margin-top:.8rem">Directories (fixed locations)</div>
+      <div class="genSettingsRow">
+        <label data-i18n="userDirectory">User directory</label>
+        <span id="genDirUser" class="genDirPath">(loading…)</span>
+        <button type="button" class="secondary small openDirBtn" data-kind="user" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label data-i18n="dataDirectory">Data (generate store)</label>
+        <span id="genDirData" class="genDirPath">(loading…)</span>
+        <button type="button" class="secondary small openDirBtn" data-kind="data" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label data-i18n="projectsDirectory">Projects (.chanpuru)</label>
+        <span id="genDirProjects" class="genDirPath">(loading…)</span>
+        <button type="button" class="secondary small openDirBtn" data-kind="projects" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label for="genDirLibInput" data-i18n="libraryDirectory">Library (.chanpuru modules)</label>
+        <input type="text" id="genDirLibInput" spellcheck="false">
+        <button type="button" class="secondary small openDirBtn" data-kind="lib" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label for="genDirRecipesInput" data-i18n="recipesDirectory">Recipes</label>
+        <input type="text" id="genDirRecipesInput" spellcheck="false">
+        <button type="button" class="secondary small openDirBtn" data-kind="recipes" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label for="genDirInputsInput" data-i18n="inputsDirectory">Input assets</label>
+        <input type="text" id="genDirInputsInput" spellcheck="false">
+        <button type="button" class="secondary small openDirBtn" data-kind="inputs" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <div class="genSettingsRow">
+        <label for="genDirOutputsInput" data-i18n="outputsDirectory">Outputs (run results)</label>
+        <input type="text" id="genDirOutputsInput" spellcheck="false">
+        <button type="button" class="secondary small openDirBtn" data-kind="outputs" data-i18n="openDir" data-i18n-title="openDirTitle" title="Open this directory on the server host">Open</button>
+      </div>
+      <p class="muted genSettingsHint" data-i18n="dirsHint">Fixed locations under the OS-standard user directory by default. Library / Recipes / Inputs / Outputs can be moved: type a new path here (applies on Done), or set COMFYC_*_DIR env vars / config.json keys. Empty resets to the default.</p>
     </div>
     <div class="genSettingsFoot">
       <button id="genSettingsDone" class="primaryBtn" type="button" data-i18n="done">Done</button>

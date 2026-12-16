@@ -81,8 +81,8 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
         }
     };
     *state.comfy_headers.lock().unwrap() = validated.clone();
-    if let Some(user_dir) = &state.user_dir {
-        store_comfy_headers(user_dir, &validated);
+    if let Some(user_dir) = user_dir_snapshot(state) {
+        store_comfy_headers(&user_dir, &validated);
     }
     let headers: Vec<Value> = validated
         .iter()
@@ -158,7 +158,7 @@ pub(crate) fn handle_schema_upload(mut request: Request, state: &State) {
 /// 取り込んだ object_info をユーザー directory の `object_info.json` へ保存する
 /// (best effort)。`--schema` で明示ファイルを渡している場合は上書きしない。
 fn persist_schema_to_user_dir(state: &State, object_info: &Value) {
-    let Some(user_dir) = &state.user_dir else {
+    let Some(user_dir) = user_dir_snapshot(state) else {
         return;
     };
     let target = user_dir.join("object_info.json");
@@ -194,6 +194,10 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
             400,
             json!({"error": "missing `server`", "loaded": false}),
         );
+        return;
+    }
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e, "loaded": false}));
         return;
     }
     let url = format!("{server}/object_info");

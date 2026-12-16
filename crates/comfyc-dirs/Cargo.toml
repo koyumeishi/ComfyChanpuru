@@ -1,0 +1,18 @@
+[package]
+name="comfyc-dirs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Windows MXC (Microsoft Execution Containers) による OS レベルの
+# 機能制限レイヤー。既定では無効で、使う側 (comfyc-web/comfyc-cli) が
+# `mxc` feature を転送する。実験的。
+mxc = ["dep:mxc-sdk"]
+
+[dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+mxc-sdk = { version = "1.2", optional = true }

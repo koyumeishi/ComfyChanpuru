@@ -28,9 +28,18 @@ pub(crate) fn handle_recipes_list(request: Request, state: &State) {
         200,
         json!({
             "recipes": recipes,
-            "recipeDirs": state.recipe_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "recipeDirs": crate::dirs_snapshot(state)
+                .recipe_dirs
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>(),
         }),
     );
+}
+
+/// 現在の recipe 探索ルート (固定 recipes ディレクトリ等) の複写。
+fn recipe_roots(state: &State) -> Vec<PathBuf> {
+    crate::dirs_snapshot(state).recipe_dirs
 }
 
 /// `/api/generate/recipes/<recipeId>` (本体) と
@@ -148,7 +157,7 @@ pub(crate) fn find_recipe_dir(state: &State, container_rel: &str) -> Option<Path
             rel.push(sanitize_recipe_segment(seg)?);
         }
     }
-    for root in &state.recipe_dirs {
+    for root in &recipe_roots(state) {
         let candidate = root.join(&rel);
         if candidate.is_dir() {
             return Some(candidate);
@@ -249,7 +258,7 @@ pub(crate) fn discover_recipes(state: &State) -> Vec<Value> {
     let mut recipes: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut seen_roots: Vec<PathBuf> = Vec::new();
-    for root in &state.recipe_dirs {
+    for root in &recipe_roots(state) {
         if seen_roots.contains(root) {
             continue;
         }
@@ -561,7 +570,7 @@ pub(crate) fn sanitize_widget_id(s: &str) -> Option<String> {
 fn widget_search_dirs(state: &State) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut seen_roots: Vec<PathBuf> = Vec::new();
-    for root in &state.recipe_dirs {
+    for root in &recipe_roots(state) {
         if seen_roots.contains(root) {
             continue;
         }

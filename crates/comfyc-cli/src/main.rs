@@ -27,6 +27,14 @@ use codespan_reporting::term::{self, Config};
     about = "ComfyChanpuru: a typed language for ComfyUI node graphs"
 )]
 struct Cli {
+    /// 実験的 (Windows、要 `mxc` feature ビルド): Microsoft Execution
+    /// Containers (MXC) でプロセス自身を包み直して実行する
+    /// (`$COMFYC_MXC=1` でも有効)。ホストが非対応の場合は実行しない。
+    #[arg(long = "mxc", global = true)]
+    mxc: bool,
+    /// MXC が使えない場合に警告のみ出して制限なしで実行する (危険)。
+    #[arg(long = "mxc-fallback", global = true)]
+    mxc_fallback: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -105,7 +113,10 @@ enum Command {
         /// (省略時は `$COMFYC_OBJECT_INFO` か `./comfyui.object_info.json`)
         #[arg(long = "schema")]
         schema: Option<PathBuf>,
-        /// 出力画像の保存先ディレクトリ (省略時はカレントディレクトリ)
+        /// 出力画像の保存先ディレクトリ
+        /// (省略時は固定 outputs ディレクトリ:
+        /// `$COMFYC_OUTPUTS_DIR` → config.json の `outputsDir` →
+        /// ユーザー directory 配下の `outputs/`)
         #[arg(long = "out-dir")]
         out_dir: Option<PathBuf>,
         /// コンパイル対象の graph 名 (省略時は最初の graph 宣言)
@@ -126,6 +137,14 @@ enum Command {
         /// 差分がある場合に終了コード 1 を返し、ファイルを変更しない
         #[arg(long = "check")]
         check: bool,
+    },
+    /// 固定ディレクトリ (projects/lib/recipes/inputs/outputs 等) の解決結果を表示する。
+    /// 各ディレクトリは引数 > 環境変数 (`COMFYC_*_DIR`) > config.json > OS 標準の既定で決まる。
+    Dirs {
+        /// 表示せずにそのディレクトリを OS のファイルマネージャで開く
+        /// (種別: user/data/projects/lib/recipes/inputs/outputs)
+        #[arg(long = "open")]
+        open: Option<String>,
     },
     /// ノードスキーマの管理
     Nodes {
@@ -149,7 +168,9 @@ enum NodesCommand {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    maybe_mxc_wrap_cli(&cli);
     match cli.command {
+        Command::Dirs { open } => ExitCode::from(run_dirs(open.as_deref())),
         Command::Check {
             file,
             schema,
@@ -210,6 +231,8 @@ fn main() -> ExitCode {
 }
 
 /// `--lib-path` 引数と環境変数 `$COMFYC_LIB_PATH` をまとめた探索ルート。
+/// 末尾に固定 library ディレクトリ (`lib/`) を常時追加する
+/// (引数 > 環境変数 > config.json > 既定で解決。明示指定が優先される)。
 fn effective_lib_paths(args: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = args.to_vec();
     if let Ok(env) = std::env::var("COMFYC_LIB_PATH") {
@@ -221,7 +244,157 @@ fn effective_lib_paths(args: &[PathBuf]) -> Vec<PathBuf> {
             }
         }
     }
+    let dirs = comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides::default());
+    if !out.contains(&dirs.lib_dir) {
+        out.push(dirs.lib_dir);
+    }
     out
+}
+
+/// `comfyc dirs` — 固定ディレクトリの解決結果を表示する (任意で開く)。
+fn run_dirs(open: Option<&str>) -> u8 {
+    let dirs = comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides::default());
+    if let Some(kind) = open {
+        let Some(path) = dirs.kind_path(kind) else {
+            eprintln!(
+                "error: unknown directory kind `{kind}` (expected one of {})",
+                comfyc_dirs::DIR_KINDS.join(", ")
+            );
+            return 2;
+        };
+        return match comfyc_dirs::open_directory(&path) {
+            Ok(()) => {
+                println!("{}", path.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                2
+            }
+        };
+    }
+    let src = |k: &str| dirs.sources.get(k).map(|s| s.as_str()).unwrap_or("default");
+    let show = |name: &str, key: &str, path: &Path| {
+        println!("{name}: {} ({})", path.display(), src(key));
+    };
+    if let Some(u) = &dirs.user_dir {
+        show("userDir", "userDir", u);
+    }
+    show("dataDir", "dataDir", &dirs.data_dir);
+    show("projectsDir", "projectsDir", &dirs.projects_dir);
+    show("libDir", "libDir", &dirs.lib_dir);
+    show("recipesDir", "recipesDir", &dirs.recipes_dir);
+    show("inputsDir", "inputsDir", &dirs.inputs_dir);
+    show("outputsDir", "outputsDir", &dirs.outputs_dir);
+    println!(
+        "hint: override with --*-dir flags (web), COMFYC_*_DIR env vars, or config.json in the user directory"
+    );
+    0
+}
+
+/// MXC レイヤー (実験的): `--mxc` / `$COMFYC_MXC=1` のときにプロセス自身を
+/// Microsoft Execution Containers (MXC) で包み直して再実行する。
+/// 包み直しに成功すると子の終了コードで終了する。
+fn maybe_mxc_wrap_cli(cli: &Cli) {
+    let requested = cli.mxc
+        || matches!(
+            std::env::var("COMFYC_MXC").map(|v| v.trim().to_ascii_lowercase()),
+            Ok(v) if matches!(v.as_str(), "1" | "true" | "yes")
+        );
+    if !requested {
+        return;
+    }
+    let fallback = cli.mxc_fallback
+        || matches!(
+            std::env::var("COMFYC_MXC_FALLBACK").map(|v| v.trim().to_ascii_lowercase()),
+            Ok(v) if matches!(v.as_str(), "1" | "true" | "yes")
+        );
+    #[cfg(feature = "mxc")]
+    {
+        let dirs = comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides::default());
+        // argv からサーバ・スキーマ・出力先を拾ってポリシーに反映する (実験的)。
+        let argv: Vec<String> = std::env::args().collect();
+        let mut servers: Vec<String> = Vec::new();
+        let mut extra_read: Vec<PathBuf> = Vec::new();
+        let mut extra_write: Vec<PathBuf> = Vec::new();
+        let mut i = 0;
+        while i < argv.len() {
+            let (flag, inline) = match argv[i].split_once('=') {
+                Some((f, v)) if f.starts_with("--") => (f.to_owned(), Some(v.to_owned())),
+                _ => (argv[i].clone(), None),
+            };
+            let value = inline.or_else(|| argv.get(i + 1).cloned());
+            match flag.as_str() {
+                "--server" => {
+                    if let Some(v) = value {
+                        servers.push(v);
+                    }
+                }
+                "--schema" => {
+                    if let Some(v) = value {
+                        if let Some(p) = Path::new(&v).parent() {
+                            extra_read.push(p.to_path_buf());
+                        }
+                    }
+                }
+                "--lib-path" => {
+                    if let Some(v) = value {
+                        extra_read.push(PathBuf::from(v));
+                    }
+                }
+                "--out-dir" | "--out" => {
+                    if let Some(v) = value {
+                        let p = PathBuf::from(&v);
+                        extra_write.push(
+                            p.parent()
+                                .filter(|x| !x.as_os_str().is_empty())
+                                .map(|x| x.to_path_buf())
+                                .unwrap_or_else(|| PathBuf::from(".")),
+                        );
+                        extra_read.push(p);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            extra_read.push(cwd);
+        }
+        if let Ok(env_server) = std::env::var("COMFYC_COMFY_SERVER") {
+            if !env_server.trim().is_empty() {
+                servers.push(env_server);
+            }
+        }
+        let policy =
+            comfyc_dirs::AccessPolicy::from_dirs(&dirs, &extra_read, &extra_write, &servers);
+        let mut wrapped_argv: Vec<String> = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            wrapped_argv.push(exe.to_string_lossy().into_owned());
+        }
+        wrapped_argv.extend(argv.iter().skip(1).cloned());
+        match comfyc_dirs::mxc::wrap_self_with_mxc(&policy, &wrapped_argv) {
+            Ok(()) => {}
+            Err(e) => {
+                if fallback {
+                    eprintln!("warning: --mxc requested but MXC is unavailable ({e}); continuing WITHOUT the MXC layer");
+                } else {
+                    eprintln!("error: --mxc requested but MXC is unavailable: {e}");
+                    eprintln!("hint: MXC needs a supported Windows 11 build; to run unrestricted pass --mxc-fallback");
+                    std::process::exit(2);
+                }
+            }
+        }
+    }
+    #[cfg(not(feature = "mxc"))]
+    {
+        if fallback {
+            eprintln!("warning: --mxc requested but this build has no `mxc` feature; continuing WITHOUT the MXC layer");
+        } else {
+            eprintln!("error: --mxc requested but this build was compiled without the `mxc` feature (rebuild with `--features mxc`)");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// プロジェクト読み込み (`comfyc-project`)。エントリの読み込み失敗は終了コード 2。
@@ -1152,9 +1325,10 @@ fn run_run(
         }
     }
 
-    let out_dir: PathBuf = out_dir_arg
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let out_dir: PathBuf = out_dir_arg.map(|p| p.to_path_buf()).unwrap_or_else(|| {
+        // 既定は固定 outputs ディレクトリ (run 結果の保存先)。
+        comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides::default()).outputs_dir
+    });
     if let Err(e) = std::fs::create_dir_all(&out_dir) {
         eprintln!("error: cannot create {}: {e}", out_dir.display());
         return 2;

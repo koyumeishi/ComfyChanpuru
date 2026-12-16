@@ -1,0 +1,25 @@
+{
+  "LoadImage": {
+    "input": { "required": { "image": [["example.png"]] } },
+    "output": ["IMAGE", "MASK"],
+    "output_name": ["IMAGE", "MASK"]
+  },
+  "ImageScaleBy": {
+    "input": { "required": {
+      "image": ["IMAGE"],
+      "upscale_method": [["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]],
+      "scale_by": ["FLOAT", { "default": 1.0, "min": 0.01, "max": 8.0, "step": 0.01 }]
+    } },
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE"]
+  },
+  "SaveImage": {
+    "input": { "required": {
+      "images": ["IMAGE"],
+      "filename_prefix": ["STRING", { "default": "ComfyUI" }]
+    } },
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE"],
+    "output_node": true
+  }
+}

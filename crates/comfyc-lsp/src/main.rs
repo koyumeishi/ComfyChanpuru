@@ -392,10 +392,18 @@ fn has_user_modules(ast: &comfyc_syntax::ast::File) -> bool {
 }
 
 fn env_lib_paths() -> Vec<PathBuf> {
-    match std::env::var("COMFYC_LIB_PATH") {
+    let mut out: Vec<PathBuf> = match std::env::var("COMFYC_LIB_PATH") {
         Ok(v) if !v.trim().is_empty() => std::env::split_paths(&v).collect(),
         _ => Vec::new(),
+    };
+    // 固定 library ディレクトリ (`lib/`: 引数相当なし >
+    // `$COMFYC_LIB_DIR` > config.json の `libDir` > ユーザー directory 配下)
+    // を常時探索対象に加える (CLI / comfyc-web と同規則)。
+    let lib_dir = comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides::default()).lib_dir;
+    if !out.contains(&lib_dir) {
+        out.push(lib_dir);
     }
+    out
 }
 
 /// エントリ URI → 前回公開した依存ファイル URI 群 (古い診断の消去用)。

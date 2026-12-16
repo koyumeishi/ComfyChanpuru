@@ -152,6 +152,35 @@ struct Args {
     /// 設定 (config.json の `comfyHeaders`) があればそちらが優先される。
     #[arg(long = "comfy-header")]
     comfy_header: Vec<String>,
+    /// 入力アセット (よく使う画像等) の置き場ディレクトリ。
+    /// 省略時は `$COMFYC_INPUTS_DIR` → config.json の `inputsDir` →
+    /// ユーザー directory 配下の `inputs/`。Settings からも変更できる。
+    #[arg(long = "inputs-dir")]
+    inputs_dir: Option<PathBuf>,
+    /// run 結果をローカルへ保存 (`POST /api/outputs/save`) する置き場。
+    /// 省略時は `$COMFYC_OUTPUTS_DIR` → config.json の `outputsDir` →
+    /// ユーザー directory 配下の `outputs/`。Settings からも変更できる。
+    #[arg(long = "outputs-dir")]
+    outputs_dir: Option<PathBuf>,
+    /// ユーザー library モジュール (.chanpuru) の既定探索ディレクトリ。
+    /// 省略時は `$COMFYC_LIB_DIR` → config.json の `libDir` →
+    /// ユーザー directory 配下の `lib/`。`--lib-path` とは別に常時探索される。
+    #[arg(long = "lib-dir")]
+    lib_dir: Option<PathBuf>,
+    /// 実験的: アクセスポリシーで許可されたディレクトリ/アドレス以外の
+    /// ファイル操作・接続を拒否する (`$COMFYC_RESTRICT_FS=1` でも有効)。
+    /// 許可範囲は固定ディレクトリ一式 + 設定済み ComfyUI サーバになる。
+    #[arg(long = "restrict-fs")]
+    restrict_fs: bool,
+    /// 実験的 (Windows、要 `mxc` feature ビルド): Microsoft Execution
+    /// Containers (MXC) でプロセス自身を包み直して起動する
+    /// (`$COMFYC_MXC=1` でも有効)。ホストが非対応の場合は起動しない。
+    #[arg(long = "mxc")]
+    mxc: bool,
+    /// MXC が使えない場合に警告のみ出して制限なしで起動する (危険)。
+    /// 既定は fail-closed (起動せず終了コード 2)。
+    #[arg(long = "mxc-fallback")]
+    mxc_fallback: bool,
 }
 
 /// 複数ファイルプロジェクトの設定 (実行時に変更可能)。
@@ -173,12 +202,14 @@ struct State {
     handoffs: Arc<Mutex<HashMap<String, Handoff>>>,
     /// 複数ファイルプロジェクトの設定 (ディレクトリとライブラリ探索パス)。
     project: Arc<Mutex<ProjectSettings>>,
-    /// ComfyChanpuru のユーザー directory (解決できなければ None)。
-    /// config.json (projectDir) や同期済み object_info の保存先になる。
-    user_dir: Option<PathBuf>,
-    /// generate 用 Recipe の探索ルート (起動時に決まる。Recipe はファイルから
-    /// 毎回発見されるため、編集は再起動なしで反映される)。
-    recipe_dirs: Vec<PathBuf>,
+    /// 固定ディレクトリ一式 (実行時に Settings から変更可能、config.json へ永続化)。
+    /// `user_dir` は `dirs.user_dir` から取る。
+    dirs: Arc<Mutex<comfyc_dirs::Dirs>>,
+    /// recipe 探索ルートが起動時引数/環境変数で明示されていたか
+    /// (Settings での recipesDir 変更時に再計算するかどうかの判定用)。
+    recipe_dirs_explicit: bool,
+    /// 実験的アクセス制限 (`--restrict-fs`) が有効か。
+    restrict_fs: bool,
     /// /api/compile の成功応答キャッシュ (キー = ソース+依存ファイル+スキーマの指紋)。
     /// 未変更の再ビルドを即応答するためのもので、最大件数を超えたら全消しする。
     compile_cache: Arc<Mutex<HashMap<String, Value>>>,
@@ -224,15 +255,36 @@ struct Handoff {
 
 fn main() {
     let args = Args::parse();
-    let user_dir = comfy_user_dir(args.user_dir.as_deref());
-    if let Some(dir) = &user_dir {
-        ensure_user_dirs(dir);
-    }
+    // 旧レイアウト `./.comfyc-web/generate-store.json` が残っていれば
+    // data dir の既定として優先する (移行時に履歴を失わない)。
+    let legacy_data_dir = {
+        let legacy = PathBuf::from(".comfyc-web");
+        legacy
+            .join("generate-store.json")
+            .is_file()
+            .then_some(legacy)
+    };
+    let mut dirs = comfyc_dirs::Dirs::resolve(&comfyc_dirs::DirOverrides {
+        user_dir: args.user_dir.clone(),
+        data_dir: args.data_dir.clone(),
+        projects_dir: args.project_dir.clone(),
+        lib_dir: args.lib_dir.clone(),
+        recipes_dir: None,
+        inputs_dir: args.inputs_dir.clone(),
+        outputs_dir: args.outputs_dir.clone(),
+        data_dir_legacy: legacy_data_dir,
+    });
+    let (recipe_dirs, recipe_dirs_explicit) = resolve_recipe_dirs(&args, &dirs);
+    dirs.recipe_dirs = recipe_dirs;
+    let user_dir = dirs.user_dir.clone();
+    // MXC レイヤー (実験的): 指定時はプロセス自身を包み直して再起動する。
+    // 包み直しに成功すると子プロセスの終了までここは戻らない。
+    maybe_mxc_wrap(&args, &dirs);
+    dirs.ensure_all();
     let (schema, schema_path) = load_initial_schema(args.schema.as_deref(), user_dir.as_deref());
-    let data_dir = resolve_data_dir(args.data_dir.as_deref(), user_dir.as_deref());
-    let store_path = data_dir.join("generate-store.json");
+    let store_path = dirs.data_dir.join("generate-store.json");
     let store = store::load_store(&store_path);
-    let project_dir = resolve_project_dir(args.project_dir.clone(), user_dir.as_deref());
+    let project_dir = resolve_project_dir(args.project_dir.clone(), user_dir.as_deref(), &dirs);
     let mut lib_paths = args.lib_path.clone();
     if let Ok(env) = std::env::var("COMFYC_LIB_PATH") {
         if !env.trim().is_empty() {
@@ -243,7 +295,11 @@ fn main() {
             }
         }
     }
-    let recipe_dirs = resolve_recipe_dirs(&args.recipe_dir, user_dir.as_deref());
+    // 固定 library ディレクトリ (`lib/`) は常時探索する (明示指定が優先)。
+    if !lib_paths.contains(&dirs.lib_dir) {
+        lib_paths.push(dirs.lib_dir.clone());
+    }
+    let restrict_fs = args.restrict_fs || env_flag("COMFYC_RESTRICT_FS");
     let initial_headers = initial_comfy_headers(&args, user_dir.as_deref());
     let state = Arc::new(State {
         schema: Arc::new(Mutex::new(schema)),
@@ -257,8 +313,9 @@ fn main() {
             dir: project_dir,
             lib_paths,
         })),
-        user_dir,
-        recipe_dirs,
+        dirs: Arc::new(Mutex::new(dirs)),
+        recipe_dirs_explicit,
+        restrict_fs,
         compile_cache: Arc::new(Mutex::new(HashMap::new())),
         ext: Arc::new(ext_api::ExtConfig::from_args(&args)),
         ext_inflight: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -305,8 +362,21 @@ fn main() {
                 );
             }
         }
-        if let Some(dir) = &state.user_dir {
-            let _ = writeln!(out, "  user dir: {}", dir.display());
+        {
+            let dirs = state.dirs.lock().unwrap();
+            if let Some(dir) = &dirs.user_dir {
+                let _ = writeln!(out, "  user dir: {}", dir.display());
+            }
+            let _ = writeln!(out, "  data dir: {}", dirs.data_dir.display());
+            let _ = writeln!(out, "  inputs dir: {}", dirs.inputs_dir.display());
+            let _ = writeln!(out, "  outputs dir: {}", dirs.outputs_dir.display());
+            let _ = writeln!(out, "  lib dir: {}", dirs.lib_dir.display());
+            if state.restrict_fs {
+                let _ = writeln!(out, "  access policy: restricted (--restrict-fs)");
+            }
+            if std::env::var("COMFYC_MXC_ACTIVE").is_ok_and(|v| v == "1") {
+                let _ = writeln!(out, "  mxc: active (Microsoft Execution Containers)");
+            }
         }
         {
             let settings = state.project.lock().unwrap();
@@ -323,7 +393,8 @@ fn main() {
             }
         }
         {
-            let joined: Vec<String> = state
+            let dirs = state.dirs.lock().unwrap();
+            let joined: Vec<String> = dirs
                 .recipe_dirs
                 .iter()
                 .map(|p| p.display().to_string())
@@ -399,80 +470,142 @@ fn load_initial_schema(
 // ユーザー directory (OS 標準の per-user 領域) と既定パスの解決
 // ---------------------------------------------------------------------------
 //
-// レイアウト (`<user_dir>/` 以下):
-//   config.json       設定ファイル (現在は projectDir の永続化先)
-//   object_info.json  Sync nodes / upload で取り込んだスキーマの保存先
-//   data/             generate ストア (generate-store.json)
-//   projects/         基本 (既定) プロジェクト directory
-//   recipes/          ユーザーの recipe / widget plugin 置き場
-//
-// 解決優先順位: `--user-dir` > `$COMFYC_USER_DIR` > OS 標準。
-// OS 標準: Windows は `%APPDATA%\ComfyChanpuru` (Roaming)、macOS は
-// `~/Library/Application Support/ComfyChanpuru`、Linux は
-// `$XDG_CONFIG_HOME/ComfyChanpuru` (無ければ `~/.config/ComfyChanpuru`)。
+// 実体は `comfyc-dirs` クレートに移した (CLI と共有するため)。
+// レイアウトは同クレートのドキュメント/comments と
+// docs/en/human/deployment.md を参照。
+// 解決優先順位は各ディレクトリ共通で 引数 > 環境変数 > config.json > 既定。
 
+#[allow(dead_code)]
 fn resolve_user_dir(arg: Option<&std::path::Path>, env_override: Option<&str>) -> Option<PathBuf> {
-    if let Some(p) = arg {
-        if !p.as_os_str().is_empty() {
-            return Some(p.to_path_buf());
-        }
-    }
-    if let Some(env) = env_override {
-        let t = env.trim();
-        if !t.is_empty() {
-            return Some(PathBuf::from(t));
-        }
-    }
-    os_user_dir()
+    comfyc_dirs::resolve_user_dir(arg, env_override)
 }
 
+#[allow(dead_code)]
 fn comfy_user_dir(arg: Option<&std::path::Path>) -> Option<PathBuf> {
     let env = std::env::var("COMFYC_USER_DIR").ok();
     resolve_user_dir(arg, env.as_deref())
 }
 
-#[cfg(windows)]
-fn os_user_dir() -> Option<PathBuf> {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        if !appdata.trim().is_empty() {
-            return Some(PathBuf::from(appdata).join("ComfyChanpuru"));
+/// ブール環境変数 (`1` / `true` / `yes`、大小無視) か。
+pub(crate) fn env_flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+        Err(_) => false,
+    }
+}
+
+/// 現在の固定ディレクトリ一式の複写。
+pub(crate) fn dirs_snapshot(state: &State) -> comfyc_dirs::Dirs {
+    state.dirs.lock().unwrap().clone()
+}
+
+/// 現在のユーザー directory (あれば)。
+pub(crate) fn user_dir_snapshot(state: &State) -> Option<PathBuf> {
+    state.dirs.lock().unwrap().user_dir.clone()
+}
+
+/// 現在のアクセスポリシー (固定ディレクトリ + 実行時プロジェクト設定 + 許可サーバ)。
+pub(crate) fn current_policy(state: &State) -> comfyc_dirs::AccessPolicy {
+    let dirs = dirs_snapshot(state);
+    let settings = state.project.lock().unwrap();
+    let mut extra_read = settings.lib_paths.clone();
+    if let Some(d) = &settings.dir {
+        extra_read.push(d.clone());
+    }
+    drop(settings);
+    let mut servers = vec![state.ext.server.clone()];
+    servers.extend(state.ext.allow_servers.iter().cloned());
+    comfyc_dirs::AccessPolicy::from_dirs(&dirs, &extra_read, &[], &servers)
+}
+
+/// 制限モード時のみサーバ接続を許可リストで検査する (無効時は常時 Ok)。
+pub(crate) fn check_server_allowed(state: &State, server: &str) -> Result<(), String> {
+    if !state.restrict_fs {
+        return Ok(());
+    }
+    current_policy(state).check_server(server)
+}
+
+/// 制限モード時のみ読み取りを許可リストで検査する。
+pub(crate) fn check_read_allowed(state: &State, path: &std::path::Path) -> Result<(), String> {
+    if !state.restrict_fs {
+        return Ok(());
+    }
+    current_policy(state).check_read(path)
+}
+
+/// 制限モード時のみ書き込みを許可リストで検査する。
+pub(crate) fn check_write_allowed(state: &State, path: &std::path::Path) -> Result<(), String> {
+    if !state.restrict_fs {
+        return Ok(());
+    }
+    current_policy(state).check_write(path)
+}
+
+/// MXC レイヤー (実験的): `--mxc` / `$COMFYC_MXC=1` のときにプロセス自身を
+/// Microsoft Execution Containers (MXC) で包み直して再起動する。
+/// 包み直しに成功するとこの関数は戻らない (子の終了コードで終了する)。
+/// 使えない場合は fail-closed で終了コード 2 (明示フォールバック時のみ続行)。
+fn maybe_mxc_wrap(args: &Args, dirs: &comfyc_dirs::Dirs) {
+    let requested = args.mxc || env_flag("COMFYC_MXC");
+    if !requested {
+        return;
+    }
+    let fallback = args.mxc_fallback || env_flag("COMFYC_MXC_FALLBACK");
+    #[cfg(feature = "mxc")]
+    {
+        let mut servers: Vec<String> = Vec::new();
+        if let Some(s) = &args.comfy_server {
+            servers.push(s.clone());
+        } else if let Some(s) = ext_api::env_nonempty("COMFYC_COMFY_SERVER") {
+            servers.push(s);
+        }
+        servers.extend(args.allow_server.iter().cloned());
+        if let Some(env_allow) = ext_api::env_nonempty("COMFYC_ALLOW_SERVER") {
+            for part in std::env::split_paths(&env_allow) {
+                servers.push(part.to_string_lossy().into_owned());
+            }
+        }
+        let mut extra_read: Vec<PathBuf> = Vec::new();
+        if let Some(schema) = &args.schema {
+            if let Some(parent) = schema.parent() {
+                extra_read.push(parent.to_path_buf());
+            }
+        }
+        let policy = comfyc_dirs::AccessPolicy::from_dirs(dirs, &extra_read, &[], &servers);
+        let mut argv: Vec<String> = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            argv.push(exe.to_string_lossy().into_owned());
+        }
+        argv.extend(std::env::args().skip(1));
+        match comfyc_dirs::mxc::wrap_self_with_mxc(&policy, &argv) {
+            Ok(()) => {}
+            Err(e) => {
+                if fallback {
+                    eprintln!("warning: --mxc requested but MXC is unavailable ({e}); continuing WITHOUT the MXC layer");
+                } else {
+                    eprintln!("refusing to start: --mxc requested but MXC is unavailable: {e}");
+                    eprintln!("hint: MXC needs a supported Windows 11 build; to run unrestricted pass --mxc-fallback");
+                    std::process::exit(2);
+                }
+            }
         }
     }
-    std::env::var_os("USERPROFILE").map(|home| {
-        PathBuf::from(home)
-            .join("AppData")
-            .join("Roaming")
-            .join("ComfyChanpuru")
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn os_user_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| {
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("ComfyChanpuru")
-    })
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn os_user_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let p = PathBuf::from(xdg.trim());
-        if p.is_absolute() {
-            return Some(p.join("ComfyChanpuru"));
+    #[cfg(not(feature = "mxc"))]
+    {
+        let _ = dirs;
+        if fallback {
+            eprintln!("warning: --mxc requested but this build has no `mxc` feature; continuing WITHOUT the MXC layer");
+        } else {
+            eprintln!("refusing to start: --mxc requested but this build was compiled without the `mxc` feature (rebuild with `--features mxc`)");
+            std::process::exit(2);
         }
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("ComfyChanpuru"))
-}
-
-#[cfg(not(any(windows, unix)))]
-fn os_user_dir() -> Option<PathBuf> {
-    None
 }
 
 /// ユーザー directory 配下の基本レイアウトを用意する (失敗は無視)。
+/// 本体は `Dirs::ensure_all` を使うが、テスト用の薄い互換ラッパとして残す。
+#[allow(dead_code)]
 fn ensure_user_dirs(user_dir: &std::path::Path) {
     for sub in ["data", "projects", "recipes"] {
         let _ = std::fs::create_dir_all(user_dir.join(sub));
@@ -685,10 +818,13 @@ pub(crate) fn apply_upstream_headers(
 }
 
 /// 基本プロジェクト directory の決定: 引数 > 環境変数 > config.json >
-/// ユーザー directory の `projects/` (ユーザー directory が無ければ None)。
+/// 固定 projects ディレクトリ (存在しない場所を指す config 値は無効化し、
+/// ユーザー directory の `projects/` へ落とす。ユーザー directory が
+/// 無ければ None)。
 fn resolve_project_dir(
     arg: Option<PathBuf>,
     user_dir: Option<&std::path::Path>,
+    dirs: &comfyc_dirs::Dirs,
 ) -> Option<PathBuf> {
     if let Some(p) = arg {
         return Some(p);
@@ -702,61 +838,48 @@ fn resolve_project_dir(
         if let Some(p) = config_project_dir(dir) {
             return Some(p);
         }
-        return Some(dir.join("projects"));
+        // config の projectDir が存在しないディレクトリを指していた場合は
+        // 旧来どおり `projects/` 既定へ戻す。
+        let from_config = dirs
+            .sources
+            .get("projectsDir")
+            .is_some_and(|s| *s == comfyc_dirs::DirSource::Config);
+        if from_config && !dirs.projects_dir.is_dir() {
+            return Some(dir.join("projects"));
+        }
+        return Some(dirs.projects_dir.clone());
     }
     None
 }
 
-fn resolve_data_dir(arg: Option<&std::path::Path>, user_dir: Option<&std::path::Path>) -> PathBuf {
-    if let Some(p) = arg {
-        return p.to_path_buf();
-    }
-    if let Ok(env) = std::env::var("COMFYC_WEB_DATA_DIR") {
-        if !env.is_empty() {
-            return PathBuf::from(env);
-        }
-    }
-    // 旧レイアウトにストアが残っていればそちらを使う (移行時に履歴を失わない)。
-    // その場合もユーザーディレクトリへの移行は自動では行わない
-    // (data-dir を明示すれば切り替えられる)。
-    let legacy = PathBuf::from(".comfyc-web");
-    if legacy.join("generate-store.json").is_file() {
-        return legacy;
-    }
-    if let Some(dir) = user_dir {
-        return dir.join("data");
-    }
-    legacy
-}
-
 /// Recipe 探索ルートの決定: `--recipe-dir` (繰り返し可) + `$COMFYC_RECIPE_DIR`
-/// (PATH 区切り)。どちらも無ければ、ユーザー directory の `recipes/`
+/// (PATH 区切り)。どちらも無ければ、固定 recipes ディレクトリ
 /// (ユーザーの recipe・widget) と `./recipes` (リポジトリ同梱の recipe・
 /// widget plugin) の両方を見る。同じ id は先勝ちなのでユーザー側が優先される。
-fn resolve_recipe_dirs(arg: &[PathBuf], user_dir: Option<&std::path::Path>) -> Vec<PathBuf> {
-    let mut dirs = arg.to_vec();
+/// 第2戻り値は「明示指定があったか」(Settings での再計算判定用)。
+fn resolve_recipe_dirs(args: &Args, dirs: &comfyc_dirs::Dirs) -> (Vec<PathBuf>, bool) {
+    let mut roots = args.recipe_dir.clone();
     if let Ok(env) = std::env::var("COMFYC_RECIPE_DIR") {
         if !env.trim().is_empty() {
             for p in std::env::split_paths(&env) {
-                if !dirs.contains(&p) {
-                    dirs.push(p);
+                if !roots.contains(&p) {
+                    roots.push(p);
                 }
             }
         }
     }
-    if dirs.is_empty() {
-        if let Some(dir) = user_dir {
-            dirs.push(dir.join("recipes"));
-        }
-        let bundled = PathBuf::from("recipes");
-        if bundled.is_dir() {
-            dirs.push(bundled);
-        }
-        if dirs.is_empty() {
-            dirs.push(PathBuf::from("recipes"));
-        }
+    if !roots.is_empty() {
+        return (roots, true);
     }
-    dirs
+    let mut roots = vec![dirs.recipes_dir.clone()];
+    let bundled = PathBuf::from("recipes");
+    if bundled.is_dir() {
+        roots.push(bundled);
+    }
+    if roots.is_empty() {
+        roots.push(PathBuf::from("recipes"));
+    }
+    (roots, false)
 }
 
 fn now_unix() -> u64 {
@@ -785,6 +908,7 @@ fn query_params(query: &str) -> HashMap<String, String> {
 }
 
 mod compile;
+mod dirs_api;
 mod editor_api;
 mod ext_api;
 mod generate_api;
@@ -848,6 +972,18 @@ fn handle(request: Request, state: &State) {
         }
         (Method::Get, "/api/project") => compile::handle_get_project(request, state),
         (Method::Post, "/api/project") => compile::handle_set_project(request, state),
+        (Method::Get, "/api/dirs") => dirs_api::handle_get_dirs(request, state),
+        (Method::Post, "/api/dirs") => dirs_api::handle_post_dirs(request, state),
+        (Method::Get, "/api/open-directory") => {
+            dirs_api::handle_open_directory(request, &query, state)
+        }
+        (Method::Get, "/api/generate/input-assets") => {
+            dirs_api::handle_input_assets(request, state)
+        }
+        (Method::Post, "/api/generate/upload-asset") => {
+            dirs_api::handle_upload_asset(request, state)
+        }
+        (Method::Post, "/api/outputs/save") => dirs_api::handle_save_output(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
         (Method::Get, "/api/generate/library") => {
             generate_api::handle_saved_recipes_list(request, state)

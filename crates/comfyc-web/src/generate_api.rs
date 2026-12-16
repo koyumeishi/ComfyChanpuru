@@ -414,6 +414,10 @@ pub(crate) fn handle_input_files(request: Request, query: &str, state: &State) {
         respond_json(request, 400, json!({"error": "invalid server url"}));
         return;
     }
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e}));
+        return;
+    }
     let headers = comfy_headers_snapshot(state);
     let value = match fetch_object_info_cached(&server, &headers) {
         Ok(v) => v,
@@ -454,6 +458,10 @@ pub(crate) fn handle_upload_image(mut request: Request, query: &str, state: &Sta
         );
         return;
     };
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e}));
+        return;
+    }
     let filename_raw = params.get("filename").cloned().unwrap_or_default();
     let filename = comfyc_client::sanitize_upload_filename(&filename_raw);
     if !upload_extension_ok(&filename) {
@@ -482,47 +490,61 @@ pub(crate) fn handle_upload_image(mut request: Request, query: &str, state: &Sta
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false)
         || params.get("type").map(|v| v == "input").unwrap_or(false);
+    match relay_upload(state, &server, &filename, &bytes, persist) {
+        Ok(resp) => respond_json(request, 200, resp),
+        Err(e) => respond_json(request, 502, json!({"error": e})),
+    }
+}
+
+/// バイト列を ComfyUI へアップロードし、応答 JSON を組み立てる
+/// (browser upload と固定 inputs からの upload-asset で共用)。
+/// `persist` のときだけ input へ永続配置し、既定は temp (ephemeral)。
+pub(crate) fn relay_upload(
+    state: &State,
+    server: &str,
+    filename: &str,
+    bytes: &[u8],
+    persist: bool,
+) -> Result<Value, String> {
     let (upload_type, subfolder) = if persist {
         ("input", "")
     } else {
         ("temp", "comfyc-web")
     };
-    let client = comfy_client(state, server.clone());
-    match client.upload_image_typed(&filename, &bytes, subfolder, true, upload_type) {
-        Ok(uploaded) => {
-            invalidate_object_info(&server);
-            let size = bytes.len();
-            let mut resp = upload_response(&uploaded, size);
-            let name = uploaded
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&filename)
-                .to_owned();
-            let resp_subfolder = uploaded
-                .get("subfolder")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(subfolder)
-                .to_owned();
-            resp["placement"] = json!(upload_type);
-            resp["type"] = json!(upload_type);
-            resp["ephemeral"] = json!(!persist);
-            resp["subfolder"] = json!(resp_subfolder);
-            resp["value"] = json!(if persist {
-                if resp_subfolder.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{resp_subfolder}/{name}")
-                }
-            } else if resp_subfolder.is_empty() {
-                format!("{name}[temp]")
-            } else {
-                format!("{resp_subfolder}/{name}[temp]")
-            });
-            respond_json(request, 200, resp);
+    let client = comfy_client(state, server.to_owned());
+    let uploaded = client
+        .upload_image_typed(filename, bytes, subfolder, true, upload_type)
+        .map_err(|e| e.to_string())?;
+    invalidate_object_info(server);
+    let size = bytes.len();
+    let mut resp = upload_response(&uploaded, size);
+    let name = uploaded
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(filename)
+        .to_owned();
+    let resp_subfolder = uploaded
+        .get("subfolder")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(subfolder)
+        .to_owned();
+    resp["placement"] = json!(upload_type);
+    resp["type"] = json!(upload_type);
+    resp["ephemeral"] = json!(!persist);
+    resp["subfolder"] = json!(resp_subfolder);
+    resp["value"] = json!(if persist {
+        if resp_subfolder.is_empty() {
+            name.clone()
+        } else {
+            format!("{resp_subfolder}/{name}")
         }
-        Err(e) => respond_json(request, 502, json!({"error": e.to_string()})),
-    }
+    } else if resp_subfolder.is_empty() {
+        format!("{name}[temp]")
+    } else {
+        format!("{resp_subfolder}/{name}[temp]")
+    });
+    Ok(resp)
 }
 
 /// `POST /api/generate/use-as-input`
@@ -602,6 +624,10 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
         );
         return;
     };
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e}));
+        return;
+    }
     if filename.is_empty() {
         respond_json(request, 400, json!({"error": "missing `filename`"}));
         return;
@@ -644,6 +670,10 @@ pub(crate) fn handle_combo_options(request: Request, query: &str, state: &State)
         );
         return;
     };
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e}));
+        return;
+    }
     let class = params.get("class").cloned().unwrap_or_default();
     let input = params.get("input").cloned().unwrap_or_default();
     if class.is_empty() || input.is_empty() {
