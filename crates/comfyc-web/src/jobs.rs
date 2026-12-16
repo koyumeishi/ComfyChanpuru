@@ -1,6 +1,9 @@
 use super::*;
 use crate::compile::{compile_source, current_schema, web_diags_to_json, ProjectContext};
-use crate::http::{content_type_for, percent_encode, read_json, respond_json, respond_text};
+use crate::http::{
+    content_type_for, percent_encode, read_json, respond_json, respond_text, valid_server_url,
+    MAX_UPLOAD_BYTES,
+};
 use crate::store::{save_store, GenerateStore, HistoryEntry};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -23,13 +26,8 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let server = parsed
-        .get("server")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_owned();
-    if server.is_empty() {
+    let server_raw = parsed.get("server").and_then(Value::as_str).unwrap_or("");
+    if server_raw.trim().is_empty() {
         respond_json(
             request,
             400,
@@ -37,6 +35,14 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
         );
         return;
     }
+    let Some(server) = valid_server_url(server_raw) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "invalid `server` URL", "diagnostics": []}),
+        );
+        return;
+    };
     if let Err(e) = check_server_allowed(state, &server) {
         respond_json(request, 403, json!({"error": e, "diagnostics": []}));
         return;
@@ -172,16 +178,15 @@ pub(crate) fn handle_submit(mut request: Request, state: &State) {
         );
         return;
     }
-    let server = parsed
-        .get("server")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_owned();
-    if server.is_empty() {
+    let server_raw = parsed.get("server").and_then(Value::as_str).unwrap_or("");
+    if server_raw.trim().is_empty() {
         respond_json(request, 400, json!({"error": "missing `server`"}));
         return;
     }
+    let Some(server) = valid_server_url(server_raw) else {
+        respond_json(request, 400, json!({"error": "invalid `server` URL"}));
+        return;
+    };
     if let Err(e) = check_server_allowed(state, &server) {
         respond_json(request, 403, json!({"error": e}));
         return;
@@ -511,7 +516,7 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
         return;
     }
     let server = if !server_param.is_empty() {
-        if !(server_param.starts_with("http://") || server_param.starts_with("https://")) {
+        let Some(normalized) = valid_server_url(server_param) else {
             respond_text(
                 request,
                 400,
@@ -519,8 +524,8 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
                 "invalid server url",
             );
             return;
-        }
-        server_param.trim_end_matches('/').to_owned()
+        };
+        normalized
     } else {
         let found = {
             let jobs = state.jobs.lock().unwrap();
@@ -539,7 +544,8 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
         return;
     }
     let client = comfy_client(state, server);
-    match client.download_view(filename, subfolder, ty) {
+    // 上限無しダウンロードによるメモリ枯渇を防ぐ (動画出力も想定し 256 MiB)。
+    match client.download_view_limited(filename, subfolder, ty, MAX_UPLOAD_BYTES * 8) {
         Ok(bytes) => {
             let header =
                 Header::from_bytes(&b"Content-Type"[..], content_type_for(filename).as_bytes())

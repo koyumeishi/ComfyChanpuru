@@ -305,6 +305,45 @@ pub graph txt2img(prompt: str, seed: seed = random) -> Image {
 "#;
 
 #[test]
+fn exponential_helper_inlining_hits_expansion_budget() {
+    // 各ヘルパが前段を2回呼ぶと葉ノードは指数的に増える。
+    // 予算 (eval 回数 / ノード数) で CCP0404 に落とし、無制限に展開しないこと。
+    let schema = comfyc_schema::normalize_object_info(&json!({
+        "LoadImage": {
+            "input": { "required": { "image": ["COMBO", {"options": ["a.png"]}] } },
+            "output": ["IMAGE"], "output_name": ["IMAGE"]
+        },
+        "ImageSharpen": {
+            "input": { "required": {
+                "image": ["IMAGE", {}],
+                "sharpen_radius": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 10.0}]
+            }},
+            "output": ["IMAGE"], "output_name": ["IMAGE"]
+        }
+    }));
+    let mut src = String::from(
+        "use comfy.nodes as n;\n\
+         fn d0(img: Image) -> Image { n.ImageSharpen(image = img, sharpen_radius = 1.0) }\n",
+    );
+    for i in 1..=22 {
+        let prev = i - 1;
+        src.push_str(&format!(
+            "fn d{i}(img: Image) -> Image {{ let a = d{prev}(img = img); d{prev}(img = a) }}\n"
+        ));
+    }
+    src.push_str(
+        "pub graph g() -> Image { let img = n.LoadImage(image = \"a.png\"); d22(img = img) }\n",
+    );
+    let (file, parse_diags) = comfyc_syntax::parse_source(&src);
+    assert!(parse_diags.is_empty(), "source must parse: {parse_diags:?}");
+    let (_graph, diags) = lower_file(&file, &schema, None);
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0404"),
+        "exponential inlining must hit the expansion budget: {diags:?}"
+    );
+}
+
+#[test]
 fn lowers_txt2img_shape() {
     let (graph, diags) = lower(TXT2IMG);
     assert!(

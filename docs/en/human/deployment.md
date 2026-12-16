@@ -157,6 +157,17 @@ Both run `comfyc-web --host 0.0.0.0 --port 8765` as a non-root user with
 `COMFYC_USER_DIR=/data/comfyc`. Because the in-container bind is
 non-loopback, startup **requires** `COMFYC_API_TOKEN` (fail-closed).
 
+> **Token scope (important):** `COMFYC_API_TOKEN` authenticates only the
+> external REST API (`/api/ext/v1/*`). The editor/generate API (`/api/*`
+> used by the web UI) has no token authentication; it relies on the
+> loopback bind plus Host/Origin checks against browser-based attacks.
+> Keep the published port loopback-only (the compose default), or put an
+> authenticated reverse proxy in front before exposing the port to any
+> network you do not fully trust. `--restrict-fs` limits filesystem and
+> ComfyUI-server targets but is not a substitute for authentication.
+> Recipe widget plugins run as same-origin JavaScript — treat recipe
+> packs from untrusted sources as code.
+
 ### Quick start (compose)
 
 ```sh
@@ -164,15 +175,21 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # or put it in .env
 docker compose up -d
 ```
 
-`compose.yaml` uses `ghcr.io/koyumeishi/comfy-chanpuru-web:latest`, mounts
-a named volume at `/data/comfyc`, publishes `127.0.0.1:8765`, and points
+`compose.yaml` pins the beta image tag (`0.1.0-beta.1`; `latest` tracks the
+main branch, not releases), mounts a named volume at `/data/comfyc`,
+publishes `127.0.0.1:8765` (loopback on the host), and points
 `COMFYC_COMFY_SERVER` at `host.docker.internal:8188` (your ComfyUI on the
 host — ComfyUI itself is not containerized here because it needs your
-GPU and models). Override any directory with `COMFYC_*_DIR` env vars;
-the bundled `./recipes` tree is mounted read-only over the image copy.
+GPU and models). Override any directory with `COMFYC_*_DIR` env vars.
+The recipes bundled in the image are used as-is; to use your own tree,
+mount it read-only over `/app/recipes` (see the commented lines in
+`compose.yaml`; the path must exist before `docker compose up`).
 
 Publishing on all interfaces: change the port mapping to `"8765:8765"`.
-The token requirement still applies.
+Note the token-scope warning above: this exposes the unauthenticated
+editor API to your network — use an authenticated reverse proxy.
+When publishing beyond loopback, pass `--allowed-host <your-hostname>`
+if you access the UI by a non-loopback hostname (Host check).
 
 ### Building from source
 
@@ -188,10 +205,13 @@ docker run --rm -p 127.0.0.1:8765:8765 \
 ### GHCR distribution image
 
 `.github/workflows/container.yml` builds static musl binaries, stages
-them into `dist/docker/`, builds `Dockerfile.distroless`, and pushes
+them into `dist/docker/`, builds `Dockerfile.distroless`, smoke-tests the
+loaded image (health check + page fetch) and only then pushes
 `ghcr.io/koyumeishi/comfy-chanpuru-web` with semver/`latest` tags and
-build-provenance attestations. The source `Dockerfile` is also built and
-smoke-tested (health check + page fetch) on every run.
+build-provenance attestations (`latest` tracks the default branch; release
+versions are the exact semver tags). The source `Dockerfile` is also built
+and smoke-tested on every run. The distroless image bundles `comfyc`,
+`comfyc-lsp`, the recipe tree, license texts/SBOM, and the fixture schema.
 
 ## 4. GitHub Pages: browser-only editor (WASM)
 

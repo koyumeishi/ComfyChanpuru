@@ -155,6 +155,15 @@ CLI も同じフラグを受ける (グローバル `--mxc` / `--mxc-fallback`�
 `COMFYC_USER_DIR=/data/comfyc` を使う。コンテナ内 bind は非 loopback の
 ため、起動には `COMFYC_API_TOKEN` が必須 (fail-closed)。
 
+> **トークンの適用範囲 (重要):** `COMFYC_API_TOKEN` が認証するのは外部
+> REST API (`/api/ext/v1/*`) のみ。エディタ/generate API (`/api/*`) には
+> トークン認証が無く、loopback bind とブラウザ経由攻撃に対する
+> Host/Origin チェックに頼る。公開ポートは loopback のみに保つか (compose
+> の既定)、ネットワークへ露出する場合は認証付きリバースプロキシを前段に
+> 置くこと。`--restrict-fs` はファイルと ComfyUI サーバの対象を絞るもので
+> 認証の代替にはならない。recipe の widget プラグインは同一オリジン JS
+> として実行されるため、信頼できない recipe パックはコードとして扱うこと。
+
 ### クイックスタート (compose)
 
 ```sh
@@ -162,16 +171,22 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # または .env に書く
 docker compose up -d
 ```
 
-`compose.yaml` は `ghcr.io/koyumeishi/comfy-chanpuru-web:latest` を使い、
+`compose.yaml` は beta の正確なタグ (`0.1.0-beta.1`。`latest` は main ブランチを
+追う浮動タグでありリリースではない) を使い、
 `/data/comfyc` に名前付きボリュームをマウントし、ポートを
-`127.0.0.1:8765` へ公開し、`COMFYC_COMFY_SERVER` を
+`127.0.0.1:8765` (ホスト側 loopback) へ公開し、`COMFYC_COMFY_SERVER` を
 `host.docker.internal:8188` (ホスト上の ComfyUI。ComfyUI 自体は
 GPU とモデルが必要なためここではコンテナ化しない) に向ける。
-各ディレクトリは `COMFYC_*_DIR` 環境変数で上書きでき、同梱の
-`./recipes` ツリーはイメージ内のコピーへ読み取り専用で重ねられる。
+各ディレクトリは `COMFYC_*_DIR` 環境変数で上書きできる。recipe はイメージ
+同梱のものをそのまま使う。自分のツリーを使う場合は `/app/recipes` に
+読み取り専用で重ねる (`compose.yaml` のコメント行参照。`docker compose up`
+前にパスが存在する必要がある)。
 
 全インターフェースへ公開する場合はポートマッピングを `"8765:8765"`
-にする (トークン必須はそのまま)。
+にする。上記のトークン適用範囲の警告に注意: 認証の無いエディタ API を
+ネットワークに露出させることになるため、認証付きリバースプロキシを使うこと。
+loopback 以外のホスト名で UI にアクセスする場合は
+`--allowed-host <ホスト名>` を渡すこと (Host チェック対策)。
 
 ### ソースからビルド
 
@@ -187,11 +202,14 @@ docker run --rm -p 127.0.0.1:8765:8765 \
 ### GHCR 配布イメージ
 
 `.github/workflows/container.yml` が静的 musl バイナリをビルドして
-`dist/docker/` に揃え、`Dockerfile.distroless` でイメージ化し、
+`dist/docker/` に揃え、`Dockerfile.distroless` でイメージ化し、ロードした
+イメージをスモークテスト (healthz + ページ取得) してから
 `ghcr.io/koyumeishi/comfy-chanpuru-web` へ semver/`latest` タグと
-ビルドプロビナンス attestation 付きでプッシュする。ソース版
-`Dockerfile` も毎回ビルドとスモークテスト (healthz + ページ取得) を
-行う。
+ビルドプロビナンス attestation 付きでプッシュする (`latest` は既定
+ブランチを追い、リリース版は正確な semver タグ)。ソース版
+`Dockerfile` も毎回ビルドとスモークテストを行う。Distroless イメージには
+`comfyc`、`comfyc-lsp`、recipe ツリー、ライセンス全文集/SBOM、
+フィクスチャスキーマが同梱される。
 
 ## 4. GitHub Pages: ブラウザ完結のエディタ (WASM)
 

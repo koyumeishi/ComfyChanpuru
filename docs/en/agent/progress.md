@@ -1,7 +1,8 @@
 # ComfyChanpuru Progress Summary
 
 > Last updated: 2026-12-16 (fixed directories + access policy/MXC + Docker/GHCR + GitHub Pages WASM editor. Former name ComfyFlow / `.cfl` / `cfl`)
-> See [`design/01-language.md`](design/01-language.md) for the language specification,
+> The normative language specification is [`../reference/`](../reference/README.md);
+> see [`design/01-language.md`](design/01-language.md) for the v1 design history
 > and [`design/07-roadmap.md`](design/07-roadmap.md) for the roadmap.
 
 ## Project Overview
@@ -41,6 +42,7 @@ to `prompt.json` / `workflow.json` / `recipe.json`.
 | `comfyc-project` | loading and composing multi-file projects (module resolution, `pub` visibility) |
 | `comfyc-dirs` | fixed directory resolution (OS-standard defaults, env/config overrides) + access policy + optional MXC layer |
 | `comfyc-wasm` | compiler as a dependency-free WebAssembly module for the GitHub Pages editor (`webapp/`) |
+| `comfyc-licenses` | third-party license collection for binary distribution (THIRD_PARTY_LICENSES.txt / licenses.json / CycloneDX SBOM; see licensing doc) |
 
 Fixtures:
 
@@ -57,7 +59,7 @@ Fixtures:
 - Ran a classical processing graph on real ComfyUI (CPU, embeddable Python) and
   confirmed an exact match in the 32x32 output and workflow.json shape (blocker A resolved).
 - Confirmed WebSocket progress display for `comfyc run` on a real server (falls back to history polling when the connection fails).
-- All workspace tests pass (`cargo test --workspace`, 219 tests).
+- All workspace tests pass (`cargo test --workspace`, 368 tests as of the 0.1.0-beta.1 freeze; recount from the `test result` lines).
 
 ## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
 
@@ -213,12 +215,15 @@ embed a build-free single HTML file in the Rust binary and serve it).
   (`python_module`, retained in comfyc-schema) / Flat.
   Completion while typing shares `comfyc-lsp` `features` as a library, and
   `/api/completion` returns candidates with the same logic as the LSP.
-- Samples are the 4 files in `examples/` (classical_upscale / txt2img / img2img /
-  helpers), served via `/api/samples` and readable from the editor's Samples menu.
-  Whether all samples compile is guaranteed by integration tests.
+- Samples are the 11 top-level files in `examples/` (classical_upscale / txt2img /
+  img2img / helpers / recipe_* / ui_showcase / custom_widget / batch_list), plus the
+  `multi_file/` and `shared_lib/` trees covered by CLI integration tests. The 11
+  top-level samples are served via `/api/samples`, readable from the editor's Samples
+  menu, and whether all of them compile is guaranteed by integration tests (the web
+  test asserts the explicit expected list).
 - Conditions for turning a graph into a generate form are documented in the Web UI section of the README
   (being a declared parameter, having a use site feeding a widget input,
-  declaring `Raw<str>` for enum widgets, etc.).
+  declaring `DynamicEnum` for enum widgets, etc.).
 
 ## Web Editor / generate Improvements (added 2026-12-10)
 
@@ -719,9 +724,10 @@ sections 2.4/4.0. No backward compatibility because unreleased.
 
 - Ran `git init` on 2026-12-09 (branch `main`).
 - Commit changes in small units (schema / type checking / tests / documentation, etc.).
-- `.gitignore` excludes `tmp/` and `target/`. Build output uses the project-dedicated
-  `C:\comfyc-target` (`.cargo/config.toml`).
-  Cache at old `C:\cfl-target` will no longer be used (deletable if unnecessary).
+- `.gitignore` excludes `tmp/` and `target/`. Build output goes to Cargo's
+  standard `target/` directory (`.cargo/config.toml` sets nothing; see README
+  Development). An old `C:\comfyc-target` / `C:\cfl-target` cache, if present,
+  is no longer used and can be deleted.
 - Line endings are unified to LF via `.gitattributes`.
 
 

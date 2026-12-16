@@ -1,7 +1,8 @@
 # ComfyChanpuru 進捗まとめ
 
 > 最終更新: 2026-12-16（固定ディレクトリ＋アクセス制限/MXC＋Docker/GHCR＋GitHub Pages WASM エディタ。旧称ComfyFlow / `.cfl` / `cfl`）
-> 言語仕様は [`design/01-language.md`](design/01-language.md)、
+> 規範となる言語仕様は [`../reference/`](../reference/README.md)、
+> v1 の設計履歴は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
 ## プロジェクト概要
@@ -40,6 +41,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性） |
 | `comfyc-dirs` | 固定ディレクトリ解決（OS 標準既定・環境変数/config 上書き）＋アクセスポリシー＋任意の MXC レイヤー |
 | `comfyc-wasm` | GitHub Pages エディタ (`webapp/`) 向けの依存ゼロ WebAssembly モジュール |
+| `comfyc-licenses` | バイナリ配布用サードパーティライセンス収集（THIRD_PARTY_LICENSES.txt / licenses.json / CycloneDX SBOM。ライセンス文書参照） |
 
 フィクスチャ:
 
@@ -55,7 +57,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - 実 ComfyUI（CPU、embeddable Python）で古典的処理グラフを実行し、
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
-- ワークスペース全体テストが通過する（`cargo test --workspace`、219 テスト）。
+- ワークスペース全体テストが通過する（`cargo test --workspace`、0.1.0-beta.1 フリーズ時点で 368 テスト。`test result` 行から再集計可能）。
 
 ## 固定ディレクトリ・アクセス制限・コンテナ・WASM エディタ（2026-12-16）
 
@@ -212,12 +214,14 @@ Round 29 では、実在 workflow フィクスチャ 15 件
   （`python_module`、comfyc-schema で保持）/ Flat のツリー切替対応。
   入力中の補完は `comfyc-lsp` の `features` を lib 化して共有し、
   `/api/completion` 経由で LSP と同一ロジックの候補を出す。
-- サンプルは `examples/` の 4 本（classical_upscale / txt2img / img2img /
-  helpers）を `/api/samples` で配信し、エディタの Samples メニューから読める。
-  全サンプルのコンパイル可否は統合テストで担保する。
+- サンプルは `examples/` のトップレベル 11 本（classical_upscale / txt2img /
+  img2img / helpers / recipe_* / ui_showcase / custom_widget / batch_list）と、
+  CLI 統合テストで担保する `multi_file/`・`shared_lib/` ツリー。
+  11 本は `/api/samples` で配信され、エディタの Samples メニューから読める。
+  全サンプルのコンパイル可否は統合テスト（明示リストの検証を含む）で担保する。
 - generate フォーム化の条件は README の Web UI 節に明記した
   （宣言パラメータであること、widget 入力への使用箇所があること、
-  列挙 widget へは `Raw<str>` 宣言、等）。
+  列挙 widget へは `DynamicEnum` 宣言、等）。
 
 ## Web エディタ / generate 改善（2026-12-10 追加）
 
@@ -782,9 +786,9 @@ widget 入力の拡充として、固定種別に無いコントロールを JS 
 
 - 2026-12-09 に `git init`（ブランチ `main`）。
 - 変更は小さく区切ってコミットする（スキーマ / 型検査 / テスト / ドキュメント等）。
-- `.gitignore` で `tmp/` と `target/` を除外。ビルド出力はプロジェクト専用
-  `C:\comfyc-target`（`.cargo/config.toml`）を使う。
-  旧 `C:\cfl-target` のキャッシュは使われなくなる（不要なら削除可）。
+- `.gitignore` で `tmp/` と `target/` を除外。ビルド出力は Cargo 標準の
+  `target/`（`.cargo/config.toml` は何も設定しない。README 開発節参照）。
+  旧 `C:\comfyc-target` / `C:\cfl-target` のキャッシュがあれば使われなくなる（削除可）。
 - 行末は `.gitattributes` で LF に統一する。
 ## ドキュメント再編と多言語化（2026-12-16 追加）
 

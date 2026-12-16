@@ -562,8 +562,12 @@ fn maybe_mxc_wrap(args: &Args, dirs: &comfyc_dirs::Dirs) {
         }
         servers.extend(args.allow_server.iter().cloned());
         if let Some(env_allow) = ext_api::env_nonempty("COMFYC_ALLOW_SERVER") {
-            for part in std::env::split_paths(&env_allow) {
-                servers.push(part.to_string_lossy().into_owned());
+            // URLs, not paths: split on ';' / ',' (see ExtConfig::from_args).
+            for part in env_allow.split([';', ',']) {
+                let part = part.trim();
+                if !part.is_empty() {
+                    servers.push(part.to_owned());
+                }
             }
         }
         let mut extra_read: Vec<PathBuf> = Vec::new();
@@ -917,11 +921,61 @@ mod jobs;
 mod recipes;
 mod store;
 
-use http::{percent_decode, respond_text};
+use http::{percent_decode, request_header, respond_json, respond_text};
 
 // ---------------------------------------------------------------------------
 // ルーティング
 // ---------------------------------------------------------------------------
+
+/// エディタ/generate API 向けのブラウザ経由攻撃対策 (B1)。
+///
+/// エディタ API 自体には認証が無い (ローカルツール前提) ため、
+/// - Host ヘッダが loopback / `--allowed-host` のいずれでもなければ拒否
+///   (DNS リバインディング対策)
+/// - 非 GET で Origin がありリクエスト Host と一致しなければ拒否
+///   (クロスオリジン POST / CSRF 対策。Origin 無しは非ブラウザに許容)
+/// を課す。`/api/ext/v1/*` は ext 側の `authorize` が処理するため対象外。
+/// 本物の認証が必要な配置 (非 loopback 公開) ではリバースプロキシ等で
+/// 認証すること。トークンは ext API の保護でありエディタ API を守らない。
+fn editor_request_guard(request: &Request, state: &State, path: &str) -> Option<String> {
+    if path.starts_with("/api/ext/") || path == "/healthz" {
+        return None;
+    }
+    let host_hdr = request_header(request, "Host");
+    if let Some(host) = &host_hdr {
+        let h = ext_api::host_part(host).to_ascii_lowercase();
+        let allowed = ext_api::is_loopback_host(&h)
+            || state
+                .ext
+                .allowed_hosts
+                .iter()
+                .any(|a| a.to_ascii_lowercase() == h);
+        if !allowed {
+            return Some(format!(
+                "Host not allowed: {host} (pass --allowed-host <host> to permit this hostname)"
+            ));
+        }
+    }
+    let method = request.method().clone();
+    if method != Method::Get {
+        if let Some(origin) = request_header(request, "Origin") {
+            // ポートまで含めた authority の完全一致を要求する
+            // (ホスト名だけの比較では別ポートのローカルページを許してしまう)。
+            let oauth = origin
+                .split_once("://")
+                .map(|(_, rest)| rest.split('/').next().unwrap_or("").to_ascii_lowercase())
+                .unwrap_or_default();
+            let rauth = host_hdr
+                .as_deref()
+                .map(|h| h.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if oauth.is_empty() || oauth != rauth {
+                return Some("cross-origin request denied".to_owned());
+            }
+        }
+    }
+    None
+}
 
 fn handle(request: Request, state: &State) {
     let method = request.method().clone();
@@ -930,6 +984,11 @@ fn handle(request: Request, state: &State) {
         Some((p, q)) => (p.to_owned(), q.to_owned()),
         None => (url.clone(), String::new()),
     };
+    if let Some(err) = editor_request_guard(&request, state, &path) {
+        use serde_json::json;
+        respond_json(request, 403, json!({"error": err}));
+        return;
+    }
     match (method, path.as_str()) {
         (Method::Get, "/") | (Method::Get, "/editor") => {
             respond_text(request, 200, "text/html; charset=utf-8", editor_html());

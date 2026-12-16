@@ -402,18 +402,15 @@ pub(crate) fn input_files_from_object_info(v: &Value, kind: &str) -> Vec<String>
 /// generate フォームのファイル系パラメータ (enum / str) の選択肢を最新化するために使う。
 pub(crate) fn handle_input_files(request: Request, query: &str, state: &State) {
     let params = query_params(query);
-    let server = params
-        .get("server")
-        .map(|s| s.trim().trim_end_matches('/').to_owned())
-        .unwrap_or_default();
-    if server.is_empty() {
+    let server_raw = params.get("server").map(|s| s.as_str()).unwrap_or("");
+    if server_raw.trim().is_empty() {
         respond_json(request, 400, json!({"error": "missing `server`"}));
         return;
     }
-    if !(server.starts_with("http://") || server.starts_with("https://")) {
+    let Some(server) = valid_server_url(server_raw) else {
         respond_json(request, 400, json!({"error": "invalid server url"}));
         return;
-    }
+    };
     if let Err(e) = check_server_allowed(state, &server) {
         respond_json(request, 403, json!({"error": e}));
         return;

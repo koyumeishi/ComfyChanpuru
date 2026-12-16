@@ -63,6 +63,11 @@ impl From<CycleError> for EmitError {
 pub const SOURCE_FORMAT: &str = "comfyc-source/1";
 
 /// recipe の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
+///
+/// これは生成物 (recipe / workflow) の**フォーマット版**であり、バイナリの
+/// リリース版 (workspace package version、例: `0.1.0-beta.1`) とは独立。
+/// フォーマット互換性が変わるときにだけ上げること (版表記だけ変えても
+/// 消費者には意味が無いため、リリースのたびに追随させない)。
 pub const COMFYC_VERSION: &str = "0.1.0";
 
 /// 複数ファイルプロジェクトの依存モジュール1件分の同梱情報。

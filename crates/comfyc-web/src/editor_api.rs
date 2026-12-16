@@ -30,12 +30,21 @@ pub(crate) fn handle_schema_info(request: Request, state: &State) {
     }
 }
 
-/// `GET /api/comfy-headers` — ComfyUI へ付加するカスタムヘッダ設定 (Settings 用)。
-pub(crate) fn handle_comfy_headers_get(request: Request, state: &State) {
-    let headers: Vec<Value> = comfy_headers_snapshot(state)
+/// ヘッダ値を API 応答で伏せるためのマスク。POST でこの値が返ってきたら
+/// 既存値を保持する (設定画面の保存し直しで秘密がクリアされないため)。
+const HEADER_VALUE_MASK: &str = "***";
+
+fn masked_headers_json(headers: &[(String, String)]) -> Vec<Value> {
+    headers
         .iter()
-        .map(|(name, value)| json!({"name": name, "value": value}))
-        .collect();
+        .map(|(name, _)| json!({"name": name, "value": HEADER_VALUE_MASK}))
+        .collect()
+}
+
+/// `GET /api/comfy-headers` — ComfyUI へ付加するカスタムヘッダ設定 (Settings 用)。
+/// 値は秘密情報を含み得るため伏せて返す (`value` は `"***"`)。
+pub(crate) fn handle_comfy_headers_get(request: Request, state: &State) {
+    let headers = masked_headers_json(&comfy_headers_snapshot(state));
     respond_json(request, 200, json!({"headers": headers}));
 }
 
@@ -73,6 +82,19 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
             return;
         }
     }
+    // GET のマスク `"***"` をそのまま保存し直した場合、既存値を保持する
+    // (マスクしたまま実値を上書きして消してしまわないため)。
+    let existing = comfy_headers_snapshot(state);
+    for (name, value) in raw.iter_mut() {
+        if value.trim() == HEADER_VALUE_MASK {
+            if let Some((_, ev)) = existing
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+            {
+                *value = ev.clone();
+            }
+        }
+    }
     let validated = match validate_comfy_headers(&raw) {
         Ok(v) => v,
         Err(e) => {
@@ -84,10 +106,7 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
     if let Some(user_dir) = user_dir_snapshot(state) {
         store_comfy_headers(&user_dir, &validated);
     }
-    let headers: Vec<Value> = validated
-        .iter()
-        .map(|(name, value)| json!({"name": name, "value": value}))
-        .collect();
+    let headers = masked_headers_json(&validated);
     respond_json(request, 200, json!({"headers": headers}));
 }
 
@@ -108,6 +127,20 @@ pub(crate) fn handle_backend_status(request: Request, query: &str, state: &State
             200,
             json!({"connected": false, "error": "missing `server`"}),
         );
+        return;
+    }
+    // パス/クエリ注入とポリシー外サーバへの接続を防ぐ (B3)。
+    // 応答は常に 200 のまま、`connected: false` で理由を返す契約を維持する。
+    let Some(server) = crate::http::valid_server_url(&server) else {
+        respond_json(
+            request,
+            200,
+            json!({"connected": false, "error": "invalid `server` URL"}),
+        );
+        return;
+    };
+    if let Err(e) = check_server_allowed(state, &server) {
+        respond_json(request, 200, json!({"connected": false, "error": e}));
         return;
     }
     let url = format!("{server}/system_stats");
@@ -182,13 +215,8 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
             return;
         }
     };
-    let server = parsed
-        .get("server")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_owned();
-    if server.is_empty() {
+    let server_raw = parsed.get("server").and_then(Value::as_str).unwrap_or("");
+    if server_raw.trim().is_empty() {
         respond_json(
             request,
             400,
@@ -196,6 +224,14 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
         );
         return;
     }
+    let Some(server) = crate::http::valid_server_url(server_raw) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "invalid `server` URL", "loaded": false}),
+        );
+        return;
+    };
     if let Err(e) = check_server_allowed(state, &server) {
         respond_json(request, 403, json!({"error": e, "loaded": false}));
         return;

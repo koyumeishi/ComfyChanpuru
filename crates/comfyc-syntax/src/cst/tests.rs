@@ -76,6 +76,41 @@ fn cst_error_input_still_builds_tree() {
 }
 
 #[test]
+fn deeply_nested_input_is_ccp0109_not_a_stack_overflow() {
+    // 括弧ネスト / 単項チェーン / 二項チェーンのいずれも CCP0109 で落とす。
+    let cases: Vec<String> = vec![
+        format!(
+            "pub graph g() -> int {{ {}1{} }}",
+            "(".repeat(300),
+            ")".repeat(300)
+        ),
+        format!(
+            "pub graph g() -> bool {{ let x = {}true; x }}",
+            "!".repeat(300)
+        ),
+        format!(
+            "pub graph g() -> int {{ let x = {}; x }}",
+            (0..300).map(|_| "1 +").collect::<String>() + "1"
+        ),
+    ];
+    for src in cases {
+        let (_file, diags) = crate::parse_source(&src);
+        assert!(
+            diags.iter().any(|d| d.code == "CCP0109"),
+            "expected CCP0109 for deep input, got {diags:?}"
+        );
+    }
+    // 適度な深さは従来どおり受理される。
+    let ok = format!(
+        "pub graph g() -> int {{ let x = {}1{}; x }}",
+        "(".repeat(50),
+        ")".repeat(50)
+    );
+    let (_f, diags) = crate::parse_source(&ok);
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
 fn cst_significant_tokens_match_lexer() {
     let (node, _diags) = root(SAMPLE);
     let cst_count = node

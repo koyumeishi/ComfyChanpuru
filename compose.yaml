@@ -15,7 +15,9 @@
 
 services:
   comfy-chanpuru-web:
-    image: ghcr.io/koyumeishi/comfy-chanpuru-web:latest
+    # Pinned to the beta release (no floating tag: `latest` tracks the
+    # main branch, not releases — see container.yml metadata rules).
+    image: ghcr.io/koyumeishi/comfy-chanpuru-web:0.1.0-beta.1
     # Local/source build alternatives:
     # build:
     #   context: .
@@ -38,9 +40,10 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - comfy-data:/data/comfyc
-      # Bundled recipes are already in the image; mount your own tree
-      # read-only over it if you keep recipes in the working directory.
-      - ./recipes:/app/recipes:ro
+      # Bundled recipes are already in the image at /app/recipes.
+      # To use your own recipe tree instead, uncomment (path must exist
+      # and contain your .chanpuru recipes before `docker compose up`):
+      # - ./recipes:/app/recipes:ro
 
 volumes:
   comfy-data:

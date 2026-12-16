@@ -57,7 +57,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: musl-container
+      # ring (cc-rs) needs a musl C compiler; ubuntu-latest runners do not
+      # ship x86_64-linux-musl-gcc, so install musl-tools and point cc-rs
+      # at musl-gcc via CC_<target> (previous runs failed in ring's build).
+      - name: Install musl C compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          musl-gcc --version
       - name: Build static musl binaries
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
         run: |
           cargo build --locked --release --target x86_64-unknown-linux-musl \
             -p comfyc-cli -p comfyc-lsp -p comfyc-web
@@ -65,7 +75,10 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/comfyc dist/docker/comfyc
           cp target/x86_64-unknown-linux-musl/release/comfyc-lsp dist/docker/comfyc-lsp
           cp target/x86_64-unknown-linux-musl/release/comfyc-web dist/docker/comfyc-web
-          file dist/docker/comfyc-web
+          # The distroless runtime has no libc/loader, so a dynamic binary
+          # must fail here rather than at container start.
+          file dist/docker/comfyc-web | tee /tmp/file-out
+          grep -q "statically linked" /tmp/file-out
           dist/docker/comfyc-web --version
       - uses: actions/upload-artifact@v4
         with:
@@ -84,10 +97,16 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
           name: musl-binaries
           path: dist/docker
+      # License texts bundled into the image (Dockerfile.distroless).
+      - name: Collect third-party licenses (musl, strict)
+        run: |
+          cargo run -q --locked -p comfyc-licenses -- \
+            --target x86_64-unknown-linux-musl --out-dir dist/licenses --strict
       - uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
@@ -107,6 +126,40 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=main,enable={{is_default_branch}}
             type=sha,prefix=sha-,format=short
+      # Build + smoke-test locally first; only a passing image is pushed
+      # (the second build-push is a cache hit re-tagging the same layers).
+      - name: Build Distroless image (for smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.distroless
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: comfy-chanpuru-web:distroless-ci
+          cache-from: type=gha,scope=distroless
+          cache-to: type=gha,mode=max,scope=distroless
+      - name: Smoke test Distroless image (healthz + editor page)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name comfyc-web-distroless-ci \
+            -e COMFYC_API_TOKEN=ci-smoke-token \
+            -p 127.0.0.1:8765:8765 \
+            comfy-chanpuru-web:distroless-ci
+          trap 'docker logs comfyc-web-distroless-ci || true; docker rm -f comfyc-web-distroless-ci || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS http://127.0.0.1:8765/ -o /tmp/editor.html
+          grep -q 'id="source"' /tmp/editor.html
+          curl -fsS http://127.0.0.1:8765/generate -o /tmp/generate.html
+          grep -q 'recipeFile' /tmp/generate.html
+          echo "distroless smoke test ok"
       - name: Build (and push) Distroless image
         uses: docker/build-push-action@v6
         with:
@@ -153,6 +206,11 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8765/healthz
-          curl -fsS http://127.0.0.1:8765/ | grep -q 'id="source"'
-          curl -fsS http://127.0.0.1:8765/generate | grep -q 'recipeFile'
+          # Download to files before grep: piping curl into `grep -q` makes
+          # grep exit on first match, curl then dies with write error (23)
+          # and pipefail fails the step (observed on 2026-12-16 CI).
+          curl -fsS http://127.0.0.1:8765/ -o /tmp/editor.html
+          grep -q 'id="source"' /tmp/editor.html
+          curl -fsS http://127.0.0.1:8765/generate -o /tmp/generate.html
+          grep -q 'recipeFile' /tmp/generate.html
           echo "smoke test ok"

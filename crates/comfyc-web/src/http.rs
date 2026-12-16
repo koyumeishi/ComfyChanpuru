@@ -1,16 +1,26 @@
 use serde_json::Value;
 use tiny_http::{Header, Request, Response};
 
+/// JSON/テキスト系リクエストボディの上限 (32 MiB)。
+/// object_info のアップロード (数 MB 級) は収まるが、無制限読みによる
+/// メモリ枯渇 (M1) は防ぐ。バイナリのアップロードは MAX_UPLOAD_BYTES。
+pub(crate) const MAX_JSON_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 pub(crate) fn read_body(request: &mut Request) -> Result<String, ()> {
-    let mut body = String::new();
-    request
-        .as_reader()
-        .read_to_string(&mut body)
-        .map_err(|_| ())?;
-    Ok(body)
+    let bytes = read_bytes(request, MAX_JSON_BODY_BYTES).map_err(|_| ())?;
+    String::from_utf8(bytes).map_err(|_| ())
 }
 
 pub(crate) fn read_json(request: &mut Request) -> Result<Value, String> {
+    // Content-Type が明示されている場合は application/json を要求する。
+    // これにより text/plain 等の単純リクエストによるクロスオリジン POST
+    // (いわゆる CSRF の単純リクエスト) を弾ける (ヘッダ無しは非ブラウザ
+    // クライアント向けに許容)。
+    if let Some(ct) = request_header(request, "Content-Type") {
+        if !ct.to_ascii_lowercase().starts_with("application/json") {
+            return Err("request body must be application/json".to_owned());
+        }
+    }
     let body = read_body(request).map_err(|_| "failed to read request body".to_owned())?;
     serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
 }
@@ -51,17 +61,29 @@ pub(crate) fn read_bytes(request: &mut Request, limit: usize) -> Result<Vec<u8>,
     Ok(buf)
 }
 
-/// server クエリ値の検証 (http/https のみ。handle_input_files と同規則)。
-pub(crate) fn valid_server_url(raw: &str) -> Option<String> {
+/// ComfyUI サーバ URL の正規化 (origin のみ)。
+/// userinfo / query / fragment / path を拒否する。入口ごとの検証のばらつきが
+/// SSRF (パス・クエリ注入) の温床だったため (B3)、ext API と同じ規則に統一する。
+/// `ext_api::normalize_server` はこれへ委譲する。
+pub(crate) fn normalize_server_url(raw: &str) -> Option<String> {
     let server = raw.trim().trim_end_matches('/').to_owned();
-    if server.is_empty() {
+    let rest = server
+        .strip_prefix("http://")
+        .or_else(|| server.strip_prefix("https://"))?;
+    if rest.is_empty() || rest.contains('@') || rest.contains('?') || rest.contains('#') {
         return None;
     }
-    if server.starts_with("http://") || server.starts_with("https://") {
-        Some(server)
-    } else {
-        None
+    // path は `/` のみ許可 (末尾の `/` は除去済みなので実質空であること)。
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || rest.len() != authority.len() {
+        return None;
     }
+    Some(server)
+}
+
+/// server クエリ値の検証 (origin のみ許可。`normalize_server_url` と同じ)。
+pub(crate) fn valid_server_url(raw: &str) -> Option<String> {
+    normalize_server_url(raw)
 }
 
 pub(crate) fn respond_text(request: Request, status: u16, content_type: &str, body: &str) {

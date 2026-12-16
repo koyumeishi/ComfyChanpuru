@@ -58,7 +58,7 @@ Compile and make it runnable:
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
   --schema docs/fixtures/object_info.json --workflow --recipe
-cargo run -p comfyc-cli -- run examples/classical_upscale.prompt.json --server http://127.0.0.1:8188
+cargo run -p comfyc-cli -- run examples/classical_upscale.chanpuru --server http://127.0.0.1:8188
 ```
 
 ## 2. Making parameters holes

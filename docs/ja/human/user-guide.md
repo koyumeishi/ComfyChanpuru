@@ -450,7 +450,9 @@ pub graph app(factor: float = 2.0) -> Image {
   プロンプトは `a cute cat sitting on a windowsill, looking outside, soft light, digital illustration`、
   生成には約 107 秒かかりました
 - Web 画面は `comfyc-web`（v0.0.1 系ビルド）を上記スキーマと
-  上記の txt2img recipe で起動して撮影（図 1・4・5）
+  上記の txt2img recipe で起動して撮影（図 1・4・5）。
+  なお撮影は英語既定 UI（EN/JA セレクタ）より前のもので、画面上の表記が
+  日本語のままの場合がある。レイアウト・動作は変わっていない（再撮影は今後の課題）。
 - 図 2 は ComfyUI のジョブキューを拡大した切り出しです（実行結果のパネル部分）。
   図 3 は入力・出力 PNG を表示用に最近傍拡大し並べたもので、原寸は 16×16 → 32×32 です
 

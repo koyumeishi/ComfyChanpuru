@@ -439,7 +439,10 @@ All figures in this guide were captured in a real environment. The conditions fo
   The prompt was `a cute cat sitting on a windowsill, looking outside, soft light, digital illustration`,
   and generation took about 107 seconds
 - The Web screens were captured by launching `comfyc-web` (a v0.0.1-series build) with the above schema and
-  the above txt2img recipe (Figures 1, 4, and 5)
+  the above txt2img recipe (Figures 1, 4, and 5).
+  Note: the captures predate the English-default UI (EN/JA selector); labels in the
+  screenshots may be in Japanese while the current UI defaults to English.
+  Layout and behavior are otherwise unchanged; re-capturing is a future task.
 - Figure 2 is an enlarged crop of ComfyUI's job queue (the run-results panel).
   Figure 3 shows the input and output PNGs enlarged with nearest-neighbor for display and placed side by side; the original sizes are 16×16 → 32×32
 

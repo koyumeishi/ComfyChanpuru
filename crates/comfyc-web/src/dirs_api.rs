@@ -108,6 +108,30 @@ pub(crate) fn handle_post_dirs(mut request: Request, state: &State) {
         respond_json(request, 200, dirs_json(state));
         return;
     }
+    // 制限モード時は、新しい保存先が「現在のポリシー内」にあることだけを
+    // 許可する。チェック無しだと設定自体でポリシーを自己拡張できてしまう
+    // (B4: /api/dirs 経由の restrict-fs バイパス)。判定は適用前の
+    // 現在のポリシーに対して行い、ポリシー外は 403 で何も変更しない。
+    if state.restrict_fs {
+        let policy = current_policy(state);
+        for (cfg_key, new_val) in &updates {
+            let Some(val) = new_val else { continue };
+            let p = PathBuf::from(val);
+            let check = if *cfg_key == "libDir" {
+                policy.check_read(&p)
+            } else {
+                policy.check_write(&p)
+            };
+            if let Err(e) = check {
+                respond_json(
+                    request,
+                    403,
+                    json!({"error": format!("access policy denied relocating {cfg_key}: {e}")}),
+                );
+                return;
+            }
+        }
+    }
     comfyc_dirs::update_config(&user_dir, &updates);
     // 解決し直す (環境変数/引数が勝っていればそちらが維持される)。
     // 現在のメモリ上の値を overrides として引き継ぐと config 変更が

@@ -1,11 +1,13 @@
-# Build context exclusions (the distroless build needs dist/docker/).
+# Build context exclusions (the distroless build needs dist/docker/
+# and the generated dist/licenses/).
+# NOTE: keep `dist/licenses` out of this list — Dockerfile.distroless
+# COPYs the license texts from the build context.
 .git
 .github
 target
 **/target
 .comfyc-web
 tmp
-dist/licenses
 docs/assets
 *.log
 .env

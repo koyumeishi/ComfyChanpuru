@@ -80,20 +80,9 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
 }
 
 /// ComfyUI サーバ URL の正規化。userinfo / query / fragment / path を拒否する。
+/// 実体は `crate::http::normalize_server_url` (editor API と共有する)。
 fn normalize_server(raw: &str) -> Option<String> {
-    let server = raw.trim().trim_end_matches('/').to_owned();
-    let rest = server
-        .strip_prefix("http://")
-        .or_else(|| server.strip_prefix("https://"))?;
-    if rest.is_empty() || rest.contains('@') || rest.contains('?') || rest.contains('#') {
-        return None;
-    }
-    // path は `/` のみ許可 (末尾の `/` は除去済みなので実質空であること)。
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || rest.len() != authority.len() {
-        return None;
-    }
-    Some(server)
+    crate::http::normalize_server_url(raw)
 }
 
 impl ExtConfig {
@@ -114,8 +103,15 @@ impl ExtConfig {
             panic!("invalid --allow-server entry");
         }
         if let Some(env_allow) = env_nonempty("COMFYC_ALLOW_SERVER") {
-            for part in std::env::split_paths(&env_allow) {
-                if let Some(n) = normalize_server(&part.to_string_lossy()) {
+            // URLs are not filesystem paths: std::env::split_paths would
+            // shred "http://host:8188" on Unix (':' separator). Split on
+            // ';' / ',' instead (empty entries ignored).
+            for part in env_allow.split([';', ',']) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                if let Some(n) = normalize_server(part) {
                     allow_servers.push(n);
                 }
             }
@@ -175,7 +171,7 @@ impl ExtConfig {
 }
 
 /// `host:port` / `[::1]:port` からホスト部分だけを取り出す。
-fn host_part(host: &str) -> &str {
+pub(crate) fn host_part(host: &str) -> &str {
     let h = host.trim();
     if let Some(rest) = h.strip_prefix('[') {
         return rest.split(']').next().unwrap_or(rest);

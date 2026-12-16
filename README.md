@@ -209,8 +209,8 @@ Every directory can be moved with `--*-dir` flags, `COMFYC_*_DIR`
 environment variables (the recommended way in Docker), or `config.json`
 keys (priority: flag > env > config > default), and changed from the
 Settings dialogs. See [docs/en/human/deployment.md](docs/en/human/deployment.md)
-for the full layout, Docker images, and the `--restrict-fs` / MXC
-access-restriction layers.
+for the full layout, Docker images, and the `--restrict-fs` access-restriction
+layer (the MXC layer 2 is experimental and Windows-only).
 
 ### Manage recipes in a directory tree
 
@@ -414,7 +414,10 @@ To omit the embedding, use `--no-embed-source`.
 
 ```powershell
 # Restore .chanpuru from workflow.json / recipe.json
+# (the workflow variant is committed under examples/; compile with --recipe
+# first if you want to extract from a recipe.json)
 cargo run -p comfyc-cli -- extract examples/classical_upscale.workflow.json
+cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru --schema docs/fixtures/object_info.json --recipe
 cargo run -p comfyc-cli -- extract examples/classical_upscale.recipe.json --out restored.chanpuru
 ```
 
@@ -544,6 +547,9 @@ after `to_str(fmt = "` you can choose a format name (`hex` / `0x` / `rgb` ...)
 | `comfyc-client` | ComfyUI API client (submit / history / WS progress) |
 | `comfyc-web` | Web UI (ComfyChanpuru editor + execution `/`, recipe generation form `/generate`) |
 | `comfyc-project` | Loading and composing multi-file projects (module resolution, `pub` visibility, shared libraries) |
+| `comfyc-dirs` | Fixed user directories + access policy (`--restrict-fs`, experimental MXC layer) |
+| `comfyc-wasm` | Compiler as a WebAssembly module for the GitHub Pages editor (`webapp/`) |
+| `comfyc-licenses` | Third-party license collection for binary distribution (notices + SBOM) |
 | `recipes/` | Recipe samples for generate (a directory tree bundling recipe groups by model and purpose, with descriptions and generation examples) |
 
 ## Development
@@ -561,6 +567,8 @@ cargo test --workspace
 | File | Contents |
 |---|---|
 | [docs/en/human/user-guide.md](docs/en/human/user-guide.md) | User guide (from setup through CLI / Web editor / Generate usage; with verification screenshots on a real ComfyUI) |
+| [docs/en/human/tutorial.md](docs/en/human/tutorial.md) | Tutorial (first `.chanpuru` graph, compile, run) |
+| [docs/en/human/deployment.md](docs/en/human/deployment.md) | Deployment: fixed directories, `--restrict-fs` / MXC access restriction, Docker/GHCR images, GitHub Pages WASM editor |
 | [docs/en/agent/progress.md](docs/en/agent/progress.md) | Current status, known limitations, and next steps in order |
 | [docs/en/human/faq.md](docs/en/human/faq.md) | Frequently asked questions (strings, multiple outputs, file loading, debug, etc.) |
 | [docs/en/agent/design/00-overview.md](docs/en/agent/design/00-overview.md) | Overview and roadmap summary |
@@ -578,9 +586,12 @@ cargo test --workspace
 The M0-M5 foundations are implemented, and execution verification on a real ComfyUI has also been performed.
 Meanwhile, there are the following limitations (see [docs/en/agent/progress.md](docs/en/agent/progress.md) for details).
 
-- The object defaults of `socketless` widgets (CURVE, etc.) are omitted, and the server default is used
+- The object defaults of `socketless` widgets (CURVE, etc.) are omitted, and the server default is used; representing such values in the language itself is not supported yet
 - The language has no file reading (read file). Reading is done on the ComfyUI node side (see the FAQ)
 - The M2 completion condition (porting 20 executable workflows and execution equivalence) has not yet been met
+- AUTOGROW/DYNAMICCOMBO handling is validated mainly against the GLSLShader template; runtime verification of DYNAMICCOMBO/DYNAMICGROUP examples on a real server is still outstanding
+- LSP remaining work: salsa-based incremental parsing, code actions, and confirmation in a real editor; seed control (`control_after_generate`) support is incomplete
+- The editor/generate API has no token authentication (the token protects only the external REST API `/api/ext/v1/*`). The web UI binds loopback by default and ships Host/Origin checks against browser-based attacks, but do not expose it to untrusted networks — put a trusted authenticated reverse proxy in front for any non-loopback deployment. Treat recipe widget plugins as code: they run as same-origin JavaScript
 
 ## License
 

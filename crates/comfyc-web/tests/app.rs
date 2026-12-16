@@ -190,6 +190,50 @@ fn json_body(resp: &str) -> &str {
 }
 
 #[test]
+fn app_editor_guard_rejects_bad_host_and_cross_origin() {
+    let mut app = App::spawn();
+    // DNS リバインディング相当: 非 loopback の Host は 403。
+    let resp = app.request("GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n");
+    assert!(resp.contains("403"), "bad Host must be 403: {resp}");
+    // クロスオリジンの Origin を伴う POST は 403。
+    let body = "{}";
+    let resp = app.request(&format!(
+        "POST /api/check HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    ));
+    assert!(
+        resp.contains("403"),
+        "cross-origin POST must be 403: {resp}"
+    );
+    // 別ポートの Origin も拒否される (authority 完全一致)。
+    let resp = app.request(&format!(
+        "POST /api/check HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: http://localhost:9999\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        app.port,
+        body.len(),
+        body
+    ));
+    assert!(
+        resp.contains("403"),
+        "different-port Origin must be 403: {resp}"
+    );
+    // 同一オリジン (Host と同 authority) は従来どおり通る。
+    let resp = app.post_json("/api/check", "{\"source\":\"\"}");
+    assert!(!resp.contains("403"), "same-origin must pass guard: {resp}");
+    // application/json でない Content-Type の JSON POST は 400。
+    let resp = app.post_with_headers(
+        "/api/check",
+        b"{\"source\":\"\"}",
+        &[("Content-Type", "text/plain")],
+    );
+    assert!(
+        resp.contains("400"),
+        "non-JSON Content-Type must be 400: {resp}"
+    );
+    app.stop();
+}
+
+#[test]
 fn app_serves_editor_generate_and_patch_endpoint() {
     let mut app = App::spawn();
 
@@ -768,8 +812,8 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("samples json");
     let samples = body["samples"].as_array().expect("samples array");
     assert!(
-        samples.len() >= 4,
-        "at least 4 samples expected: {samples:?}"
+        samples.len() >= 11,
+        "at least 11 samples expected: {samples:?}"
     );
     let files: Vec<&str> = samples
         .iter()
@@ -785,6 +829,8 @@ fn app_samples_completion_and_node_detail_endpoints() {
         "recipe_widgets.chanpuru",
         "recipe_toggle.chanpuru",
         "custom_widget.chanpuru",
+        "ui_showcase.chanpuru",
+        "batch_list.chanpuru",
     ] {
         assert!(files.contains(&expected), "{expected} in {files:?}");
     }
@@ -1952,9 +1998,24 @@ fn app_comfy_headers_setting_applies_to_run() {
     assert!(resp.contains("200"), "set headers: {resp}");
     let resp = app.get("/api/comfy-headers");
     assert!(resp.contains("200"), "get headers: {resp}");
+    // 値は秘密情報として伏せて返されること (名前とマスクのみ)。
     assert!(
-        json_body(&resp).contains("secret-token"),
-        "headers roundtrip: {resp}"
+        !json_body(&resp).contains("secret-token"),
+        "header values must be masked on GET: {resp}"
+    );
+    assert!(
+        json_body(&resp).contains("Authorization") && json_body(&resp).contains("***"),
+        "masked headers roundtrip: {resp}"
+    );
+    // マスクをそのまま保存し直しても実値は保持されること
+    // (後続の run へのヘッダ付加の検証がこれを保証する)。
+    let resp = app.post_json(
+        "/api/comfy-headers",
+        r#"{"headers":[{"name":"Authorization","value":"***"},{"name":"X-Api-Key","value":"***"}]}"#,
+    );
+    assert!(
+        resp.contains("200"),
+        "masked re-save must keep values: {resp}"
     );
 
     // config.json へ永続化されている。
@@ -2121,7 +2182,12 @@ fn app_restrict_fs_denies_non_allowlisted_server() {
     );
 
     // プロジェクト設定も許可領域外は 403。
-    let body = serde_json::json!({"projectDir": "C:\\Windows"}).to_string();
+    // (対象は「存在する」ディレクトリである必要がある: 存在チェックは
+    // ポリシーチェックより先に 400 を返すため、OS ごとに実在する
+    // システムディレクトリを使う。旧テストの固定文字列 "C:\\Windows" は
+    // Linux では相対パスとして解釈され存在せず 400 になり落ちていた。)
+    let outside_dir = if cfg!(windows) { "C:\\Windows" } else { "/etc" };
+    let body = serde_json::json!({"projectDir": outside_dir}).to_string();
     let resp = app.post_json("/api/project", &body);
     assert!(
         resp.contains("403"),

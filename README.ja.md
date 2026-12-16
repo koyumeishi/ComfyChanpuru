@@ -226,7 +226,7 @@ ComfyChanpuru/
 (Docker ではこちらが推奨)、または `config.json` のキーで変更できます
 (優先順位: フラグ > 環境変数 > config > 既定)。Settings からも変更でき、
 config.json へ保存されます。詳細なレイアウト・Docker イメージ・
-`--restrict-fs` / MXC のアクセス制限レイヤーは
+`--restrict-fs` のアクセス制限レイヤー（MXC は実験的・Windows のみ）は
 [docs/ja/human/deployment.md](docs/ja/human/deployment.md) を参照してください。
 
 ### Recipe をディレクトリツリーで管理する
@@ -441,7 +441,10 @@ JSON へのコメント埋め込みは ComfyUI が素の `JSON.parse` で読み�
 
 ```powershell
 # workflow.json / recipe.json から .chanpuru を復元する
+# （workflow 版は examples/ に同梱済み。recipe.json から復元したい場合は
+#  先に --recipe でコンパイルすること）
 cargo run -p comfyc-cli -- extract examples/classical_upscale.workflow.json
+cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru --schema docs/fixtures/object_info.json --recipe
 cargo run -p comfyc-cli -- extract examples/classical_upscale.recipe.json --out restored.chanpuru
 ```
 
@@ -573,6 +576,9 @@ cargo run -p comfyc-lsp
 | `comfyc-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
 | `comfyc-web` | Web UI（ComfyChanpuru エディタ＋実行 `/`、recipe 生成フォーム `/generate`） |
 | `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性・共有ライブラリ） |
+| `comfyc-dirs` | 固定ユーザーディレクトリ＋アクセスポリシー（`--restrict-fs`、実験的な MXC レイヤー） |
+| `comfyc-wasm` | GitHub Pages エディタ（`webapp/`）向け WebAssembly モジュール |
+| `comfyc-licenses` | バイナリ配布用サードパーティライセンス収集（通知＋SBOM） |
 | `recipes/` | generate 用 Recipe のサンプル（モデル・用途ごとに recipe 群＋説明＋生成例をまとめるディレクトリツリー） |
 
 ## 開発
@@ -590,6 +596,8 @@ cargo test --workspace
 | ファイル | 内容 |
 |---|---|
 | [docs/ja/human/user-guide.md](docs/ja/human/user-guide.md) | 利用者向けガイド（セットアップから CLI / Web エディタ / Generate の使い方まで。実 ComfyUI での検証スクリーンショットつき） |
+| [docs/ja/human/tutorial.md](docs/ja/human/tutorial.md) | チュートリアル（最初の `.chanpuru` グラフ、コンパイル、実行） |
+| [docs/ja/human/deployment.md](docs/ja/human/deployment.md) | デプロイメント: 固定ディレクトリ、`--restrict-fs` / MXC アクセス制限、Docker/GHCR イメージ、GitHub Pages WASM エディタ |
 | [docs/ja/agent/progress.md](docs/ja/agent/progress.md) | 現在の到達点・既知制限・次の作業順序 |
 | [docs/ja/human/faq.md](docs/ja/human/faq.md) | よくある疑問（文字列・複数出力・ファイル読み込み・debug 等） |
 | [docs/ja/agent/design/00-overview.md](docs/ja/agent/design/00-overview.md) | 概要とロードマップ要約 |
@@ -607,9 +615,12 @@ cargo test --workspace
 M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行っています。
 一方で、次の制限があります（詳細は [docs/ja/agent/progress.md](docs/ja/agent/progress.md)）。
 
-- `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる
+- `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる（言語で表現すること自体も未対応）
 - 言語にファイル読み込み（read file）は無い。読み込みは ComfyUI ノード側で行う（FAQ 参照）
 - M2 完了条件（実行可能 workflow 20 本の移植と実行同値）は未達成
+- AUTOGROW/DYNAMICCOMBO の検証は主に GLSLShader テンプレートが中心で、実サーバでの実行検証はまだ残っている
+- LSP の残作業: salsa によるインクリメンタルパース、コードアクション、実エディタでの確認。seed 制御（`control_after_generate`）も未完成
+- エディタ/generate API にはトークン認証が無い（トークンが守るのは外部 REST API `/api/ext/v1/*` のみ）。Web UI は既定で loopback バインドし Host/Origin チェックを持つが、信頼できないネットワークへ露出させないこと。非 loopback 公開時は認証付きリバースプロキシを前段に置くこと。recipe の widget プラグインは同一オリジン JS として実行されるためコードとして扱うこと
 
 ## ライセンス
 

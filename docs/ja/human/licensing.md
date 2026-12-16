@@ -103,8 +103,11 @@ comfy-chanpuru-<tag>-<target>/
 ├── THIRD_PARTY_LICENSES.txt  # 依存ライセンス全文集
 ├── licenses.json             # 機械可読マニフェスト
 ├── sbom.cyclonedx.json       # SBOM
-├── README.md
-└── examples/*.chanpuru       # まず試せるサンプル (トップレベルのみ)
+├── README.md                 # アーカイブ専用の初回起動ガイド (packaging/README-bundle.md)
+├── examples/*.chanpuru       # まず試せるサンプル (トップレベル)
+├── examples/multi_file/      # 複数ファイルプロジェクトのサンプル
+├── examples/shared_lib/      # 共有ライブラリのサンプル
+└── recipes/                  # 同梱 recipe ツリー (Web UI の既定の探索ルート ./recipes)
 ```
 
 形式: Windows は `.zip`、Linux / macOS は `.tar.gz`。
@@ -131,9 +134,18 @@ gh attestation verify .\comfy-chanpuru-v0.1.0-x86_64-pc-windows-msvc.zip --repo 
 
 ## 5. リリース手順
 
-1. 必要なら `Cargo.toml` の `[workspace.package] version` をタグと合わせて上げる
-   （バイナリの `--version` 表示はクレート版数から来るため）。
+1. `Cargo.toml` の `[workspace.package] version` をタグ（`v` 無し）と合わせて上げ
+   （例: タグ `v0.1.0-beta.1` なら `0.1.0-beta.1`。バイナリの `--version` 表示は
+   クレート版数から来るため）、`Cargo.lock` を再生成して（`--locked` 無しで
+   `cargo check --workspace` 等）両ファイルを一緒にコミットする。
+   全ビルドが `--locked` を使うため、`Cargo.toml` だけの bump では即座に失敗する。
+   リリースワークフローもタグ == ワークスペース版数を冒頭で検証して即座に失敗させる。
+   （recipe/workflow 生成物の `comfyc_version` は `comfyc-emit` の独立した
+   生成物フォーマット版であり、リリース版数には追随しない。）
 2. `vX.Y.Z` タグを打って push する（または Actions の `Release` を手動実行しタグ名を入力）。
+   `-` を含むタグ（例: `v0.1.0-beta.1`）は GitHub の prerelease として公開される。
+   リリースワークフローはビルド前に全テスト（リリースゲート）を実行し、
+   コンテナワークフローは Distroless イメージを push 前にスモークテストする。
 3. ワークフローが 3 プラットフォームをビルド → ライセンス収集（厳格モード）→
    パッケージング → チェックサム → provenance 発行 → GitHub Release 作成までを実行。
 

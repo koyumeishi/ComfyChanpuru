@@ -36,13 +36,25 @@ for bin in comfyc comfyc-lsp comfyc-web; do
 done
 
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"
-cp "$ROOT/README.md" "$STAGE/README.md"
+# The bundle README (packaging/README-bundle.md) replaces the repo README,
+# whose build-from-source instructions are dead ends for archive users.
+cp "$ROOT/packaging/README-bundle.md" "$STAGE/README.md"
 cp "$LICENSE_DIR/THIRD_PARTY_LICENSES.txt" \
    "$LICENSE_DIR/licenses.json" \
    "$LICENSE_DIR/sbom.cyclonedx.json" \
    "$STAGE/"
 
-# Top-level sample sources only (generated *.prompt.json etc. are not shipped).
+# Sample sources only (generated *.prompt.json etc. are not shipped):
+# top-level examples plus the multi-file / shared-library trees.
 cp "$ROOT"/examples/*.chanpuru "$STAGE/examples/"
+cp -R "$ROOT/examples/multi_file" "$ROOT/examples/shared_lib" "$STAGE/examples/"
+# Generated compile outputs that happen to be committed under the
+# subdirectories are not shipped (consistent with the top-level glob).
+find "$STAGE/examples" -name '*.prompt.json' -delete
+
+# Bundled recipe tree: comfyc-web's default recipe search root is
+# ./recipes relative to the working directory, and the widget plugins
+# referenced by shipped examples live under recipes/widgets/.
+cp -R "$ROOT/recipes" "$STAGE/recipes"
 
 echo "staged bundle: $STAGE"

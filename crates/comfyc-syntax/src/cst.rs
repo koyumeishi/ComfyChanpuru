@@ -214,10 +214,95 @@ impl Leaf {
     }
 }
 
+/// 式のネスト深さの上限。再帰下降パーサ (+ 以降の型検査・低下) が
+/// スタックオーバーフローでプロセスごと落ちるのを防ぐため、CST 構築前に
+/// トークンを走査して深さを概算する。超過時は CCP0109。
+pub const MAX_EXPR_DEPTH: usize = 256;
+
+fn nesting_violation(tokens: &[Token]) -> Option<Span> {
+    let mut bracket = 0usize;
+    let mut unary = 0usize;
+    // 二項/後置演算子の連続チェーン長 (左深な CST を作る)。
+    // 文 (`;`) と引数・要素の区切り (`,`) でリセットする。
+    let mut chain = 0usize;
+    for tok in tokens {
+        match tok.kind {
+            TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => {
+                bracket += 1;
+                if bracket > MAX_EXPR_DEPTH {
+                    return Some(tok.span);
+                }
+            }
+            TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
+                bracket = bracket.saturating_sub(1);
+            }
+            _ => {}
+        }
+        if matches!(tok.kind, TokenKind::Bang | TokenKind::Minus) {
+            unary += 1;
+            if unary > MAX_EXPR_DEPTH {
+                return Some(tok.span);
+            }
+        } else {
+            unary = 0;
+        }
+        match tok.kind {
+            TokenKind::Semi | TokenKind::Comma => chain = 0,
+            TokenKind::Plus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Percent
+            | TokenKind::AndAnd
+            | TokenKind::OrOr
+            | TokenKind::EqEq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::LtEq
+            | TokenKind::Gt
+            | TokenKind::GtEq
+            | TokenKind::DotDot
+            | TokenKind::Dot => {
+                chain += 1;
+                if chain > MAX_EXPR_DEPTH {
+                    return Some(tok.span);
+                }
+            }
+            // `1 - 2 - 3` の Minus は二項演算子としても数える (上記の
+            // 単項カウントとは別に、チェーン側でも数える)。
+            TokenKind::Minus => {
+                chain += 1;
+                if chain > MAX_EXPR_DEPTH {
+                    return Some(tok.span);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// ソースを lossless CST としてパースする。
 /// 字句診断と構文診断を合わせて位置順で返す。
 pub fn parse_cst(source: &str) -> (rowan::GreenNode, Vec<Diagnostic>) {
     let (tokens, mut diags) = lex(source);
+    // 深さ超過時は再帰するビルダを走らせず、空の File 木 + 診断を返す
+    // (この異常系に限って lossless 性は崩れる)。
+    if let Some(span) = nesting_violation(&tokens) {
+        diags.push(Diagnostic::error(
+            "CCP0109",
+            span,
+            format!(
+                "expression structure is nested too deeply (over {MAX_EXPR_DEPTH} levels); \
+                 split it into smaller expressions with `let` bindings"
+            ),
+        ));
+        let mut gb = rowan::GreenNodeBuilder::<'static>::new();
+        gb.start_node(raw_kind(SyntaxKind::File));
+        gb.finish_node();
+        let green = gb.finish();
+        diags.sort_by_key(|d| (d.span.start, d.code.clone()));
+        return (green, diags);
+    }
     let leaves = interleave(source, &tokens);
     let mut builder = Builder {
         leaves,

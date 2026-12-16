@@ -28,6 +28,11 @@ use crate::{
 
 const DEFAULT_UNROLL_LIMIT: usize = 256;
 const MAX_CALL_DEPTH: usize = 64;
+/// コンパイル時展開の総仕事量と生成ノード数の上限。
+/// ヘルパを多重にインライン展開する入力 (指数的膨張) や巨大な生成式で
+/// コンパイラが無制限に時間/メモリを使うのを防ぐ (超過分は CCP0404)。
+pub const MAX_EXPAND_WORK: usize = 2_000_000;
+pub const MAX_GRAPH_NODES: usize = 100_000;
 /// recipe toggle バリアントの上限 (`if` 条件に使える bool param の数)。
 /// 全組み合わせ (2^n) を recipe に同梱するため小さく抑える。
 pub const MAX_TOGGLE_PARAMS: usize = 4;
@@ -152,21 +157,37 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
     }
 }
 
+/// 構造キーは FNV-1a 64bit ハッシュの16進文字列。
+/// 以前はリンク先キーを文字列連結していたため、長い連鎖ではキーが
+/// O(n^2) に肥大化し、メモリ枯渇を起こした (指数展開テストで顕在化)。
+/// 決定的ハッシュを使う (`DefaultHasher::new` はインスタンスごとに
+/// ランダム化されるため同一入力でも値が一致せず使えない)。
 fn structural_key(node: &Node, key_of: &HashMap<&str, String>) -> Option<String> {
-    let mut key = node.class.clone();
+    fn mix(h: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    mix(&mut h, node.class.as_bytes());
     for (name, v) in &node.inputs {
+        mix(&mut h, name.as_bytes());
         match v {
             InputValue::Const(c) => {
-                key.push_str(&format!("\n{name}={c:?}"));
+                mix(&mut h, &[0x01]);
+                mix(&mut h, format!("{c:?}").as_bytes());
             }
             InputValue::Link { node: target, slot } => {
                 let tk = key_of.get(target.as_str())?;
-                key.push_str(&format!("\n{name}@{tk}.{slot}"));
+                mix(&mut h, &[0x02]);
+                mix(&mut h, tk.as_bytes());
+                mix(&mut h, &slot.to_le_bytes());
             }
             InputValue::Param { .. } | InputValue::Defaulted => return None,
         }
     }
-    Some(key)
+    Some(format!("{h:016x}"))
 }
 
 /// 出力ノードから到達できないノードを落とし、落とした id 列を返す。
@@ -410,6 +431,10 @@ struct Builder<'a> {
     toggle_params: Vec<u32>,
     /// ファイルスコープの `const` の評価値 (宣言順)。
     consts: Vec<(String, Value)>,
+    /// コンパイル時展開の総仕事量 (eval_expr 呼び出し回数)。
+    expand_work: usize,
+    /// 予算超過の診断を出したか (一度だけ出す)。
+    budget_reported: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -453,6 +478,8 @@ impl<'a> Builder<'a> {
             generate_variants: true,
             toggle_params: Vec::new(),
             consts: Vec::new(),
+            expand_work: 0,
+            budget_reported: false,
         };
         builder.init_consts();
         builder
@@ -1049,7 +1076,28 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// 展開予算の計上と超過判定。超過したら一度だけ CCP0404 を出し、
+    /// 以後の評価を即座に打ち切る (指数的インライン展開の停止用)。
+    fn over_budget(&mut self, span: Span) -> bool {
+        self.expand_work += 1;
+        let over = self.expand_work > MAX_EXPAND_WORK || self.nodes.len() > MAX_GRAPH_NODES;
+        if over && !self.budget_reported {
+            self.budget_reported = true;
+            self.diag(
+                "CCP0404",
+                span,
+                format!(
+                    "compile-time expansion limit exceeded (eval budget {MAX_EXPAND_WORK}, max graph nodes {MAX_GRAPH_NODES}); split helpers/loops into smaller pieces"
+                ),
+            );
+        }
+        over
+    }
+
     fn eval_expr(&mut self, expr: &Expr, env: &mut Env, attrs: Option<&[Attr]>) -> Value {
+        if self.over_budget(expr.span) {
+            return Value::Unit;
+        }
         match &expr.kind {
             ExprKind::Int(v) => Value::Const(ConstValue::Int(*v)),
             ExprKind::Float(v) => Value::Const(ConstValue::Float(*v)),

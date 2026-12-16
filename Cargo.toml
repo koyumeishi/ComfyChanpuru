@@ -18,7 +18,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+# Beta 1. Tag must match exactly: v0.1.0-beta.1 (enforced in release.yml).
+# NOTE: comfyc-emit's COMFYC_VERSION ("0.1.0") is the recipe/workflow
+# artifact *format* version and intentionally does not track this.
+version = "0.1.0-beta.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/koyumeishi/ComfyChanpuru"
@@ -26,13 +29,13 @@ repository = "https://github.com/koyumeishi/ComfyChanpuru"
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
 # preserve_order は必須 (widget 順序 = JSON キー順序を保持するため)。
-# 詳細: docs/design/02-architecture.md §4.2, docs/research/rust-stack.md
+# 詳細: docs/en/agent/design/02-architecture.md §4.2, docs/en/agent/research/rust-stack.md
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-# schema fingerprint (sha256) 用。docs/design/02-architecture.md §4.1/§4.4
+# schema fingerprint (sha256) 用。docs/en/agent/design/02-architecture.md §4.1/§4.4
 sha2 = "0.10"
 # 外部 API の base64 入力 (ureq 経由で既にロック済みの版を直接依存にする)
 base64 = "0.21"
-# CLI・診断表示 (docs/research/rust-stack.md のピン留め)
+# CLI・診断表示 (docs/en/agent/research/rust-stack.md のピン留め)
 clap = { version = "4.6.9", features = ["derive"] }
 codespan-reporting = "0.13.1"
 # nodes sync の HTTP 取得用 (同期・軽量・rustls で https 可)。

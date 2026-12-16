@@ -578,6 +578,7 @@ missing required sub-input with no default value, attach `@allow(CCP0508)`
 | CCP0106 | Argument form violation (positional argument to a non-built-in, named argument to a built-in, etc.) |
 | CCP0107 | Assignment target undefined, or not a `let mut` binding |
 | CCP0108 | Missing `;` (statement terminator) |
+| CCP0109 | Expression nesting too deep (bracket / unary / operator-chain depth over 256; split with `let` bindings) |
 | CCP0201 | Undefined variable |
 | CCP0202 | Undefined node class / function |
 | CCP0203 | Undefined namespace / unqualified node call |

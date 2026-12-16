@@ -17,9 +17,18 @@ RUN mkdir -p /data/comfyc
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 ARG COMFYC_WEB_BINARY=dist/docker/comfyc-web
 ARG COMFYC_BINARY=dist/docker/comfyc
+ARG COMFYC_LSP_BINARY=dist/docker/comfyc-lsp
 COPY ${COMFYC_WEB_BINARY} /comfyc-web
 COPY ${COMFYC_BINARY} /comfyc
+COPY ${COMFYC_LSP_BINARY} /comfyc-lsp
 COPY recipes /app/recipes
+# License texts + bundled fixture schema, mirroring the release archives
+# and the source-built image (Dockerfile) so the image works out of the box.
+COPY LICENSE /app/LICENSE
+COPY dist/licenses/THIRD_PARTY_LICENSES.txt /app/THIRD_PARTY_LICENSES.txt
+COPY dist/licenses/licenses.json /app/licenses.json
+COPY dist/licenses/sbom.cyclonedx.json /app/sbom.cyclonedx.json
+COPY docs/fixtures/object_info.json /app/docs/fixtures/object_info.json
 COPY --from=datadir --chown=65534:65534 /data/comfyc /data/comfyc
 WORKDIR /app
 ENV COMFYC_USER_DIR=/data/comfyc

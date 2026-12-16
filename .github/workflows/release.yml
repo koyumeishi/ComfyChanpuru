@@ -34,6 +34,9 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
       - id: meta
         shell: bash
         env:
@@ -43,13 +46,48 @@ jobs:
           TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
           PRE="${INPUT_PRERELEASE:-false}"
           case "$TAG" in *-*) PRE=true ;; esac
+          # The binaries report the workspace package version, so the tag
+          # must match it exactly (e.g. bump Cargo.toml + Cargo.lock to
+          # 0.1.0-beta.1 before tagging v0.1.0-beta.1). Fail here, not
+          # after building three platforms.
+          VERSION="$(awk -F'"' '/^\[workspace\.package\]/{f=1;next} f&&/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          if [ -z "$VERSION" ]; then
+            echo "::error::could not read [workspace.package] version from Cargo.toml"
+            exit 1
+          fi
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match workspace version $VERSION in Cargo.toml (bump version in Cargo.toml and regenerate Cargo.lock, then re-tag)"
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
-          echo "Releasing $TAG (prerelease=$PRE)"
+          echo "Releasing $TAG (prerelease=$PRE, workspace version $VERSION)"
+
+  # Nothing publishes unless the full test suite passes on both OSes.
+  # (CI only triggers on main/PR, so a tag-only commit would otherwise
+  # publish untested binaries.)
+  gate:
+    name: Test gate (${{ matrix.os }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-gate-${{ matrix.os }}
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
 
   build:
     name: Build (${{ matrix.target }})
-    needs: meta
+    needs: [meta, gate]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -78,13 +116,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
+      # shell: bash is required on Windows too: the default pwsh would
+      # expand $TARGET (job env) to empty, while $env:TARGET is pwsh-only.
       - name: Build release binaries
+        shell: bash
         run: cargo build --locked --release --target "$TARGET" -p comfyc-cli -p comfyc-lsp -p comfyc-web
       - name: Collect third-party licenses (strict)
+        shell: bash
         run: cargo run --locked --release -p comfyc-licenses -- --target "$TARGET" --out-dir dist/licenses --strict
       - name: Stage bundle
         shell: bash
-        run: scripts/package-bundle.sh "$TAG" "$TARGET"
+        # Invoke via bash explicitly so the step also works if the
+        # script's executable bit is ever lost.
+        run: bash scripts/package-bundle.sh "$TAG" "$TARGET"
       - name: Archive (zip, Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -158,7 +202,17 @@ jobs:
           gh attestation verify <archive> --repo koyumeishi/ComfyChanpuru
           \`\`\`
 
-          See docs/en/human/licensing.md in the repository for details.
+          See docs/en/human/licensing.md and CHANGELOG.md in the repository for details.
+          This is a beta: no backward compatibility is guaranteed between beta releases.
+
+          ### First run
+
+          These binaries are not code-signed yet. On Windows, SmartScreen may warn
+          ("More info" → "Run anyway"); on macOS, Gatekeeper may require
+          \`xattr -dr com.apple.quarantine <bundle dir>\` once after extracting the archive.
+          Before compiling, fetch your ComfyUI node schema (the archive intentionally
+          does not bundle a snapshot): run \`comfyc nodes sync --server http://127.0.0.1:8188\`
+          or use **Sync nodes** in the web editor.
           EOF
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

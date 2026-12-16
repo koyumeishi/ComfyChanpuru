@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to ComfyChanpuru are recorded here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions follow [Semantic Versioning](https://semver.org/).
+
+> **Compatibility policy (beta):** ComfyChanpuru has had no stable release yet,
+> so **no backward compatibility is guaranteed** — the language, recipe format,
+> and web APIs may change incompatibly between beta releases. Pin the exact
+> version you use and re-check this file on upgrade.
+
+## [Unreleased]
+
+## [0.1.0-beta.1] — beta freeze (pending tag)
+
+First beta. Highlights since the pre-release development line:
+
+- **Language `.chanpuru` v2.0** (normative spec in `docs/en/reference/`):
+  typed ComfyUI graphs with `pub graph` entry points, inline-expanded `fn`
+  helpers, compile-time `for`/`if`, lexical scoping with `let mut`,
+  file-scope `const`, record literals, refined numeric types, `@ui(...)`
+  generate-form hints, and the `comfy.math`/`comfy.string` libraries.
+- **CLI `comfyc`** — `check` (incl. `--format json`), `compile`
+  (`prompt`/`workflow`/`recipe` + embedded source, `extract`), `run`,
+  `fmt`, `nodes sync`, `dirs`; multi-file projects and shared libraries
+  via `--lib-path`.
+- **LSP `comfyc-lsp`** — diagnostics, completion (incl. members),
+  hover, go-to-definition, signature help, formatting.
+- **Web UI `comfyc-web`** — editor (`/`) with live diagnostics and
+  Run, generation form (`/generate`) with recipe tree, history,
+  batch/sweep, custom JS widget plugins; external REST API
+  (`/api/ext/v1/*`, token-authenticated); fixed OS-standard user
+  directories; `--restrict-fs` access policy (experimental MXC layer).
+- **Distribution** — Windows/Linux/macOS archives with checksums and
+  GitHub build-provenance attestations, third-party license bundle +
+  CycloneDX SBOM, GHCR distroless container image, GitHub Pages WASM editor.
+- Verified execution of sample graphs on a real ComfyUI (CPU).
+
+### Security hardening in this beta cut
+
+- Editor API browser-attack guards: Host allowlist / same-origin Origin
+  checks and `application/json` Content-Type requirement on JSON endpoints
+  (the API token still protects only `/api/ext/v1/*` — see deployment docs).
+- Strict ComfyUI `server` URL validation (origin only) on all editor
+  endpoints; `--restrict-fs` can no longer be bypassed via `POST /api/dirs`.
+- ComfyUI custom header values are masked in API responses.
+- Bounded request bodies and `/api/view` downloads; parser/evaluator
+  nesting and compile-time expansion budgets (CCP0109 / CCP0404) so
+  pathological inputs fail with diagnostics instead of crashing.
+
+### Known limitations
+
+- Socketless widget object defaults (CURVE etc.) are omitted; language-level
+  representation of such values is unsupported.
+- AUTOGROW/DYNAMICCOMBO validated mainly against the GLSLShader template.
+- LSP: salsa incremental parsing, code actions, real-editor confirmation pending.
+- Binaries are not code-signed (SmartScreen/Gatekeeper warnings expected).
+
+[0.1.0-beta.1]: https://github.com/koyumeishi/ComfyChanpuru/releases/tag/v0.1.0-beta.1

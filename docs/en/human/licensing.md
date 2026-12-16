@@ -94,8 +94,11 @@ comfy-chanpuru-<tag>-<target>/
 ├── THIRD_PARTY_LICENSES.txt  # Bundled full texts of dependency licenses
 ├── licenses.json             # Machine-readable manifest
 ├── sbom.cyclonedx.json       # SBOM
-├── README.md
-└── examples/*.chanpuru       # Samples to try first (top level only)
+├── README.md                 # Archive-specific first-run guide (packaging/README-bundle.md)
+├── examples/*.chanpuru       # Samples to try first (top level)
+├── examples/multi_file/      # Multi-file project samples
+├── examples/shared_lib/      # Shared library sample
+└── recipes/                  # Bundled recipe tree (the web UI's default ./recipes search root)
 ```
 
 Formats: `.zip` for Windows, `.tar.gz` for Linux / macOS.
@@ -122,9 +125,18 @@ If `--repo` is omitted, verification uses the current repository for `./<file>`.
 
 ## 5. Release procedure
 
-1. If necessary, bump `[workspace.package] version` in `Cargo.toml` to match the tag
-   (the binaries' `--version` output comes from the crate version).
+1. Bump `[workspace.package] version` in `Cargo.toml` to match the tag (without the
+   `v` prefix; e.g. `0.1.0-beta.1` for tag `v0.1.0-beta.1` — the binaries' `--version`
+   output comes from the crate version), then regenerate `Cargo.lock`
+   (e.g. `cargo check --workspace` without `--locked`) and commit both files together:
+   every build uses `--locked`, so a `Cargo.toml`-only bump fails immediately.
+   The release workflow now verifies tag == workspace version up front and fails fast
+   on a mismatch. (`comfyc_version` in recipe/workflow artifacts is the independent
+   artifact *format* version in `comfyc-emit` and does not track the release version.)
 2. Tag `vX.Y.Z` and push (or run the Actions `Release` workflow manually and enter the tag name).
+   Tags containing `-` (e.g. `v0.1.0-beta.1`) are published as GitHub prereleases.
+   The release workflow runs the full test suite (release gate job) before building,
+   and the container workflow smoke-tests the Distroless image before pushing it.
 3. The workflow builds for three platforms, collects licenses (strict mode),
    packages, computes checksums, issues provenance, and creates the GitHub Release.
 
