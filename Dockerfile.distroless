@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# ComfyChanpuru — distribution image: prebuilt musl binaries on Distroless.
+#
+# Built by .github/workflows/container.yml: GitHub Actions compiles static
+# musl binaries (x86_64-unknown-linux-musl) into dist/docker/, then this
+# Dockerfile stages them onto distroless/static for GHCR distribution.
+#
+#   docker build -f Dockerfile.distroless -t comfy-chanpuru-web:distroless .
+#   # expects dist/docker/comfyc-web (+ comfyc) in the build context.
+#
+# The data directory is pre-created owned by the nonroot user so a named
+# volume mounted at /data/comfyc inherits write permission on first use.
+
+FROM debian:bookworm-slim AS datadir
+RUN mkdir -p /data/comfyc
+
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
+ARG COMFYC_WEB_BINARY=dist/docker/comfyc-web
+ARG COMFYC_BINARY=dist/docker/comfyc
+COPY ${COMFYC_WEB_BINARY} /comfyc-web
+COPY ${COMFYC_BINARY} /comfyc
+COPY recipes /app/recipes
+COPY --from=datadir --chown=65534:65534 /data/comfyc /data/comfyc
+WORKDIR /app
+ENV COMFYC_USER_DIR=/data/comfyc
+VOLUME ["/data/comfyc"]
+EXPOSE 8765
+ENTRYPOINT ["/comfyc-web", "--host", "0.0.0.0", "--port", "8765"]

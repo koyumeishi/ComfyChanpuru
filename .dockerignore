@@ -1,0 +1,11 @@
+# Build context exclusions (the distroless build needs dist/docker/).
+.git
+.github
+target
+**/target
+.comfyc-web
+tmp
+dist/licenses
+docs/assets
+*.log
+.env

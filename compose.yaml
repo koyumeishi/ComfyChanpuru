@@ -1,0 +1,46 @@
+# ComfyChanpuru (comfyc-web) on the Distroless GHCR image.
+#
+#   cp .env.example .env   # (or export COMFYC_API_TOKEN) then:
+#   docker compose up -d
+#   open http://127.0.0.1:8765/
+#
+# ComfyUI itself is NOT containerized here (it needs your GPU/models);
+# point COMFYC_COMFY_SERVER at your existing ComfyUI. On Windows/macOS
+# host.docker.internal reaches the host; on Linux the extra_hosts entry
+# below does the same via host-gateway.
+#
+# All app state (config, generate store, projects, inputs, outputs) lives
+# in the comfy-data volume (COMFYC_USER_DIR=/data/comfyc). Override any
+# directory with env vars, e.g. COMFYC_INPUTS_DIR=/data/comfyc/inputs.
+
+services:
+  comfy-chanpuru-web:
+    image: ghcr.io/koyumeishi/comfy-chanpuru-web:latest
+    # Local/source build alternatives:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile          # builds from source
+    #   # dockerfile: Dockerfile.distroless  # needs dist/docker/comfyc-web (musl, see container workflow)
+    container_name: comfyc-web
+    restart: unless-stopped
+    ports:
+      # Loopback-only on the host by default. Drop the 127.0.0.1 prefix
+      # to publish on all interfaces (a token is still required).
+      - "127.0.0.1:8765:8765"
+    environment:
+      # Required: the server binds 0.0.0.0 in-container and refuses to
+      # start without a token (fail-closed). Set it in .env or the shell.
+      COMFYC_API_TOKEN: ${COMFYC_API_TOKEN:?COMFYC_API_TOKEN is required — set it in .env or your shell}
+      COMFYC_USER_DIR: /data/comfyc
+      COMFYC_COMFY_SERVER: ${COMFYC_COMFY_SERVER:-http://host.docker.internal:8188}
+      TZ: ${TZ:-UTC}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - comfy-data:/data/comfyc
+      # Bundled recipes are already in the image; mount your own tree
+      # read-only over it if you keep recipes in the working directory.
+      - ./recipes:/app/recipes:ro
+
+volumes:
+  comfy-data:
