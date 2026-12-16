@@ -5,7 +5,7 @@
 A toolchain for describing ComfyUI node graphs (workflows) in the **typed programming language `.chanpuru`** and compiling them to executable JSON while type-checking with the LSP.
 
 A ComfyUI workflow is essentially "a graph connecting typed node inputs and outputs," serialized to JSON and sent to the API. ComfyChanpuru lets you write that graph as text and detect type errors and wiring mistakes immediately while editing.
-If you are new here, start with the [User guide](docs/en/human/user-guide.md), which walks you from installation to your first generation with screenshots of the real UI.
+If you are new here, start with the [Quick start](#quick-start-web-ui-editor-comfyc-web) below and the [User guide](docs/en/human/user-guide.md), which walks you from installation to your first generation with screenshots of the real UI.
 
 ```chanpuru
 use comfy.nodes as n;
@@ -23,8 +23,39 @@ pub graph classical_upscale() -> Image {
 > Calls to output nodes such as `n.SaveImage` become the roots of the graph,
 > and the trailing expression of the block becomes the return value.
 
+## Quick start: Web UI editor (`comfyc-web`)
+
+The recommended way to use ComfyChanpuru is the Web UI editor: edit `.chanpuru` in the
+browser with live type-checking, compile, and run on ComfyUI, and generate from a
+parameter form at `/generate`. The command line is for advanced users (automation,
+editor integration, ...) and is covered after the Web UI section, under
+[Advanced: command line](#advanced-command-line-comfyc-and-lsp).
+
+```powershell
+# Build
+cargo build --workspace
+
+# (Optional) fetch the node schema from ComfyUI beforehand;
+# you can also use "Sync nodes" in the editor instead
+cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
+
+# Launch the Web UI editor (with the bundled fixture schema as-is)
+cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
+# -> Open http://127.0.0.1:8765/
+```
+
+Open http://127.0.0.1:8765/ in your browser, load a bundled sample from the toolbar's
+**Samples** (or paste the [example above](examples/classical_upscale.chanpuru)), and
+press **▶ Run**. For the full editor / `/generate` tour, see the
+[Web UI editor](#web-ui-editor-comfyc-web) section below and the
+[User guide](docs/en/human/user-guide.md).
+
 ## Features
 
+- **Web UI editor (`comfyc-web`)** — edit `.chanpuru` in the browser with live diagnostics,
+  syntax highlighting, hover / go-to-definition, and a node library; compile and run on
+  ComfyUI from the editor, and generate from an auto-built parameter form at `/generate`
+  (see [Web UI editor](#web-ui-editor-comfyc-web) below)
 - **Static type checking** — with a schema generated from `/object_info`, input names, types, numeric ranges, and
   COMBO candidates are checked before compilation (diagnostic codes CCP0xxx, displayed via `codespan-reporting`)
 - **Text diffs** — manage workflows in `.chanpuru` source rather than JSON
@@ -72,7 +103,229 @@ The schema (`object_info` JSON) is searched for in the following order:
 To use the fixture in this repository as-is, for example specify
 `--schema docs/fixtures/object_info.json`.
 
-## Usage
+## Web UI editor (comfyc-web)
+
+A small editor that lets you edit `.chanpuru` in the browser and check, compile, and submit to ComfyUI
+(a single HTML file with no build step is embedded in the binary and served).
+
+```powershell
+cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
+# -> Open http://127.0.0.1:8765/
+```
+
+- Edit in the left pane (open/save `.chanpuru` with Ctrl+S; edits are auto-saved to localStorage)
+- **Multi-file projects** — specify a project directory on the server in the header's **Project** input, and the edit buffer acts as the entry point to load
+  dependent modules (`use` user paths) and check, compile, and run. Diagnostics in dependent files are shown in the diagnostics list with their file names
+  (also selectable at startup via `--project-dir` / `$COMFYC_PROJECT_DIR`; specification §11)
+- Type-checks on the server with every edit, showing diagnostics with code, row, and column
+  (clicking jumps to the line; errors and warnings also appear in the line-number gutter)
+- **Syntax highlighting** — an overlay on top of a transparent textarea color-codes
+  keywords, types, node classes, argument names, strings, numbers, comments, and more,
+  and shows wavy underlines for diagnostic ranges (toggle stored with the **Highlight** checkbox at the top right).
+  All occurrences of the word at the cursor position are also highlighted
+- **Hover for type and definition info** — hovering over a word shows its type and definition
+  (node classes, argument names, parameters, `let` variables (with inferred type),
+  field output types such as `ckpt.model`, `fn` signatures, and `use` aliases).
+  **Ctrl+click** (or F12) jumps to the definition
+- **Compile** to preview prompt.json / workflow.json / recipe.json
+  (copyable and downloadable; when copied, the button shows "Copied ✓")
+- **Open ComfyUI ↗** (at the right end of the tab row) opens the ComfyUI server (the URL in the header)
+  in another tab. To load a compiled workflow, download workflow.json from Output and drag & drop it onto ComfyUI
+- **Sync nodes** fetches `/object_info` from the ComfyUI server to update the schema.
+  Alternatively, you can load an object_info JSON file directly
+- **▶ Run** (Ctrl+Enter) compiles and submits to ComfyUI via the server,
+  showing a progress bar and the result images (WebSocket preferred, history polling as a fallback)
+
+The page that generates from a parameter form built from recipe.json is at
+`/generate`.
+
+Features of `/generate`:
+
+- **Recipe library** — save frequently used recipes to a server-side store and switch between them with a selector (with save, update, and delete). The previously opened recipe and each recipe's
+  input values (including raw input while a seed is being randomized) are automatically restored on the next startup
+- **Recipe tree (directory management)** — `.chanpuru` files, descriptions, and generation examples placed in hierarchical folders by model and purpose can be switched in the `/generate` tree view
+  (see "Manage recipes in a directory tree" below for details)
+- **Three ways to load a recipe** — in addition to the traditional open-from-file method, loading also works by pasting JSON into a text area,
+  pasting it onto the page (Ctrl+V), or drag & dropping a `.json` file. Alongside recipes in `{graph, params}` form, pasting prompt JSON
+  (node id -> `{class_type, inputs}`) is treated as a recipe with no params
+- **Redirect from the Editor** — **Send to Generate ↗**, at the right end of the Editor's tab row (Diagnostics / Output / Result),
+  deposits the compiled recipe (compiling on the spot if not yet compiled) in a server-side temporary handoff (retrievable once), and opens the `Generate` page in another tab.
+  A received recipe is shown large at the top of the page as "Received from the Editor".
+  Compile is also in the same row, and if the source is edited after compiling, the button stands out to prompt recompilation
+- **Parameter sliders and ranges** — numeric parameters get a slider plus numeric input with `min`/`max`/`step`
+  (recorded in the recipe's `type`) intersecting the range of the destination widget and the declared refined type (such as `int<64..=2048>`),
+  and out-of-range input is validated before sending. Seeds and similar get a 🎲 button, and numeric parameters show a tooltip and
+  the destination (`KSampler.cfg`, etc.). When a parameter is judged to be a color parameter (hex / `rgb()` /
+  RGB list, etc.), a color picker + HSV sliders also appear.
+  The picker surface can be switched between two types, an Oklch plane and an annulus + triangle (HSV), and the choice is remembered
+- **Around image input/output** — image file parameters have a thumbnail and
+  **Upload** (file selection / drag & drop / clipboard paste =
+  screenshot), and can be uploaded directly to the ComfyUI input folder.
+  **Use as input** or **Use latest output** in the history can loop the previous
+  generated image back as the input image (repeated img2img).
+  When there are multiple image parameters, a dialog to choose the destination appears.
+  Enum parameters can re-fetch the server's latest options with **↻ options**
+- **Batch / sweep / auto-generation** — repetition with the same input (with the seed changeable each time),
+  sweeps over numeric parameters and enum, string, and file values (changing one item at a time for continuous generation),
+  and a capped auto-generation mode (with interval and stop-on-error) are supported. Each run remains in the history, tagged as a batch, one entry at a time. Saving and applying per-recipe value presets, Copy/Paste of values as JSON, generation with `Ctrl+Enter`, and writing a random seed back into the
+  input (for reproducibility) also exist. From a history card you can also use **Re-run** (resubmit the saved prompt), **Copy values**, and **Download**
+- **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, and
+  references to the image files in the history, reviewable as a thumbnail list. The actual image files are not saved; at display time they are fetched by proxy from the ComfyUI server's `/view`
+  (this still works from the history after comfyc-web is restarted).
+  From each card, **Expand** shows an enlarged view (previous/next navigation, click for original-size zoom, download),
+  **Inputs** lets you check the input values used and the prompt JSON,
+  **Reuse inputs** pours those values into a recipe in the library to regenerate,
+  and **Copy prompt** copies only the prompt's input values.
+  History can be filtered by recipe name, input values, and file name.
+  History is displayed as a temporary overlay over **Last output** (on the right side) and can be closed. The latest generation result is also
+  shown in Last output (multiple image outputs are all shown as thumbnails, with previous/next navigation in the enlarged view).
+  Recipe selection, saving, and loading are compacted into a single row at the top of the screen.
+  Image-list-type parameters (multiple input images) have per-element file selection,
+  upload, and thumbnails
+- The storage location is `--data-dir` (environment variable `$COMFYC_WEB_DATA_DIR`; the default is `data/generate-store.json`
+  under the user directory. If the old layout `./.comfyc-web/generate-store.json` still exists, that takes priority).
+  Limits are 100 recipes and 200 history entries; when exceeded, the oldest entries are thinned out
+
+### User directory
+
+`comfyc-web` settings and state are consolidated under the OS-standard user directory
+(explicitly selectable with `--user-dir` / `$COMFYC_USER_DIR`; the defaults are Windows
+`%APPDATA%\ComfyChanpuru`, macOS `~/Library/Application Support/ComfyChanpuru`,
+and Linux `$XDG_CONFIG_HOME/ComfyChanpuru`):
+
+```text
+ComfyChanpuru/
+  config.json       Settings file (projectDir, inputsDir, outputsDir, …; directory overrides live here)
+  object_info.json  Schema imported via Sync nodes / upload
+  data/             generate store (generate-store.json)
+  projects/         Default project directory (default --project-dir)
+  lib/              User library modules (.chanpuru), searched by default
+  recipes/          Storage for user recipes / widget plugins
+  inputs/           Input assets (frequently used images/audio/video)
+  outputs/          Run results saved from the Editor / Generate ("Save to outputs")
+```
+
+Every directory can be moved with `--*-dir` flags, `COMFYC_*_DIR`
+environment variables (the recommended way in Docker), or `config.json`
+keys (priority: flag > env > config > default), and changed from the
+Settings dialogs. See [docs/en/human/deployment.md](docs/en/human/deployment.md)
+for the full layout, Docker images, and the `--restrict-fs` / MXC
+access-restriction layers.
+
+### Manage recipes in a directory tree
+
+Recipes for generation can be managed in a directory tree as well as in the server-side store.
+Cut hierarchical folders by purpose and model lineage — "for video," "for that model," "for i2i" — and
+git-manage and distribute `.chanpuru` files (the canonical source), descriptions, and generation examples together in each place.
+On `/generate` they are shown as a hierarchical tree in the left sidebar (collapsible),
+and clicking a leaf switches to it. The saved library is also referenced from the same sidebar.
+
+```text
+recipes/
+  image/
+    basic/                     # Category hierarchy (any depth)
+      README.md                # Description of this location (the first paragraph becomes the tree summary)
+      txt2img.chanpuru         # Canonical recipe source (each *.chanpuru directly below is one recipe)
+      txt2img.recipe.json      # Compile output (for distribution; the server compiles from .chanpuru each time)
+      img2img.chanpuru
+      examples/
+        txt2img-portrait.png   # Generated image
+        txt2img-portrait.values.json  # Its input values (same format as a preset)
+  video/
+    ltx-i2v.chanpuru           # The root itself can also be a location
+```
+
+- Search roots are `--recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR`; the default is `./recipes` in the current directory. Bundled samples are in [recipes/image-basic/](recipes/image-basic/)
+- Consecutive comment lines immediately before a `pub graph` become the recipe's `meta.description`
+  and are shown as its description on the generate page (doc comments with `///` are recommended,
+  following Rust convention; `//` is also picked up for compatibility)
+- Generation examples are represented by the pair `examples/<recipe name>-<label>.<image extension>` and a `<recipe name>-<label>.values.json` with the same base name. Values alone, with no image, are also shown as a "named preset" and clicking applies the input values
+- Recipes are discovered and compiled from the directory each time, so edits to `.chanpuru` are reflected without a restart. To save to the library, load it and then
+  press **Save to library** to make a copy on the store side
+
+The editor's left sidebar has a **Node Library** where you can search node classes in the schema;
+selecting one shows its input/output details, and "Insert call" inserts `n.<Class>(` at the cursor position.
+Display can be switched between three modes — **Category** (slash hierarchy of categories) / **Provider**
+(hierarchy of the origin module `python_module`) / **Flat** — the tree can be opened and closed, and counts are shown.
+While typing, the same completion logic as the LSP (the `features` module of `comfyc-lsp`) is called via
+`/api/completion`, extending the popup beyond class names, argument names, enum values, and variable names to
+**members** (fields / methods after a `.`)
+(after `n.`, after a `.` following a variable or call, after `(`, and with Ctrl+Space).
+For `ckpt.` the outputs `model` / `clip` / `vae` appear, and for `tint.` `to_str` appears;
+choosing a method continues with `(`.
+After `.to_str(fmt = "` format-name candidates also appear.
+Samples bundled in [examples/](examples/) can also be loaded from the toolbar's **Samples**.
+
+### Conditions for becoming an input form on the generate page
+
+The `params` field of the recipe.json produced by `comfyc compile --recipe` becomes a form.
+The conditions are as follows (language specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7).
+
+1. **It is a declaration parameter of a `pub graph`**. Arguments of an `fn` helper are
+   inline-expanded, so they do not become a form.
+2. **The type is primitive / combo / list only**. Socket-type parameters (`IMAGE` / `MODEL`, etc.) and
+   record or tuple type parameters are a CCP0315 error.
+   The mapping for each declared type is as follows (socket values such as images cannot be taken directly as arguments; images are passed as a `str`-family parameter holding a file name and read with `LoadImage`, etc.):
+
+   | Declared type (`pub graph` argument) | Recipe kind | `/generate` form |
+   |---|---|---|
+   | `str` | `str` | Text input (multiline when the destination widget is multiline). To get file selection + upload + preview, add `@ui(file, media = "image")` |
+   | `DynamicEnum` (when passed to a COMBO widget) | `enum` | Dropdown. The choices are those at compile time, but are refreshed from the ComfyUI server at display time to stay current (image file names are passed this way; concrete example: [examples/img2img.chanpuru](examples/img2img.chanpuru)) |
+   | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
+   | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
+   | `seed` | `seed` | Numeric input (with a randomize checkbox when there is no default value) |
+   | Enum type (named enum) | `enum` | Dropdown |
+   | `list<T>` | `list` | Per-element input fields (with add/remove). `list<bool>` gives per-element checkboxes, and `list<color>` gives color swatches (declare an image list explicitly with `@ui(file_list, media = "image")`) |
+   | `color` | `color` (`format` derives from `.to_str(fmt = ...)`) | Color picker (bundled plugin `color-picker`; a hex text input when no plugin directory is present). Conversion to a string is decided per use site with `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv", etc.)` (no implicit conversion) |
+   | Parameter with an `@ui(...)` hint | Declared type (kind is the descriptor's `widget`) | Control of the kind declared by the hint (no inference). The value is used as the declared type (concrete example: [examples/recipe_widgets.chanpuru](examples/recipe_widgets.chanpuru); specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7.4) |
+   | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str, etc.>` | Multiline text / segmented radio-button group / chip input |
+   | `@ui(custom, plugin = "<id>", ...)` | Declared type (arbitrary) | User-defined widget. The implementation is a sidecar plugin at `widgets/<id>.js` in the recipe dir, the value remains the declared type (the prompt / workflow shape is unchanged), and when the plugin is missing it falls back to a directly editable input field (design: [docs/en/agent/design/10-custom-widgets.md](docs/en/agent/design/10-custom-widgets.md); examples: [examples/custom_widget.chanpuru](examples/custom_widget.chanpuru) and [recipes/widgets/xy-curve.js](recipes/widgets/xy-curve.js)) |
+   | Socket types such as `IMAGE` / `MODEL`, records, tuples | — | Cannot be declared (CCP0315) |
+3. **It is passed to a node's widget input**. All declared parameters are included in the recipe as
+   `params`, but form values only take effect for those that have
+   `json_paths` (use sites). An unused parameter merely shows a form field; changing its value does not affect the graph
+   (the `/generate` form shows an `unused — no effect` badge).
+4. **Control kind**:
+   - If the widget at the first use site is a COMBO enum type, it is a **dropdown (enum)**.
+     The choices come from that widget's definition. Passing a normal `str` typed parameter
+     to an enum widget is CCP0302, so a parameter passed to an enum must be
+     **declared with the `DynamicEnum` type** (candidates are resolved at runtime and become an enum in the recipe).
+   - Otherwise the declared type decides: `str` -> text, `int` / `float` -> numeric input,
+     `bool` -> checkbox, `seed` -> numeric input.
+     When a `seed` has no default value (including `seed = random`), the form gets a
+     randomize checkbox, and a new seed is assigned on every generation.
+5. **Default value**: the `= value` in the parameter declaration becomes the form's initial value.
+   A parameter with no default in its declaration has the input itself omitted from prompt.json
+   (the ComfyUI server-side default is used).
+6. A parameter's value cannot be fixed at compile time, so it cannot be used as the iteration target or condition of `for` / `if`
+   (only embedding into node inputs can be replaced at runtime).
+
+See the concrete example in [examples/txt2img.chanpuru](examples/txt2img.chanpuru) (prompt / steps / cfg / seed become a form).
+
+## Language overview
+
+- There are two kinds of declarations: `pub graph` (entry points) and `fn` (helpers, inline-expanded at compile time).
+  `pub` also means a public declaration reusable from other files (modules) (§11)
+- Calls are node classes reached through the `n` namespace (`use comfy.nodes as n;`),
+  and all arguments are keyword arguments (positional arguments exist only for built-in functions, to detect miswiring early)
+- Statements end with `;` (`let` statements, expression statements, `use`). Only the trailing expression takes no `;`
+- Types are socket nominal types (`IMAGE`, `MODEL`, ...), primitives
+  (`int` / `float` / `str` / `bool` / `seed` / `color`), refined types
+  (`int<64..=2048>`), `DynamicEnum`, `list<T>`, and record types (annotation only)
+- `for` / `if` are all expanded at compile time (up to 256 entries; range expressions such as `0..3` can also be used)
+- Arithmetic between compile-time constants is folded (`512 * 2`, etc.).
+  Input-dependent computation uses the basic math library (`use math`
+  `math.add(width, 768)`, etc.; in reality a `ComfyMathExpression` node)
+- Output representation combines an implicit root (collecting output-node calls) with a trailing-expression return
+
+See the language specification [docs/en/reference/](docs/en/reference/README.md) (grammar, types, and semantics) and the
+[Tutorial](docs/en/human/tutorial.md) for details. `docs/en/agent/design/` holds design-history documents.
+
+## Advanced: command line (`comfyc`) and LSP
+
+> The Web UI editor above is the recommended way to use ComfyChanpuru. This section is
+> for advanced users — automation, scripting, and editor integration — and is not needed
+> for normal use.
 
 ### Type-check only
 
@@ -275,224 +528,6 @@ typing `tint.` yields `to_str`,
 and typing `ckpt.` (the result of CheckpointLoaderSimple) yields `model` / `clip` / `vae`;
 after `to_str(fmt = "` you can choose a format name (`hex` / `0x` / `rgb` ...)
 (see [docs/en/reference/language.md](docs/en/reference/language.md) §6.3 for details).
-
-### Web UI editor (comfyc-web)
-
-A small editor that lets you edit `.chanpuru` in the browser and check, compile, and submit to ComfyUI
-(a single HTML file with no build step is embedded in the binary and served).
-
-```powershell
-cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
-# -> Open http://127.0.0.1:8765/
-```
-
-- Edit in the left pane (open/save `.chanpuru` with Ctrl+S; edits are auto-saved to localStorage)
-- **Multi-file projects** — specify a project directory on the server in the header's **Project** input, and the edit buffer acts as the entry point to load
-  dependent modules (`use` user paths) and check, compile, and run. Diagnostics in dependent files are shown in the diagnostics list with their file names
-  (also selectable at startup via `--project-dir` / `$COMFYC_PROJECT_DIR`; specification §11)
-- Type-checks on the server with every edit, showing diagnostics with code, row, and column
-  (clicking jumps to the line; errors and warnings also appear in the line-number gutter)
-- **Syntax highlighting** — an overlay on top of a transparent textarea color-codes
-  keywords, types, node classes, argument names, strings, numbers, comments, and more,
-  and shows wavy underlines for diagnostic ranges (toggle stored with the **Highlight** checkbox at the top right).
-  All occurrences of the word at the cursor position are also highlighted
-- **Hover for type and definition info** — hovering over a word shows its type and definition
-  (node classes, argument names, parameters, `let` variables (with inferred type),
-  field output types such as `ckpt.model`, `fn` signatures, and `use` aliases).
-  **Ctrl+click** (or F12) jumps to the definition
-- **Compile** to preview prompt.json / workflow.json / recipe.json
-  (copyable and downloadable; when copied, the button shows "Copied ✓")
-- **Open ComfyUI ↗** (at the right end of the tab row) opens the ComfyUI server (the URL in the header)
-  in another tab. To load a compiled workflow, download workflow.json from Output and drag & drop it onto ComfyUI
-- **Sync nodes** fetches `/object_info` from the ComfyUI server to update the schema.
-  Alternatively, you can load an object_info JSON file directly
-- **▶ Run** (Ctrl+Enter) compiles and submits to ComfyUI via the server,
-  showing a progress bar and the result images (WebSocket preferred, history polling as a fallback)
-
-The page that generates from a parameter form built from recipe.json is at
-`/generate`.
-
-Features of `/generate`:
-
-- **Recipe library** — save frequently used recipes to a server-side store and switch between them with a selector (with save, update, and delete). The previously opened recipe and each recipe's
-  input values (including raw input while a seed is being randomized) are automatically restored on the next startup
-- **Recipe tree (directory management)** — `.chanpuru` files, descriptions, and generation examples placed in hierarchical folders by model and purpose can be switched in the `/generate` tree view
-  (see "Manage recipes in a directory tree" below for details)
-- **Three ways to load a recipe** — in addition to the traditional open-from-file method, loading also works by pasting JSON into a text area,
-  pasting it onto the page (Ctrl+V), or drag & dropping a `.json` file. Alongside recipes in `{graph, params}` form, pasting prompt JSON
-  (node id -> `{class_type, inputs}`) is treated as a recipe with no params
-- **Redirect from the Editor** — **Send to Generate ↗**, at the right end of the Editor's tab row (Diagnostics / Output / Result),
-  deposits the compiled recipe (compiling on the spot if not yet compiled) in a server-side temporary handoff (retrievable once), and opens the `Generate` page in another tab.
-  A received recipe is shown large at the top of the page as "Received from the Editor".
-  Compile is also in the same row, and if the source is edited after compiling, the button stands out to prompt recompilation
-- **Parameter sliders and ranges** — numeric parameters get a slider plus numeric input with `min`/`max`/`step`
-  (recorded in the recipe's `type`) intersecting the range of the destination widget and the declared refined type (such as `int<64..=2048>`),
-  and out-of-range input is validated before sending. Seeds and similar get a 🎲 button, and numeric parameters show a tooltip and
-  the destination (`KSampler.cfg`, etc.). When a parameter is judged to be a color parameter (hex / `rgb()` /
-  RGB list, etc.), a color picker + HSV sliders also appear.
-  The picker surface can be switched between two types, an Oklch plane and an annulus + triangle (HSV), and the choice is remembered
-- **Around image input/output** — image file parameters have a thumbnail and
-  **Upload** (file selection / drag & drop / clipboard paste =
-  screenshot), and can be uploaded directly to the ComfyUI input folder.
-  **Use as input** or **Use latest output** in the history can loop the previous
-  generated image back as the input image (repeated img2img).
-  When there are multiple image parameters, a dialog to choose the destination appears.
-  Enum parameters can re-fetch the server's latest options with **↻ options**
-- **Batch / sweep / auto-generation** — repetition with the same input (with the seed changeable each time),
-  sweeps over numeric parameters and enum, string, and file values (changing one item at a time for continuous generation),
-  and a capped auto-generation mode (with interval and stop-on-error) are supported. Each run remains in the history, tagged as a batch, one entry at a time. Saving and applying per-recipe value presets, Copy/Paste of values as JSON, generation with `Ctrl+Enter`, and writing a random seed back into the
-  input (for reproducibility) also exist. From a history card you can also use **Re-run** (resubmit the saved prompt), **Copy values**, and **Download**
-- **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, and
-  references to the image files in the history, reviewable as a thumbnail list. The actual image files are not saved; at display time they are fetched by proxy from the ComfyUI server's `/view`
-  (this still works from the history after comfyc-web is restarted).
-  From each card, **Expand** shows an enlarged view (previous/next navigation, click for original-size zoom, download),
-  **Inputs** lets you check the input values used and the prompt JSON,
-  **Reuse inputs** pours those values into a recipe in the library to regenerate,
-  and **Copy prompt** copies only the prompt's input values.
-  History can be filtered by recipe name, input values, and file name.
-  History is displayed as a temporary overlay over **Last output** (on the right side) and can be closed. The latest generation result is also
-  shown in Last output (multiple image outputs are all shown as thumbnails, with previous/next navigation in the enlarged view).
-  Recipe selection, saving, and loading are compacted into a single row at the top of the screen.
-  Image-list-type parameters (multiple input images) have per-element file selection,
-  upload, and thumbnails
-- The storage location is `--data-dir` (environment variable `$COMFYC_WEB_DATA_DIR`; the default is `data/generate-store.json`
-  under the user directory. If the old layout `./.comfyc-web/generate-store.json` still exists, that takes priority).
-  Limits are 100 recipes and 200 history entries; when exceeded, the oldest entries are thinned out
-
-##### User directory
-
-`comfyc-web` settings and state are consolidated under the OS-standard user directory
-(explicitly selectable with `--user-dir` / `$COMFYC_USER_DIR`; the defaults are Windows
-`%APPDATA%\ComfyChanpuru`, macOS `~/Library/Application Support/ComfyChanpuru`,
-and Linux `$XDG_CONFIG_HOME/ComfyChanpuru`):
-
-```text
-ComfyChanpuru/
-  config.json       Settings file (projectDir, inputsDir, outputsDir, …; directory overrides live here)
-  object_info.json  Schema imported via Sync nodes / upload
-  data/             generate store (generate-store.json)
-  projects/         Default project directory (default --project-dir)
-  lib/              User library modules (.chanpuru), searched by default
-  recipes/          Storage for user recipes / widget plugins
-  inputs/           Input assets (frequently used images/audio/video)
-  outputs/          Run results saved from the Editor / Generate ("Save to outputs")
-```
-
-Every directory can be moved with `--*-dir` flags, `COMFYC_*_DIR`
-environment variables (the recommended way in Docker), or `config.json`
-keys (priority: flag > env > config > default), and changed from the
-Settings dialogs. See [docs/en/human/deployment.md](docs/en/human/deployment.md)
-for the full layout, Docker images, and the `--restrict-fs` / MXC
-access-restriction layers.
-
-#### Manage recipes in a directory tree
-
-Recipes for generation can be managed in a directory tree as well as in the server-side store.
-Cut hierarchical folders by purpose and model lineage — "for video," "for that model," "for i2i" — and
-git-manage and distribute `.chanpuru` files (the canonical source), descriptions, and generation examples together in each place.
-On `/generate` they are shown as a hierarchical tree in the left sidebar (collapsible),
-and clicking a leaf switches to it. The saved library is also referenced from the same sidebar.
-
-```text
-recipes/
-  image/
-    basic/                     # Category hierarchy (any depth)
-      README.md                # Description of this location (the first paragraph becomes the tree summary)
-      txt2img.chanpuru         # Canonical recipe source (each *.chanpuru directly below is one recipe)
-      txt2img.recipe.json      # Compile output (for distribution; the server compiles from .chanpuru each time)
-      img2img.chanpuru
-      examples/
-        txt2img-portrait.png   # Generated image
-        txt2img-portrait.values.json  # Its input values (same format as a preset)
-  video/
-    ltx-i2v.chanpuru           # The root itself can also be a location
-```
-
-- Search roots are `--recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR`; the default is `./recipes` in the current directory. Bundled samples are in [recipes/image-basic/](recipes/image-basic/)
-- Consecutive comment lines immediately before a `pub graph` become the recipe's `meta.description`
-  and are shown as its description on the generate page (doc comments with `///` are recommended,
-  following Rust convention; `//` is also picked up for compatibility)
-- Generation examples are represented by the pair `examples/<recipe name>-<label>.<image extension>` and a `<recipe name>-<label>.values.json` with the same base name. Values alone, with no image, are also shown as a "named preset" and clicking applies the input values
-- Recipes are discovered and compiled from the directory each time, so edits to `.chanpuru` are reflected without a restart. To save to the library, load it and then
-  press **Save to library** to make a copy on the store side
-
-The editor's left sidebar has a **Node Library** where you can search node classes in the schema;
-selecting one shows its input/output details, and "Insert call" inserts `n.<Class>(` at the cursor position.
-Display can be switched between three modes — **Category** (slash hierarchy of categories) / **Provider**
-(hierarchy of the origin module `python_module`) / **Flat** — the tree can be opened and closed, and counts are shown.
-While typing, the same completion logic as the LSP (the `features` module of `comfyc-lsp`) is called via
-`/api/completion`, extending the popup beyond class names, argument names, enum values, and variable names to
-**members** (fields / methods after a `.`)
-(after `n.`, after a `.` following a variable or call, after `(`, and with Ctrl+Space).
-For `ckpt.` the outputs `model` / `clip` / `vae` appear, and for `tint.` `to_str` appears;
-choosing a method continues with `(`.
-After `.to_str(fmt = "` format-name candidates also appear.
-Samples bundled in [examples/](examples/) can also be loaded from the toolbar's **Samples**.
-
-#### Conditions for becoming an input form on the generate page
-
-The `params` field of the recipe.json produced by `comfyc compile --recipe` becomes a form.
-The conditions are as follows (language specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7).
-
-1. **It is a declaration parameter of a `pub graph`**. Arguments of an `fn` helper are
-   inline-expanded, so they do not become a form.
-2. **The type is primitive / combo / list only**. Socket-type parameters (`IMAGE` / `MODEL`, etc.) and
-   record or tuple type parameters are a CCP0315 error.
-   The mapping for each declared type is as follows (socket values such as images cannot be taken directly as arguments; images are passed as a `str`-family parameter holding a file name and read with `LoadImage`, etc.):
-
-   | Declared type (`pub graph` argument) | Recipe kind | `/generate` form |
-   |---|---|---|
-   | `str` | `str` | Text input (multiline when the destination widget is multiline). To get file selection + upload + preview, add `@ui(file, media = "image")` |
-   | `DynamicEnum` (when passed to a COMBO widget) | `enum` | Dropdown. The choices are those at compile time, but are refreshed from the ComfyUI server at display time to stay current (image file names are passed this way; concrete example: [examples/img2img.chanpuru](examples/img2img.chanpuru)) |
-   | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
-   | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
-   | `seed` | `seed` | Numeric input (with a randomize checkbox when there is no default value) |
-   | Enum type (named enum) | `enum` | Dropdown |
-   | `list<T>` | `list` | Per-element input fields (with add/remove). `list<bool>` gives per-element checkboxes, and `list<color>` gives color swatches (declare an image list explicitly with `@ui(file_list, media = "image")`) |
-   | `color` | `color` (`format` derives from `.to_str(fmt = ...)`) | Color picker (bundled plugin `color-picker`; a hex text input when no plugin directory is present). Conversion to a string is decided per use site with `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv", etc.)` (no implicit conversion) |
-   | Parameter with an `@ui(...)` hint | Declared type (kind is the descriptor's `widget`) | Control of the kind declared by the hint (no inference). The value is used as the declared type (concrete example: [examples/recipe_widgets.chanpuru](examples/recipe_widgets.chanpuru); specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7.4) |
-   | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str, etc.>` | Multiline text / segmented radio-button group / chip input |
-   | `@ui(custom, plugin = "<id>", ...)` | Declared type (arbitrary) | User-defined widget. The implementation is a sidecar plugin at `widgets/<id>.js` in the recipe dir, the value remains the declared type (the prompt / workflow shape is unchanged), and when the plugin is missing it falls back to a directly editable input field (design: [docs/en/agent/design/10-custom-widgets.md](docs/en/agent/design/10-custom-widgets.md); examples: [examples/custom_widget.chanpuru](examples/custom_widget.chanpuru) and [recipes/widgets/xy-curve.js](recipes/widgets/xy-curve.js)) |
-   | Socket types such as `IMAGE` / `MODEL`, records, tuples | — | Cannot be declared (CCP0315) |
-3. **It is passed to a node's widget input**. All declared parameters are included in the recipe as
-   `params`, but form values only take effect for those that have
-   `json_paths` (use sites). An unused parameter merely shows a form field; changing its value does not affect the graph
-   (the `/generate` form shows an `unused — no effect` badge).
-4. **Control kind**:
-   - If the widget at the first use site is a COMBO enum type, it is a **dropdown (enum)**.
-     The choices come from that widget's definition. Passing a normal `str` typed parameter
-     to an enum widget is CCP0302, so a parameter passed to an enum must be
-     **declared with the `DynamicEnum` type** (candidates are resolved at runtime and become an enum in the recipe).
-   - Otherwise the declared type decides: `str` -> text, `int` / `float` -> numeric input,
-     `bool` -> checkbox, `seed` -> numeric input.
-     When a `seed` has no default value (including `seed = random`), the form gets a
-     randomize checkbox, and a new seed is assigned on every generation.
-5. **Default value**: the `= value` in the parameter declaration becomes the form's initial value.
-   A parameter with no default in its declaration has the input itself omitted from prompt.json
-   (the ComfyUI server-side default is used).
-6. A parameter's value cannot be fixed at compile time, so it cannot be used as the iteration target or condition of `for` / `if`
-   (only embedding into node inputs can be replaced at runtime).
-
-See the concrete example in [examples/txt2img.chanpuru](examples/txt2img.chanpuru) (prompt / steps / cfg / seed become a form).
-
-## Language overview
-
-- There are two kinds of declarations: `pub graph` (entry points) and `fn` (helpers, inline-expanded at compile time).
-  `pub` also means a public declaration reusable from other files (modules) (§11)
-- Calls are node classes reached through the `n` namespace (`use comfy.nodes as n;`),
-  and all arguments are keyword arguments (positional arguments exist only for built-in functions, to detect miswiring early)
-- Statements end with `;` (`let` statements, expression statements, `use`). Only the trailing expression takes no `;`
-- Types are socket nominal types (`IMAGE`, `MODEL`, ...), primitives
-  (`int` / `float` / `str` / `bool` / `seed` / `color`), refined types
-  (`int<64..=2048>`), `DynamicEnum`, `list<T>`, and record types (annotation only)
-- `for` / `if` are all expanded at compile time (up to 256 entries; range expressions such as `0..3` can also be used)
-- Arithmetic between compile-time constants is folded (`512 * 2`, etc.).
-  Input-dependent computation uses the basic math library (`use math`
-  `math.add(width, 768)`, etc.; in reality a `ComfyMathExpression` node)
-- Output representation combines an implicit root (collecting output-node calls) with a trailing-expression return
-
-See the language specification [docs/en/reference/](docs/en/reference/README.md) (grammar, types, and semantics) and the
-[Tutorial](docs/en/human/tutorial.md) for details. `docs/en/agent/design/` holds design-history documents.
 
 ## Repository structure
 
