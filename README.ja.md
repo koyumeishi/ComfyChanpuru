@@ -388,12 +388,22 @@ Linux の `$XDG_CONFIG_HOME/ComfyChanpuru`）配下にまとまります:
 
 ```text
 ComfyChanpuru/
-  config.json       設定ファイル (projectDir など。Editor の Project 設定が保存される)
+  config.json       設定ファイル (projectDir、inputsDir、outputsDir など。ディレクトリ上書きはここ)
   object_info.json  Sync nodes / upload で取り込んだスキーマ
   data/             generate ストア (generate-store.json)
   projects/         基本プロジェクト directory (既定の --project-dir)
+  lib/              ユーザー library モジュール (.chanpuru、既定で探索される)
   recipes/          ユーザーの recipe / widget plugin 置き場
+  inputs/           入力アセット (よく使う画像・音声・動画)
+  outputs/          Editor / Generate から「出力先へ保存」した run 結果
 ```
+
+各ディレクトリは `--*-dir` フラグ、環境変数 `COMFYC_*_DIR`
+(Docker ではこちらが推奨)、または `config.json` のキーで変更できます
+(優先順位: フラグ > 環境変数 > config > 既定)。Settings からも変更でき、
+config.json へ保存されます。詳細なレイアウト・Docker イメージ・
+`--restrict-fs` / MXC のアクセス制限レイヤーは
+[docs/ja/human/deployment.md](docs/ja/human/deployment.md) を参照してください。
 
 #### Recipe をディレクトリツリーで管理する
 

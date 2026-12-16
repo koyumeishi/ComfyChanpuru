@@ -1,6 +1,6 @@
 # ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-12（複数ファイル / 共有ライブラリを追加。旧称ComfyFlow / `.cfl` / `cfl`）
+> 最終更新: 2026-12-16（固定ディレクトリ＋アクセス制限/MXC＋Docker/GHCR＋GitHub Pages WASM エディタ。旧称ComfyFlow / `.cfl` / `cfl`）
 > 言語仕様は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
 
@@ -38,6 +38,8 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `comfyc-client` | ComfyUI API クライアント（submit/history/WS 進捗） |
 | `comfyc-web` | Web UI（ComfyChanpuru エディタ＋ComfyUI 実行 `/`、recipe 生成フォーム `/generate`） |
 | `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性） |
+| `comfyc-dirs` | 固定ディレクトリ解決（OS 標準既定・環境変数/config 上書き）＋アクセスポリシー＋任意の MXC レイヤー |
+| `comfyc-wasm` | GitHub Pages エディタ (`webapp/`) 向けの依存ゼロ WebAssembly モジュール |
 
 フィクスチャ:
 
@@ -54,6 +56,41 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
 - ワークスペース全体テストが通過する（`cargo test --workspace`、219 テスト）。
+
+## 固定ディレクトリ・アクセス制限・コンテナ・WASM エディタ（2026-12-16）
+
+設計記録: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md)、
+ユーザー向け資料: [`../human/deployment.md`](../human/deployment.md)。
+
+- **固定ディレクトリ** (`comfyc-dirs`、CLI/Web/LSP 共通): ユーザー directory に
+  `lib/` (既定のモジュール探索)、`inputs/` (再利用する入力アセット)、
+  `outputs/` (ローカル保存する run 結果) を追加。全ディレクトリは
+  フラグ > `COMFYC_*_DIR` 環境変数 > `config.json` キー > OS 標準既定 で解決され、
+  解決元が記録される。Settings には全パスと Open ボタンが表示され、
+  ライブラリ/レシピ/入力/出力を即時変更できる (`GET`/`POST /api/dirs`、
+  `GET /api/open-directory`)。Generate のファイルパラメータに入力アセット
+  選択肢が付き、Editor の結果と Generate の履歴に「出力先へ保存」が追加され、
+  `comfyc run` の既定出力先が固定 outputs になり、`comfyc dirs [--open <種別>]` で
+  表示・開けるようになった。
+- **アクセス制限レイヤー1** (`comfyc-web --restrict-fs` /
+  `COMFYC_RESTRICT_FS=1`): 読み書きを設定済みディレクトリのみに、
+  ComfyUI サーバを loopback + 設定済みのみに制限し、ポリシー外の
+  プロジェクト/lib リクエストは拒否または設定済み値へ戻す。監査修正として
+  ext API 一時クリーンアップの包含チェックと、指紋走査の symlink 循環ガード。
+- **アクセス制限レイヤー2 (実験的)**: `--mxc` でプロセス自身を
+  Microsoft Execution Containers (MXC) 配下で再起動する
+  (任意の `mxc-sdk` feature、Windows)。強制できないホストでは起動せず
+  (fail-closed)、逃げ道は明示的な `--mxc-fallback` のみ。同じポリシーは
+  MXC スキーマ 1.0.0 JSON として書き出せる (`AccessPolicy::to_mxc_policy_json`)。
+- **Docker**: `Dockerfile` (マルチステージのソースビルド)、
+  `Dockerfile.distroless` (CI musl バイナリを Distroless へ)、
+  `compose.yaml` (GHCR イメージ・データボリューム・トークン必須)、
+  `.github/workflows/container.yml` (musl → GHCR へ attestation 付きで
+  プッシュし、ソース版イメージは毎回スモークテスト。PR ではプッシュしない)。
+- **GitHub Pages WASM エディタ**: `crates/comfyc-wasm` は依存ゼロの
+  `extern "C"` コンパイラモジュールで、通常の `wasm32-unknown-unknown`
+  ビルドだけで済む。`webapp/` + `pages.yml` で単一ファイルの
+  `.chanpuru` → `workflow.json` エディタを Pages へデプロイする。
 
 ## ユーザーディレクトリとカラーピッカー v3、タブ操作（2026-12-15）
 

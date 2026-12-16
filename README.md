@@ -368,12 +368,22 @@ and Linux `$XDG_CONFIG_HOME/ComfyChanpuru`):
 
 ```text
 ComfyChanpuru/
-  config.json       Settings file (projectDir, etc.; the Editor's Project setting is saved here)
+  config.json       Settings file (projectDir, inputsDir, outputsDir, …; directory overrides live here)
   object_info.json  Schema imported via Sync nodes / upload
   data/             generate store (generate-store.json)
   projects/         Default project directory (default --project-dir)
+  lib/              User library modules (.chanpuru), searched by default
   recipes/          Storage for user recipes / widget plugins
+  inputs/           Input assets (frequently used images/audio/video)
+  outputs/          Run results saved from the Editor / Generate ("Save to outputs")
 ```
+
+Every directory can be moved with `--*-dir` flags, `COMFYC_*_DIR`
+environment variables (the recommended way in Docker), or `config.json`
+keys (priority: flag > env > config > default), and changed from the
+Settings dialogs. See [docs/en/human/deployment.md](docs/en/human/deployment.md)
+for the full layout, Docker images, and the `--restrict-fs` / MXC
+access-restriction layers.
 
 #### Manage recipes in a directory tree
 

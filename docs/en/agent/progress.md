@@ -1,6 +1,6 @@
 # ComfyChanpuru Progress Summary
 
-> Last updated: 2026-12-12 (added multiple files / shared library. Former name ComfyFlow / `.cfl` / `cfl`)
+> Last updated: 2026-12-16 (fixed directories + access policy/MXC + Docker/GHCR + GitHub Pages WASM editor. Former name ComfyFlow / `.cfl` / `cfl`)
 > See [`design/01-language.md`](design/01-language.md) for the language specification,
 > and [`design/07-roadmap.md`](design/07-roadmap.md) for the roadmap.
 
@@ -39,6 +39,8 @@ to `prompt.json` / `workflow.json` / `recipe.json`.
 | `comfyc-client` | ComfyUI API client (submit/history/WS progress) |
 | `comfyc-web` | Web UI (ComfyChanpuru editor + ComfyUI execution `/`, recipe generation form `/generate`) |
 | `comfyc-project` | loading and composing multi-file projects (module resolution, `pub` visibility) |
+| `comfyc-dirs` | fixed directory resolution (OS-standard defaults, env/config overrides) + access policy + optional MXC layer |
+| `comfyc-wasm` | compiler as a dependency-free WebAssembly module for the GitHub Pages editor (`webapp/`) |
 
 Fixtures:
 
@@ -56,6 +58,41 @@ Fixtures:
   confirmed an exact match in the 32x32 output and workflow.json shape (blocker A resolved).
 - Confirmed WebSocket progress display for `comfyc run` on a real server (falls back to history polling when the connection fails).
 - All workspace tests pass (`cargo test --workspace`, 219 tests).
+
+## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
+
+Design record: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md);
+user guide: [`../human/deployment.md`](../human/deployment.md).
+
+- **Fixed directories** (`comfyc-dirs`, shared by CLI/Web/LSP): the user
+  directory now also contains `lib/` (default module search), `inputs/`
+  (reusable input assets), and `outputs/` (locally saved run results).
+  Every directory resolves as flag > `COMFYC_*_DIR` env > `config.json`
+  key > OS-standard default, with the source recorded. Settings dialogs
+  show all paths with Open buttons and can change Library/Recipes/Inputs/
+  Outputs live (`GET`/`POST /api/dirs`, `GET /api/open-directory`);
+  Generate file params gained an input-asset picker, Editor results and
+  Generate history gained "Save to outputs", `comfyc run` defaults to the
+  fixed outputs dir, and `comfyc dirs [--open <kind>]` prints/opens them.
+- **Access policy layer 1** (`comfyc-web --restrict-fs` /
+  `COMFYC_RESTRICT_FS=1`): reads/writes limited to configured directories,
+  ComfyUI servers limited to loopback + configured ones; out-of-policy
+  project/lib requests are rejected or clamped. Audit fixes: ext-API
+  temp cleanup containment check, fingerprint walk symlink-cycle guard.
+- **Access policy layer 2 (experimental)**: `--mxc` re-launches the
+  process under Microsoft Execution Containers (MXC) via the optional
+  `mxc-sdk` feature (Windows), fail-closed with an explicit
+  `--mxc-fallback` opt-out; the same policy is exportable as MXC schema
+  1.0.0 JSON (`AccessPolicy::to_mxc_policy_json`).
+- **Docker**: `Dockerfile` (multi-stage source build), 
+  `Dockerfile.distroless` (CI musl binaries on Distroless), `compose.yaml`
+  (GHCR image, data volume, token required), and
+  `.github/workflows/container.yml` (musl → GHCR with attestations;
+  source image smoke-tested every run; PRs never push).
+- **GitHub Pages WASM editor**: `crates/comfyc-wasm` is a
+  dependency-free `extern "C"` compiler module so the plain
+  `wasm32-unknown-unknown` build suffices; `webapp/` + `pages.yml`
+  deploy a single-file `.chanpuru` → `workflow.json` editor.
 
 ## User Directory, Color Picker v3, and Tab Operations (2026-12-15)
 

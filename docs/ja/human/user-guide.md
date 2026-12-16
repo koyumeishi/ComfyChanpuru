@@ -420,13 +420,19 @@ pub graph app(factor: float = 2.0) -> Image {
 | 対象 | 既定の場所 | 明示する手段 |
 |---|---|---|
 | ノードスキーマ | `./comfyui.object_info.json` | `--schema` / `$COMFYC_OBJECT_INFO` |
-| ライブラリ探索パス | （なし） | `--lib-path`（複数可）/ `$COMFYC_LIB_PATH` |
+| ライブラリ探索パス | ユーザー directory 配下の `lib/` | `--lib-path`（複数可）/ `$COMFYC_LIB_PATH`、`--lib-dir` / `$COMFYC_LIB_DIR` |
 | Web の設定・プロジェクト | ユーザー directory（Windows: `%APPDATA%\ComfyChanpuru`）配下 | `--user-dir` / `$COMFYC_USER_DIR`、`--project-dir` / `$COMFYC_PROJECT_DIR` |
 | Generate の保存先 | ユーザー directory 配下の `data/` | `--data-dir` / `$COMFYC_WEB_DATA_DIR` |
-| Recipe 探索ルート | `./recipes` | `--recipe-dir`（複数可）/ `$COMFYC_RECIPE_DIR` |
+| Recipe 探索ルート | ユーザー directory 配下の `recipes/`（+同梱 `./recipes`） | `--recipe-dir`（複数可）/ `$COMFYC_RECIPE_DIR`（探索ルート）、固定 directory は `$COMFYC_RECIPES_DIR` / config の `recipesDir` |
+| 入力アセット | ユーザー directory 配下の `inputs/` | `--inputs-dir` / `$COMFYC_INPUTS_DIR` |
+| ローカル保存する run 出力 | ユーザー directory 配下の `outputs/` | `--outputs-dir` / `$COMFYC_OUTPUTS_DIR` |
 
 ユーザー directory の中身は `config.json` / `object_info.json` / `data/` /
-`projects/` / `recipes/` です。Recipe をディレクトリツリーで管理する方法
+`projects/` / `lib/` / `recipes/` / `inputs/` / `outputs/` です。
+各ディレクトリは フラグ > 環境変数 `COMFYC_*_DIR` > `config.json` のキー >
+既定 の順で上書きでき、Settings からも変更できます (Open ボタン付き)。
+詳細は [deployment.md](deployment.md) (Docker や `--restrict-fs` / MXC
+制限レイヤーを含む) を参照してください。Recipe をディレクトリツリーで管理する方法
 （フォルダごとに `.chanpuru`・説明・生成例をまとめる）は
 [README の該当節](../../../README.ja.md) を参照してください。
 

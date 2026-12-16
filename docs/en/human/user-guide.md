@@ -409,13 +409,19 @@ Where settings and state live, and a summary of environment variables.
 | Target | Default location | How to specify explicitly |
 |---|---|---|
 | Node schema | `./comfyui.object_info.json` | `--schema` / `$COMFYC_OBJECT_INFO` |
-| Library search path | (none) | `--lib-path` (repeatable) / `$COMFYC_LIB_PATH` |
+| Library search path | `lib/` under the user directory | `--lib-path` (repeatable) / `$COMFYC_LIB_PATH`, `--lib-dir` / `$COMFYC_LIB_DIR` |
 | Web settings and projects | Under the user directory (Windows: `%APPDATA%\ComfyChanpuru`) | `--user-dir` / `$COMFYC_USER_DIR`, `--project-dir` / `$COMFYC_PROJECT_DIR` |
 | Generate save destination | `data/` under the user directory | `--data-dir` / `$COMFYC_WEB_DATA_DIR` |
-| Recipe search root | `./recipes` | `--recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR` |
+| Recipe search root | `recipes/` under the user directory (+ bundled `./recipes`) | `--recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR` for search roots; `$COMFYC_RECIPES_DIR` / config `recipesDir` for the fixed directory |
+| Input assets | `inputs/` under the user directory | `--inputs-dir` / `$COMFYC_INPUTS_DIR` |
+| Run outputs saved locally | `outputs/` under the user directory | `--outputs-dir` / `$COMFYC_OUTPUTS_DIR` |
 
 The user directory contains `config.json` / `object_info.json` / `data/` /
-`projects/` / `recipes/`. For how to manage recipes as a directory tree
+`projects/` / `lib/` / `recipes/` / `inputs/` / `outputs/`. Every directory
+can be overridden by flag > `COMFYC_*_DIR` env var > `config.json` key >
+default, and changed from the Settings dialogs (with Open buttons).
+See [deployment.md](deployment.md) for details, including Docker and the
+`--restrict-fs` / MXC restriction layers. For how to manage recipes as a directory tree
 (grouping a `.chanpuru`, description, and example output per folder), see
 the corresponding section of the [README](../../../README.md).
 
