@@ -1,18 +1,20 @@
-# image-basic（基本の画像生成 recipe）
+# image-basic (basic image generation recipes)
 
-ComfyUI 標準ノードだけを使う基本の画像生成カテゴリです。txt2img と img2img の2つの recipe を同梱します。
+> English | [日本語](README.ja.md)
 
-## 前提
+The basic image generation category, using only standard ComfyUI nodes. It bundles two recipes: txt2img and img2img.
 
-- ComfyUI サーバ (CheckpointLoaderSimple が読めるモデル。既定は `v1-5-pruned-emaonly.safetensors`)
-- ノードスキーマは起動時の `--schema` / Sync nodes で取得します
+## Prerequisites
+
+- A ComfyUI server (with a model that `CheckpointLoaderSimple` can load; the default is `v1-5-pruned-emaonly.safetensors`)
+- The node schema is fetched at startup with `--schema` / Sync nodes
 
 ## Recipes
 
-- `txt2img` — テキストから画像を生成します (`txt2img.chanpuru`)
-- `img2img` — 入力画像を再描画します (`img2img.chanpuru`)
+- `txt2img` — Generates an image from text (`txt2img.chanpuru`)
+- `img2img` — Redraws an input image (`img2img.chanpuru`)
 
-## 生成例
+## Example outputs
 
-`examples/` の `<recipe名>-<label>.values.json` は、その名前の生成例の入力値です。
-画像つきの生成例を同梱する場合は、同じベース名の画像ファイル (例: `txt2img-portrait.png`) を並べます。
+The `<recipe-name>-<label>.values.json` files in `examples/` are the input values for an example output of that name.
+When bundling an example output with an image, place an image file with the same base name alongside it (e.g. `txt2img-portrait.png`).

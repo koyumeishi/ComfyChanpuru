@@ -1,4 +1,4 @@
-//! AST 型定義 (案A 構文 — `docs/design/01-language.md` §4)。
+//! AST 型定義 (案A 構文 — `docs/en/agent/design/01-language.md` §4)。
 //!
 //! ロードマップ M1 では rowan による lossless CST が予定されているが、
 //! 本ラウンドでは型検査層を先に固めるため AST 直通パーサとする。
@@ -42,7 +42,7 @@ pub enum Severity {
     Warning,
 }
 
-/// 構文層の診断 (コード体系は `docs/design/04-diagnostics.md`)。
+/// 構文層の診断 (コード体系は `docs/en/agent/design/04-diagnostics.md`)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub code: String,

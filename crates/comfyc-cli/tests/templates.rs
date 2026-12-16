@@ -1,8 +1,8 @@
 //! ComfyUI 公式 template (blueprint) から workflow を生成できることの検証。
 //!
-//! フィクスチャは `docs/research/fixtures/workflows/` の公式 blueprint 群
+//! フィクスチャは `docs/fixtures/workflows/` の公式 blueprint 群
 //! (ComfyUI 同梱の `blueprints/` から取得して固定したもの) と
-//! `docs/research/fixtures/object_info.json` の実スキーマを使う。
+//! `docs/fixtures/object_info.json` の実スキーマを使う。
 //! 各 template について、DYNAMICCOMBO (COMFY_DYNAMICCOMBO_V3) を持つノードを
 //! 取り出し、それを含む最小の `.chanpuru` を書いて compile し、生成された
 //! workflow.json / prompt.json が template 側のウィジェット値と一致することを確認する。
@@ -16,7 +16,7 @@ use std::process::Command;
 use serde_json::Value;
 
 fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/research/fixtures")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/fixtures")
 }
 
 fn schema_path() -> PathBuf {

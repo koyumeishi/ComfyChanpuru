@@ -1,18 +1,16 @@
 # ComfyChanpuru
 
-ComfyUI のノードグラフ（workflow）を、**型付きプログラミング言語 `.chanpuru` で記述**し、
-LSP で型検査しながら実行可能な JSON へコンパイルするツールチェーンです。
+> English | [日本語](README.ja.md)
 
-ComfyUI のワークフローは本質的に「型付きノードの入出力を繋いだグラフ」であり、
-JSON にシリアライズして API に投げているだけです。ComfyChanpuru はそのグラフを
-テキストで書き、編集時に型エラーや接続ミスを即座に検出できるようにします。
-初めての方は、実画面のスクリーンショットつきでインストールから最初の生成までを案内する
-[ユーザーガイド](docs/user-guide/README.md) から始めるのがおすすめです。
+A toolchain for describing ComfyUI node graphs (workflows) in the **typed programming language `.chanpuru`** and compiling them to executable JSON while type-checking with the LSP.
+
+A ComfyUI workflow is essentially "a graph connecting typed node inputs and outputs," serialized to JSON and sent to the API. ComfyChanpuru lets you write that graph as text and detect type errors and wiring mistakes immediately while editing.
+If you are new here, start with the [User guide](docs/en/human/user-guide.md), which walks you from installation to your first generation with screenshots of the real UI.
 
 ```chanpuru
 use comfy.nodes as n;
 
-// 古典的画像処理だけのグラフ (モデル不要・CPU 実行用)。
+// A graph with only classic image processing (no model needed, CPU execution).
 pub graph classical_upscale() -> Image {
     let img = n.LoadImage(image = "cfl_test.png");
     let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);
@@ -21,86 +19,86 @@ pub graph classical_upscale() -> Image {
 }
 ```
 
-> 上記は [examples/classical_upscale.chanpuru](examples/classical_upscale.chanpuru) の内容です。
-> `n.SaveImage` のような出力ノードの呼び出しがグラフの根になり、
-> ブロック末尾の式が戻り値になります。
+> The above is the contents of [examples/classical_upscale.chanpuru](examples/classical_upscale.chanpuru).
+> Calls to output nodes such as `n.SaveImage` become the roots of the graph,
+> and the trailing expression of the block becomes the return value.
 
-## 特徴
+## Features
 
-- **静的型検査** — `/object_info` から生成されるスキーマで、入力名・型・数値範囲・
-  COMBO 候補をコンパイル前に検査します（診断コード CCP0xxx、`codespan-reporting` 表示）
-- **テキストの diff** — JSON ではなく `.chanpuru` ソースでワークフローを管理できます
-- **関数とループ** — `fn` ヘルパとコンパイル時 `for` / `if` 展開で、
-  コピペの重複を排除できます
-- **複数ファイルと共有ライブラリ** — `pub fn` / `pub graph` を別ファイルから
-  モジュールとして再利用できます（`use image_ops as ops; ops.scale_by(...)`）。
-  共有ライブラリは `.chanpuru` ファイル群のまま配布し、利用側は
-  `--lib-path` / `$COMFYC_LIB_PATH` で探索パスへ加えます
-  （[examples/multi_file/](examples/multi_file/)、
-  [examples/shared_lib/](examples/shared_lib/)）
-- **パラメータ公開** — グラフ引数を `param` として宣言すると recipe に記録され、
-  生成アプリ側でフォームを自動生成できます
-- **一方向コンパイル** — `.chanpuru` → `prompt.json` の一方向に特化しています。
-  既存 workflow の移行は LLM 等に `.chanpuru` を書かせる想定で、逆変換は持ちません
-- **LSP** — 診断・補完（`.to_str(fmt = ...)` 等のメンバーも提案）・
-  hover・signature help・定義ジャンプ・整形
-- **言語仕様** — 形式文法 (EBNF) と意味論は [docs/spec/](docs/spec/README.md) が規範。
-  入門は [チュートリアル](docs/spec/tutorial.md) を参照
-- **実サーバ検証済み** — 実 ComfyUI（CPU）で古典的処理グラフの実行と
-  workflow.json 形状一致、WebSocket 進捗表示まで確認しています
+- **Static type checking** — with a schema generated from `/object_info`, input names, types, numeric ranges, and
+  COMBO candidates are checked before compilation (diagnostic codes CCP0xxx, displayed via `codespan-reporting`)
+- **Text diffs** — manage workflows in `.chanpuru` source rather than JSON
+- **Functions and loops** — `fn` helpers and compile-time `for` / `if` expansion
+  eliminate copy-paste duplication
+- **Multiple files and shared libraries** — `pub fn` / `pub graph` can be reused from other files
+  as modules (`use image_ops as ops; ops.scale_by(...)`).
+  Shared libraries are distributed as a set of `.chanpuru` files; consumers add them to the search path with
+  `--lib-path` / `$COMFYC_LIB_PATH`
+  ([examples/multi_file/](examples/multi_file/),
+  [examples/shared_lib/](examples/shared_lib/))
+- **Parameter exposure** — declaring graph arguments as `param` records them in the recipe,
+  letting the generation app auto-generate a form
+- **One-way compilation** — specialized for one-way compilation, `.chanpuru` -> `prompt.json`.
+  Migrating an existing workflow assumes an LLM or similar writes the `.chanpuru`; there is no reverse conversion
+- **LSP** — diagnostics, completion (including members such as `.to_str(fmt = ...)`),
+  hover, signature help, go to definition, and formatting
+- **Language specification** — the formal grammar (EBNF) and semantics are normative in [docs/en/reference/](docs/en/reference/README.md).
+  For an introduction, see the [Tutorial](docs/en/human/tutorial.md)
+- **Verified on a real server** — execution of a classic processing graph on a real ComfyUI (CPU), matching the
+  workflow.json shape, and WebSocket progress display have all been confirmed
 
-## 必要環境
+## Requirements
 
-- Rust（Cargo workspace。依存はバージョンをピン留め済み）
-- ComfyUI サーバ（任意。`nodes sync` と `run` のために必要）
-- モデルファイル（任意。画像生成系の実行時に必要）
+- Rust (Cargo workspace; dependencies are pinned to specific versions)
+- A ComfyUI server (optional; required for `nodes sync` and `run`)
+- Model files (optional; required when running image generation and similar)
 
-## セットアップ
+## Setup
 
 ```powershell
-# ビルド
+# Build
 cargo build --workspace
 
-# ComfyUI からノードスキーマを取得する (初回のみ)
+# Fetch the node schema from ComfyUI (first time only)
 cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
 ```
 
-スキーマ（`object_info` JSON）は次の順で探します。
+The schema (`object_info` JSON) is searched for in the following order:
 
-1. `--schema <パス>` オプション
-2. 環境変数 `$COMFYC_OBJECT_INFO`
+1. The `--schema <path>` option
+2. The `$COMFYC_OBJECT_INFO` environment variable
 3. `./comfyui.object_info.json`
 
-リポジトリ内のフィクスチャをそのまま使う場合は、たとえば
-`--schema docs/research/fixtures/object_info.json` を指定してください。
+To use the fixture in this repository as-is, for example specify
+`--schema docs/fixtures/object_info.json`.
 
-## 使い方
+## Usage
 
-### 型検査だけする
+### Type-check only
 
 ```powershell
-cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema docs/research/fixtures/object_info.json
+cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema docs/fixtures/object_info.json
 ```
 
-終了コードは `0`（正常）/ `1`（型・構文エラー）/ `2`（入出力・スキーマ読み込み失敗）です。
+The exit code is `0` (success) / `1` (type or syntax error) / `2` (input/output or schema loading failure).
 
-### コンパイルする
+### Compile
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
-  --schema docs/research/fixtures/object_info.json `
+  --schema docs/fixtures/object_info.json `
   --workflow --recipe
 ```
 
-出力:
+Output:
 
-| ファイル | 内容 |
+| File | Contents |
 |---|---|
-| `*.prompt.json` | ComfyUI API 形式（`POST /prompt` に投げる本体） |
-| `*.workflow.json` | GUI で開ける UI 形式（`--workflow` 時） |
-| `*.recipe.json` | 生成アプリ用（グラフ＋パラメータスキーマ、`--recipe` 時） |
+| `*.prompt.json` | ComfyUI API format (the body sent to `POST /prompt`) |
+| `*.workflow.json` | UI format that opens in the GUI (with `--workflow`) |
+| `*.recipe.json` | For the generation app (graph + parameter schema, with `--recipe`) |
 
-compile 後の出力例（[examples/classical_upscale.prompt.json](examples/classical_upscale.prompt.json)）：
+Example compile output ([examples/classical_upscale.prompt.json](examples/classical_upscale.prompt.json)):
 
 ```json
 {
@@ -143,41 +141,41 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](examples/clas
 }
 ```
 
-ノード id は `<graph名>/<Class>#<番号>` のパスベースで決定的に生成されます。
-リンクは `[<id>, <出力スロット番号>]` の 2 要素配列です。
+Node ids are generated deterministically from a path-based scheme, `<graph name>/<Class>#<number>`.
+Links are two-element arrays, `[<id>, <output slot number>]`.
 
-同じコンパイルで `--workflow` を付けると、GUI で開ける UI 形式の
+Adding `--workflow` to the same compile also outputs
 [examples/classical_upscale.workflow.json](examples/classical_upscale.workflow.json)
-も出力されます（ノード・リンク・`widgets_values` を含む完全なファイルです）。
+in UI format that opens in the GUI (a complete file including nodes, links, and `widgets_values`).
 
-### コンパイル前ソースを同梱する / 取り出す
+### Embed / extract the pre-compilation source
 
-`--workflow` / `--recipe` 時は既定で、コンパイル元の `.chanpuru` 全文と
-メタ情報（ファイル名・graph 名・スキーマ fingerprint・全文の sha256）を
-実行に影響しない場所へ同梱します（`prompt.json` には入れません）。
-workflow ではフロントエンド専用の `Note` ノード（GUI で目視できる）と
-`extra.comfyc.source`、recipe では `source` フィールド＋ `meta.source_*` です。
-JSON へのコメント埋め込みは ComfyUI が素の `JSON.parse` で読み込むため使えません
-（[03-json-format.md §3.2/§3.3](docs/design/03-json-format.md)）。
-同梱を省く場合は `--no-embed-source` を付けます。
+With `--workflow` / `--recipe`, by default the full `.chanpuru` source being compiled and
+metadata (file name, graph name, schema fingerprint, sha256 of the full text) are embedded
+in a place that does not affect execution (they are not put into `prompt.json`).
+In workflow output these are the frontend-only `Note` node (visible in the GUI) and
+`extra.comfyc.source`; in recipe output they are the `source` field + `meta.source_*`.
+Embedding comments in JSON cannot be used because ComfyUI loads JSON with a plain `JSON.parse`
+([03-json-format.md §3.2/§3.3](docs/en/agent/design/03-json-format.md)).
+To omit the embedding, use `--no-embed-source`.
 
 ```powershell
-# workflow.json / recipe.json から .chanpuru を復元する
+# Restore .chanpuru from workflow.json / recipe.json
 cargo run -p comfyc-cli -- extract examples/classical_upscale.workflow.json
 cargo run -p comfyc-cli -- extract examples/classical_upscale.recipe.json --out restored.chanpuru
 ```
 
-出力先は `--out`、無ければ同梱メタのファイル名です（既存ファイルは `--force` 無しでは上書きしません）。
-複数ファイルプロジェクトでは依存モジュールも元の相対配置で書き戻されます。
+The output destination is `--out`, or if that is absent, the file name from the embedded metadata (existing files are not overwritten without `--force`).
+In a multi-file project, dependent modules are also written back in their original relative layout.
 
-### 複数ファイルと共有ライブラリ
+### Multiple files and shared libraries
 
-宣言をファイルに分けて再利用できます。`pub` を付けた宣言だけが
-他ファイルから呼べ、モジュールとして取り込みます
-（言語仕様 [docs/spec/language.md](docs/spec/language.md) §11）。
+Declarations can be split across files for reuse. Only declarations marked `pub` can be
+called from other files and are imported as modules
+(language specification [docs/en/reference/language.md](docs/en/reference/language.md) §11).
 
 ```chanpuru
-// examples/multi_file/image_ops.chanpuru (ライブラリ)
+// examples/multi_file/image_ops.chanpuru (library)
 use comfy.nodes as n;
 
 pub fn scale_by(img: Image, factor: float) -> Image {
@@ -186,7 +184,7 @@ pub fn scale_by(img: Image, factor: float) -> Image {
 ```
 
 ```chanpuru
-// examples/multi_file/app.chanpuru (エントリ)
+// examples/multi_file/app.chanpuru (entry point)
 use comfy.nodes as n;
 use image_ops as ops;
 
@@ -200,58 +198,56 @@ pub graph app(factor: float = 2.0) -> Image {
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
-  --schema docs/research/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow --recipe
 ```
 
-- モジュール探索順: 取り込み元と同じディレクトリ → エントリと同じディレクトリ →
-  `--lib-path` / `$COMFYC_LIB_PATH`。見つからないモジュールは CCP0204、
-  `pub` でない宣言へのアクセスは CCP0205 です
-- 別ディレクトリの共有ライブラリを使う場合は `--lib-path` を付けます
-  （例: [examples/multi_file/libpath_app.chanpuru](examples/multi_file/libpath_app.chanpuru)
-  × [examples/shared_lib/](examples/shared_lib/)）
-- ライブラリ同士の依存（推移読み込み）、ライブラリ内 `pub graph` の
-  直接コンパイル（`--graph <name>`）にも対応します
-- Web エディタはプロジェクトディレクトリを決めればモジュールを読めます
-  （Editor の **Project** 入力、起動時 `--project-dir` / `$COMFYC_PROJECT_DIR`、
-  ユーザー directory の `config.json`、または `POST /api/project`）。
-  どれも無いときの基本プロジェクトとして、ユーザー directory 配下の
-  `projects/` が使われます。LSP は開いたファイルの場所から自動解決します。
-  モジュールが見つからない場合は CCP0204 で案内されます
-  （`comfyc fmt` はファイル単位）
+- Module search order: the directory of the importing file -> the directory of the entry file ->
+  `--lib-path` / `$COMFYC_LIB_PATH`. A missing module is CCP0204, and
+  access to a declaration that is not `pub` is CCP0205
+- To use a shared library in a different directory, add `--lib-path`
+  (for example, [examples/multi_file/libpath_app.chanpuru](examples/multi_file/libpath_app.chanpuru)
+  x [examples/shared_lib/](examples/shared_lib/))
+- Transitive loading between libraries, and direct compilation of a `pub graph` inside a
+  library (`--graph <name>`), are also supported
+- The Web editor can read modules once a project directory is determined
+  (the Editor's **Project** input, `--project-dir` / `$COMFYC_PROJECT_DIR` at startup,
+  `config.json` in the user directory, or `POST /api/project`).
+  When none of these is given, `projects/` under the user directory is used as the default project. The LSP auto-resolves from the location of the opened file.
+  If a module is not found, CCP0204 guides you
+  (`comfyc fmt` works per file)
 
-### サーバで実行する
+### Run on a server
 
 ```powershell
 cargo run -p comfyc-cli -- run examples/classical_upscale.chanpuru `
   --server http://127.0.0.1:8188 `
-  --schema docs/research/fixtures/object_info.json
+  --schema docs/fixtures/object_info.json
 ```
 
-コンパイル → 送信 → WebSocket 進捗表示（接続できない場合は履歴ポーリングへ
-フォールバック）→ 出力画像のダウンロードまでを一括で行います。
-完了待ちタイムアウトは既定 600 秒で、`--timeout` により変更できます。
+This performs compile -> send -> WebSocket progress display (falling back to
+history polling when a connection cannot be made) -> downloading the output images, all in one go.
+The completion-wait timeout defaults to 600 seconds and can be changed with `--timeout`.
 
-### 整形する
+### Format
 
 ```powershell
 cargo run -p comfyc-cli -- fmt examples/classical_upscale.chanpuru
-cargo run -p comfyc-cli -- fmt --check examples/classical_upscale.chanpuru  # 差分のみ検出
+cargo run -p comfyc-cli -- fmt --check examples/classical_upscale.chanpuru  # Report differences only
 ```
 
-### 疑似 step 実行用の対応表を出す
+### Emit a mapping table for pseudo-step execution
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
-  --schema docs/research/fixtures/object_info.json `
+  --schema docs/fixtures/object_info.json `
   --debug-map
 ```
 
-`<stem>.debug-map.json` が生成され、同時に step 一覧が標準出力にも表示されます。
-トポロジカル順（実行順の近似）の各 step に、ノード id・クラス・ソースの変数名
-（binding）・入力の出所（定数 / リンク元 step / param）・出力ノードかどうかが
-並ぶ対応表です。「どのノードがどの順で何を受け取るか」を step 単位で追跡する
-デバッグ（疑似 step 実行）に使えます。リンク入力は `<入口><-#<元step>.<スロット>`
-の形で表示されます（例: `image<-#0.0` は step 0 の出力スロット 0）。
+`<stem>.debug-map.json` is generated, and at the same time the step list is displayed on standard output.
+This mapping table lists, for each step in topological order (an approximation of execution order), the node id, class, source variable name
+(binding), input origin (compile-time constant / linked step / param), and whether it is an output node. It can be used for debugging (pseudo-step execution) to trace
+"which node receives what, in which order," step by step. Link inputs are displayed in the form `<entry><-#<source step>.<slot>`
+(for example, `image<-#0.0` is output slot 0 of step 0).
 
 ```text
 debug-map: graph classical_upscale (3 steps)
@@ -260,316 +256,290 @@ debug-map: graph classical_upscale (3 steps)
 #2 - = SaveImage [classical_upscale/SaveImage#0] (output)  filename_prefix="comfyc_upscaled", images<-#1.0
 ```
 
-生成される JSON の実例は
+A real example of the generated JSON is
 [examples/classical_upscale.debug-map.json](examples/classical_upscale.debug-map.json)
-です（詳細は [docs/FAQ.md](docs/FAQ.md) のデバッグ節）。
+(see the debug section of the [FAQ](docs/en/human/faq.md)).
 
 ### LSP
 
-`comfyc-lsp` バイナリが stdio 上で LSP を提供します。
+The `comfyc-lsp` binary provides LSP over stdio.
 
 ```powershell
 cargo run -p comfyc-lsp
 ```
 
-対応機能: 診断公開（150ms デバウンス）、補完（ノード名・引数名・列挙値・変数名・
-メンバ）、hover、signature help、定義ジャンプ、document symbols、formatting。
-メンバ補完はレシーバの型から候補を出し、チェーンにも効きます。たとえば
-`tint.` と打てば `to_str`、
-`ckpt.`（CheckpointLoaderSimple の結果）と打てば `model` / `clip` / `vae` が
-出て、`to_str(fmt = "` の後は形式名（`hex` / `0x` / `rgb` …）を選べます
-（詳細は [docs/spec/language.md](docs/spec/language.md) §6.3）。
+Supported features: diagnostics publication (150ms debounce), completion (node names, argument names, enum values, variable names,
+and members), hover, signature help, go to definition, document symbols, and formatting.
+Member completion proposes candidates from the receiver's type and works in chains. For example,
+typing `tint.` yields `to_str`,
+and typing `ckpt.` (the result of CheckpointLoaderSimple) yields `model` / `clip` / `vae`;
+after `to_str(fmt = "` you can choose a format name (`hex` / `0x` / `rgb` ...)
+(see [docs/en/reference/language.md](docs/en/reference/language.md) §6.3 for details).
 
-### Web UI エディタ（comfyc-web）
+### Web UI editor (comfyc-web)
 
-ブラウザで `.chanpuru` を編集し、検査・コンパイル・ComfyUI への投入まで行える
-小型エディタです（ビルド不要の単一 HTML をバイナリに埋め込み配信します）。
+A small editor that lets you edit `.chanpuru` in the browser and check, compile, and submit to ComfyUI
+(a single HTML file with no build step is embedded in the binary and served).
 
 ```powershell
-cargo run -p comfyc-web -- --schema docs/research/fixtures/object_info.json
-# → http://127.0.0.1:8765/ を開く
+cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
+# -> Open http://127.0.0.1:8765/
 ```
 
-- 左ペインで編集（`.chanpuru` の開く/保存＝Ctrl+S、編集内容は localStorage に自動保存）
-- **複数ファイルプロジェクト** — ヘッダの **Project** 入力にサーバ上の
-  プロジェクトディレクトリを指定すると、編集バッファをそのエントリとして
-  依存モジュール（`use` のユーザー・パス）を読み込んで検査・コンパイル・実行できます。
-  依存ファイル側の診断はファイル名つきで診断一覧に表示されます
-  （起動時 `--project-dir` / `$COMFYC_PROJECT_DIR` でも指定可。仕様 §11）
-- 編集するたびにサーバ側で型検査し、診断をコード・行列つきで表示
-  （クリックで該当行へジャンプ、行番号ガターにもエラー/警告を表示）
-- **シンタックスハイライト** — 透明テキストの textarea に重ねた overlay で
-  キーワード・型・ノードクラス・引数名・文字列・数値・コメント等を色分けし、
-  診断範囲には波下線を表示（右上の **Highlight** チェックで切替・記憶）。
-  カーソル位置の単語の全出現箇所もハイライトされます
-- **Hover で型・定義情報** — 単語にホバーすると型や定義を表示
-  （ノードクラス・引数名・パラメータ・let 変数（推論した型つき）・
-  `ckpt.model` のようなフィールド出力型・fn シグネチャ・use エイリアス）。
-  **Ctrl+クリック**（または F12）で定義箇所へジャンプします
-- **Compile** で prompt.json / workflow.json / recipe.json をプレビュー
-  （コピー・ダウンロード可能。Copy したときはボタンに「Copied ✓」と表示されます）
-- **Open ComfyUI ↗**（タブ列右端）で ComfyUI サーバ（ヘッダの URL）を
-  別タブで開きます。コンパイル済み workflow を読み込みたい場合は、Output の
-  workflow.json をダウンロードして ComfyUI へドラッグ&ドロップしてください
-- **Sync nodes** で ComfyUI サーバの `/object_info` を取得してスキーマを更新。
-  代わりに object_info JSON ファイルを直接読み込むこともできます
-- **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
-  進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）
+- Edit in the left pane (open/save `.chanpuru` with Ctrl+S; edits are auto-saved to localStorage)
+- **Multi-file projects** — specify a project directory on the server in the header's **Project** input, and the edit buffer acts as the entry point to load
+  dependent modules (`use` user paths) and check, compile, and run. Diagnostics in dependent files are shown in the diagnostics list with their file names
+  (also selectable at startup via `--project-dir` / `$COMFYC_PROJECT_DIR`; specification §11)
+- Type-checks on the server with every edit, showing diagnostics with code, row, and column
+  (clicking jumps to the line; errors and warnings also appear in the line-number gutter)
+- **Syntax highlighting** — an overlay on top of a transparent textarea color-codes
+  keywords, types, node classes, argument names, strings, numbers, comments, and more,
+  and shows wavy underlines for diagnostic ranges (toggle stored with the **Highlight** checkbox at the top right).
+  All occurrences of the word at the cursor position are also highlighted
+- **Hover for type and definition info** — hovering over a word shows its type and definition
+  (node classes, argument names, parameters, `let` variables (with inferred type),
+  field output types such as `ckpt.model`, `fn` signatures, and `use` aliases).
+  **Ctrl+click** (or F12) jumps to the definition
+- **Compile** to preview prompt.json / workflow.json / recipe.json
+  (copyable and downloadable; when copied, the button shows "Copied ✓")
+- **Open ComfyUI ↗** (at the right end of the tab row) opens the ComfyUI server (the URL in the header)
+  in another tab. To load a compiled workflow, download workflow.json from Output and drag & drop it onto ComfyUI
+- **Sync nodes** fetches `/object_info` from the ComfyUI server to update the schema.
+  Alternatively, you can load an object_info JSON file directly
+- **▶ Run** (Ctrl+Enter) compiles and submits to ComfyUI via the server,
+  showing a progress bar and the result images (WebSocket preferred, history polling as a fallback)
 
-recipe.json からパラメータフォームで生成するページは
-`/generate` にあります。
+The page that generates from a parameter form built from recipe.json is at
+`/generate`.
 
-`/generate` の機能:
+Features of `/generate`:
 
-- **Recipe ライブラリ** — よく使う recipe をサーバ側ストアに保存し、セレクトで
-  切り替えて使えます（保存・更新・削除つき）。前回開いた recipe と、recipe ごとの
-  入力値（seed の randomize 中の生入力も含む）は次回起動時に自動で復元されます
-- **Recipe ツリー（ディレクトリ管理）** — モデル・用途ごとに階層フォルダへ置いた
-  `.chanpuru` 群・説明・生成例を、`/generate` のツリー表示で切り替えて使えます
-  （詳細は後述「Recipe をディレクトリツリーで管理する」）
-- **recipe の読み込み3系統** — file から開く従来の方法に加え、JSON をテキストエリアへ
-  貼る／ページ上へ貼る（Ctrl+V）／`.json` ファイルをドラッグ&ドロップすることでも
-  読み込めます。`{graph, params}` 形式の recipe のほか、prompt JSON
-  （ノード id → `{class_type, inputs}`）を貼った場合は param 無しの recipe として扱います
-- **Editor からのリダイレクト** — Editor のタブ列（Diagnostics / Output / Result の右端）にある
-  **Send to Generate ↗** が、コンパイル済み recipe（未コンパイルならその場でコンパイル）を
-  サーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます。
-  受けた recipe はページ上部に「Received from the Editor」と大きく表示されます。
-  Compile も同列にあり、コンパイル後にソースを編集するとボタンが目立って再コンパイルを促します
-- **パラメータの slider と範囲** — 数値パラメータには、使用先 widget の範囲と
-  宣言した絞り込み型（`int<64..=2048>` 等）を交差させた `min`/`max`/`step`
-  （recipe の `type` に記録）で slider＋数値入力が生成され、範囲外の入力は
-  送信前に検証されます。seed 等には 🎲 ボタン、数値にはツールチップと
-  使用先（`KSampler.cfg` 等）が表示されます。色パラメータ（hex / `rgb()` /
-  RGB リスト等）と判定された場合はカラーピッカー＋HSV スライダも出ます。
-  ピッカ面は Oklch 面と円環＋三角（HSV）の2種類を切り替えられ、選択は記憶されます
-- **画像の入出力まわり** — 画像ファイルパラメータにはサムネイルと
-  **Upload**（ファイル選択／ドラッグ＆ドロップ／クリップボード貼り付け＝
-  スクリーンショット）があり、ComfyUI の入力フォルダへ直接アップロード
-  できます。履歴の **Use as input** や **Use latest output** で直前の
-  生成画像を入力画像に回す（img2img の繰り返し）ことも可能です。
-  画像パラメータが複数あるときは、投入先を選ぶダイアログが出ます。
-  enum パラメータは **↻ options** でサーバの最新選択肢を取り直せます
-- **Batch / sweep / 自動生成** — 同じ入力の繰り返し（seed 毎回変更可）、
-  数値パラメータや enum・文字列/ファイル値の sweep（1項目ずつ変えて連続生成）、
-  上限付きの自動生成モード（間隔・エラー停止つき）に対応。各実行は履歴に
-  batch タグつきで1件ずつ残ります。recipe ごとの値プリセットの保存・適用と
-  値の Copy/Paste JSON、`Ctrl+Enter` 生成、ランダム seed の入力への書き戻し
-  （再現性確保）もあります。履歴カードからは **Re-run**（保存済み prompt の
-  再投入）・**Copy values**・**Download** もできます
-- **履歴ギャラリー** — 生成が成功するたびに入力値・投入した prompt・生成先サーバ・
-  画像ファイルの参照が履歴に残り、サムネイル一覧で振り返れます。画像の実ファイルは
-  保存せず、表示時に ComfyUI サーバの `/view` をプロキシ取得します
-  （comfyc-web を再起動しても、履歴からは取得し直せます）。
-  各カードから **Expand** で拡大表示（前後移動・クリックで原寸ズーム・ダウンロード）、
-  **Inputs** で使用した入力値と prompt JSON の確認、
-  **Reuse inputs** でライブラリ上の recipe へその値を流し込んで再生成、
-  **Copy prompt** で prompt の入力値だけをコピー、の操作ができます。
-  履歴は recipe 名・入力値・ファイル名で絞り込めます。
-  履歴は **Last output**（右側）の上に一時的に重なるオーバーレイとして
-  表示され、閉じることができます。最新の生成結果は Last output にも
-  表示されます（複数画像出力はすべてサムネイル表示され、拡大表示では前後移動できます）。
-  recipe の選択・保存・読み込みは画面上段の1行にコンパクトにまとまっています
-  画像リスト型パラメータ（複数入力画像）には要素ごとのファイル選択・
-  アップロード・サムネイルがあります
-- 保存先は `--data-dir`（環境変数 `$COMFYC_WEB_DATA_DIR`、既定はユーザー
-  directory 配下の `data/generate-store.json`。旧レイアウト
-  `./.comfyc-web/generate-store.json` が残っていればそちらを優先します）です。
-  上限は recipe 100 件・履歴 200 件で、超過時は古いものから間引きます
+- **Recipe library** — save frequently used recipes to a server-side store and switch between them with a selector (with save, update, and delete). The previously opened recipe and each recipe's
+  input values (including raw input while a seed is being randomized) are automatically restored on the next startup
+- **Recipe tree (directory management)** — `.chanpuru` files, descriptions, and generation examples placed in hierarchical folders by model and purpose can be switched in the `/generate` tree view
+  (see "Manage recipes in a directory tree" below for details)
+- **Three ways to load a recipe** — in addition to the traditional open-from-file method, loading also works by pasting JSON into a text area,
+  pasting it onto the page (Ctrl+V), or drag & dropping a `.json` file. Alongside recipes in `{graph, params}` form, pasting prompt JSON
+  (node id -> `{class_type, inputs}`) is treated as a recipe with no params
+- **Redirect from the Editor** — **Send to Generate ↗**, at the right end of the Editor's tab row (Diagnostics / Output / Result),
+  deposits the compiled recipe (compiling on the spot if not yet compiled) in a server-side temporary handoff (retrievable once), and opens the `Generate` page in another tab.
+  A received recipe is shown large at the top of the page as "Received from the Editor".
+  Compile is also in the same row, and if the source is edited after compiling, the button stands out to prompt recompilation
+- **Parameter sliders and ranges** — numeric parameters get a slider plus numeric input with `min`/`max`/`step`
+  (recorded in the recipe's `type`) intersecting the range of the destination widget and the declared refined type (such as `int<64..=2048>`),
+  and out-of-range input is validated before sending. Seeds and similar get a 🎲 button, and numeric parameters show a tooltip and
+  the destination (`KSampler.cfg`, etc.). When a parameter is judged to be a color parameter (hex / `rgb()` /
+  RGB list, etc.), a color picker + HSV sliders also appear.
+  The picker surface can be switched between two types, an Oklch plane and an annulus + triangle (HSV), and the choice is remembered
+- **Around image input/output** — image file parameters have a thumbnail and
+  **Upload** (file selection / drag & drop / clipboard paste =
+  screenshot), and can be uploaded directly to the ComfyUI input folder.
+  **Use as input** or **Use latest output** in the history can loop the previous
+  generated image back as the input image (repeated img2img).
+  When there are multiple image parameters, a dialog to choose the destination appears.
+  Enum parameters can re-fetch the server's latest options with **↻ options**
+- **Batch / sweep / auto-generation** — repetition with the same input (with the seed changeable each time),
+  sweeps over numeric parameters and enum, string, and file values (changing one item at a time for continuous generation),
+  and a capped auto-generation mode (with interval and stop-on-error) are supported. Each run remains in the history, tagged as a batch, one entry at a time. Saving and applying per-recipe value presets, Copy/Paste of values as JSON, generation with `Ctrl+Enter`, and writing a random seed back into the
+  input (for reproducibility) also exist. From a history card you can also use **Re-run** (resubmit the saved prompt), **Copy values**, and **Download**
+- **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, and
+  references to the image files in the history, reviewable as a thumbnail list. The actual image files are not saved; at display time they are fetched by proxy from the ComfyUI server's `/view`
+  (this still works from the history after comfyc-web is restarted).
+  From each card, **Expand** shows an enlarged view (previous/next navigation, click for original-size zoom, download),
+  **Inputs** lets you check the input values used and the prompt JSON,
+  **Reuse inputs** pours those values into a recipe in the library to regenerate,
+  and **Copy prompt** copies only the prompt's input values.
+  History can be filtered by recipe name, input values, and file name.
+  History is displayed as a temporary overlay over **Last output** (on the right side) and can be closed. The latest generation result is also
+  shown in Last output (multiple image outputs are all shown as thumbnails, with previous/next navigation in the enlarged view).
+  Recipe selection, saving, and loading are compacted into a single row at the top of the screen.
+  Image-list-type parameters (multiple input images) have per-element file selection,
+  upload, and thumbnails
+- The storage location is `--data-dir` (environment variable `$COMFYC_WEB_DATA_DIR`; the default is `data/generate-store.json`
+  under the user directory. If the old layout `./.comfyc-web/generate-store.json` still exists, that takes priority).
+  Limits are 100 recipes and 200 history entries; when exceeded, the oldest entries are thinned out
 
-##### ユーザー directory
+##### User directory
 
-`comfyc-web` の設定・状態は OS 標準のユーザー directory
-（`--user-dir` / `$COMFYC_USER_DIR` で明示可。既定は Windows の
-`%APPDATA%\ComfyChanpuru`、macOS の `~/Library/Application Support/ComfyChanpuru`、
-Linux の `$XDG_CONFIG_HOME/ComfyChanpuru`）配下にまとまります:
+`comfyc-web` settings and state are consolidated under the OS-standard user directory
+(explicitly selectable with `--user-dir` / `$COMFYC_USER_DIR`; the defaults are Windows
+`%APPDATA%\ComfyChanpuru`, macOS `~/Library/Application Support/ComfyChanpuru`,
+and Linux `$XDG_CONFIG_HOME/ComfyChanpuru`):
 
 ```text
 ComfyChanpuru/
-  config.json       設定ファイル (projectDir など。Editor の Project 設定が保存される)
-  object_info.json  Sync nodes / upload で取り込んだスキーマ
-  data/             generate ストア (generate-store.json)
-  projects/         基本プロジェクト directory (既定の --project-dir)
-  recipes/          ユーザーの recipe / widget plugin 置き場
+  config.json       Settings file (projectDir, etc.; the Editor's Project setting is saved here)
+  object_info.json  Schema imported via Sync nodes / upload
+  data/             generate store (generate-store.json)
+  projects/         Default project directory (default --project-dir)
+  recipes/          Storage for user recipes / widget plugins
 ```
 
-#### Recipe をディレクトリツリーで管理する
+#### Manage recipes in a directory tree
 
-生成用の recipe は、サーバ側ストアのほか、ディレクトリツリーでも管理できます。
-「動画用」「あのモデル用」「i2i 用」のように用途・モデル系統の階層フォルダを切り、
-各所に `.chanpuru`（正本）・説明・生成例を一緒に git 管理・配布します。
-`/generate` では左サイドバーに階層ツリーとして表示され（折りたたみ可）、
-葉をクリックして切り替えます。保存済みライブラリも同サイドバーから参照します。
+Recipes for generation can be managed in a directory tree as well as in the server-side store.
+Cut hierarchical folders by purpose and model lineage — "for video," "for that model," "for i2i" — and
+git-manage and distribute `.chanpuru` files (the canonical source), descriptions, and generation examples together in each place.
+On `/generate` they are shown as a hierarchical tree in the left sidebar (collapsible),
+and clicking a leaf switches to it. The saved library is also referenced from the same sidebar.
 
 ```text
 recipes/
   image/
-    basic/                     # カテゴリ階層 (任意の深さ)
-      README.md                # この置き場の説明 (先頭段落がツリーの要約になる)
-      txt2img.chanpuru         # Recipe の正本 (直下の *.chanpuru が1 Recipe)
-      txt2img.recipe.json      # コンパイル生成物 (配布用。サーバは .chanpuru から都度コンパイル)
+    basic/                     # Category hierarchy (any depth)
+      README.md                # Description of this location (the first paragraph becomes the tree summary)
+      txt2img.chanpuru         # Canonical recipe source (each *.chanpuru directly below is one recipe)
+      txt2img.recipe.json      # Compile output (for distribution; the server compiles from .chanpuru each time)
       img2img.chanpuru
       examples/
-        txt2img-portrait.png   # 生成画像
-        txt2img-portrait.values.json  # その入力値 (preset と同じ形式)
+        txt2img-portrait.png   # Generated image
+        txt2img-portrait.values.json  # Its input values (same format as a preset)
   video/
-    ltx-i2v.chanpuru           # ルート直下も置き場になる
+    ltx-i2v.chanpuru           # The root itself can also be a location
 ```
 
-- 探索ルートは `--recipe-dir`（繰り返し可）/ `$COMFYC_RECIPE_DIR`、既定はカレント
-  ディレクトリの `./recipes` です。同梱サンプルは [recipes/image-basic/](recipes/image-basic/) です
-- `pub graph` の直前にある連続コメント行は recipe の `meta.description` になり、
-  generate 画面に説明として表示されます（doc comment として `///` 推奨。
-  Rust の慣習に合わせたもので、`//` でも互換として拾われます）
-- 生成例は `examples/<recipe名>-<label>.<画像拡張子>` と同じベース名の
-  `<recipe名>-<label>.values.json` のペアで表します。画像なしの values だけでも
-  「名前つきプリセット」として表示され、クリックで入力値に適用されます
-- Recipe はディレクトリから毎回発見・コンパイルされるため、`.chanpuru` の
-  編集は再起動なしで反映されます。ライブラリへ保存したい場合は、読み込んだうえで
-  **Save to library** を押すとストア側のコピーになります
+- Search roots are `--recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR`; the default is `./recipes` in the current directory. Bundled samples are in [recipes/image-basic/](recipes/image-basic/)
+- Consecutive comment lines immediately before a `pub graph` become the recipe's `meta.description`
+  and are shown as its description on the generate page (doc comments with `///` are recommended,
+  following Rust convention; `//` is also picked up for compatibility)
+- Generation examples are represented by the pair `examples/<recipe name>-<label>.<image extension>` and a `<recipe name>-<label>.values.json` with the same base name. Values alone, with no image, are also shown as a "named preset" and clicking applies the input values
+- Recipes are discovered and compiled from the directory each time, so edits to `.chanpuru` are reflected without a restart. To save to the library, load it and then
+  press **Save to library** to make a copy on the store side
 
-エディタの左サイドバーにはスキーマ内のノードクラスを検索できる
-**Node Library** があり、選択すると入出力の詳細が表示され、
-「Insert call」でカーソル位置に `n.<Class>(` を挿入できます。
-表示は **Category**（カテゴリのスラッシュ階層）/ **Provider**
-（提供元モジュール `python_module` の階層）/ **Flat** の3モードを
-切り替えられ、ツリーは開閉できて件数を表示します。
-入力中は LSP と同じ補完ロジック（`comfyc-lsp` の `features`）を
-`/api/completion` 経由で呼び、クラス名・引数名・列挙値・変数名に加えて
-**メンバ**（`.` の後のフィールド／メソッド）もポップアップ表示します
-（`n.` の後、変数や呼び出しの後の `.`、`(` の後、Ctrl+Space）。
-`ckpt.` なら出力の `model` / `clip` / `vae`、`tint.` なら `to_str` が出て、
-メソッドを選ぶと `(` が続きます。
-`.to_str(fmt = "` の後は形式名の候補も出ます
-ツールバーの **Samples** から同梱サンプル
-（[examples/](examples/)）を読み込むこともできます。
+The editor's left sidebar has a **Node Library** where you can search node classes in the schema;
+selecting one shows its input/output details, and "Insert call" inserts `n.<Class>(` at the cursor position.
+Display can be switched between three modes — **Category** (slash hierarchy of categories) / **Provider**
+(hierarchy of the origin module `python_module`) / **Flat** — the tree can be opened and closed, and counts are shown.
+While typing, the same completion logic as the LSP (the `features` module of `comfyc-lsp`) is called via
+`/api/completion`, extending the popup beyond class names, argument names, enum values, and variable names to
+**members** (fields / methods after a `.`)
+(after `n.`, after a `.` following a variable or call, after `(`, and with Ctrl+Space).
+For `ckpt.` the outputs `model` / `clip` / `vae` appear, and for `tint.` `to_str` appears;
+choosing a method continues with `(`.
+After `.to_str(fmt = "` format-name candidates also appear.
+Samples bundled in [examples/](examples/) can also be loaded from the toolbar's **Samples**.
 
-#### generate ページで入力フォームになる条件
+#### Conditions for becoming an input form on the generate page
 
-`comfyc compile --recipe` が出す recipe.json の `params` がフォームになります。
-条件は以下のとおりです（言語仕様は [docs/spec/language.md](docs/spec/language.md) §7）。
+The `params` field of the recipe.json produced by `comfyc compile --recipe` becomes a form.
+The conditions are as follows (language specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7).
 
-1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
-   インライン展開されるためフォームにはなりません。
-2. **型は primitive / combo / list のみ**。ソケット型（`IMAGE` / `MODEL` 等）や
-   レコード・タプル型のパラメータは CCP0315 エラーになります。
-   宣言型ごとの対応は次のとおりです（画像などのソケット値を直接引数に取ることは
-   できません。画像は `str` 系パラメータでファイル名を受けて `LoadImage` 等で読む形になります）:
+1. **It is a declaration parameter of a `pub graph`**. Arguments of an `fn` helper are
+   inline-expanded, so they do not become a form.
+2. **The type is primitive / combo / list only**. Socket-type parameters (`IMAGE` / `MODEL`, etc.) and
+   record or tuple type parameters are a CCP0315 error.
+   The mapping for each declared type is as follows (socket values such as images cannot be taken directly as arguments; images are passed as a `str`-family parameter holding a file name and read with `LoadImage`, etc.):
 
-   | 宣言した型（`pub graph` 引数） | recipe の種別 | `/generate` のフォーム |
+   | Declared type (`pub graph` argument) | Recipe kind | `/generate` form |
    |---|---|---|
-   | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `@ui(file, media = "image")` を付けます |
-   | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](examples/img2img.chanpuru)） |
-   | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が recipe にある場合は slider 併設 |
-   | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
-   | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
-   | 列挙型（名前付き enum） | `enum` | プルダウン |
-   | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、`list<color>` は色見本になります（画像リストは `@ui(file_list, media = "image")` と明示します） |
-   | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | カラーピッカー（同梱 plugin `color-picker`。plugin directory に無い場合は hex テキスト入力）。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
-   | `@ui(...)` ヒント付きパラメータ | 宣言型（種別は descriptor の `widget`） | ヒントで宣言した種別のコントロール（推定なし）。値は宣言型のまま使います（具体例: [examples/recipe_widgets.chanpuru](examples/recipe_widgets.chanpuru)、仕様: [docs/spec/language.md](docs/spec/language.md) §7.4） |
-   | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str 等>` | 複数行テキスト / セグメント状のラジオボタン群 / チップ入力 |
-   | `@ui(custom, plugin = "<id>", ...)` | 宣言型（任意） | ユーザー定義ウィジェット。実体は recipe-dir の `widgets/<id>.js` sidecar plugin で、値は宣言型のまま（prompt / workflow の形は不変）plugin が無い場合は直接編集できる入力欄にフォールバックします（設計: [docs/design/10-custom-widgets.md](docs/design/10-custom-widgets.md)、実例: [examples/custom_widget.chanpuru](examples/custom_widget.chanpuru) と [recipes/widgets/xy-curve.js](recipes/widgets/xy-curve.js)） |
-   | `IMAGE` / `MODEL` 等のソケット型、レコード、タプル | — | 宣言できません（CCP0315） |
-3. **ノードの widget 入力へ渡されること**。recipe には宣言パラメータ全件が
-   `params` として載りますが、実際にフォーム値が効くのは
-   `json_paths`（使用箇所）があるものだけです。未使用のパラメータは
-   フォーム欄だけ出て、値を変えてもグラフに反映されません
-   （`/generate` のフォームでは `unused — no effect` バッジが付きます）。
-4. **コントロールの種別**:
-   - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
-     選択肢はその widget の定義から来ます。通常の `str` 型パラメータを
-     列挙 widget へ渡すと CCP0302 になるため、列挙へ渡すパラメータは
-     **`DynamicEnum` 型で宣言**します（候補は実行時に解決され、recipe では enum になります）。
-   - それ以外は宣言型で決まります: `str` → テキスト、`int` / `float` → 数値入力、
-     `bool` → チェックボックス、`seed` → 数値入力。
-     `seed` は既定値が無い場合（`seed = random` を含む）にフォームへ
-     randomize チェックが付き、生成のたびに新しい seed が振られます。
-5. **既定値**: パラメータ宣言の `= 値` がフォームの初期値になります。
-   宣言に既定値が無いパラメータは、prompt.json ではその入力自体が
-   省略されます（ComfyUI サーバ側の既定値が使われます）。
-6. パラメータはコンパイル時に値を確定できないため、`for` / `if` の
-   反復対象・条件には使えません（実行時に差し替えられるのは
-   ノード入力への埋め込みだけです）。
+   | `str` | `str` | Text input (multiline when the destination widget is multiline). To get file selection + upload + preview, add `@ui(file, media = "image")` |
+   | `DynamicEnum` (when passed to a COMBO widget) | `enum` | Dropdown. The choices are those at compile time, but are refreshed from the ComfyUI server at display time to stay current (image file names are passed this way; concrete example: [examples/img2img.chanpuru](examples/img2img.chanpuru)) |
+   | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
+   | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
+   | `seed` | `seed` | Numeric input (with a randomize checkbox when there is no default value) |
+   | Enum type (named enum) | `enum` | Dropdown |
+   | `list<T>` | `list` | Per-element input fields (with add/remove). `list<bool>` gives per-element checkboxes, and `list<color>` gives color swatches (declare an image list explicitly with `@ui(file_list, media = "image")`) |
+   | `color` | `color` (`format` derives from `.to_str(fmt = ...)`) | Color picker (bundled plugin `color-picker`; a hex text input when no plugin directory is present). Conversion to a string is decided per use site with `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv", etc.)` (no implicit conversion) |
+   | Parameter with an `@ui(...)` hint | Declared type (kind is the descriptor's `widget`) | Control of the kind declared by the hint (no inference). The value is used as the declared type (concrete example: [examples/recipe_widgets.chanpuru](examples/recipe_widgets.chanpuru); specification: [docs/en/reference/language.md](docs/en/reference/language.md) §7.4) |
+   | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str, etc.>` | Multiline text / segmented radio-button group / chip input |
+   | `@ui(custom, plugin = "<id>", ...)` | Declared type (arbitrary) | User-defined widget. The implementation is a sidecar plugin at `widgets/<id>.js` in the recipe dir, the value remains the declared type (the prompt / workflow shape is unchanged), and when the plugin is missing it falls back to a directly editable input field (design: [docs/en/agent/design/10-custom-widgets.md](docs/en/agent/design/10-custom-widgets.md); examples: [examples/custom_widget.chanpuru](examples/custom_widget.chanpuru) and [recipes/widgets/xy-curve.js](recipes/widgets/xy-curve.js)) |
+   | Socket types such as `IMAGE` / `MODEL`, records, tuples | — | Cannot be declared (CCP0315) |
+3. **It is passed to a node's widget input**. All declared parameters are included in the recipe as
+   `params`, but form values only take effect for those that have
+   `json_paths` (use sites). An unused parameter merely shows a form field; changing its value does not affect the graph
+   (the `/generate` form shows an `unused — no effect` badge).
+4. **Control kind**:
+   - If the widget at the first use site is a COMBO enum type, it is a **dropdown (enum)**.
+     The choices come from that widget's definition. Passing a normal `str` typed parameter
+     to an enum widget is CCP0302, so a parameter passed to an enum must be
+     **declared with the `DynamicEnum` type** (candidates are resolved at runtime and become an enum in the recipe).
+   - Otherwise the declared type decides: `str` -> text, `int` / `float` -> numeric input,
+     `bool` -> checkbox, `seed` -> numeric input.
+     When a `seed` has no default value (including `seed = random`), the form gets a
+     randomize checkbox, and a new seed is assigned on every generation.
+5. **Default value**: the `= value` in the parameter declaration becomes the form's initial value.
+   A parameter with no default in its declaration has the input itself omitted from prompt.json
+   (the ComfyUI server-side default is used).
+6. A parameter's value cannot be fixed at compile time, so it cannot be used as the iteration target or condition of `for` / `if`
+   (only embedding into node inputs can be replaced at runtime).
 
-具体例は [examples/txt2img.chanpuru](examples/txt2img.chanpuru)（prompt / steps / cfg / seed が
-フォームになる）を参照してください。
+See the concrete example in [examples/txt2img.chanpuru](examples/txt2img.chanpuru) (prompt / steps / cfg / seed become a form).
 
-## 言語の概要
+## Language overview
 
-- 宣言は `pub graph`（エントリ）と `fn`（ヘルパ、コンパイル時にインライン展開）の 2 種。
-  `pub` は「他ファイル（モジュール）から再利用できる公開宣言」の意味も持ちます（§11）
-- 呼び出しは名前空間 `n`（`use comfy.nodes as n;`）越しのノードクラスで、
-  引数はすべてキーワード引数（位置引数は組込み関数だけ。誤接続の早期検出のため）
-- 文は `;` で終わる（`let` 文・式文・`use`）。末尾式だけが `;` を取らない
-- 型はソケットの公称型（`IMAGE`, `MODEL`, ...）、プリミティブ
-  （`int` / `float` / `str` / `bool` / `seed` / `color`）、絞り込み型
-  （`int<64..=2048>`）、`DynamicEnum`、`list<T>`、レコード型（注釈専用）
-- `for` / `if` はすべてコンパイル時展開される（上限 256 件、範囲式 `0..3` も使用可）
-- 四則演算はコンパイル時定数同士で折り込まれる（`512 * 2` 等）。
-  入力値依存の計算は基本 math ライブラリ（`use math` の
-  `math.add(width, 768)` 等。実態は `ComfyMathExpression` ノード）で行う
-- 出力表現は暗黙ルート（出力ノード呼び出しの収集）＋末尾式 return の併用
+- There are two kinds of declarations: `pub graph` (entry points) and `fn` (helpers, inline-expanded at compile time).
+  `pub` also means a public declaration reusable from other files (modules) (§11)
+- Calls are node classes reached through the `n` namespace (`use comfy.nodes as n;`),
+  and all arguments are keyword arguments (positional arguments exist only for built-in functions, to detect miswiring early)
+- Statements end with `;` (`let` statements, expression statements, `use`). Only the trailing expression takes no `;`
+- Types are socket nominal types (`IMAGE`, `MODEL`, ...), primitives
+  (`int` / `float` / `str` / `bool` / `seed` / `color`), refined types
+  (`int<64..=2048>`), `DynamicEnum`, `list<T>`, and record types (annotation only)
+- `for` / `if` are all expanded at compile time (up to 256 entries; range expressions such as `0..3` can also be used)
+- Arithmetic between compile-time constants is folded (`512 * 2`, etc.).
+  Input-dependent computation uses the basic math library (`use math`
+  `math.add(width, 768)`, etc.; in reality a `ComfyMathExpression` node)
+- Output representation combines an implicit root (collecting output-node calls) with a trailing-expression return
 
-詳細は言語仕様 [docs/spec/](docs/spec/README.md)（文法・型・意味論）と
-[チュートリアル](docs/spec/tutorial.md) を参照してください。`docs/design/` は設計の経緯資料です。
+See the language specification [docs/en/reference/](docs/en/reference/README.md) (grammar, types, and semantics) and the
+[Tutorial](docs/en/human/tutorial.md) for details. `docs/en/agent/design/` holds design-history documents.
 
-## リポジトリ構成
+## Repository structure
 
-| クレート | 役割 |
+| Crate | Role |
 |---|---|
-| `comfyc-schema` | `/object_info` 正規化（型モデル、fingerprint、bool-enum 吸収、AUTOGROW/DYNAMICCOMBO） |
-| `comfyc-syntax` | lexer / lossless CST（rowan）/ AST 低下 |
-| `comfyc-typeck` | 型検査＋定数評価（診断コード CCP0xxx） |
-| `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定、autogrow 展開） |
-| `comfyc-emit` | prompt.json / workflow.json / recipe.json 出力 |
-| `comfyc-fmt` | AST プリンタによる整形 |
-| `comfyc-cli` | `comfyc` バイナリ |
-| `comfyc-lsp` | LSP サーバ |
-| `comfyc-client` | ComfyUI API クライアント（submit / history / WS 進捗） |
-| `comfyc-web` | Web UI（ComfyChanpuru エディタ＋実行 `/`、recipe 生成フォーム `/generate`） |
-| `comfyc-project` | 複数ファイルプロジェクトの読み込みと合成（モジュール解決・`pub` 可視性・共有ライブラリ） |
-| `recipes/` | generate 用 Recipe のサンプル（モデル・用途ごとに recipe 群＋説明＋生成例をまとめるディレクトリツリー） |
+| `comfyc-schema` | `/object_info` normalization (type model, fingerprint, bool-enum absorption, AUTOGROW/DYNAMICCOMBO) |
+| `comfyc-syntax` | lexer / lossless CST (rowan) / AST lowering |
+| `comfyc-typeck` | Type checking + constant evaluation (diagnostic codes CCP0xxx) |
+| `comfyc-graph` | AST -> GraphIR lowering (CSE, unreachable pruning, autogrow expansion) |
+| `comfyc-emit` | prompt.json / workflow.json / recipe.json output |
+| `comfyc-fmt` | Formatting with an AST printer |
+| `comfyc-cli` | The `comfyc` binary |
+| `comfyc-lsp` | LSP server |
+| `comfyc-client` | ComfyUI API client (submit / history / WS progress) |
+| `comfyc-web` | Web UI (ComfyChanpuru editor + execution `/`, recipe generation form `/generate`) |
+| `comfyc-project` | Loading and composing multi-file projects (module resolution, `pub` visibility, shared libraries) |
+| `recipes/` | Recipe samples for generate (a directory tree bundling recipe groups by model and purpose, with descriptions and generation examples) |
 
-## 開発
+## Development
 
 ```powershell
-# 全テスト
+# All tests
 cargo test --workspace
 ```
 
-- ビルド出力先は Cargo 標準の `target/` です（`.cargo/config.toml` に固定指定はなし）。
-- 変更は小さく区切ってコミットします（スキーマ / 型検査 / テスト / ドキュメント等）。
+- Build output goes to Cargo's standard `target/` directory (nothing is pinned in `.cargo/config.toml`).
+- Changes are committed in small units (schema / type checking / tests / documentation, etc.).
 
-## ドキュメント
+## Documentation
 
-| ファイル | 内容 |
+| File | Contents |
 |---|---|
-| [docs/user-guide/README.md](docs/user-guide/README.md) | 利用者向けガイド（セットアップから CLI / Web エディタ / Generate の使い方まで。実 ComfyUI での検証スクリーンショットつき） |
-| [docs/PROGRESS.md](docs/PROGRESS.md) | 現在の到達点・既知制限・次の作業順序 |
-| [docs/FAQ.md](docs/FAQ.md) | よくある疑問（文字列・複数出力・ファイル読み込み・debug 等） |
-| [docs/design/00-overview.md](docs/design/00-overview.md) | 概要とロードマップ要約 |
-| [docs/spec/](docs/spec/README.md) | 言語仕様 v2.0（文法 EBNF・意味論・チュートリアル。規範） |
-| [docs/design/01-language.md](docs/design/01-language.md) | 言語設計の経緯（v1。現行仕様は docs/spec） |
-| [docs/design/02-architecture.md](docs/design/02-architecture.md) | アーキテクチャ・クレート構成 |
-| [docs/design/03-json-format.md](docs/design/03-json-format.md) | JSON 出力仕様 |
-| [docs/design/04-diagnostics.md](docs/design/04-diagnostics.md) | 診断コード一覧 |
-| [docs/design/07-roadmap.md](docs/design/07-roadmap.md) | マイルストーン |
-| [docs/research/](docs/research/) | 先行事例・API 実体の調査メモ |
-| [docs/licensing.md](docs/licensing.md) | ライセンス整理・依存ライセンス自動収集・リリース（証明付き配布）の仕組み |
+| [docs/en/human/user-guide.md](docs/en/human/user-guide.md) | User guide (from setup through CLI / Web editor / Generate usage; with verification screenshots on a real ComfyUI) |
+| [docs/en/agent/progress.md](docs/en/agent/progress.md) | Current status, known limitations, and next steps in order |
+| [docs/en/human/faq.md](docs/en/human/faq.md) | Frequently asked questions (strings, multiple outputs, file loading, debug, etc.) |
+| [docs/en/agent/design/00-overview.md](docs/en/agent/design/00-overview.md) | Overview and roadmap summary |
+| [docs/en/reference/](docs/en/reference/README.md) | Language specification v2.0 (EBNF grammar, semantics; normative) |
+| [docs/en/agent/design/01-language.md](docs/en/agent/design/01-language.md) | Language design history (v1; the current specification is [docs/en/reference/](docs/en/reference/README.md)) |
+| [docs/en/agent/design/02-architecture.md](docs/en/agent/design/02-architecture.md) | Architecture and crate structure |
+| [docs/en/agent/design/03-json-format.md](docs/en/agent/design/03-json-format.md) | JSON output specification |
+| [docs/en/agent/design/04-diagnostics.md](docs/en/agent/design/04-diagnostics.md) | Diagnostic code list |
+| [docs/en/agent/design/07-roadmap.md](docs/en/agent/design/07-roadmap.md) | Milestones |
+| [docs/en/agent/research/](docs/en/agent/research/) | Research notes on prior art and the actual APIs |
+| [docs/en/human/licensing.md](docs/en/human/licensing.md) | License organization, automatic dependency-license collection, and the release mechanism (distribution with provenance) |
 
-## 現在のステータスと制限
+## Current status and limitations
 
-M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行っています。
-一方で、次の制限があります（詳細は [docs/PROGRESS.md](docs/PROGRESS.md)）。
+The M0-M5 foundations are implemented, and execution verification on a real ComfyUI has also been performed.
+Meanwhile, there are the following limitations (see [docs/en/agent/progress.md](docs/en/agent/progress.md) for details).
 
-- `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる
-- 言語にファイル読み込み（read file）は無い。読み込みは ComfyUI ノード側で行う（FAQ 参照）
-- M2 完了条件（実行可能 workflow 20 本の移植と実行同値）は未達成
+- The object defaults of `socketless` widgets (CURVE, etc.) are omitted, and the server default is used
+- The language has no file reading (read file). Reading is done on the ComfyUI node side (see the FAQ)
+- The M2 completion condition (porting 20 executable workflows and execution equivalence) has not yet been met
 
-## ライセンス
+## License
 
-MIT License（[LICENSE](LICENSE) 参照）。
+MIT License (see [LICENSE](LICENSE)).
 
-バイナリ配布時に同梱される依存クレートのライセンス全文集・SBOM の自動生成と
-GitHub Actions によるリリース（チェックサム＋出所証明付き）の仕組みは
-[docs/licensing.md](docs/licensing.md) を参照してください。
+For the mechanism that automatically generates the full license texts of dependency crates bundled in binary distributions and an SBOM, and releases via GitHub Actions (with checksums + provenance),
+see [docs/en/human/licensing.md](docs/en/human/licensing.md).

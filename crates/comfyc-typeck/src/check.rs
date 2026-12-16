@@ -1335,7 +1335,7 @@ impl<'a> Checker<'a> {
                 None => self.diag(
                     "CCP0317",
                     attr.name_span,
-                    "`@ui(custom)` requires `plugin = \"<id>\"` (a generate-page widget plugin, see docs/design/10-custom-widgets.md)"
+                    "`@ui(custom)` requires `plugin = \"<id>\"` (a generate-page widget plugin, see docs/en/agent/design/10-custom-widgets.md)"
                         .to_owned(),
                 ),
             }

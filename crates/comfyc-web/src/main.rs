@@ -20,7 +20,7 @@
 //! 依存モジュールを読み込んで検査・コンパイルできる (仕様 §11)。探索パスは
 //! `--lib-path` (繰り返し可) / `$COMFYC_LIB_PATH` でも追加できる。
 //! スキーマ探索順: `--schema` → `$COMFYC_OBJECT_INFO` → `./comfyui.object_info.json`
-//! → `./docs/research/fixtures/object_info.json`。起動後に
+//! → `./docs/fixtures/object_info.json`。起動後に
 //! `POST /api/nodes/sync` (サーバから `/object_info` 取得) や
 //! `POST /api/schema` (object_info アップロード) で差し替え可能。
 
@@ -371,7 +371,7 @@ fn load_initial_schema(
         candidates.push(dir.join("object_info.json"));
     }
     candidates.push(PathBuf::from("comfyui.object_info.json"));
-    candidates.push(PathBuf::from("docs/research/fixtures/object_info.json"));
+    candidates.push(PathBuf::from("docs/fixtures/object_info.json"));
     // exe の2階層上 (crates/comfyc-web → リポジトリルート) も見る
     if let Ok(exe) = std::env::current_exe() {
         if let Some(root) = exe
@@ -379,7 +379,7 @@ fn load_initial_schema(
             .and_then(|p| p.parent())
             .and_then(|p| p.parent())
         {
-            candidates.push(root.join("docs/research/fixtures/object_info.json"));
+            candidates.push(root.join("docs/fixtures/object_info.json"));
         }
     }
     for path in candidates {

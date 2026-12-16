@@ -1,4 +1,4 @@
-//! 外部ソフト向け REST API (`/api/ext/v1/*`, docs/design/11-external-rest-api.md)。
+//! 外部ソフト向け REST API (`/api/ext/v1/*`, docs/en/agent/design/11-external-rest-api.md)。
 //!
 //! - 入力は ephemeral を既定とする: ComfyUI の temp 領域へ配置し、
 //!   `<subfolder>/<name>[temp]` 注釈形で LoadImage 系に読ませる (永続 input へ書かない)。

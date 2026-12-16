@@ -2,10 +2,149 @@ const $ = (id) => document.getElementById(id);
 const sourceEl = $('source');
 const gutterEl = $('gutter');
 
+// ---------- UI localization (default: English; Japanese optional) ----------
+// Static text is keyed from the HTML via data-i18n / data-i18n-title /
+// data-i18n-placeholder / data-i18n-aria; dynamic messages go through t().
+// The choice persists in localStorage ('comfyc-ui-lang').
+const COMFYC_I18N = {
+  en: {
+    project: 'Project', format: 'Format', formatTitle: 'Format DSL (re-indent the source)',
+    check: 'Check', checkTitle: 'Check: LSP diagnostics, syntax and static problems',
+    run: 'Run', runTitle: 'Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.',
+    build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
+    buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
+    openComfyTitle: 'Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)',
+    navGenerateTitle: 'Open Generate mode in a new tab', langSelectAria: 'Interface language',
+    settings: 'Settings', settingsTitle: 'Settings (backend URL, project directory, schema)',
+    explorer: 'Explorer', explorerTitle: 'Explorer (project files & samples)',
+    apiRefTitle: 'API Reference (nodes you can call from the DSL)', editingBuffer: 'The buffer being edited',
+    openChanpuru: 'Open .chanpuru', download: 'Download', downloadTitle: 'Download the buffer as .chanpuru (Ctrl+S)',
+    samples: 'Samples', samplesPlaceholder: 'Samples…', sampleSelectTitle: 'Load a sample file (replaces the editor content)',
+    artifacts: 'Artifacts', sideHintBefore: 'Project directory and backend settings live in ', sideHintAfter: '.',
+    apiReference: 'API Reference', libSearchPlaceholder: 'Search nodes… (e.g. KSampler)',
+    libModeCategory: 'Category', libModeProvider: 'Provider', libModeFlat: 'Flat',
+    nodeDetails: 'Node details', closeDetails: 'Close details',
+    selectNodeHint: 'Select a node to see its inputs and outputs.',
+    showNodeDetails: 'Show node details', showNodeDetailsText: '▸ Node details',
+    resizeSidebar: 'Drag to resize the sidebar', newTab: '+ New', newTabTitle: 'New tab (untitled .chanpuru)',
+    highlight: 'Highlight', hlToggleTitle: 'Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)',
+    vim: 'Vim', vimToggleTitle: 'Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u',
+    problems: 'Problems', console: 'Console', results: 'Results', hidePanel: 'Hide panel',
+    consoleEmpty: '(Run / Build log output appears here)',
+    copy: 'Copy', outViewEmpty: '(Build / Run output will appear here)',
+    copyWorkflow: 'Copy Workflow', copyWorkflowTitle: 'Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)',
+    artNote: 'Paste into ComfyUI yourself.', notRunYet: 'not run yet',
+    stLspTitle: 'Built-in LSP in comfyc-web (completion, diagnostics)', stBackendTitle: 'Connection state of the ComfyUI server',
+    openProblems: 'Open Problems', backendComfyui: 'Backend — ComfyUI', comfyuiUrl: 'ComfyUI URL',
+    comfyuiHeaders: 'ComfyUI request headers',
+    headersHint: 'Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.',
+    syncNodes: 'Sync nodes', syncNodesTitle: 'Fetch /object_info from the server and use it as the node schema',
+    loadSchemaFile: 'Load schema file…', projectSection: 'Project', projectDirectory: 'Project directory',
+    projectDirTitle: 'Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and used .chanpuru modules are loaded from disk. Empty = server default (--project-dir)',
+    serverDefault: '(server default)',
+    projectHintA: 'For multi-file projects. Leave empty to use the server default (startup argument ',
+    projectHintB: ' / environment variable, otherwise ', projectHintC: ' under your user directory).',
+    hlVimHint: 'Toggle Highlight / Vim from the toggles at the top of the editor.',
+    done: 'Done', closeSettings: 'Close settings', sourceAria: 'ComfyChanpuru source',
+    sampleClassicalComment: '// A graph using only classical image processing (no model needed, CPU only)',
+    commError: 'Network error: cannot reach comfyc-web ({msg})',
+    staleTabConfirm: 'This tab has changes made after the last build. Close it?',
+    skipRebuild: 'No changes since the last build — skipping rebuild.',
+    buildFailed: 'Build failed — check Problems.',
+    skipRebuildOpenGenerate: 'No changes since the last build — reusing the existing Recipe in Generate mode.',
+    openingInGenerate: 'Opening the Recipe in Generate mode.',
+    sendToGenerateFailed: 'Failed to send to Generate: {msg}',
+    workflowCopiedClipboard: 'Copied workflow.json to the clipboard. Paste it into the ComfyUI web app.',
+    copyWorkflowFailed: 'Failed to copy workflow.json: {msg}',
+    invalidServerUrl: 'Invalid ComfyUI server URL (enter a URL starting with http:// or https:// in Settings): {url}',
+    workflowBuildFailed: 'Failed to build the workflow — check Problems.',
+    clipboardCopyFailed: 'Failed to copy to the clipboard: {msg}',
+    workflowCopiedOpenComfy: 'Copied workflow.json. Paste it into ComfyUI.',
+    schemaSyncFailed: 'Node schema sync failed: {msg}',
+    schemaSynced: 'Synced the node schema: {classes} classes',
+    editorGreeting: 'ComfyChanpuru Editor — edit the DSL, then use [Build & Open in Generate] to build a Recipe and open it in Generate mode.',
+  },
+  ja: {
+    project: 'プロジェクト', format: '整形', formatTitle: 'DSL を整形 (ソースの再インデント)',
+    check: 'チェック', checkTitle: 'チェック: LSP 診断・構文・静的な問題',
+    run: '実行', runTitle: '実行: prompt.json にコンパイルして ComfyUI で実行し .chanpuru を検証します (Ctrl+Enter)。繰り返し生成は Generate mode で行います。',
+    build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
+    buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
+    openComfyTitle: 'ComfyUI で開く: workflow.json をクリップボードへコピーして ComfyUI Web app を開きます (貼り付けはユーザー側で行います)',
+    navGenerateTitle: 'Generate mode を新しいタブで開く', langSelectAria: 'UI 言語',
+    settings: '設定', settingsTitle: '設定 (バックエンド URL・プロジェクト directory・スキーマ)',
+    explorer: 'エクスプローラー', explorerTitle: 'エクスプローラー (プロジェクトファイルとサンプル)',
+    apiRefTitle: 'API リファレンス (DSL から呼べるノード)', editingBuffer: '編集中のバッファ',
+    openChanpuru: '.chanpuru を開く', download: 'ダウンロード', downloadTitle: 'バッファを .chanpuru としてダウンロード (Ctrl+S)',
+    samples: 'サンプル', samplesPlaceholder: 'サンプル…', sampleSelectTitle: 'サンプルファイルを開く (エディタの内容を置き換えます)',
+    artifacts: '成果物', sideHintBefore: 'プロジェクト directory とバックエンドの設定は ', sideHintAfter: ' にあります。',
+    apiReference: 'API リファレンス', libSearchPlaceholder: 'ノードを検索… (例: KSampler)',
+    libModeCategory: 'カテゴリー', libModeProvider: 'プロバイダー', libModeFlat: '一覧',
+    nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
+    selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
+    showNodeDetails: 'ノード詳細を表示', showNodeDetailsText: '▸ ノード詳細',
+    resizeSidebar: 'ドラッグしてサイドバーをリサイズ', newTab: '+ 新規', newTabTitle: '新しいタブ (無題の .chanpuru)',
+    highlight: 'ハイライト', hlToggleTitle: '構文ハイライト + 診断の下線 (ホバーで型・定義情報を表示、Ctrl+クリックで定義へジャンプ)',
+    vim: 'Vim', vimToggleTitle: 'Vim モード (部分集合): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u',
+    problems: '問題', console: 'コンソール', results: '結果', hidePanel: 'パネルを隠す',
+    consoleEmpty: '(Run / Build のログはここに表示されます)',
+    copy: 'コピー', outViewEmpty: '(Build / Run 後に生成物がここに表示されます)',
+    copyWorkflow: 'Workflow をコピー', copyWorkflowTitle: 'workflow.json をクリップボードへコピー (ComfyUI Web app への貼り付け用)',
+    artNote: 'ComfyUI への貼り付けはユーザー側で行います。', notRunYet: '未実行',
+    stLspTitle: 'comfyc-web 内蔵の LSP (補完・診断)', stBackendTitle: 'ComfyUI サーバへの接続状態',
+    openProblems: '問題を開く', backendComfyui: 'バックエンド — ComfyUI', comfyuiUrl: 'ComfyUI URL',
+    comfyuiHeaders: 'ComfyUI リクエストヘッダー',
+    headersHint: 'ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。',
+    syncNodes: 'ノードを同期', syncNodesTitle: 'サーバーから /object_info を取得してノードスキーマとして使います',
+    loadSchemaFile: 'スキーマファイルを開く…', projectSection: 'プロジェクト', projectDirectory: 'プロジェクト directory',
+    projectDirTitle: '複数ファイルプロジェクト用のサーバー側 directory。バッファはその directory 内のエントリファイルとして扱われ、使われる .chanpuru モジュールはディスクから読み込まれます。空欄 = サーバーの既定 (--project-dir)',
+    serverDefault: '(サーバーの既定)',
+    projectHintA: '複数ファイルプロジェクト用。空欄ならサーバー側の既定を使います (起動引数 ',
+    projectHintB: ' / 環境変数、無ければユーザー directory 配下の ', projectHintC: ')。',
+    hlVimHint: 'Highlight / Vim の切替はエディタ上部のトグルから。',
+    done: '閉じる', closeSettings: '設定を閉じる', sourceAria: 'ComfyChanpuru ソース',
+    sampleClassicalComment: '// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)',
+    commError: '通信エラー: comfyc-web に接続できません ({msg})',
+    staleTabConfirm: 'このタブにはビルド後に変更された内容があります。閉じますか？',
+    skipRebuild: '変更がないため再ビルドをスキップします。',
+    buildFailed: 'Build に失敗しました — Problems を確認してください。',
+    skipRebuildOpenGenerate: '変更がないため再ビルドをスキップし、既存の Recipe で Generate を開きます。',
+    openingInGenerate: 'Recipe を Generate mode で開きます。',
+    sendToGenerateFailed: 'Generate への送信に失敗しました: {msg}',
+    workflowCopiedClipboard: 'workflow.json を Clipboard へコピーしました。ComfyUI Web app に貼り付けてください。',
+    copyWorkflowFailed: 'workflow.json のコピーに失敗しました: {msg}',
+    invalidServerUrl: 'ComfyUI server URL が不正です (Settings で http:// / https:// から始まる URL を入力してください): {url}',
+    workflowBuildFailed: 'workflow のビルドに失敗しました — Problems を確認してください。',
+    clipboardCopyFailed: 'クリップボードへのコピーに失敗しました: {msg}',
+    workflowCopiedOpenComfy: 'workflow.json をコピーしました。ComfyUI に貼り付けてください。',
+    schemaSyncFailed: 'スキーマ同期に失敗しました: {msg}',
+    schemaSynced: 'ノードスキーマを同期しました: {classes} classes',
+    editorGreeting: 'ComfyChanpuru Editor — DSL を編集し、[Build & Open in Generate] で Recipe をビルドして Generate mode で開きます。',
+  },
+};
+let uiLang = 'en';
+try { if (localStorage.getItem('comfyc-ui-lang') === 'ja') uiLang = 'ja'; } catch (e) {}
+function t(key, params) {
+  let s = (COMFYC_I18N[uiLang] && COMFYC_I18N[uiLang][key]) || COMFYC_I18N.en[key] || key;
+  if (params) for (const k in params) s = s.split('{' + k + '}').join(String(params[k]));
+  return s;
+}
+function applyUiLang(lang) {
+  if (lang) uiLang = lang === 'ja' ? 'ja' : 'en';
+  try { localStorage.setItem('comfyc-ui-lang', uiLang); } catch (e) {}
+  document.documentElement.lang = uiLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  const sel = $('uiLangSelect');
+  if (sel) sel.value = uiLang;
+}
+
 const SAMPLE = [
   'use comfy.nodes as n;',
   '',
-  '// 古典的画像処理だけのグラフ (モデル不要・CPU実行用)',
+  t('sampleClassicalComment'),
   'pub graph classical_upscale() -> Image {',
   '    let img = n.LoadImage(image = "cfl_test.png");',
   '    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);',
@@ -62,7 +201,7 @@ function reportNetError(e) {
     message: 'comfyc-web server unreachable: ' + e.message,
     severity: 'error', line: 1, column: 1,
   }]);
-  logConsole('通信エラー: comfyc-web に接続できません (' + e.message + ')', 'logErr');
+  logConsole(t('commError', { msg: e.message }), 'logErr');
   showTab('problems');
 }
 function setBackendStatus(state) {
@@ -224,7 +363,7 @@ function closeTab(id) {
   const wasActive = id === activeTabId;
   // 閉じるタブがアクティブなら表示中の編集内容を先にバッファへ反映してから判定する。
   if (wasActive) syncActiveTabBuffer();
-  if (isTabStale(t) && !confirm('このタブにはビルド後に変更された内容があります。閉じますか？')) return;
+  if (isTabStale(t) && !confirm(t('staleTabConfirm'))) return;
   tabs.splice(idx, 1);
   if (!tabs.length) {
     // 最後のタブを閉じたときは空の Untitled を開く。
@@ -1975,7 +2114,7 @@ async function buildOnly() {
   btn.disabled = true;
   try {
     if (!outputStale && outputs.prompt) {
-      logConsole('変更がないため再ビルドをスキップします。');
+      logConsole(t('skipRebuild'));
       currentOut = 'recipe';
       renderOutput();
       showTab('artifacts');
@@ -1984,7 +2123,7 @@ async function buildOnly() {
     logConsole('Build: DSL → prompt.json / workflow.json / recipe.json …');
     const data = await compile(false);
     if (!data) {
-      logConsole('Build に失敗しました — Problems を確認してください。', 'logErr');
+      logConsole(t('buildFailed'), 'logErr');
       return;
     }
     currentOut = 'recipe';
@@ -2011,7 +2150,7 @@ async function sendToGenerate() {
   btn.disabled = true;
   let data = null;
   if (!outputStale && outputs.recipe) {
-    logConsole('変更がないため再ビルドをスキップし、既存の Recipe で Generate を開きます。');
+    logConsole(t('skipRebuildOpenGenerate'));
     data = { recipe: outputs.recipe, graphName: outputs.recipe.meta && outputs.recipe.meta.name };
   } else {
     logConsole('Build Recipe: DSL → recipe.json …');
@@ -2034,12 +2173,12 @@ async function sendToGenerate() {
     if (!ok || !data || !data.url) {
       throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
     }
-    logConsole('Recipe を Generate mode で開きます。', 'logOk');
+    logConsole(t('openingInGenerate'), 'logOk');
     window.open(data.url, '_blank');
   } catch (e) {
     showTab('artifacts');
     $('outView').textContent = 'failed to send recipe to Generate: ' + e.message;
-    logConsole('Generate への送信に失敗しました: ' + e.message, 'logErr');
+    logConsole(t('sendToGenerateFailed', { msg: e.message }), 'logErr');
   } finally {
     btn.disabled = false;
   }
@@ -2063,17 +2202,17 @@ $('copyWorkflowBtn').addEventListener('click', async (e) => {
   try {
     await copyTextToClipboard(JSON.stringify(wf, null, 2));
     flashCopyButton(btn, true);
-    logConsole('workflow.json を Clipboard へコピーしました。ComfyUI Web app に貼り付けてください。', 'logOk');
+    logConsole(t('workflowCopiedClipboard'), 'logOk');
   } catch (err) {
     flashCopyButton(btn, false);
-    logConsole('workflow.json のコピーに失敗しました: ' + err.message, 'logErr');
+    logConsole(t('copyWorkflowFailed', { msg: err.message }), 'logErr');
   }
 });
 $('openComfyBtn').addEventListener('click', async () => {
   const msg = $('openComfyMsg');
   const server = $('server').value.replace(/\/+$/, '');
   if (!/^https?:\/\//.test(server)) {
-    const m = 'ComfyUI server URL が不正です (Settings で http:// / https:// から始まる URL を入力してください): ' + (server || '(empty)');
+    const m = t('invalidServerUrl', { url: server || '(empty)' });
     msg.textContent = m;
     logConsole(m, 'logErr');
     setSettingsOpen(true);
@@ -2081,19 +2220,19 @@ $('openComfyBtn').addEventListener('click', async () => {
   }
   const wf = await ensureWorkflow();
   if (!wf) {
-    msg.textContent = 'workflow のビルドに失敗しました — Problems を確認してください。';
-    logConsole('workflow のビルドに失敗しました — Problems を確認してください。', 'logErr');
+    msg.textContent = t('workflowBuildFailed');
+    logConsole(t('workflowBuildFailed'), 'logErr');
     return;
   }
   try {
     await copyTextToClipboard(JSON.stringify(wf, null, 2));
   } catch (err) {
-    msg.textContent = 'クリップボードへのコピーに失敗しました: ' + err.message;
+    msg.textContent = t('clipboardCopyFailed', { msg: err.message });
     return;
   }
   msg.textContent = '';
   setBackendStatus('ok');
-  logConsole('workflow.json をコピーしました。ComfyUI に貼り付けてください。', 'logOk');
+  logConsole(t('workflowCopiedOpenComfy'), 'logOk');
   window.open(server + '/', '_blank');
 });
 
@@ -2105,18 +2244,18 @@ $('syncBtn').addEventListener('click', async () => {
     ({ ok, data } = await postJson('/api/nodes/sync', { server }));
   } catch (e) {
     setBackendStatus('bad');
-    logConsole('スキーマ同期に失敗しました: ' + e.message, 'logErr');
+    logConsole(t('schemaSyncFailed', { msg: e.message }), 'logErr');
     $('schemaInfo').textContent = 'schema: sync failed — ' + e.message;
     return;
   }
   if (ok && data && data.loaded) {
     setBackendStatus('ok');
-    logConsole('ノードスキーマを同期しました: ' + data.classes + ' classes', 'logOk');
+    logConsole(t('schemaSynced', { classes: data.classes }), 'logOk');
     refreshSchemaInfo();
     check();
   } else {
     setBackendStatus('bad');
-    logConsole('スキーマ同期に失敗しました: ' + ((data && data.error) || 'server unreachable'), 'logErr');
+    logConsole(t('schemaSyncFailed', { msg: (data && data.error) || 'server unreachable' }), 'logErr');
     $('schemaInfo').textContent = 'schema: sync failed — ' + ((data && data.error) || 'server unreachable');
   }
 });
@@ -2212,6 +2351,9 @@ function restoreLayoutSizes() {
 
 
 // ---------- init ----------
+applyUiLang();
+const langSel = $('uiLangSelect');
+if (langSel) langSel.addEventListener('change', () => applyUiLang(langSel.value));
 applyHlEnabled();
 setLibDetailOpen(libDetailOpen);
 restoreLayoutSizes();
@@ -2219,7 +2361,7 @@ applySidebar();
 try { setBottomPanelOpen(localStorage.getItem('comfyc-editor-panel') === 'open'); } catch (e) { setBottomPanelOpen(false); }
 renderOutput();
 startBackendPolling();
-logConsole('ComfyChanpuru Editor — DSL を編集し、[Build & Open in Generate] で Recipe をビルドして Generate mode で開きます。');
+logConsole(t('editorGreeting'));
 restoreLocal();
 $('projectDir').addEventListener('change', () => { saveLocal(); scheduleCheck(); });
 // サーバ側の既定プロジェクトディレクトリ (--project-dir) を入力欄へ反映する

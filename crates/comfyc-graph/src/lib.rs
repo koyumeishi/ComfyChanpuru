@@ -1,4 +1,4 @@
-//! グラフ IR (M0)。仕様: `docs/design/02-architecture.md` §5。
+//! グラフ IR (M0)。仕様: `docs/en/agent/design/02-architecture.md` §5。
 //!
 //! 言語処理 (パース・型検査) を経ず、手書きでも組み立てられる純粋なデータモデル。
 //! `comfyc-emit` がこれを API 形式 JSON に変換する。
@@ -1239,7 +1239,7 @@ pub struct Param {
     #[serde(default)]
     pub element_ty: Option<String>,
     /// `@ui(...)` ヒントから合成されたコントロール種別
-    /// (`@ui(checkbox)` → `Some("checkbox")`、仕様 docs/spec/language.md §7.4)。
+    /// (`@ui(checkbox)` → `Some("checkbox")`、仕様 docs/en/reference/language.md §7.4)。
     /// ヒントが無い場合は None (種別は宣言型からの既定写像で決まる)。
     #[serde(default)]
     pub widget: Option<String>,

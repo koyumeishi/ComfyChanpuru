@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>ComfyChanpuru — Editor</title>
@@ -14,110 +14,111 @@ __COMFYC_CSS__
     <span class="brandName">ComfyChanpuru</span>
   </div>
   <div class="crumb" title="Current buffer">
-    <span class="muted">Project</span>
+    <span class="muted" data-i18n="project">Project</span>
     <span class="crumbSep">/</span>
     <span id="fileName" class="fileName">workflow.chanpuru</span>
   </div>
   <div class="spacer"></div>
   <div class="toolbarGroup" role="toolbar" aria-label="Edit">
-    <button id="formatBtn" class="ghostBtn" title="Format DSL (re-indent the source)">
+    <button id="formatBtn" class="ghostBtn" data-i18n-title="formatTitle" title="Format DSL (re-indent the source)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
-      <span>Format</span>
+      <span data-i18n="format">Format</span>
     </button>
-    <button id="checkBtn" class="ghostBtn" title="Check: LSP diagnostics, syntax and static problems">
+    <button id="checkBtn" class="ghostBtn" data-i18n-title="checkTitle" title="Check: LSP diagnostics, syntax and static problems">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-      <span>Check</span>
+      <span data-i18n="check">Check</span>
     </button>
   </div>
-  <button id="runBtn" class="secondaryBtn" title="Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.">
+  <button id="runBtn" class="secondaryBtn" data-i18n-title="runTitle" title="Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.">
     <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
-    <span>Run</span>
+    <span data-i18n="run">Run</span>
   </button>
-  <button id="buildBtn" class="ghostBtn" title="Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.">
+  <button id="buildBtn" class="ghostBtn" data-i18n-title="buildTitle" title="Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
-    <span>Build</span>
+    <span data-i18n="build">Build</span>
   </button>
-  <button id="compileBtn" class="primaryBtn" title="Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)">
+  <button id="compileBtn" class="primaryBtn" data-i18n-title="buildOpenTitle" title="Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
-    <span class="buildLabel">Build &amp; Open in Generate</span>
+    <span class="buildLabel" data-i18n="buildOpen">Build &amp; Open in Generate</span>
   </button>
-  <button id="openComfyBtn" class="ghostBtn" title="Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)">
+  <button id="openComfyBtn" class="ghostBtn" data-i18n-title="openComfyTitle" title="Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
     <span>ComfyUI</span>
   </button>
-  <a id="navGenerate" class="navLink" href="/generate" target="_blank" rel="noopener" title="Generate mode を新しいタブで開く">
+  <a id="navGenerate" class="navLink" href="/generate" target="_blank" rel="noopener" data-i18n-title="navGenerateTitle" title="Open Generate mode in a new tab">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
     <span>Generate</span>
   </a>
-  <button id="settingsBtn" class="iconBtn" title="Settings (backend URL, project directory, schema)" aria-label="Settings">
+  <select id="uiLangSelect" class="langSelect" data-i18n-aria="langSelectAria" aria-label="Interface language" title="Interface language"><option value="en">EN</option><option value="ja">JA</option></select>
+  <button id="settingsBtn" class="iconBtn" data-i18n-title="settingsTitle" title="Settings (backend URL, project directory, schema)" data-i18n-aria="settings" aria-label="Settings">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
   </button>
 </header>
 
 <div id="workspace">
   <nav id="activityBar" aria-label="Views">
-    <button id="viewExplorerBtn" class="actBtn" title="Explorer (project files & samples)">
+    <button id="viewExplorerBtn" class="actBtn" data-i18n-title="explorerTitle" title="Explorer (project files & samples)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
     </button>
-    <button id="viewApiBtn" class="actBtn active" title="API Reference (nodes you can call from the DSL)">
+    <button id="viewApiBtn" class="actBtn active" data-i18n-title="apiRefTitle" title="API Reference (nodes you can call from the DSL)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
     </button>
   </nav>
 
   <aside id="sidebar">
     <section id="viewExplorer" class="sideView hidden">
-      <div class="sideHead">Explorer</div>
-      <div class="sideSectionLabel">Project</div>
-      <div class="expFile active" title="The buffer being edited">
+      <div class="sideHead" data-i18n="explorer">Explorer</div>
+      <div class="sideSectionLabel" data-i18n="project">Project</div>
+      <div class="expFile active" data-i18n-title="editingBuffer" title="The buffer being edited">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
         <span id="expFileName">workflow.chanpuru</span>
       </div>
       <div class="expActions">
-        <label class="filelab" for="openFile">Open .chanpuru</label>
+        <label class="filelab" for="openFile" data-i18n="openChanpuru">Open .chanpuru</label>
         <input type="file" id="openFile" accept=".chanpuru,text/plain" class="hidden">
-        <button id="downloadBtn" title="Download the buffer as .chanpuru (Ctrl+S)">Download</button>
+        <button id="downloadBtn" data-i18n-title="downloadTitle" title="Download the buffer as .chanpuru (Ctrl+S)" data-i18n="download">Download</button>
       </div>
-      <div class="sideSectionLabel">Samples</div>
-      <select id="sampleSelect" title="Load a sample file (replaces the editor content)"><option value="">Samples…</option></select>
-      <div class="sideSectionLabel">Artifacts</div>
+      <div class="sideSectionLabel" data-i18n="samples">Samples</div>
+      <select id="sampleSelect" data-i18n-title="sampleSelectTitle" title="Load a sample file (replaces the editor content)"><option value="" data-i18n="samplesPlaceholder">Samples…</option></select>
+      <div class="sideSectionLabel" data-i18n="artifacts">Artifacts</div>
       <div id="expArtifacts">
         <button class="expArtifact" data-art="recipe">recipe.json <span class="artSize" id="expSize-recipe">—</span></button>
         <button class="expArtifact" data-art="prompt">prompt.json <span class="artSize" id="expSize-prompt">—</span></button>
         <button class="expArtifact" data-art="workflow">workflow.json <span class="artSize" id="expSize-workflow">—</span></button>
       </div>
-      <p class="sideHint">Project directory and backend settings live in <button id="expSettingsLink" class="linkBtn">Settings</button>.</p>
+      <p class="sideHint"><span data-i18n="sideHintBefore">Project directory and backend settings live in </span><button id="expSettingsLink" class="linkBtn" data-i18n="settings">Settings</button><span data-i18n="sideHintAfter">.</span></p>
     </section>
 
     <section id="viewApi" class="sideView">
-      <div class="sideHead">API Reference</div>
+      <div class="sideHead" data-i18n="apiReference">API Reference</div>
       <div class="libHead">
-        <input type="text" id="libSearch" placeholder="Search nodes… (e.g. KSampler)" spellcheck="false">
+        <input type="text" id="libSearch" data-i18n-placeholder="libSearchPlaceholder" placeholder="Search nodes… (e.g. KSampler)" spellcheck="false">
         <div class="libModes">
-          <button data-libmode="category">Category</button>
-          <button data-libmode="provider">Provider</button>
-          <button data-libmode="flat">Flat</button>
+          <button data-libmode="category" data-i18n="libModeCategory">Category</button>
+          <button data-libmode="provider" data-i18n="libModeProvider">Provider</button>
+          <button data-libmode="flat" data-i18n="libModeFlat">Flat</button>
         </div>
       </div>
       <div id="libList"></div>
       <div id="libDetail" class="hidden">
         <div class="libDetailHead">
-          <span id="libDetailTitle">Node details</span>
-          <button id="libDetailClose" title="Close details">×</button>
+          <span id="libDetailTitle" data-i18n="nodeDetails">Node details</span>
+          <button id="libDetailClose" data-i18n-title="closeDetails" title="Close details">×</button>
         </div>
-        <div id="libDetailBody"><span class="muted">Select a node to see its inputs and outputs.</span></div>
+        <div id="libDetailBody"><span class="muted" data-i18n="selectNodeHint">Select a node to see its inputs and outputs.</span></div>
       </div>
-      <button id="libDetailShow" class="hidden" title="Show node details">▸ Node details</button>
+      <button id="libDetailShow" class="hidden" data-i18n-title="showNodeDetails" title="Show node details" data-i18n="showNodeDetailsText">▸ Node details</button>
     </section>
   </aside>
-  <div id="sidebarResizer" title="Drag to resize the sidebar"></div>
+  <div id="sidebarResizer" data-i18n-title="resizeSidebar" title="Drag to resize the sidebar"></div>
 
   <section id="centerColumn">
     <div id="editorTabs">
       <div id="tabList" class="tabList" role="tablist" aria-label="Open files"></div>
-      <button id="newTabBtn" class="ghostBtn small" title="New tab (untitled .chanpuru)">+ New</button>
+      <button id="newTabBtn" class="ghostBtn small" data-i18n-title="newTabTitle" title="New tab (untitled .chanpuru)" data-i18n="newTab">+ New</button>
       <div class="spacer"></div>
-      <label class="hlToggle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> Highlight</label>
-      <label class="hlToggle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> Vim</label>
+      <label class="hlToggle" data-i18n-title="hlToggleTitle" title="Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)"><input type="checkbox" id="hlToggle" checked> <span data-i18n="highlight">Highlight</span></label>
+      <label class="hlToggle" data-i18n-title="vimToggleTitle" title="Vim mode (subset): Esc/i, hjkl, w/b/e, 0/$/^, gg/G, x, dd, yy, p, u"><input type="checkbox" id="vimToggle"> <span data-i18n="vim">Vim</span></label>
     </div>
 
     <div id="editorRow">
@@ -125,7 +126,7 @@ __COMFYC_CSS__
         <div id="gutter">1</div>
         <div id="editorWrap">
           <pre id="hl" class="codefont" aria-hidden="true"><code id="hlCode"></code></pre>
-          <textarea id="source" class="codefont" spellcheck="false" aria-label="ComfyChanpuru source"></textarea>
+          <textarea id="source" class="codefont" spellcheck="false" data-i18n-aria="sourceAria" aria-label="ComfyChanpuru source"></textarea>
           <div id="vimCursor" class="hidden" aria-hidden="true"></div>
           <div id="hoverPopup" class="hidden"></div>
           <div id="completionPopup" class="hidden"></div>
@@ -136,15 +137,15 @@ __COMFYC_CSS__
     <section id="bottomPanel" class="hidden" aria-label="Panel">
       <div id="panelResizer" title="Drag to resize the panel"></div>
       <div class="panelTabs">
-        <button data-panel="problems" class="active">Problems <span id="diagCount" class="badge"></span></button>
-        <button data-panel="console">Console</button>
-        <button data-panel="artifacts">Artifacts</button>
-        <button data-panel="results">Results</button>
+        <button data-panel="problems" class="active"><span data-i18n="problems">Problems</span> <span id="diagCount" class="badge"></span></button>
+        <button data-panel="console" data-i18n="console">Console</button>
+        <button data-panel="artifacts" data-i18n="artifacts">Artifacts</button>
+        <button data-panel="results" data-i18n="results">Results</button>
         <span class="spacer"></span>
-        <button id="panelCloseBtn" class="iconBtn small" title="Hide panel">⌄</button>
+        <button id="panelCloseBtn" class="iconBtn small" data-i18n-title="hidePanel" title="Hide panel">⌄</button>
       </div>
       <div class="panelpage" id="tab-problems"><div id="diagList"></div></div>
-      <div class="panelpage hidden" id="tab-console"><pre id="debugConsole" class="out">(Run / Build のログはここに表示されます)</pre></div>
+      <div class="panelpage hidden" id="tab-console"><pre id="debugConsole" class="out" data-i18n="consoleEmpty">(Run / Build log output appears here)</pre></div>
       <div class="panelpage hidden" id="tab-artifacts">
         <div class="artLayout">
           <div id="artifactList">
@@ -156,21 +157,21 @@ __COMFYC_CSS__
             <div class="outtools">
               <span id="artifactTitle" class="artifactTitle">recipe.json</span>
               <span class="spacer"></span>
-              <button id="copyOutBtn">Copy</button>
-              <button id="downloadOutBtn">Download</button>
+              <button id="copyOutBtn" data-i18n="copy">Copy</button>
+              <button id="downloadOutBtn" data-i18n="download">Download</button>
             </div>
-            <pre class="out" id="outView">(Build / Run 後に生成物がここに表示されます)</pre>
+            <pre class="out" id="outView" data-i18n="outViewEmpty">(Build / Run output will appear here)</pre>
             <div class="artFooter hidden" id="workflowActions">
-              <button id="copyWorkflowBtn" title="Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)">Copy Workflow</button>
+              <button id="copyWorkflowBtn" data-i18n-title="copyWorkflowTitle" title="Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)" data-i18n="copyWorkflow">Copy Workflow</button>
               <span id="openComfyMsg"></span>
-              <span class="muted artNote">ComfyUI への貼り付けはユーザー側で行います。</span>
+              <span class="muted artNote" data-i18n="artNote">Paste into ComfyUI yourself.</span>
             </div>
           </div>
         </div>
       </div>
       <div class="panelpage hidden" id="tab-results">
         <div id="progressWrap"><div id="progressBar"></div></div>
-        <div id="runStatus">not run yet</div>
+        <div id="runStatus" data-i18n="notRunYet">not run yet</div>
         <div id="runError"></div>
         <div id="gallery"></div>
       </div>
@@ -179,52 +180,52 @@ __COMFYC_CSS__
 </div>
 
 <footer id="statusbar">
-  <span class="stItem" id="stLsp" title="comfyc-web 内蔵の LSP (補完・診断)">LSP —</span>
+  <span class="stItem" id="stLsp" data-i18n-title="stLspTitle" title="Built-in LSP in comfyc-web (completion, diagnostics)">LSP —</span>
   <span class="stSep">·</span>
-  <span class="stItem" id="stBackend" title="ComfyUI サーバへの接続状態">ComfyUI —</span>
+  <span class="stItem" id="stBackend" data-i18n-title="stBackendTitle" title="Connection state of the ComfyUI server">ComfyUI —</span>
   <span class="stSep">·</span>
   <span class="stItem muted" id="stSchema">schema: —</span>
-  <button id="diagSummary" class="stLink" title="Open Problems">no diagnostics</button>
+  <button id="diagSummary" class="stLink" data-i18n-title="openProblems" title="Open Problems">no diagnostics</button>
   <span class="right"><span id="vimMode"></span> <span id="cursorPos">Ln 1, Col 1</span></span>
 </footer>
 
 <div id="mirror" class="codefont" aria-hidden="true"></div>
 
-<div id="settingsModal" class="hidden" role="dialog" aria-modal="true" aria-label="Settings">
+<div id="settingsModal" class="hidden" role="dialog" aria-modal="true" data-i18n-aria="settings" aria-label="Settings">
   <div class="settingsCard">
     <div class="settingsHead">
-      <span>Settings</span>
-      <button id="settingsClose" class="iconBtn small" title="Close settings">×</button>
+      <span data-i18n="settings">Settings</span>
+      <button id="settingsClose" class="iconBtn small" data-i18n-title="closeSettings" title="Close settings">×</button>
     </div>
     <div class="settingsSection">
-      <div class="settingsLabel">Backend — ComfyUI</div>
+      <div class="settingsLabel" data-i18n="backendComfyui">Backend — ComfyUI</div>
       <div class="settingsRow">
-        <label for="server">ComfyUI URL</label>
+        <label for="server" data-i18n="comfyuiUrl">ComfyUI URL</label>
         <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
       </div>
       <div class="settingsRow">
-        <label for="comfyHeaders">ComfyUI request headers</label>
+        <label for="comfyHeaders" data-i18n="comfyuiHeaders">ComfyUI request headers</label>
         <textarea id="comfyHeaders" rows="3" spellcheck="false" placeholder="Authorization: Bearer token"></textarea>
       </div>
-      <p class="muted settingsHint">ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。</p>
+      <p class="muted settingsHint" data-i18n="headersHint">Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.</p>
       <div class="settingsRow">
-        <button id="syncBtn" title="Fetch /object_info from the server and use it as the node schema">Sync nodes</button>
-        <label class="filelab" for="schemaFile">Load schema file…</label>
+        <button id="syncBtn" data-i18n-title="syncNodesTitle" title="Fetch /object_info from the server and use it as the node schema" data-i18n="syncNodes">Sync nodes</button>
+        <label class="filelab" for="schemaFile" data-i18n="loadSchemaFile">Load schema file…</label>
         <input type="file" id="schemaFile" accept=".json,application/json" class="hidden">
       </div>
       <div id="schemaInfo" class="muted">schema: loading…</div>
     </div>
     <div class="settingsSection">
-      <div class="settingsLabel">Project</div>
+      <div class="settingsLabel" data-i18n="projectSection">Project</div>
       <div class="settingsRow">
-        <label for="projectDir" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and used .chanpuru modules are loaded from disk. Empty = server default (--project-dir)">Project directory</label>
-        <input type="text" id="projectDir" placeholder="(server default)" spellcheck="false">
+        <label for="projectDir" data-i18n-title="projectDirTitle" title="Server-side project directory for multi-file projects: this buffer is treated as an entry file in that directory and used .chanpuru modules are loaded from disk. Empty = server default (--project-dir)" data-i18n="projectDirectory">Project directory</label>
+        <input type="text" id="projectDir" data-i18n-placeholder="serverDefault" placeholder="(server default)" spellcheck="false">
       </div>
-      <p class="muted settingsHint">複数ファイルプロジェクト用。空欄ならサーバー側の既定を使います (起動引数 <code>--project-dir</code> / 環境変数、無ければユーザー directory 配下の <code>projects/</code>)。</p>
+      <p class="muted settingsHint"><span data-i18n="projectHintA">For multi-file projects. Leave empty to use the server default (startup argument </span><code>--project-dir</code><span data-i18n="projectHintB"> / environment variable, otherwise </span><code>projects/</code><span data-i18n="projectHintC"> under your user directory).</span></p>
     </div>
     <div class="settingsFoot">
-      <span class="muted">Highlight / Vim の切替はエディタ上部のトグルから。</span>
-      <button id="settingsDone" class="primaryBtn">Done</button>
+      <span class="muted" data-i18n="hlVimHint">Toggle Highlight / Vim from the toggles at the top of the editor.</span>
+      <button id="settingsDone" class="primaryBtn" data-i18n="done">Done</button>
     </div>
   </div>
 </div>

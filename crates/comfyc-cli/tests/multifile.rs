@@ -1,5 +1,5 @@
 //! `comfyc` の複数ファイル (モジュール / 共有ライブラリ) 統合テスト
-//! (バイナリを実際に起動する)。仕様は `docs/spec/language.md` §11。
+//! (バイナリを実際に起動する)。仕様は `docs/en/reference/language.md` §11。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -368,7 +368,7 @@ fn compile_library_pub_graph_directly_with_graph_flag() {
 #[test]
 fn committed_multifile_samples_compile() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let schema = manifest_dir.join("../../docs/research/fixtures/object_info.json");
+    let schema = manifest_dir.join("../../docs/fixtures/object_info.json");
     let app = manifest_dir.join("../../examples/multi_file/app.chanpuru");
     let dir = test_dir("samples");
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[

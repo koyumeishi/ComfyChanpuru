@@ -2,7 +2,7 @@ name: Release
 
 # Cut a release by pushing a `v*` tag (e.g. v0.1.0), or run this workflow
 # manually with an existing tag name. Each platform archive gets a GitHub
-# build-provenance attestation (see docs/licensing.md).
+# build-provenance attestation (see docs/en/human/licensing.md).
 
 on:
   push:
@@ -158,7 +158,7 @@ jobs:
           gh attestation verify <archive> --repo koyumeishi/ComfyChanpuru
           \`\`\`
 
-          See docs/licensing.md in the repository for details.
+          See docs/en/human/licensing.md in the repository for details.
           EOF
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

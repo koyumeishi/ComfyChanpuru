@@ -1,6 +1,6 @@
 // color-picker: 色パラメータ (kind=color) 用のユーザー定義ウィジェット。
 // 元は generate ページ本体に組み込まれていたピッカーを plugin へ移行したもの
-// (docs/design/10-custom-widgets.md §11)。ポップオーバーの DOM 構築・描画・
+// (docs/en/agent/design/10-custom-widgets.md §11)。ポップオーバーの DOM 構築・描画・
 // 変換ヘルパーはこのファイルに自己完結させ、ホスト CSS の .colorPop* /
 // .colorSwatchBtn / .colorRow 等のクラスを利用する。
 //

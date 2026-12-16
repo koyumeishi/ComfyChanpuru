@@ -1,6 +1,6 @@
 //! `comfyc` コマンドライン (`check` / `compile` / `extract` / `run` / `fmt` / `nodes sync`)。
 //!
-//! 仕様: `docs/design/02-architecture.md` (CLI) / `04-diagnostics.md`。
+//! 仕様: `docs/en/agent/design/02-architecture.md` (CLI) / `04-diagnostics.md`。
 //! 診断描画は codespan-reporting を使う (本プロジェクトの Span は
 //! バイトオフセットであり、byte-index の codespan とそのまま噛み合うため。
 //! ロードマップ記載の ariadne は char-span ベースのため見送った)。

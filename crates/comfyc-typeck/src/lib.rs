@@ -1,7 +1,7 @@
 //! 型検査 + 定数評価 (M1)。
 //!
-//! 仕様: `docs/design/01-language.md` §3 (型システム) / §5.1〜§5.4、
-//! 診断コードは `docs/design/04-diagnostics.md`。
+//! 仕様: `docs/en/agent/design/01-language.md` §3 (型システム) / §5.1〜§5.4、
+//! 診断コードは `docs/en/agent/design/04-diagnostics.md`。
 //!
 //! 設計上の注意 (ロードマップ M1 の「山場」): 型検査と定数評価 (コンパイル時
 //! 展開) は相互再帰する。本クレートは単一パスで両者を同時に行う —
@@ -164,7 +164,7 @@ fn fmt_f64(v: &Option<f64>) -> String {
 
 /// [`TypeExpr`] を型検査層の型に変換する。
 ///
-/// 名前規則は仕様 (docs/spec/language.md §2) の正規化表に従う:
+/// 名前規則は仕様 (docs/en/reference/language.md §2) の正規化表に従う:
 /// プリミティブ名・汎用コンストラクタ・`DynamicEnum` は完全一致、
 /// それ以外はソケット型として大文字化する (例: `Image` → `IMAGE`)。
 /// 未知の型コンストラクタは `Unknown` になり、呼び出し側で CCP0318 として診断する。

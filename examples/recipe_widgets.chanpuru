@@ -1,6 +1,6 @@
 use comfy.nodes as n;
 
-// generate 用 UI の例です (docs/spec/language.md §7)。
+// generate 用 UI の例です (docs/en/reference/language.md §7)。
 // コントロール種別は宣言型だけで決まり (推定なし)、例外だけを `@ui(...)` で上書きします:
 //   tint: color                      → 色ピッカー
 //   outline: bool                    → checkbox

@@ -7,7 +7,7 @@ use pipeline as pipe;
 //
 // コンパイル:
 //   cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru \
-//     --schema docs/research/fixtures/object_info.json --workflow --recipe
+//     --schema docs/fixtures/object_info.json --workflow --recipe
 //
 // 依存モジュールの探索順 (仕様 §11):
 //   1. 取り込み元ファイルと同じディレクトリ (image_ops.chanpuru はここ)

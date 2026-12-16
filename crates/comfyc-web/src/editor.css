@@ -1,4 +1,4 @@
-  /* ComfyChanpuru Editor 窶・IDE layout (docs/design/09-editor-mode-ui.md)
+  /* ComfyChanpuru Editor 窶・IDE layout (docs/en/agent/design/09-editor-mode-ui.md)
      Deep Charcoal #171A21 / Charcoal #202631 / Muted Slate #303A49 /
      Accent Blue #4C8DFF / Success #42C99A / Text #DCE3ED */
   :root {
@@ -426,3 +426,6 @@
     #sidebarResizer { display: none; }
     .brandName { display: none; }
   }
+
+/* UI language selector (en/ja) */
+.langSelect { background: transparent; color: inherit; border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 12px; cursor: pointer; }

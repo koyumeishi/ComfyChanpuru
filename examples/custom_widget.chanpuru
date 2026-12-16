@@ -1,7 +1,7 @@
 use comfy.nodes as n;
 
 /// ユーザー定義ウィジェット基盤の確認用サンプル
-/// (docs/design/10-custom-widgets.md)。
+/// (docs/en/agent/design/10-custom-widgets.md)。
 ///
 /// 新しいコントロール種別と plugin の宣言例です:
 ///   - @ui(textarea) prompt        → 複数行テキスト

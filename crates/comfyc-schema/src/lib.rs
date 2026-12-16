@@ -1,6 +1,6 @@
 //! ComfyUI `/object_info` の正規化 (M0)。
 //!
-//! 仕様: `docs/design/02-architecture.md` §4.2、`docs/research/object-info-schema.md` §7。
+//! 仕様: `docs/en/agent/design/02-architecture.md` §4.2、`docs/en/agent/research/object-info-schema.md` §7。
 //! v3 API ノードもサーバ側で v1 形に変換されて返るため、本クレートは v1 形だけを読む。
 
 use std::collections::BTreeMap;
@@ -83,7 +83,7 @@ impl AutogrowTemplate {
 /// (`size_mode.width` 等) で書く。サブ入力の完全な仕様を再帰的に保持する
 /// (型・必須区分・既定値・入れ子の AUTOGROW/DYNAMICCOMBO を含む)。
 /// サーバ側のワイヤ形式も同じドット平坦キーである
-/// (`docs/research/dynamiccombo-v3.md` §1-5)。
+/// (`docs/en/agent/research/dynamiccombo-v3.md` §1-5)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DynamicComboChoice {
     pub key: String,

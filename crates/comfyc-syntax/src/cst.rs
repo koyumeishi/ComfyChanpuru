@@ -3,7 +3,7 @@
 //! 字句解析結果 (有意トークン) の合間に原文の空白・コメントを trivia として
 //! 挿入し、構文木全体で原文を再現可能にする (`text == source`)。
 //! AST への低下は `parser` モジュールが行う。診断コード体系は
-//! `docs/spec/language.md` §9 に従う。
+//! `docs/en/reference/language.md` §9 に従う。
 
 use crate::ast::{Diagnostic, Span};
 use crate::lexer::{lex, Token, TokenKind};

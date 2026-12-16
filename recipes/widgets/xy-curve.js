@@ -1,5 +1,5 @@
 // xy-curve: 平たい点列 [x1, y1, x2, y2, ...] (list<float>) を 2D カーブで編集する
-// ユーザー定義ウィジェットのサンプル plugin (docs/design/10-custom-widgets.md §3)。
+// ユーザー定義ウィジェットのサンプル plugin (docs/en/agent/design/10-custom-widgets.md §3)。
 //
 // 使い方:
 //   - 点をドラッグして移動する

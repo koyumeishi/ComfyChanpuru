@@ -1,6 +1,6 @@
 //! `comfyc-lsp`: ComfyChanpuru 言語サーバ (M3 骨格)。
 //!
-//! 仕様: `docs/design/02-architecture.md` (LSP 機能表)。
+//! 仕様: `docs/en/agent/design/02-architecture.md` (LSP 機能表)。
 //! v0: initialize / didOpen / didChange (FULL 同期) / didClose / formatting。
 //! 診断は開く・編集するたびに再計算して publish する (デバウンスは後続)。
 //! スキーマは initialize 時に `$COMFYC_OBJECT_INFO` → `<root>/comfyui.object_info.json`

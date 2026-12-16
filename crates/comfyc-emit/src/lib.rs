@@ -1,6 +1,6 @@
 //! グラフ IR → ComfyUI API 形式 prompt JSON (M0)。
 //!
-//! 仕様: `docs/design/03-json-format.md` §2 (master ソースで検証済み)。
+//! 仕様: `docs/en/agent/design/03-json-format.md` §2 (master ソースで検証済み)。
 //! - id は文字列キー、エッジは `[<id>, <slot>]`
 //! - リテラルの list 値は `{"__value__": [...]}` で包む (素の配列はリンクを意味するため)
 //! - `Defaulted` 入力は出力しない (サーバ側デフォルトが使われる)
@@ -10,7 +10,7 @@
 //! - コンパイル前ソース (`.chanpuru`) の同梱は workflow.json (フロントエンド専用
 //!   `Note` ノード + `extra`) と recipe.json (`source` フィールド) のみ。
 //!   prompt.json には **入れない** (未知クラスはサーバ検証で落ちるため)。
-//!   詳細は `docs/design/03-json-format.md` §3.3/§4。
+//!   詳細は `docs/en/agent/design/03-json-format.md` §3.3/§4。
 
 // サブモジュール (prompt/workflow/recipe) が glob 経由で使うため残す。
 #[allow(unused_imports)]

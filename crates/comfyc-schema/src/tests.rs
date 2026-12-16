@@ -417,13 +417,13 @@ fn dynamicgroup_template_is_retained() {
     }
 }
 
-/// 実機の `object_info` (docs/research/fixtures) で正規化が壊れないこと。
+/// 実機の `object_info` (docs/fixtures) で正規化が壊れないこと。
 /// フィクスチャは `comfyc nodes sync` で再生成できる。
 #[test]
 fn normalizes_real_object_info_fixture() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/research/fixtures/object_info.json"
+        "/../../docs/fixtures/object_info.json"
     );
     let text = std::fs::read_to_string(path)
         .expect("real object_info fixture must exist (run: comfyc nodes sync)");

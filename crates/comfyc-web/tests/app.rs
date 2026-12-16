@@ -82,7 +82,7 @@ impl App {
 
     fn spawn_inner(data_dir: &std::path::Path, extra_args: &[String]) -> App {
         let schema = format!(
-            "{}/../../docs/research/fixtures/object_info.json",
+            "{}/../../docs/fixtures/object_info.json",
             env!("CARGO_MANIFEST_DIR")
         );
         let mut args: Vec<String> = vec![

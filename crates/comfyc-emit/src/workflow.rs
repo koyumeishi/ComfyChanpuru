@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 ///   文字列として出す
 /// - `pos` は深さ (x) × 深さ内順序 (y) の自動レイアウト、`size` は固定
 ///
-/// 未検証事項 (実サーバ突き合わせで確認予定 — docs/research/object-info-schema.md §8):
+/// 未検証事項 (実サーバ突き合わせで確認予定 — docs/en/agent/research/object-info-schema.md §8):
 /// widgets_values の正確な順序と `"randomize"` の扱い、リンク付き widget の表現。
 pub fn to_workflow_json(graph: &Graph, schema: &SchemaSet) -> Result<Value, EmitError> {
     to_workflow_json_with_source(graph, schema, None)

@@ -1,6 +1,6 @@
 //! AST → グラフ IR の低下 (lowering)。
 //!
-//! 仕様: `docs/design/01-language.md` §5.2〜§5.7、`02-architecture.md` §5。
+//! 仕様: `docs/en/agent/design/01-language.md` §5.2〜§5.7、`02-architecture.md` §5。
 //! - 前提: 型検査済み (`comfyc-typeck`)。おかしな入力でも診断を出して続行するが、
 //!   正常系では診断ゼロを想定する
 //! - `for` / `if` はコンパイル時に展開する。展開上限は既定 256

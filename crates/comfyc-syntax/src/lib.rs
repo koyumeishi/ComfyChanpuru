@@ -1,6 +1,6 @@
 //! ComfyChanpuru 言語の構文層: 字句解析 → lossless CST (rowan) → AST。
 //!
-//! 仕様: `docs/design/01-language.md` §4 (案A 採用) / §5。
+//! 仕様: `docs/en/agent/design/01-language.md` §4 (案A 採用) / §5。
 //! パイプライン: `lexer` (有意トークン) → `cst` (trivia 含む全量ツリー) →
 //! `parser` (AST 低下)。全 AST ノードは Span を保持する。
 

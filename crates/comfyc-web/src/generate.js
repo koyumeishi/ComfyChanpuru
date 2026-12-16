@@ -16,6 +16,162 @@ let generating = false;
 let batchRunning = false;
 let batchStopRequested = false;
 
+// ---------- UI localization (default: English; Japanese optional) ----------
+// Static text is keyed from the HTML via data-i18n / data-i18n-title /
+// data-i18n-placeholder / data-i18n-aria; dynamic messages go through t().
+// The choice persists in localStorage ('comfyc-ui-lang').
+const COMFYC_I18N = {
+  en: {
+    sidebarToggleTitle: 'Toggle recipe sidebar', recipes: 'Recipes',
+    comfyuiServerSettings: 'ComfyUI server settings', langSelectAria: 'Interface language',
+    settings: 'Settings', closeSettings: 'Close settings', backendComfyui: 'Backend — ComfyUI',
+    comfyuiServerUrl: 'ComfyUI server URL', uploadedImage: 'Uploaded image',
+    persistUploadHint: 'Persist to the ComfyUI input folder', comfyuiHeaders: 'ComfyUI request headers',
+    headersHint: 'Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.',
+    persistUploadLongHint: 'By default, uploaded images go to a temporary area (temp) and are deleted on the next ComfyUI startup. Check the box to persist them in the input folder.',
+    connectionHint: 'The connection state is shown in the top bar. Changing the URL re-checks the connection.',
+    done: 'Done', recipeSummaryTitle: 'Select, save, and load recipes (click to expand/collapse)',
+    bannerNote: 'Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.',
+    saveAs: 'Save as', recipeNamePlaceholder: '(recipe name)', saveToLibrary: 'Save to library',
+    recipeLibrary: 'Recipe library', foldSidebar: 'Fold sidebar',
+    recipeSearchPlaceholder: 'Search recipes… (name / folder)', loadingRecipes: 'Loading recipes…',
+    library: 'Library', deleteSelected: 'Delete selected', openPaste: 'Open / paste',
+    recipeFile: 'Recipe file (.recipe.json)', pasteRecipeJson: 'Paste recipe JSON',
+    recipeJsonLabel: 'Recipe JSON (or a prompt JSON)', loadPastedRecipe: 'Load pasted recipe',
+    parameters: 'Parameters', generateBtn: '▶ Generate', resetToDefaults: 'Reset to defaults',
+    generationProgress: 'generation progress', noRecipeForm: 'No recipe loaded yet — the parameter form will appear here.',
+    batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
+    batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
+    batchOptSweepEnum: 'Sweep enum options', batchOptSweepList: 'Sweep string/file values (one per line)',
+    batchOptSweepBool: 'Sweep bool on/off (incl. graph toggles)', batchOptAuto: 'Auto-generate (until Stop)',
+    count: 'Count', varySeed: 'Vary seed each run', parameter: 'Parameter', values: 'Values',
+    valuesList: 'comma-separated list', valuesRange: 'range (from … to, in N steps)',
+    valuesComma: 'Values (comma separated)', from: 'From', to: 'To', steps: 'Steps',
+    useParamRange: 'Use parameter range', oneRunPerOption: 'One run per option.',
+    valuesPerLine: 'Values (one per line)',
+    sweepBoolNote: 'Runs ON, then OFF. For a graph toggle this also switches the graph variant.',
+    intervalLabel: 'Interval (seconds, 0 = back-to-back)', maxRunsLabel: 'Max runs (safety cap)',
+    stopOnError: 'Stop on error', runBatchBtn: '▶ Run batch', stopAfterCurrentBtn: '■ Stop after current',
+    batchHelpIntroA: 'Batch runs the normal generation path (the same as ▶ Generate) one run at a time, in order. Runs are not parallel: the next run starts only after the previous one finishes. Each run adds one History entry tagged with the batch (e.g. ',
+    batchHelpIntroB: '). Pressing "■ Stop after current" stops the batch as soon as the running generation finishes.',
+    batchHelpRepeat: ' — repeats with the same inputs Count times. With "Vary seed each run" ON, each run gets a fresh seed (when the recipe has a seed param); with it OFF, every run uses exactly the same inputs, seed included.',
+    batchHelpSweepNumeric: ' — replaces only the selected numeric param and runs once per value. Values can be listed explicitly (comma-separated) or taken from a From→To range divided into Steps.',
+    batchHelpSweepEnum: ' — runs once per option of the selected enum param (handy for comparing checkpoints, etc.).',
+    batchHelpSweepList: ' — replaces the selected string/file param with each listed value (one per line) and runs once per value (e.g. enumerating image file names).',
+    batchHelpSweepBool: ' — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.',
+    batchHelpAuto: ' — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.',
+    batchHelpOutro: 'All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 200 entries and drops the oldest, so an N-run batch uses N slots.',
+    presetsLabel: 'Presets (per recipe)', noPreset: '— no preset —', presetName: 'Preset name',
+    presetNamePlaceholder: 'portrait preset…', savePreset: 'Save preset', delete: 'Delete',
+    copyValues: 'Copy values', pasteValues: 'Paste values', previewSummary: 'Preview the patched prompt',
+    showPreview: 'Show / refresh preview', resizePanes: 'Resize input/output panes',
+    resizePanesTitle: 'Drag to resize panes (double-click to reset)',
+    lastOutput: 'Last output', history: 'History',
+    noOutputYet: 'No output yet — generated images will appear here (they also land in History).',
+    close: 'Close', filterHistory: 'Filter history',
+    historySearchPlaceholder: 'recipe name / values / filename…', refresh: 'Refresh', clearAll: 'Clear all',
+    generationDetail: 'Generation detail', closeEsc: 'Close (Esc)', inputs: 'Inputs',
+    chooseParam: 'choose target parameter', sendToWhichParam: 'Send to which parameter?', cancel: 'Cancel',
+    imageViewer: 'image viewer', prev: '← Prev', useAsInput: 'Use as input image',
+    useAsInputTitle: "Copy this image into the ComfyUI input folder and set it as the current recipe's image parameter",
+    download: 'Download', next: 'Next →',
+    colorPickerNoOpenPicker: 'The color-picker plugin does not provide openPicker — edit the color as text',
+    colorPickerMissing: 'The color-picker plugin is missing (check widgets/color-picker.js in the plugin directory) — edit the color as text',
+    toggleHint: 'graph toggle — ON/OFF switches the graph itself (compile-time default: {def})',
+    resetConfirm: 'Reset to recipe defaults?\nYour current input values and any values saved for this recipe will be discarded.',
+    batchModeHelpRepeat: 'Repeat: generates Count times with the same inputs. With "Vary seed" ON, the seed changes each run (when the recipe has a seed param). Each result is kept separately in History with a batch tag.',
+    batchModeHelpSweepNumeric: 'Sweep numeric: picks one numeric param and generates with each listed value (or a value from an evenly divided range) substituted in turn. All other inputs stay as in the form.',
+    batchModeHelpSweepEnum: 'Sweep enum: generates once per option of the selected enum param, top to bottom. Handy for comparing checkpoints or sampler_name values.',
+    batchModeHelpSweepList: 'Sweep string/file: substitutes the listed values (one per line) into the selected string/file param and generates once per value.',
+    batchModeHelpSweepBool: 'Sweep bool: generates twice with the selected bool param, ON then OFF. For a graph-toggle param, the graph itself switches too.',
+    batchModeHelpAuto: 'Auto-generate: keeps generating with the current inputs (a fresh seed each run) until Stop is pressed. Interval is the gap in seconds between runs; Max runs is the safety cap.',
+  },
+  ja: {
+    sidebarToggleTitle: 'レシピサイドバーの開閉', recipes: 'レシピ',
+    comfyuiServerSettings: 'ComfyUI サーバーの設定', langSelectAria: 'UI 言語',
+    settings: '設定', closeSettings: '設定を閉じる', backendComfyui: 'バックエンド — ComfyUI',
+    comfyuiServerUrl: 'ComfyUI サーバー URL', uploadedImage: 'アップロード画像',
+    persistUploadHint: 'ComfyUI の input フォルダに永続化する', comfyuiHeaders: 'ComfyUI リクエストヘッダー',
+    headersHint: 'ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。',
+    persistUploadLongHint: '既定ではアップロード画像は一時領域 (temp) に置かれ、次回 ComfyUI 起動時に消去されます。チェックすると input フォルダへ永続保存されます。',
+    connectionHint: '接続状態はトップバーに表示されます。URL を変更すると再接続確認します。',
+    done: '閉じる', recipeSummaryTitle: 'Recipe の選択・保存・読み込み (クリックで開閉)',
+    bannerNote: 'サイドバーでレシピを選ぶか、.recipe.json ファイルを開く / JSON を貼り付けてください。',
+    saveAs: '名前を付けて保存', recipeNamePlaceholder: '(レシピ名)', saveToLibrary: 'ライブラリへ保存',
+    recipeLibrary: 'レシピライブラリ', foldSidebar: 'サイドバーを折りたたむ',
+    recipeSearchPlaceholder: 'レシピを検索… (名前 / フォルダ)', loadingRecipes: 'レシピ読み込み中…',
+    library: 'ライブラリ', deleteSelected: '選択項目を削除', openPaste: '開く / 貼り付け',
+    recipeFile: 'レシピファイル (.recipe.json)', pasteRecipeJson: 'レシピ JSON を貼り付け',
+    recipeJsonLabel: 'レシピ JSON (または prompt JSON)', loadPastedRecipe: '貼り付けたレシピを読み込む',
+    parameters: 'パラメータ', generateBtn: '▶ 生成', resetToDefaults: '既定値に戻す',
+    generationProgress: '生成の進捗', noRecipeForm: 'レシピがまだ読み込まれていません — パラメータフォームはここに表示されます。',
+    batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
+    batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
+    batchOptSweepEnum: '列挙型の選択肢をスイープ', batchOptSweepList: '文字列/ファイル値をスイープ (1行1値)',
+    batchOptSweepBool: 'bool の ON/OFF をスイープ (グラフのトグル含む)', batchOptAuto: '自動生成 (Stop まで)',
+    count: '回数', varySeed: '毎回 seed を変える', parameter: 'パラメータ', values: '値',
+    valuesList: 'カンマ区切りリスト', valuesRange: '範囲 (From … To、N 等分)',
+    valuesComma: '値 (カンマ区切り)', from: 'From', to: 'To', steps: '等分数 (Steps)',
+    useParamRange: 'パラメータの範囲を使う', oneRunPerOption: '選択肢ごとに1回ずつ実行します。',
+    valuesPerLine: '値 (1行1値)',
+    sweepBoolNote: 'ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
+    intervalLabel: 'Interval (秒、0 = 連続)', maxRunsLabel: 'Max runs (安全上限)',
+    stopOnError: 'エラーで停止', runBatchBtn: '▶ バッチ実行', stopAfterCurrentBtn: '■ 現在の1回で停止',
+    batchHelpIntroA: 'Batch は通常の生成 (▶ Generate と同じ経路) を1回ずつ順番に繰り返すものです。並列実行はせず、1回が終わってから次が始まります。各回は History に1件ずつ入り、batch タグ (例: ',
+    batchHelpIntroB: ') が付きます。「■ Stop after current」を押すと、実行中の1回が終わった時点で止まります。',
+    batchHelpRepeat: ' — 同じ入力のまま Count 回繰り返します。「Vary seed each run」が ON なら毎回新しい seed になり (seed param がある場合)、OFF なら seed も含め同じ入力のままです。',
+    batchHelpSweepNumeric: ' — 選んだ数値 param だけを差し替えて1値ずつ実行します。値の列挙 (カンマ区切り) か、From→To を Steps 等分した範囲から選べます。',
+    batchHelpSweepEnum: ' — 選んだ enum param の選択肢を1つずつ実行します (checkpoint の比較などに)。',
+    batchHelpSweepList: ' — 選んだ文字列・ファイル系 param を、1行1値ずつ差し替えて実行します (画像ファイル名の列挙など)。',
+    batchHelpSweepBool: ' — 選んだ bool param を ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、ON/OFF でグラフ自体が切り替わります。',
+    batchHelpAuto: ' — 「Stop after current」を押すまで現在の入力で繰り返し生成します。Interval は1回の完了から次まで空ける秒数 (0 = 連続)、Max runs は暴走防止の上限です。「Stop on error」が ON ならエラー時に自動で止まります。',
+    batchHelpOutro: '他の param (画像・文字列・seed・bool トグルなど) はバッチ中も現在のフォームの値を全回共通で使います (bool トグルも Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大200件で古いものから間引かれるため、N回のバッチは N枠を使います。',
+    presetsLabel: 'プリセット (レシピごと)', noPreset: '— プリセットなし —', presetName: 'プリセット名',
+    presetNamePlaceholder: 'ポートレートプリセット…', savePreset: 'プリセットを保存', delete: '削除',
+    copyValues: '値をコピー', pasteValues: '値を貼り付け', previewSummary: '変更後の prompt をプレビュー',
+    showPreview: 'プレビューを表示 / 更新', resizePanes: '入力/出力ペインのリサイズ',
+    resizePanesTitle: 'ドラッグでペインをリサイズ (ダブルクリックでリセット)',
+    lastOutput: '最後の出力', history: '履歴',
+    noOutputYet: 'まだ出力がありません — 生成した画像はここに表示されます (History にも残ります)。',
+    close: '閉じる', filterHistory: '履歴を絞り込む',
+    historySearchPlaceholder: 'レシピ名 / 値 / ファイル名…', refresh: '再読み込み', clearAll: 'すべて消去',
+    generationDetail: '生成の詳細', closeEsc: '閉じる (Esc)', inputs: '入力',
+    chooseParam: '投入先パラメータの選択', sendToWhichParam: 'どのパラメータに送りますか？', cancel: 'キャンセル',
+    imageViewer: '画像ビューアー', prev: '← 前へ', useAsInput: '入力画像として使う',
+    useAsInputTitle: 'この画像を ComfyUI の input フォルダへコピーし、現在のレシピの画像パラメータに設定します',
+    download: 'ダウンロード', next: '次へ →',
+    colorPickerNoOpenPicker: 'color-picker プラグインが openPicker を提供していません — テキストで色を編集してください',
+    colorPickerMissing: 'color-picker プラグインがありません (plugin directory の widgets/color-picker.js を確認してください) — テキストで色を編集してください',
+    toggleHint: 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: {def})',
+    resetConfirm: 'Reset to recipe defaults?\n現在の入力値と、このレシピ向けに保存済みの値は破棄されます。',
+    batchModeHelpRepeat: 'Repeat: 同じ入力で Count 回生成します。「Vary seed」を ON にすると毎回 seed が変わります (seed param がある場合)。結果は History に batch タグ付きで1回ずつ残ります。',
+    batchModeHelpSweepNumeric: 'Sweep numeric: 数値 param を1つ選び、列挙した値 (または範囲を等分した値) へ順に差し替えて生成します。他の入力はフォームのままです。',
+    batchModeHelpSweepEnum: 'Sweep enum: enum param の選択肢を上から順に1つずつ生成します。checkpoint や sampler_name の比較にどうぞ。',
+    batchModeHelpSweepList: 'Sweep string/file: 文字列・ファイル系 param を「1行1値」で列挙した値へ順に差し替えて生成します。',
+    batchModeHelpSweepBool: 'Sweep bool: bool param を ON → OFF の順に2回生成します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
+    batchModeHelpAuto: 'Auto-generate: Stop を押すまで、現在の入力 (seed は毎回新しい値) で生成し続けます。Interval は合間の待ち秒数、Max runs は安全上限です。',
+  },
+};
+let uiLang = 'en';
+try { if (localStorage.getItem('comfyc-ui-lang') === 'ja') uiLang = 'ja'; } catch (e) {}
+function t(key, params) {
+  let s = (COMFYC_I18N[uiLang] && COMFYC_I18N[uiLang][key]) || COMFYC_I18N.en[key] || key;
+  if (params) for (const k in params) s = s.split('{' + k + '}').join(String(params[k]));
+  return s;
+}
+function applyUiLang(lang) {
+  if (lang) uiLang = lang === 'ja' ? 'ja' : 'en';
+  try { localStorage.setItem('comfyc-ui-lang', uiLang); } catch (e) {}
+  document.documentElement.lang = uiLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  const sel = document.getElementById('uiLangSelect');
+  if (sel) sel.value = uiLang;
+  try { if (typeof updateBatchModeHelp === 'function') updateBatchModeHelp(); } catch (e) {}
+}
+
 function randomSeedValue() {
   try {
     const buf = new Uint32Array(2);
@@ -29,7 +185,7 @@ function paramByName(name) {
   return ((recipe && recipe.params) || []).find(p => p.name === name) || null;
 }
 function paramTypeOf(p) { return (p && p.type) || {}; }
-// ---------- ユーザー定義ウィジェット (docs/design/10-custom-widgets.md) ----------
+// ---------- ユーザー定義ウィジェット (docs/en/agent/design/10-custom-widgets.md) ----------
 // plugin は sidecar JS (`widgets/<id>.js`) が本ページ読み込み時に
 // ComfycWidgets.register(id, mount) で登録する。本ページは script を遅延読み込みし、
 // mount(el, ctx) の戻り値 { setValue, destroy } を実例ごとに保持する。
@@ -231,9 +387,9 @@ function hostOpenColorPicker(anchor, value, onPick) {
   ensureCustomWidgetScript('color-picker').then(() => {
     const e2 = window.ComfycWidgets.getEntry && window.ComfycWidgets.getEntry('color-picker');
     if (e2 && typeof e2.openPicker === 'function') e2.openPicker(anchor, value, onPick);
-    else status('color-picker プラグインが openPicker を提供していません — テキストで色を編集してください');
+    else status(t('colorPickerNoOpenPicker'));
   }).catch(() => {
-    status('color-picker プラグインがありません (plugin directory の widgets/color-picker.js を確認してください) — テキストで色を編集してください');
+    status(t('colorPickerMissing'));
   });
 }
 function firstUsage(p) {
@@ -1414,7 +1570,7 @@ function buildForm(restoreValues) {
     if (isToggleParam(p)) {
       const hint = document.createElement('div');
       hint.className = 'toggleHint';
-      hint.textContent = 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: ' + (!!p.default ? 'ON' : 'OFF') + ')';
+      hint.textContent = t('toggleHint', { def: !!p.default ? 'ON' : 'OFF' });
       wrap.appendChild(hint);
     }
     if (t.kind === 'color' && !isCustom) {
@@ -2306,7 +2462,7 @@ $('params').addEventListener('click', (e) => {
 });
 
 $('resetParamsBtn').addEventListener('click', () => {
-  if (!confirm('Reset to recipe defaults?\n現在の入力値と、このレシピ向けに保存済みの値は破棄されます。')) return;
+  if (!confirm(t('resetConfirm'))) return;
   try { localStorage.removeItem('comfyc-generate-values:' + recipeValuesKey()); } catch (e) {}
   buildForm(null);
   status('params reset to recipe defaults');
@@ -2619,16 +2775,16 @@ $('batchStop').addEventListener('click', () => {
   $('batchProgress').textContent = 'stopping after the current run…';
 });
 const BATCH_MODE_HELP = {
-  repeat: 'Repeat: 同じ入力で Count 回生成します。「Vary seed」を ON にすると毎回 seed が変わります (seed param がある場合)。結果は History に batch タグ付きで1回ずつ残ります。',
-  sweepNumeric: 'Sweep numeric: 数値 param を1つ選び、列挙した値 (または範囲を等分した値) へ順に差し替えて生成します。他の入力はフォームのままです。',
-  sweepEnum: 'Sweep enum: enum param の選択肢を上から順に1つずつ生成します。checkpoint や sampler_name の比較にどうぞ。',
-  sweepList: 'Sweep string/file: 文字列・ファイル系 param を「1行1値」で列挙した値へ順に差し替えて生成します。',
-  sweepBool: 'Sweep bool: bool param を ON → OFF の順に2回生成します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
-  auto: 'Auto-generate: Stop を押すまで、現在の入力 (seed は毎回新しい値) で生成し続けます。Interval は合間の待ち秒数、Max runs は安全上限です。',
+  repeat: 'batchModeHelpRepeat',
+  sweepNumeric: 'batchModeHelpSweepNumeric',
+  sweepEnum: 'batchModeHelpSweepEnum',
+  sweepList: 'batchModeHelpSweepList',
+  sweepBool: 'batchModeHelpSweepBool',
+  auto: 'batchModeHelpAuto',
 };
 function updateBatchModeHelp() {
   const el = $('batchModeHelp');
-  if (el) el.textContent = BATCH_MODE_HELP[$('batchMode').value] || '';
+  if (el) el.textContent = BATCH_MODE_HELP[$('batchMode').value] ? t(BATCH_MODE_HELP[$('batchMode').value]) : '';
 }
 $('batchMode').addEventListener('change', (e) => {
   const mode = e.target.value;
@@ -3290,6 +3446,9 @@ document.addEventListener('keydown', (e) => {
 // フォーム表示をブロックしないよう裏で走らせる (従来はツリー探索のコンパイル
 // 完了まで数秒フォームが出なかった)。
 (async function init() {
+  applyUiLang();
+  const langSel = document.getElementById('uiLangSelect');
+  if (langSel) langSel.addEventListener('change', () => applyUiLang(langSel.value));
   initRecipePanel();
   initSidebar();
   initSplitHandle();

@@ -559,7 +559,7 @@ fn compile_recipe_writes_params() {
 fn compile_classical_upscale_example_matches_committed_outputs() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = manifest_dir.join("../../examples/classical_upscale.chanpuru");
-    let schema = manifest_dir.join("../../docs/research/fixtures/object_info.json");
+    let schema = manifest_dir.join("../../docs/fixtures/object_info.json");
     let committed_prompt = manifest_dir.join("../../examples/classical_upscale.prompt.json");
     let committed_workflow = manifest_dir.join("../../examples/classical_upscale.workflow.json");
 
