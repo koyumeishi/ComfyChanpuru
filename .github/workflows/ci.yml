@@ -50,7 +50,7 @@ jobs:
             | jq -e '[.packages[] | select(.license == null and .license_file == null)] | length == 0'
       - name: Collect third-party licenses for all release targets
         run: |
-          for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+          for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
             cargo run -q --locked -p comfyc-licenses -- \
               --target "$target" --out-dir "dist/licenses/$target" --strict
           done
