@@ -171,7 +171,8 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # または .env に書く
 docker compose up -d
 ```
 
-`compose.yaml` は beta の正確なタグ (`0.1.0-beta.1`。`latest` は main ブランチを
+`compose.yaml` は beta の正確なタグ (`0.1.0-beta.1`。`v0.1.0-beta.1` タグの
+push 時に公開される。`latest` は main ブランチを
 追う浮動タグでありリリースではない) を使い、
 `/data/comfyc` に名前付きボリュームをマウントし、ポートを
 `127.0.0.1:8765` (ホスト側 loopback) へ公開し、`COMFYC_COMFY_SERVER` を

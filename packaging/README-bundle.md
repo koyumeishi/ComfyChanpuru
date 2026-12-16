@@ -47,6 +47,7 @@ and full third-party license texts (`THIRD_PARTY_LICENSES.txt`,
 
 Settings and state live in the OS-standard user directory
 (`%APPDATA%\ComfyChanpuru` on Windows, `~/Library/Application Support/ComfyChanpuru`
-on macOS, `$XDG_CONFIG_HOME/ComfyChanpuru` on Linux); override with
+on macOS, `$XDG_CONFIG_HOME/ComfyChanpuru` — or `~/.config/ComfyChanpuru` when
+unset — on Linux); override with
 `--user-dir` / `$COMFYC_USER_DIR`. See the upstream repository documentation
 for the full user guide, language specification, and deployment notes.

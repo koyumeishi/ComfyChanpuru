@@ -146,7 +146,7 @@ External software needs only the following three things first.
 ### 5.1 `GET /api/ext/v1/health`
 
 ```json
-{ "status": "ok", "version": "0.0.1", "apiVersion": "v1",
+{ "status": "ok", "version": "0.1.0-beta.1", "apiVersion": "v1",
   "comfyui": { "connected": true } }
 ```
 
@@ -743,7 +743,8 @@ recipe resolution) are covered by unit tests.
 
 ### 14.4 Versioning
 
-The workspace is `0.0.1` and under unreleased development (`00-overview.md:116-120`), so
+The workspace version is `0.1.0-beta.1` (beta, no backward-compatibility
+guarantee yet — see `CHANGELOG.md`), so
 breaking changes to internal `/api/*` are acceptable. On the other hand, treat `/api/ext/v1` as a **contract from the moment it is published**: within v1,
 additive only (fields may be added; deletion, renaming, and type changes require creating v2), and freeze the error form and status semantics.
 

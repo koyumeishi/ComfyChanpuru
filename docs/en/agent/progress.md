@@ -59,7 +59,7 @@ Fixtures:
 - Ran a classical processing graph on real ComfyUI (CPU, embeddable Python) and
   confirmed an exact match in the 32x32 output and workflow.json shape (blocker A resolved).
 - Confirmed WebSocket progress display for `comfyc run` on a real server (falls back to history polling when the connection fails).
-- All workspace tests pass (`cargo test --workspace`, 368 tests as of the 0.1.0-beta.1 freeze; recount from the `test result` lines).
+- All workspace tests pass (`cargo test --workspace`, 369 tests as of the 0.1.0-beta.1 freeze; recount from the `test result` lines).
 
 ## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
 

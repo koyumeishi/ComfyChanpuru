@@ -12,3 +12,6 @@ dist/
 
 # comfyc-web の generate ストア (recipe ライブラリ + 履歴 / 既定のデータディレクトリ)
 .comfyc-web/
+
+# compose 用の実トークン入り環境変数ファイル (.env.example はテンプレートとして追跡する)
+.env

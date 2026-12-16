@@ -1,7 +1,8 @@
 use super::*;
 use crate::editor_api::upload_response;
 use crate::http::{
-    percent_decode, read_bytes, read_json, respond_json, valid_server_url, MAX_UPLOAD_BYTES,
+    percent_decode, read_bytes, read_json, read_value_limited, respond_json, valid_server_url,
+    MAX_OBJECT_INFO_BYTES, MAX_UPLOAD_BYTES,
 };
 use crate::recipes::upload_extension_ok;
 use crate::store::{
@@ -45,9 +46,7 @@ fn fetch_object_info_cached(server: &str, headers: &[(String, String)]) -> Resul
     let resp =
         apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), headers).call();
     let value: Value = match resp {
-        Ok(r) => r
-            .into_json()
-            .map_err(|e| format!("invalid object_info JSON: {e}"))?,
+        Ok(r) => read_value_limited(r.into_reader(), MAX_OBJECT_INFO_BYTES, "object_info")?,
         Err(ureq::Error::Status(code, _)) => {
             return Err(format!("failed to fetch {url}: HTTP {code}"))
         }
@@ -630,7 +629,9 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
         return;
     }
     let client = comfy_client(state, server.clone());
-    let bytes = match client.download_view(&filename, &subfolder, &ty) {
+    // Use-as-input で取り込むファイルも上限付きで読む (悪意ある/壊れた
+    // サーバ応答で OOM させない。アップロード上限と同値の 32 MiB)。
+    let bytes = match client.download_view_limited(&filename, &subfolder, &ty, MAX_UPLOAD_BYTES) {
         Ok(b) => b,
         Err(e) => {
             respond_json(

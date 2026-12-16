@@ -76,9 +76,14 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/comfyc-lsp dist/docker/comfyc-lsp
           cp target/x86_64-unknown-linux-musl/release/comfyc-web dist/docker/comfyc-web
           # The distroless runtime has no libc/loader, so a dynamic binary
-          # must fail here rather than at container start.
-          file dist/docker/comfyc-web | tee /tmp/file-out
-          grep -q "statically linked" /tmp/file-out
+          # must fail here rather than at container start. Rust musl targets
+          # produce static-PIE binaries, which file(1) reports as
+          # "static-pie linked" (not "statically linked") — accept both,
+          # and check all three shipped binaries.
+          for bin in comfyc comfyc-lsp comfyc-web; do
+            file "dist/docker/$bin" | tee /tmp/file-out
+            grep -Eq 'statically linked|static-pie linked' /tmp/file-out
+          done
           dist/docker/comfyc-web --version
       - uses: actions/upload-artifact@v4
         with:
@@ -171,7 +176,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=distroless
           cache-to: type=gha,mode=max,scope=distroless
-          attestations: ${{ github.event_name != 'pull_request' }}
           provenance: ${{ github.event_name != 'pull_request' }}
 
   source-image:

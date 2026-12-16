@@ -39,7 +39,7 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
         respond_json(
             request,
             400,
-            json!({"error": "invalid `server` URL", "diagnostics": []}),
+            json!({"error": "invalid `server` URL (expected an origin like http://127.0.0.1:8188; path prefixes are not supported)", "diagnostics": []}),
         );
         return;
     };
@@ -184,7 +184,11 @@ pub(crate) fn handle_submit(mut request: Request, state: &State) {
         return;
     }
     let Some(server) = valid_server_url(server_raw) else {
-        respond_json(request, 400, json!({"error": "invalid `server` URL"}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "invalid `server` URL (expected an origin like http://127.0.0.1:8188; path prefixes are not supported)"}),
+        );
         return;
     };
     if let Err(e) = check_server_allowed(state, &server) {

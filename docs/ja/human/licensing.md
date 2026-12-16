@@ -48,7 +48,9 @@
 ### リポジトリ内のデータファイルについて
 
 - `docs/fixtures/`（ComfyUI の `object_info.json` と公式 blueprint の workflow JSON）は
-  調査・テスト用の参照データであり、**バイナリ配布物には含めません**。
+  調査・テスト用の参照データであり、**リリースアーカイブには含めません**。
+  （コンテナイメージは例外で、両 Dockerfile とも `docs/fixtures/object_info.json` を
+  同梱し、Web UI がそのまま動くようにしています。）
   利用者は自分の ComfyUI サーバから `nodes sync` でスキーマを取得するのが前提です。
 - `examples/*.prompt.json` 等の生成物も自作コードの出力であり、配布物の `examples/` に含める
   `.chanpuru` ソースと同格です。

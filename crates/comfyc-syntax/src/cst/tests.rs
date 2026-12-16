@@ -92,6 +92,25 @@ fn deeply_nested_input_is_ccp0109_not_a_stack_overflow() {
             "pub graph g() -> int {{ let x = {}; x }}",
             (0..300).map(|_| "1 +").collect::<String>() + "1"
         ),
+        // else if ラダー (括弧深さでは検出できない形)
+        {
+            let mut s = String::from("pub graph g() -> int { let x = if true { 1 }");
+            for _ in 0..300 {
+                s.push_str(" else if true { 2 }");
+            }
+            s.push_str(" else { 3 }; x }");
+            s
+        },
+        // 後置インデックスチェーン
+        format!(
+            "pub graph g() -> int {{ let x = a{}; x }}",
+            "[0]".repeat(300)
+        ),
+        // `..=` チェーン
+        format!(
+            "pub graph g() -> int {{ let x = {}; x }}",
+            (0..300).map(|_| "1..=").collect::<String>() + "2"
+        ),
     ];
     for src in cases {
         let (_file, diags) = crate::parse_source(&src);

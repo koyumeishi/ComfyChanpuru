@@ -19,7 +19,8 @@ First beta. Highlights since the pre-release development line:
   typed ComfyUI graphs with `pub graph` entry points, inline-expanded `fn`
   helpers, compile-time `for`/`if`, lexical scoping with `let mut`,
   file-scope `const`, record literals, refined numeric types, `@ui(...)`
-  generate-form hints, and the `comfy.math`/`comfy.string` libraries.
+  generate-form hints, and the bare `math`/`string` libraries
+  (`use math;`, `use string;`).
 - **CLI `comfyc`** — `check` (incl. `--format json`), `compile`
   (`prompt`/`workflow`/`recipe` + embedded source, `extract`), `run`,
   `fmt`, `nodes sync`, `dirs`; multi-file projects and shared libraries
@@ -39,10 +40,12 @@ First beta. Highlights since the pre-release development line:
 ### Security hardening in this beta cut
 
 - Editor API browser-attack guards: Host allowlist / same-origin Origin
-  checks and `application/json` Content-Type requirement on JSON endpoints
-  (the API token still protects only `/api/ext/v1/*` — see deployment docs).
-- Strict ComfyUI `server` URL validation (origin only) on all editor
-  endpoints; `--restrict-fs` can no longer be bypassed via `POST /api/dirs`.
+  checks and rejection of non-JSON `Content-Type` on JSON endpoints when
+  the header is present (the API token still protects only
+  `/api/ext/v1/*` — see deployment docs).
+- Strict ComfyUI `server` URL validation (origin only) on the editor
+  endpoints that fetch from the server; `--restrict-fs` can no longer
+  be bypassed via `POST /api/dirs`.
 - ComfyUI custom header values are masked in API responses.
 - Bounded request bodies and `/api/view` downloads; parser/evaluator
   nesting and compile-time expansion budgets (CCP0109 / CCP0404) so
@@ -55,5 +58,7 @@ First beta. Highlights since the pre-release development line:
 - AUTOGROW/DYNAMICCOMBO validated mainly against the GLSLShader template.
 - LSP: salsa incremental parsing, code actions, real-editor confirmation pending.
 - Binaries are not code-signed (SmartScreen/Gatekeeper warnings expected).
+- ComfyUI server URLs must be origins (`http://host:port`); path-prefixed
+  proxy URLs (e.g. `https://host/comfyui`) are rejected by the editor API.
 
 [0.1.0-beta.1]: https://github.com/koyumeishi/ComfyChanpuru/releases/tag/v0.1.0-beta.1

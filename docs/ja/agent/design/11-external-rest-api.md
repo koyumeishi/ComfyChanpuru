@@ -147,7 +147,7 @@ upload/download は `comfyc-client` を再利用する (§14)。
 ### 5.1 `GET /api/ext/v1/health`
 
 ```json
-{ "status": "ok", "version": "0.0.1", "apiVersion": "v1",
+{ "status": "ok", "version": "0.1.0-beta.1", "apiVersion": "v1",
   "comfyui": { "connected": true } }
 ```
 
@@ -755,7 +755,7 @@ recipe 解決) はユニットテストで担保する。
 
 ### 14.4 バージョニング
 
-workspace は `0.0.1` で未リリース開発中 (`00-overview.md:116-120`) のため、
+workspace の版数は `0.1.0-beta.1`（ベータで、互換性保証はまだ無い。`CHANGELOG.md` 参照）のため、
 内部 `/api/*` の破壊変更は許容できる。一方 `/api/ext/v1` は**公開した瞬間から
 契約**として扱う: v1 内では additive のみ (フィールド追加可、削除・改名・型変更は
 v2 を新設)、エラー形とステータス意味論を凍結する。

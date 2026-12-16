@@ -163,31 +163,47 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
 /// 決定的ハッシュを使う (`DefaultHasher::new` はインスタンスごとに
 /// ランダム化されるため同一入力でも値が一致せず使えない)。
 fn structural_key(node: &Node, key_of: &HashMap<&str, String>) -> Option<String> {
-    fn mix(h: &mut u64, bytes: &[u8]) {
+    // 独立な2つの64bitミキサで衝突確率を実質無視できる水準にする
+    // (単一FNV-1aだと意図的な衝突の作り方次第で誤結合があり得るため)。
+    fn mix1(h: &mut u64, bytes: &[u8]) {
         for &b in bytes {
             *h ^= b as u64;
             *h = h.wrapping_mul(0x100000001b3);
         }
     }
-    let mut h: u64 = 0xcbf29ce484222325;
-    mix(&mut h, node.class.as_bytes());
+    fn mix2(h: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h = h.rotate_left(1) ^ (b as u64).wrapping_add(0x9e3779b97f4a7c15);
+            *h = h.wrapping_mul(0xbf58476d1ce4e5b9);
+            *h ^= *h >> 27;
+        }
+    }
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    macro_rules! mixboth {
+        ($bytes:expr) => {{
+            mix1(&mut h1, $bytes);
+            mix2(&mut h2, $bytes);
+        }};
+    }
+    mixboth!(node.class.as_bytes());
     for (name, v) in &node.inputs {
-        mix(&mut h, name.as_bytes());
+        mixboth!(name.as_bytes());
         match v {
             InputValue::Const(c) => {
-                mix(&mut h, &[0x01]);
-                mix(&mut h, format!("{c:?}").as_bytes());
+                mixboth!(&[0x01]);
+                mixboth!(format!("{c:?}").as_bytes());
             }
             InputValue::Link { node: target, slot } => {
                 let tk = key_of.get(target.as_str())?;
-                mix(&mut h, &[0x02]);
-                mix(&mut h, tk.as_bytes());
-                mix(&mut h, &slot.to_le_bytes());
+                mixboth!(&[0x02]);
+                mixboth!(tk.as_bytes());
+                mixboth!(&slot.to_le_bytes());
             }
             InputValue::Param { .. } | InputValue::Defaulted => return None,
         }
     }
-    Some(format!("{h:016x}"))
+    Some(format!("{h1:016x}:{h2:016x}"))
 }
 
 /// 出力ノードから到達できないノードを落とし、落とした id 列を返す。
@@ -1024,6 +1040,11 @@ impl<'a> Builder<'a> {
                 }
                 // 反復ごとに新しいスコープ (本体の束縛は反復をまたがない)
                 for (i, item) in items.into_iter().take(limit).enumerate() {
+                    // 反復自体も予算に数える (空ループの入れ子による
+                    // 仕事量の増幅を防ぐ。超過時は CCP0404 で打ち切る)。
+                    if self.over_budget(iter.span) {
+                        return;
+                    }
                     env.push_scope();
                     self.ctx.push(format!("for[{i}]"));
                     env.bind_current(var, Value::Const(item));

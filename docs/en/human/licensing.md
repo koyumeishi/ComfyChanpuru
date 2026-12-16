@@ -41,7 +41,9 @@ Conclusion:
 ### Data files in the repository
 
 - `docs/fixtures/` (ComfyUI's `object_info.json` and official blueprint workflow JSON) is
-  reference data for research and testing, and is **not included in binary distributions**.
+  reference data for research and testing, and is **not included in the release archives**.
+  (The container images are the exception: both Dockerfiles bundle
+  `docs/fixtures/object_info.json` so the web UI works out of the box.)
   Users are expected to fetch the schema from their own ComfyUI server with `nodes sync`.
 - Generated artifacts such as `examples/*.prompt.json` are output of the project's own code and have the same status as the
   `.chanpuru` sources included in the distribution's `examples/`.

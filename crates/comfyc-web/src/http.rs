@@ -6,9 +6,9 @@ use tiny_http::{Header, Request, Response};
 /// メモリ枯渇 (M1) は防ぐ。バイナリのアップロードは MAX_UPLOAD_BYTES。
 pub(crate) const MAX_JSON_BODY_BYTES: usize = 32 * 1024 * 1024;
 
-pub(crate) fn read_body(request: &mut Request) -> Result<String, ()> {
-    let bytes = read_bytes(request, MAX_JSON_BODY_BYTES).map_err(|_| ())?;
-    String::from_utf8(bytes).map_err(|_| ())
+pub(crate) fn read_body(request: &mut Request) -> Result<String, String> {
+    let bytes = read_bytes(request, MAX_JSON_BODY_BYTES)?;
+    String::from_utf8(bytes).map_err(|e| format!("request body is not UTF-8: {e}"))
 }
 
 pub(crate) fn read_json(request: &mut Request) -> Result<Value, String> {
@@ -17,13 +17,36 @@ pub(crate) fn read_json(request: &mut Request) -> Result<Value, String> {
     // (いわゆる CSRF の単純リクエスト) を弾ける (ヘッダ無しは非ブラウザ
     // クライアント向けに許容)。
     if let Some(ct) = request_header(request, "Content-Type") {
-        if !ct.to_ascii_lowercase().starts_with("application/json") {
+        let media = ct.split(';').next().unwrap_or("").trim();
+        if !media.eq_ignore_ascii_case("application/json") {
             return Err("request body must be application/json".to_owned());
         }
     }
-    let body = read_body(request).map_err(|_| "failed to read request body".to_owned())?;
+    let body = read_body(request)?;
     serde_json::from_str(&body).map_err(|e| format!("invalid JSON: {e}"))
 }
+
+/// 上流サーバからの JSON 応答を上限付きで読む (object_info 用)。
+/// `into_json()` の無制限読みによるメモリ枯渇を防ぐ。
+pub(crate) fn read_value_limited<R: std::io::Read>(
+    reader: R,
+    limit: usize,
+    what: &str,
+) -> Result<Value, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("failed to read {what} response: {e}"))?;
+    if bytes.len() > limit {
+        return Err(format!("{what} response too large (limit {limit} bytes)"));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("invalid JSON in {what} response: {e}"))
+}
+
+/// `/object_info` 応答のサイズ上限。
+pub(crate) const MAX_OBJECT_INFO_BYTES: usize = 64 * 1024 * 1024;
 
 /// 上限付きで JSON を読む (外部 API 用)。
 /// 超過時は `"request body too large"` を返し、呼び出し側で 413 に寄せる。
@@ -52,7 +75,7 @@ pub(crate) fn read_bytes(request: &mut Request, limit: usize) -> Result<Vec<u8>,
     let mut buf = Vec::new();
     request
         .as_reader()
-        .take((limit + 1) as u64)
+        .take(limit.saturating_add(1) as u64)
         .read_to_end(&mut buf)
         .map_err(|_| "failed to read request body".to_owned())?;
     if buf.len() > limit {
@@ -66,11 +89,25 @@ pub(crate) fn read_bytes(request: &mut Request, limit: usize) -> Result<Vec<u8>,
 /// SSRF (パス・クエリ注入) の温床だったため (B3)、ext API と同じ規則に統一する。
 /// `ext_api::normalize_server` はこれへ委譲する。
 pub(crate) fn normalize_server_url(raw: &str) -> Option<String> {
-    let server = raw.trim().trim_end_matches('/').to_owned();
-    let rest = server
-        .strip_prefix("http://")
-        .or_else(|| server.strip_prefix("https://"))?;
-    if rest.is_empty() || rest.contains('@') || rest.contains('?') || rest.contains('#') {
+    let trimmed = raw.trim().trim_end_matches('/');
+    // スキームは大文字小文字を区別せず受け、出力は小文字に正規化する。
+    let lower = trimmed.to_ascii_lowercase();
+    let (scheme, rest) = if let Some(r) = lower.strip_prefix("http://") {
+        ("http", r)
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        ("https", r)
+    } else {
+        return None;
+    };
+    // authority に空白・バックスラッシュ・制御文字を含めない。
+    if rest.is_empty()
+        || rest.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest
+            .chars()
+            .any(|c| c.is_whitespace() || c == '\\' || c.is_control())
+    {
         return None;
     }
     // path は `/` のみ許可 (末尾の `/` は除去済みなので実質空であること)。
@@ -78,7 +115,7 @@ pub(crate) fn normalize_server_url(raw: &str) -> Option<String> {
     if authority.is_empty() || rest.len() != authority.len() {
         return None;
     }
-    Some(server)
+    Some(format!("{scheme}://{rest}"))
 }
 
 /// server クエリ値の検証 (origin のみ許可。`normalize_server_url` と同じ)。

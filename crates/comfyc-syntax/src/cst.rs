@@ -225,7 +225,46 @@ fn nesting_violation(tokens: &[Token]) -> Option<Span> {
     // 二項/後置演算子の連続チェーン長 (左深な CST を作る)。
     // 文 (`;`) と引数・要素の区切り (`,`) でリセットする。
     let mut chain = 0usize;
-    for tok in tokens {
+    // `else if` ラダーの長さ。括弧深さは腕ごとに釣り合うため別に数える。
+    // 関数・グラフ本体レベルの文境界 (`;` が括弧深さ 1 以下で出現) でリセット。
+    let mut else_if_chain = 0usize;
+    let mut prev_kind: Option<TokenKind> = None;
+    for (idx, tok) in tokens.iter().enumerate() {
+        // `else if` ペアを数える (2-pass レビュー M1: ラダーは括弧では検出不能)。
+        if tok.kind == TokenKind::Else
+            && matches!(tokens.get(idx + 1).map(|t| t.kind), Some(TokenKind::If))
+        {
+            else_if_chain += 1;
+            if else_if_chain > MAX_EXPR_DEPTH {
+                return Some(tok.span);
+            }
+        }
+        if tok.kind == TokenKind::Semi && bracket <= 1 {
+            else_if_chain = 0;
+        }
+        // 後置チェーン (`a[0][0]...` / `f()()()...`): オペランドの直後の
+        // `[` / `(` をチェーンとして数える (括弧深さは最大1しか増えない)。
+        let prev_is_operand_end = matches!(
+            prev_kind,
+            Some(
+                TokenKind::Ident
+                    | TokenKind::Int
+                    | TokenKind::Float
+                    | TokenKind::Str
+                    | TokenKind::FStr
+                    | TokenKind::Bool
+                    | TokenKind::RParen
+                    | TokenKind::RBracket
+                    | TokenKind::RBrace
+            )
+        );
+        if prev_is_operand_end && matches!(tok.kind, TokenKind::LBracket | TokenKind::LParen) {
+            chain += 1;
+            if chain > MAX_EXPR_DEPTH {
+                return Some(tok.span);
+            }
+        }
+        prev_kind = Some(tok.kind);
         match tok.kind {
             TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => {
                 bracket += 1;
@@ -261,6 +300,7 @@ fn nesting_violation(tokens: &[Token]) -> Option<Span> {
             | TokenKind::Gt
             | TokenKind::GtEq
             | TokenKind::DotDot
+            | TokenKind::DotDotEq
             | TokenKind::Dot => {
                 chain += 1;
                 if chain > MAX_EXPR_DEPTH {

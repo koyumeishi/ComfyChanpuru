@@ -84,17 +84,24 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
     }
     // GET のマスク `"***"` をそのまま保存し直した場合、既存値を保持する
     // (マスクしたまま実値を上書きして消してしまわないため)。
+    // 既存に無い名前のマスクは、リネーム等で実値と対応付けられないため
+    // そのエントリ自体を落とす ("***" が実値として保存されるのを防ぐ)。
     let existing = comfy_headers_snapshot(state);
-    for (name, value) in raw.iter_mut() {
+    let mut kept: Vec<(String, String)> = Vec::with_capacity(raw.len());
+    for (name, value) in raw {
         if value.trim() == HEADER_VALUE_MASK {
-            if let Some((_, ev)) = existing
+            match existing
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
             {
-                *value = ev.clone();
+                Some((_, ev)) => kept.push((name, ev.clone())),
+                None => continue,
             }
+        } else {
+            kept.push((name, value));
         }
     }
+    let raw = kept;
     let validated = match validate_comfy_headers(&raw) {
         Ok(v) => v,
         Err(e) => {
@@ -135,7 +142,7 @@ pub(crate) fn handle_backend_status(request: Request, query: &str, state: &State
         respond_json(
             request,
             200,
-            json!({"connected": false, "error": "invalid `server` URL"}),
+            json!({"connected": false, "error": "invalid `server` URL (expected an origin like http://127.0.0.1:8188; path prefixes are not supported)"}),
         );
         return;
     };
@@ -228,7 +235,7 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
         respond_json(
             request,
             400,
-            json!({"error": "invalid `server` URL", "loaded": false}),
+            json!({"error": "invalid `server` URL (expected an origin like http://127.0.0.1:8188; path prefixes are not supported)", "loaded": false}),
         );
         return;
     };
@@ -241,14 +248,14 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
     let resp =
         apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), &headers).call();
     let value: Value = match resp {
-        Ok(r) => match r.into_json() {
+        Ok(r) => match crate::http::read_value_limited(
+            r.into_reader(),
+            crate::http::MAX_OBJECT_INFO_BYTES,
+            "object_info",
+        ) {
             Ok(v) => v,
             Err(e) => {
-                respond_json(
-                    request,
-                    400,
-                    json!({"error": format!("invalid object_info JSON: {e}"), "loaded": false}),
-                );
+                respond_json(request, 400, json!({"error": e, "loaded": false}));
                 return;
             }
         },

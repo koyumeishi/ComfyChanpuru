@@ -185,13 +185,15 @@ jobs:
           cat SHA256SUMS.txt
       - name: Write release notes
         shell: bash
+        env:
+          PRE: ${{ needs.meta.outputs.prerelease }}
         run: |
           cat > release-notes.md <<EOF
           ## ComfyChanpuru $TAG
 
           Binaries built by GitHub Actions for Windows (x86_64), Linux (x86_64) and macOS (Apple silicon).
           Each archive contains the \`comfyc\` / \`comfyc-lsp\` / \`comfyc-web\` binaries, \`LICENSE\` (MIT),
-          \`THIRD_PARTY_LICENSES.txt\` (full third-party license texts), \`licenses.json\`, \`sbom.cyclonedx.json\`, \`README.md\` and sample \`.chanpuru\` files.
+          \`THIRD_PARTY_LICENSES.txt\` (full third-party license texts), \`licenses.json\`, \`sbom.cyclonedx.json\`, \`README.md\`, sample \`.chanpuru\` files (incl. multi-file examples) and the bundled \`recipes/\` tree.
 
           ### Verify the download
 
@@ -203,7 +205,6 @@ jobs:
           \`\`\`
 
           See docs/en/human/licensing.md and CHANGELOG.md in the repository for details.
-          This is a beta: no backward compatibility is guaranteed between beta releases.
 
           ### First run
 
@@ -214,6 +215,10 @@ jobs:
           does not bundle a snapshot): run \`comfyc nodes sync --server http://127.0.0.1:8188\`
           or use **Sync nodes** in the web editor.
           EOF
+          if [ "$PRE" = "true" ]; then
+            echo "" >> release-notes.md
+            echo "This is a beta: no backward compatibility is guaranteed between beta releases." >> release-notes.md
+          fi
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

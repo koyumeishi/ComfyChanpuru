@@ -66,6 +66,30 @@ fn const_arith_int_semantics() {
 }
 
 #[test]
+fn const_concat_size_limit() {
+    use comfyc_syntax::ast::BinOp;
+    // 倍々連結で制限を超えたら ResultTooLarge (メモリ枯渇対策)。
+    let big = ConstValue::Str("x".repeat(MAX_CONST_STR_BYTES));
+    assert_eq!(
+        eval_binary_const(BinOp::Add, &big, &ConstValue::Str("y".into())),
+        Err(ConstEvalError::ResultTooLarge)
+    );
+    let big_list = ConstValue::List(vec![ConstValue::Int(0); MAX_CONST_LIST_ITEMS]);
+    assert_eq!(
+        eval_binary_const(BinOp::Add, &big_list, &ConstValue::List(vec![])),
+        Ok(big_list.clone())
+    );
+    assert_eq!(
+        eval_binary_const(
+            BinOp::Add,
+            &big_list,
+            &ConstValue::List(vec![ConstValue::Int(1)])
+        ),
+        Err(ConstEvalError::ResultTooLarge)
+    );
+}
+
+#[test]
 fn const_arith_float_and_mixed() {
     use comfyc_syntax::ast::BinOp;
     let i = ConstValue::Int;

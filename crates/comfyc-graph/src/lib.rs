@@ -40,7 +40,14 @@ pub enum ConstEvalError {
     NonFiniteResult,
     /// 演算子と被演算子の型の組み合わせが未対応。
     UnsupportedOperands,
+    /// 連結結果がサイズ上限を超えた (倍々連結によるメモリ枯渇対策)。
+    ResultTooLarge,
 }
+
+/// 定数文字列連結の結果サイズ上限 (バイト)。
+pub const MAX_CONST_STR_BYTES: usize = 4 * 1024 * 1024;
+/// 定数リスト連結の結果要素数上限。
+pub const MAX_CONST_LIST_ITEMS: usize = 100_000;
 
 impl ConstEvalError {
     /// 診断文面用の理由文字列。
@@ -51,6 +58,9 @@ impl ConstEvalError {
             ConstEvalError::NonFiniteResult => "non-finite float result in constant arithmetic",
             ConstEvalError::UnsupportedOperands => {
                 "unsupported operand types in constant arithmetic"
+            }
+            ConstEvalError::ResultTooLarge => {
+                "constant result too large (string/list concatenation limit exceeded)"
             }
         }
     }
@@ -93,9 +103,16 @@ pub fn eval_binary_const(
         }
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (l, r) {
             (ConstValue::Str(a), ConstValue::Str(b)) if matches!(op, BinOp::Add) => {
+                // 倍々に連結する定数式でメモリを食い潰すのを防ぐ (2-pass M2)。
+                if a.len().saturating_add(b.len()) > MAX_CONST_STR_BYTES {
+                    return Err(ConstEvalError::ResultTooLarge);
+                }
                 Ok(ConstValue::Str(format!("{a}{b}")))
             }
             (ConstValue::List(a), ConstValue::List(b)) if matches!(op, BinOp::Add) => {
+                if a.len().saturating_add(b.len()) > MAX_CONST_LIST_ITEMS {
+                    return Err(ConstEvalError::ResultTooLarge);
+                }
                 let mut out = a.clone();
                 out.extend(b.iter().cloned());
                 Ok(ConstValue::List(out))

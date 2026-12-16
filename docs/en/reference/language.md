@@ -600,13 +600,13 @@ missing required sub-input with no default value, attach `@allow(CCP0508)`
 | CCP0313 | Nonexistent field / method |
 | CCP0314 | Expression must be constant |
 | CCP0315 | Type cannot be declared as a `graph` parameter |
-| CCP0316 | Constant evaluation failure (division by zero, overflow, non-finite) |
+| CCP0316 | Constant evaluation failure (division by zero, overflow, non-finite, oversized `str`/`list` concatenation result) |
 | CCP0317 | `@ui` hint inconsistent with type/default / color format conflict |
 | CCP0318 | Unknown type constructor / wrong combination of base and type arguments |
 | CCP0401 | `graph` with no output node |
 | CCP0402 | Unreachable node (warning) |
 | CCP0403 | Unused binding (warning. Names starting with `_` are suppressed) |
-| CCP0404 | `for` expansion limit exceeded |
+| CCP0404 | Compile-time expansion limit exceeded (`for` unroll limit, or the total expansion budget) |
 | CCP0501 | Schema loading failure (CLI) |
 | CCP0502 | Emit failure (generic code on the Web side) |
 | CCP0503 | A node in use is not in the schema |

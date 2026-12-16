@@ -580,6 +580,8 @@ cargo test --workspace
 | [docs/en/agent/design/07-roadmap.md](docs/en/agent/design/07-roadmap.md) | Milestones |
 | [docs/en/agent/research/](docs/en/agent/research/) | Research notes on prior art and the actual APIs |
 | [docs/en/human/licensing.md](docs/en/human/licensing.md) | License organization, automatic dependency-license collection, and the release mechanism (distribution with provenance) |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and known limitations per version |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting and deployment security guidance |
 
 ## Current status and limitations
 

@@ -226,7 +226,7 @@ ComfyChanpuru/
 (Docker ではこちらが推奨)、または `config.json` のキーで変更できます
 (優先順位: フラグ > 環境変数 > config > 既定)。Settings からも変更でき、
 config.json へ保存されます。詳細なレイアウト・Docker イメージ・
-`--restrict-fs` のアクセス制限レイヤー（MXC は実験的・Windows のみ）は
+`--restrict-fs` のアクセス制限レイヤー（第2レイヤーの MXC は実験的・Windows のみ）は
 [docs/ja/human/deployment.md](docs/ja/human/deployment.md) を参照してください。
 
 ### Recipe をディレクトリツリーで管理する
@@ -609,6 +609,8 @@ cargo test --workspace
 | [docs/ja/agent/design/07-roadmap.md](docs/ja/agent/design/07-roadmap.md) | マイルストーン |
 | [docs/ja/agent/research/](docs/ja/agent/research/) | 先行事例・API 実体の調査メモ |
 | [docs/ja/human/licensing.md](docs/ja/human/licensing.md) | ライセンス整理・依存ライセンス自動収集・リリース（証明付き配布）の仕組み |
+| [CHANGELOG.md](CHANGELOG.md) | バージョンごとの変更履歴と既知の制限 |
+| [SECURITY.md](SECURITY.md) | 脆弱性の報告方法とデプロイ時のセキュリティ留意点 |
 
 ## 現在のステータスと制限
 
@@ -618,7 +620,7 @@ M0〜M5 の基盤は実装済みで、実 ComfyUI での実行検証も行って
 - `socketless` ウィジェット（CURVE 等）のオブジェクト既定値は省略され、サーバ既定が使われる（言語で表現すること自体も未対応）
 - 言語にファイル読み込み（read file）は無い。読み込みは ComfyUI ノード側で行う（FAQ 参照）
 - M2 完了条件（実行可能 workflow 20 本の移植と実行同値）は未達成
-- AUTOGROW/DYNAMICCOMBO の検証は主に GLSLShader テンプレートが中心で、実サーバでの実行検証はまだ残っている
+- AUTOGROW/DYNAMICCOMBO の検証は主に GLSLShader テンプレートが中心で、DYNAMICCOMBO/DYNAMICGROUP の例の実サーバでの実行検証はまだ残っている
 - LSP の残作業: salsa によるインクリメンタルパース、コードアクション、実エディタでの確認。seed 制御（`control_after_generate`）も未完成
 - エディタ/generate API にはトークン認証が無い（トークンが守るのは外部 REST API `/api/ext/v1/*` のみ）。Web UI は既定で loopback バインドし Host/Origin チェックを持つが、信頼できないネットワークへ露出させないこと。非 loopback 公開時は認証付きリバースプロキシを前段に置くこと。recipe の widget プラグインは同一オリジン JS として実行されるためコードとして扱うこと
 

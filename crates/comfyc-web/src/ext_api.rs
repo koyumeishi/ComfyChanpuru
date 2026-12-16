@@ -113,6 +113,11 @@ impl ExtConfig {
                 }
                 if let Some(n) = normalize_server(part) {
                     allow_servers.push(n);
+                } else {
+                    eprintln!(
+                        "warning: ignoring invalid COMFYC_ALLOW_SERVER entry: {part:?} \
+                         (expected an origin like http://127.0.0.1:8188)"
+                    );
                 }
             }
         }

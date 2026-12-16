@@ -2509,7 +2509,11 @@ impl<'a> Checker<'a> {
                 let konst = match &t.konst {
                     Some(c) => match eval_unary_const(op, c) {
                         Ok(v) => Some(v),
-                        Err(e @ (ConstEvalError::Overflow | ConstEvalError::NonFiniteResult)) => {
+                        Err(
+                            e @ (ConstEvalError::Overflow
+                            | ConstEvalError::NonFiniteResult
+                            | ConstEvalError::ResultTooLarge),
+                        ) => {
                             self.diag(
                                 "CCP0316",
                                 span,
@@ -2690,7 +2694,8 @@ impl<'a> Checker<'a> {
                             Err(
                                 e @ (ConstEvalError::DivisionByZero
                                 | ConstEvalError::Overflow
-                                | ConstEvalError::NonFiniteResult),
+                                | ConstEvalError::NonFiniteResult
+                                | ConstEvalError::ResultTooLarge),
                             ) => {
                                 self.diag(
                                     "CCP0316",
@@ -3465,7 +3470,8 @@ impl<'a> Checker<'a> {
                 Err(
                     e @ (ConstEvalError::DivisionByZero
                     | ConstEvalError::Overflow
-                    | ConstEvalError::NonFiniteResult),
+                    | ConstEvalError::NonFiniteResult
+                    | ConstEvalError::ResultTooLarge),
                 ) => {
                     self.diag(
                         "CCP0316",

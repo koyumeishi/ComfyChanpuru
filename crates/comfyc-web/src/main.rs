@@ -934,15 +934,20 @@ use http::{percent_decode, request_header, respond_json, respond_text};
 ///   (DNS リバインディング対策)
 /// - 非 GET で Origin がありリクエスト Host と一致しなければ拒否
 ///   (クロスオリジン POST / CSRF 対策。Origin 無しは非ブラウザに許容)
-/// を課す。`/api/ext/v1/*` は ext 側の `authorize` が処理するため対象外。
-/// 本物の認証が必要な配置 (非 loopback 公開) ではリバースプロキシ等で
-/// 認証すること。トークンは ext API の保護でありエディタ API を守らない。
+///   を課す。`/api/ext/v1/*` は ext 側の `authorize` が処理するため対象外。
+///   本物の認証が必要な配置 (非 loopback 公開) ではリバースプロキシ等で
+///   認証すること。トークンは ext API の保護でありエディタ API を守らない。
 fn editor_request_guard(request: &Request, state: &State, path: &str) -> Option<String> {
     if path.starts_with("/api/ext/") || path == "/healthz" {
         return None;
     }
     let host_hdr = request_header(request, "Host");
-    if let Some(host) = &host_hdr {
+    // Host 無しは拒否する (fail-closed)。ブラウザは常に Host を送るため
+    // 通常の UI 利用には影響しない。
+    let Some(host) = &host_hdr else {
+        return Some("missing Host header".to_owned());
+    };
+    {
         let h = ext_api::host_part(host).to_ascii_lowercase();
         let allowed = ext_api::is_loopback_host(&h)
             || state

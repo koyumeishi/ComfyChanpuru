@@ -5,8 +5,14 @@
 # musl binaries (x86_64-unknown-linux-musl) into dist/docker/, then this
 # Dockerfile stages them onto distroless/static for GHCR distribution.
 #
+# Manual build prerequisites (all in the build context, `dist/` is gitignored):
+#   1. dist/docker/{comfyc,comfyc-lsp,comfyc-web}
+#      (e.g. cargo build --release --target x86_64-unknown-linux-musl
+#       -p comfyc-cli -p comfyc-lsp -p comfyc-web, then copy the binaries)
+#   2. dist/licenses/{THIRD_PARTY_LICENSES.txt,licenses.json,sbom.cyclonedx.json}
+#      (cargo run -p comfyc-licenses -- --target x86_64-unknown-linux-musl \
+#         --out-dir dist/licenses --strict)
 #   docker build -f Dockerfile.distroless -t comfy-chanpuru-web:distroless .
-#   # expects dist/docker/comfyc-web (+ comfyc) in the build context.
 #
 # The data directory is pre-created owned by the nonroot user so a named
 # volume mounted at /data/comfyc inherits write permission on first use.

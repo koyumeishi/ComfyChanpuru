@@ -175,7 +175,8 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # or put it in .env
 docker compose up -d
 ```
 
-`compose.yaml` pins the beta image tag (`0.1.0-beta.1`; `latest` tracks the
+`compose.yaml` pins the beta image tag (`0.1.0-beta.1`, published when the
+`v0.1.0-beta.1` tag is pushed; `latest` tracks the
 main branch, not releases), mounts a named volume at `/data/comfyc`,
 publishes `127.0.0.1:8765` (loopback on the host), and points
 `COMFYC_COMFY_SERVER` at `host.docker.internal:8188` (your ComfyUI on the
