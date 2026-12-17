@@ -24,9 +24,9 @@ FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 ARG COMFYC_WEB_BINARY=dist/docker/comfyc-web
 ARG COMFYC_BINARY=dist/docker/comfyc
 ARG COMFYC_LSP_BINARY=dist/docker/comfyc-lsp
-COPY ${COMFYC_WEB_BINARY} /comfyc-web
-COPY ${COMFYC_BINARY} /comfyc
-COPY ${COMFYC_LSP_BINARY} /comfyc-lsp
+COPY --chmod=0755 ${COMFYC_WEB_BINARY} /comfyc-web
+COPY --chmod=0755 ${COMFYC_BINARY} /comfyc
+COPY --chmod=0755 ${COMFYC_LSP_BINARY} /comfyc-lsp
 COPY recipes /app/recipes
 # License texts + bundled fixture schema, mirroring the release archives
 # and the source-built image (Dockerfile) so the image works out of the box.
