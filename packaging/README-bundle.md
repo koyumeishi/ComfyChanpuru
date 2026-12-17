@@ -8,8 +8,7 @@ and full third-party license texts (`THIRD_PARTY_LICENSES.txt`,
 `licenses.json`, `sbom.cyclonedx.json`).
 
 > The binaries are not code-signed yet. On Windows, SmartScreen may show a
-> warning ("More info" → "Run anyway"). On macOS, run
-> `xattr -dr com.apple.quarantine <this dir>` once after extracting.
+> warning ("More info" → "Run anyway").
 
 ## First run
 

@@ -32,7 +32,7 @@ From the resolution graph in `cargo metadata`, only the dependencies actually li
 Conclusion:
 
 - **No copyleft (GPL / LGPL / MPL, etc.) dependencies are included in the distribution target.**
-  `r-efi` has an OR expression `MIT OR Apache-2.0 OR LGPL-2.1-or-later`, but it is not reachable on the distribution targets (Windows / Linux / macOS), and in any case the MIT alternative can be chosen.
+  `r-efi` has an OR expression `MIT OR Apache-2.0 OR LGPL-2.1-or-later`, but it is not reachable on the distribution targets (Windows / Linux), and in any case the MIT alternative can be chosen.
 - Therefore, **licensing the original code as MIT raises no problem, and binary distribution is possible.**
   However, a distributed binary is a composite of "MIT-licensed original code + the third-party components above,"
   and the distribution must bundle the full third-party license texts (next section).
@@ -92,7 +92,7 @@ With `--strict`, the command fails with exit code `2` if even one component is m
 ## 3. Release bundle contents
 
 The GitHub Actions release workflow (`.github/workflows/release.yml`) is triggered by a `v*` tag (e.g. `v0.1.0`),
-builds for three platforms, and bundles the following into a single archive.
+builds for two platforms, and bundles the following into a single archive.
 
 ```
 comfy-chanpuru-<tag>-<target>/
@@ -110,7 +110,7 @@ comfy-chanpuru-<tag>-<target>/
 └── recipes/                  # Bundled recipe tree (the web UI's default ./recipes search root)
 ```
 
-Formats: `.zip` for Windows, `.tar.gz` for Linux / macOS.
+Formats: `.zip` for Windows, `.tar.gz` for Linux.
 Checksums are collected in the `SHA256SUMS.txt` release asset.
 
 ## 4. Proving "built by GitHub Actions"
@@ -146,7 +146,7 @@ If `--repo` is omitted, verification uses the current repository for `./<file>`.
    Tags containing `-` (e.g. `v0.1.0-beta.1`) are published as GitHub prereleases.
    The release workflow runs the full test suite (release gate job) before building,
    and the container workflow smoke-tests the Distroless image before pushing it.
-3. The workflow builds for three platforms, collects licenses (strict mode),
+3. The workflow builds for both platforms, collects licenses (strict mode),
    packages, computes checksums, issues provenance, and creates the GitHub Release.
 
 To simulate only the packaging locally:
@@ -157,4 +157,4 @@ cargo run -p comfyc-licenses -- --strict --out-dir dist/licenses
 # Stage and archive with scripts/package-bundle.sh (e.g. in Git Bash)
 ```
 
-In everyday CI (`.github/workflows/ci.yml`), in addition to `cargo test --workspace`, the license settings on all crates and the dependency-license collection (strict mode) for all three targets are verified.
+In everyday CI (`.github/workflows/ci.yml`), in addition to `cargo test --workspace`, the license settings on all crates and the dependency-license collection (strict mode) for both release targets are verified.

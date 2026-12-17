@@ -32,7 +32,7 @@ First beta. Highlights since the pre-release development line:
   batch/sweep, custom JS widget plugins; external REST API
   (`/api/ext/v1/*`, token-authenticated); fixed OS-standard user
   directories; `--restrict-fs` access policy (experimental MXC layer).
-- **Distribution** — Windows/Linux/macOS archives with checksums and
+- **Distribution** — Windows/Linux archives with checksums and
   GitHub build-provenance attestations, third-party license bundle +
   CycloneDX SBOM, GHCR distroless container image, GitHub Pages WASM editor.
 - Verified execution of sample graphs on a real ComfyUI (CPU).
@@ -57,7 +57,7 @@ First beta. Highlights since the pre-release development line:
   representation of such values is unsupported.
 - AUTOGROW/DYNAMICCOMBO validated mainly against the GLSLShader template.
 - LSP: salsa incremental parsing, code actions, real-editor confirmation pending.
-- Binaries are not code-signed (SmartScreen/Gatekeeper warnings expected).
+- Binaries are not code-signed (SmartScreen warnings expected).
 - ComfyUI server URLs must be origins (`http://host:port`); path-prefixed
   proxy URLs (e.g. `https://host/comfyui`) are rejected by the editor API.
 

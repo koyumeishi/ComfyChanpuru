@@ -49,7 +49,7 @@ jobs:
           # The binaries report the workspace package version, so the tag
           # must match it exactly (e.g. bump Cargo.toml + Cargo.lock to
           # 0.1.0-beta.1 before tagging v0.1.0-beta.1). Fail here, not
-          # after building three platforms.
+          # after building both platforms.
           VERSION="$(awk -F'"' '/^\[workspace\.package\]/{f=1;next} f&&/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
           if [ -z "$VERSION" ]; then
             echo "::error::could not read [workspace.package] version from Cargo.toml"
@@ -97,8 +97,6 @@ jobs:
             target: x86_64-pc-windows-msvc
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
     permissions:
       id-token: write
       attestations: write
@@ -137,7 +135,7 @@ jobs:
           Compress-Archive -Path "dist/$bundle" -DestinationPath "dist/$bundle.zip"
           $hash = (Get-FileHash "dist/$bundle.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $bundle.zip" | Out-File -Encoding ascii "dist/$bundle.sha256"
-      - name: Archive (tar.gz, Linux/macOS)
+      - name: Archive (tar.gz, Linux)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -191,13 +189,13 @@ jobs:
           cat > release-notes.md <<EOF
           ## ComfyChanpuru $TAG
 
-          Binaries built by GitHub Actions for Windows (x86_64), Linux (x86_64) and macOS (Apple silicon).
+          Binaries built by GitHub Actions for Windows (x86_64) and Linux (x86_64).
           Each archive contains the \`comfyc\` / \`comfyc-lsp\` / \`comfyc-web\` binaries, \`LICENSE\` (MIT),
           \`THIRD_PARTY_LICENSES.txt\` (full third-party license texts), \`licenses.json\`, \`sbom.cyclonedx.json\`, \`README.md\`, sample \`.chanpuru\` files (incl. multi-file examples) and the bundled \`recipes/\` tree.
 
           ### Verify the download
 
-          1. Check the SHA256 checksum against \`SHA256SUMS.txt\` (e.g. \`Get-FileHash <archive> -Algorithm SHA256\` on Windows, \`sha256sum -c SHA256SUMS.txt\` on Linux/macOS).
+          1. Check the SHA256 checksum against \`SHA256SUMS.txt\` (e.g. \`Get-FileHash <archive> -Algorithm SHA256\` on Windows, \`sha256sum -c SHA256SUMS.txt\` on Linux).
           2. Verify the build provenance attestation (requires the GitHub CLI):
 
           \`\`\`
@@ -209,8 +207,7 @@ jobs:
           ### First run
 
           These binaries are not code-signed yet. On Windows, SmartScreen may warn
-          ("More info" → "Run anyway"); on macOS, Gatekeeper may require
-          \`xattr -dr com.apple.quarantine <bundle dir>\` once after extracting the archive.
+          ("More info" → "Run anyway").
           Before compiling, fetch your ComfyUI node schema (the archive intentionally
           does not bundle a snapshot): run \`comfyc nodes sync --server http://127.0.0.1:8188\`
           or use **Sync nodes** in the web editor.

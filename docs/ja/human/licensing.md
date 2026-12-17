@@ -39,7 +39,7 @@
 
 - **コピーレフト（GPL / LGPL / MPL 等）の依存は配布対象に含まれません。**
   `r-efi` は `MIT OR Apache-2.0 OR LGPL-2.1-or-later` という OR 式持ちですが、
-  配布ターゲット（Windows / Linux / macOS）では到達せず、そもそも MIT 側の選択が可能です。
+  配布ターゲット（Windows / Linux）では到達せず、そもそも MIT 側の選択が可能です。
 - したがって **自作コードを MIT にすることは問題なく、バイナリ配布も可能です**。
   ただし配布されるバイナリは「MIT の自作コード + 上記サードパーティ部品」の複合体であり、
   配布物にはサードパーティのライセンス全文の同梱が義務付けられます（次節）。
@@ -99,7 +99,7 @@ cargo run -p comfyc-licenses -- --target x86_64-unknown-linux-gnu --out-dir dist
 ## 3. 配布物 (Release Bundle) の構成
 
 GitHub Actions のリリースワークフロー (`.github/workflows/release.yml`) が、
-タグ `v*`（例: `v0.1.0`）を契機に3プラットフォーム分をビルドし、以下を1つの
+タグ `v*`（例: `v0.1.0`）を契機に2プラットフォーム分をビルドし、以下を1つの
 アーカイブにまとめます。
 
 ```
@@ -118,7 +118,7 @@ comfy-chanpuru-<tag>-<target>/
 └── recipes/                  # 同梱 recipe ツリー (Web UI の既定の探索ルート ./recipes)
 ```
 
-形式: Windows は `.zip`、Linux / macOS は `.tar.gz`。
+形式: Windows は `.zip`、Linux は `.tar.gz`。
 チェックサムは Release アセットの `SHA256SUMS.txt` にまとめます。
 
 ## 4. 「GitHub Actions でビルドしたこと」の証明
@@ -154,7 +154,7 @@ gh attestation verify .\comfy-chanpuru-v0.1.0-x86_64-pc-windows-msvc.zip --repo 
    `-` を含むタグ（例: `v0.1.0-beta.1`）は GitHub の prerelease として公開される。
    リリースワークフローはビルド前に全テスト（リリースゲート）を実行し、
    コンテナワークフローは Distroless イメージを push 前にスモークテストする。
-3. ワークフローが 3 プラットフォームをビルド → ライセンス収集（厳格モード）→
+3. ワークフローが 2 プラットフォームをビルド → ライセンス収集（厳格モード）→
    パッケージング → チェックサム → provenance 発行 → GitHub Release 作成までを実行。
 
 ローカルでパッケージングだけ模擬する場合:
@@ -166,4 +166,4 @@ cargo run -p comfyc-licenses -- --strict --out-dir dist/licenses
 ```
 
 日常の CI (`.github/workflows/ci.yml`) では `cargo test --workspace` に加え、
-全クレートへのライセンス設定と3ターゲット分の依存ライセンス収集（厳格モード）を検証します。
+全クレートへのライセンス設定と2ターゲット分の依存ライセンス収集（厳格モード）を検証します。
