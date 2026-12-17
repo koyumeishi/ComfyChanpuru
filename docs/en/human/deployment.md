@@ -221,6 +221,7 @@ single-file editor that compiles `.chanpuru` → `workflow.json` in the
 browser with WebAssembly (`crates/comfyc-wasm`, dependency-free
 `extern "C"` ABI — no wasm-bindgen). `.github/workflows/pages.yml`
 builds it and deploys to GitHub Pages. It needs an `object_info.json`
-schema loaded in the page (a tiny sample schema is bundled); execution on
+schema loaded in the page (a sample schema with ComfyUI v0.47.0 built-in
+node definitions, no third-party custom nodes, is bundled); execution on
 a ComfyUI server is out of scope there — the desktop `comfyc-web` and
 CLI cover that.

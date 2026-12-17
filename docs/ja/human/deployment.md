@@ -220,5 +220,6 @@ WebAssembly (`crates/comfyc-wasm`、wasm-bindgen を使わない
 `extern "C"` ABI) でブラウザ内で行う。
 `.github/workflows/pages.yml` がビルドして GitHub Pages へデプロイする。
 ページ内で `object_info.json` スキーマの読み込みが必要
-(サンプル用に小さな同梱スキーマがある)。ComfyUI サーバへの実行は
+(ComfyUI v0.47.0 の組み込みノード定義を同梱したサンプルスキーマがある。
+第三者カスタムノードは含まない)。ComfyUI サーバへの実行は
 範囲外で、そちらはデスクトップ版 `comfyc-web` / CLI が担う。

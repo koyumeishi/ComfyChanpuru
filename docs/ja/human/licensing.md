@@ -52,6 +52,12 @@
   （コンテナイメージは例外で、両 Dockerfile とも `docs/fixtures/object_info.json` を
   同梱し、Web UI がそのまま動くようにしています。）
   利用者は自分の ComfyUI サーバから `nodes sync` でスキーマを取得するのが前提です。
+- `webapp/sample-schema.json` は ComfyUI v0.47.0（コミット
+  `cd68b4ffd666a7da1c5ac98db6a4ec173ff473a7`、第三者カスタムノードなし）の
+  `/object_info` 出力で、ComfyUI のノードメタデータを含むため、本プロジェクトの
+  MIT ではなく ComfyUI の GPL-3.0 条件で配布されます
+  （`webapp/LICENSE-ComfyUI.txt`、詳細は `webapp/THIRD_PARTY_NOTICES.md`）。
+  GitHub Pages の静的エディタに同梱され、CLI/LSP のリリースアーカイブには含めません。
 - `examples/*.prompt.json` 等の生成物も自作コードの出力であり、配布物の `examples/` に含める
   `.chanpuru` ソースと同格です。
 

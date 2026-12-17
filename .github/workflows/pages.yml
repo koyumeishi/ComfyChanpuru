@@ -63,6 +63,7 @@ jobs:
         run: |
           mkdir -p _site
           cp webapp/index.html webapp/app.js webapp/sample-schema.json _site/
+          cp webapp/THIRD_PARTY_NOTICES.md webapp/LICENSE-ComfyUI.txt _site/
           cp target/wasm32-unknown-unknown/release/comfyc_wasm.wasm _site/
           touch _site/.nojekyll
           ls -la _site
