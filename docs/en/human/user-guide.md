@@ -295,7 +295,7 @@ The form details are as follows.
 Also supported: saving and switching recipe libraries, input-value presets, the history gallery
 (Expand zoom, Inputs inspection, Reuse inputs to regenerate), and batch generation such as repeating the same input or
 sweeping numeric and enum values.
-For the full feature list and "the conditions for becoming a form," see the Web UI section of the [README](../../../README.md).
+For the full feature list and "the conditions for becoming a form," see the Web UI section of the [full feature reference](../README.full.md).
 
 > **Note on model names:** The txt2img sample assumes `v1-5-pruned-emaonly.safetensors`.
 > Rewrite it to the name of a checkpoint present in your own ComfyUI.
@@ -423,7 +423,7 @@ default, and changed from the Settings dialogs (with Open buttons).
 See [deployment.md](deployment.md) for details, including Docker and the
 `--restrict-fs` / MXC restriction layers. For how to manage recipes as a directory tree
 (grouping a `.chanpuru`, description, and example output per folder), see
-the corresponding section of the [README](../../../README.md).
+the corresponding section of the [full feature reference](../README.full.md).
 
 ## 9. Screenshot and verification environment
 
@@ -458,7 +458,7 @@ All figures in this guide were captured in a real environment. The conditions fo
 
 | Document | Contents |
 |---|---|
-| [README](../../../README.md) | Index of all features (every CLI command, Web UI details, recipe condition tables) |
+| [Full feature reference](../README.full.md) | Index of all features (every CLI command, Web UI details, recipe condition tables) |
 | [Tutorial](tutorial.md) | An introduction that builds the language basics while reading examples |
 | [Language specification](../reference/README.md) | The normative grammar (EBNF) and semantics |
 | [FAQ](faq.md) | Common questions on strings, multiple outputs, debugging, and more |

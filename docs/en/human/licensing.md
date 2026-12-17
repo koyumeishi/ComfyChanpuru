@@ -45,6 +45,13 @@ Conclusion:
   (The container images are the exception: both Dockerfiles bundle
   `docs/fixtures/object_info.json` so the web UI works out of the box.)
   Users are expected to fetch the schema from their own ComfyUI server with `nodes sync`.
+- `webapp/sample-schema.json` is `/object_info` output captured from ComfyUI
+  v0.47.0 (built-in nodes only, no third-party custom nodes; commit
+  `cd68b4ffd666a7da1c5ac98db6a4ec173ff473a7`). It contains ComfyUI node
+  metadata, so it is distributed under ComfyUI's GPL-3.0 terms
+  (`webapp/LICENSE-ComfyUI.txt`), not the project's MIT license; see
+  `webapp/THIRD_PARTY_NOTICES.md`. It is bundled with the GitHub Pages static
+  editor, not with the CLI/LSP release archives.
 - Generated artifacts such as `examples/*.prompt.json` are output of the project's own code and have the same status as the
   `.chanpuru` sources included in the distribution's `examples/`.
 

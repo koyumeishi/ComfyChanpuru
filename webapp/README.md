@@ -15,8 +15,10 @@ python3 -m http.server --directory webapp 8000   # then open http://localhost:80
 
 Type checking needs a ComfyUI node schema (`object_info.json`): fetch it
 from your ComfyUI server (`http://127.0.0.1:8188/object_info`) or with
-`comfyc nodes sync`, then load it in the page. A tiny sample schema
-(`sample-schema.json`) covers the preloaded sample source.
+`comfyc nodes sync`, then load it in the page. A bundled sample schema
+(`sample-schema.json`) contains the built-in node definitions from ComfyUI
+v0.47.0 (no third-party custom nodes). See `THIRD_PARTY_NOTICES.md` for its
+source and license.
 
 Scope: single-file projects only (no multi-file module resolution, no
 ComfyUI execution). For the full editor/generator use `comfyc-web`.

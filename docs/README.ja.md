@@ -26,6 +26,7 @@
 | 日本語 | English | 内容 |
 |---|---|---|
 | [ユーザーガイド](ja/human/user-guide.md) | [User guide](en/human/user-guide.md) | インストール → 最初のグラフ → Web Editor / Generate をスクリーンショット付きで案内 |
+| [全機能リファレンス](ja/README.full.md) | [Full feature reference](en/README.full.md) | CLI・Web UI・recipe・Generate の詳細（以前のルート README） |
 | [FAQ](ja/human/faq.md) | [FAQ](en/human/faq.md) | 言語とツールチェーンに関する想定疑問とその答え |
 | [チュートリアル](ja/human/tutorial.md) | [Tutorial](en/human/tutorial.md) | 動く例を読みながら `.chanpuru` の基本を学ぶ |
 | [ライセンスと配布](ja/human/licensing.md) | [Licensing & Distribution](en/human/licensing.md) | MIT ライセンス・同梱依存ライセンス・リリースバンドル手順 |
@@ -60,6 +61,8 @@ Web Editor と Generate ページは英語が既定で、上部の **EN/JA セ�
 
 ## リポジトリ構成に関する補足
 
-ルートの [README](../README.md) (日本語版 [README.ja.md](../README.ja.md)) がプロジェクトの玄関です。
+ルートの [README](../README.md) (日本語版 [README.ja.md](../README.ja.md)) がプロジェクトの簡潔な玄関です。
+詳細な機能リファレンスは [ja/README.full.md](ja/README.full.md) / [en/README.full.md](en/README.full.md)
+（以前のルート README）にあります。
 `recipes/` 配下のレシピバンドルには、必要に応じて `README.md` (英語) / `README.ja.md` (日本語) が
 付属します。

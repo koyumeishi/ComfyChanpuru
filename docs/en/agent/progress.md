@@ -221,7 +221,7 @@ embed a build-free single HTML file in the Rust binary and serve it).
   top-level samples are served via `/api/samples`, readable from the editor's Samples
   menu, and whether all of them compile is guaranteed by integration tests (the web
   test asserts the explicit expected list).
-- Conditions for turning a graph into a generate form are documented in the Web UI section of the README
+- Conditions for turning a graph into a generate form are documented in the Web UI section of the full feature reference
   (being a declared parameter, having a use site feeding a widget input,
   declaring `DynamicEnum` for enum widgets, etc.).
 
@@ -740,7 +740,7 @@ sections 2.4/4.0. No backward compatibility because unreleased.
   - `docs/en/agent/` / `docs/ja/agent/` — for agents and contributors (convert guide / design / research / progress)
   - `docs/en/reference/` / `docs/ja/reference/` — the normative language specification (grammar / language)
   - Screenshots live in `docs/assets/`; real-schema fixtures in `docs/fixtures/` (moved from the old `docs/research/fixtures/`; code and test references updated accordingly), both language-neutral.
-- The root README is English-first (`README.md`) with a Japanese edition (`README.ja.md`); indexes are `docs/README.md` / `docs/README.ja.md`.
+- The root README is English-first (`README.md`) with a Japanese edition (`README.ja.md`), kept concise with a pre-release notice; the detailed former README lives at `docs/en/README.full.md` / `docs/ja/README.full.md`. Indexes are `docs/README.md` / `docs/README.ja.md`.
 - The Web UI (Editor / Generate) now defaults to English with an EN/JA selector in the top bar (persisted in localStorage as `comfyc-ui-lang`). Static text is fully localized, and formerly Japanese dynamic messages moved into `t()` dictionaries. Dynamic messages that were already English stay English in Japanese mode (known limitation).
 - Screenshots (`docs/assets/user-guide/`) still show the pre-i18n UI; re-capturing them is a future task.
 - All `.md` files are UTF-8 (no BOM) by convention. On Windows PowerShell, always pass `-Encoding UTF8` when reading/writing (mixing with Shift_JIS causes mojibake and errors).
