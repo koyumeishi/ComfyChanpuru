@@ -219,7 +219,7 @@ Round 29 では、実在 workflow フィクスチャ 15 件
   CLI 統合テストで担保する `multi_file/`・`shared_lib/` ツリー。
   11 本は `/api/samples` で配信され、エディタの Samples メニューから読める。
   全サンプルのコンパイル可否は統合テスト（明示リストの検証を含む）で担保する。
-- generate フォーム化の条件は README の Web UI 節に明記した
+- generate フォーム化の条件は全機能リファレンスの Web UI 節に明記した
   （宣言パラメータであること、widget 入力への使用箇所があること、
   列挙 widget へは `DynamicEnum` 宣言、等）。
 
@@ -797,7 +797,7 @@ widget 入力の拡充として、固定種別に無いコントロールを JS 
   - `docs/en/agent/`・`docs/ja/agent/` — エージェント・貢献者向け (convert guide / design / research / progress)
   - `docs/en/reference/`・`docs/ja/reference/` — 規範となる言語仕様 (grammar / language)
   - 図版は `docs/assets/`、実スキーマ等のフィクスチャは `docs/fixtures/` (旧 `docs/research/fixtures/` から移動。コード・テスト内の参照も更新済み) に言語非依存で置く。
-- ルート README は英語主 (`README.md`) + 日本語版 (`README.ja.md`)。索引は `docs/README.md` / `docs/README.ja.md`。
+- ルート README は英語主 (`README.md`) + 日本語版 (`README.ja.md`) で、準備中のお知らせを含む簡潔版にした。詳細な以前の README は `docs/en/README.full.md` / `docs/ja/README.full.md` に置く。索引は `docs/README.md` / `docs/README.ja.md`。
 - Web UI (Editor / Generate) は英語既定 + 上部 EN/JA セレクタ (localStorage `comfyc-ui-lang`) で日本語に切替可能にした。静的テキストは完全対応し、従来日本語だった動的メッセージは `t()` 経由の辞書に移した。従来から英語の動的メッセージは日本語モードでも英語のまま (既知の制限)。
 - スクリーンショット (`docs/assets/user-guide/`) は多言語化前の UI で撮影したまま。再撮影は将来課題。
 - すべての `.md` は UTF-8 (BOM なし) 前提。Windows の pwsh では読み書き時に `-Encoding UTF8` を明示すること (Shift_JIS と混ざると文字化け・エラーになる)。

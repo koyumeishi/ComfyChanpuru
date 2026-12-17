@@ -305,7 +305,7 @@ Generate ページ（`/generate`）が自動でフォームを生成します。
 その他、recipe のライブラリ保存・切り替え、入力値プリセット、履歴ギャラリー
 （Expand 拡大・Inputs 確認・Reuse inputs 再生成）、同じ入力の繰り返しや
 数値・列挙の sweep などの一括生成にも対応しています。
-詳しい機能一覧と「フォームになる条件」は [README の Web UI 節](../../../README.ja.md) を参照してください。
+詳しい機能一覧と「フォームになる条件」は [全機能リファレンスの Web UI 節](../README.full.md) を参照してください。
 
 > **モデル名に注意:** txt2img サンプルは `v1-5-pruned-emaonly.safetensors` を前提に
 > 書かれています。自分の ComfyUI にある checkpoint のファイル名に書き換えてください。
@@ -434,7 +434,7 @@ pub graph app(factor: float = 2.0) -> Image {
 詳細は [deployment.md](deployment.md) (Docker や `--restrict-fs` / MXC
 制限レイヤーを含む) を参照してください。Recipe をディレクトリツリーで管理する方法
 （フォルダごとに `.chanpuru`・説明・生成例をまとめる）は
-[README の該当節](../../../README.ja.md) を参照してください。
+[全機能リファレンスの該当節](../README.full.md) を参照してください。
 
 ## 9. スクリーンショットと検証環境
 
@@ -468,7 +468,7 @@ pub graph app(factor: float = 2.0) -> Image {
 
 | 資料 | 内容 |
 |---|---|
-| [README](../../../README.ja.md) | 全機能の索引（CLI 全コマンド、Web UI の詳細、recipe の条件表） |
+| [全機能リファレンス](../README.full.md) | 全機能の索引（CLI 全コマンド、Web UI の詳細、recipe の条件表） |
 | [チュートリアル](tutorial.md) | 例を読みながら言語の基本を押さえる入門 |
 | [言語仕様](../reference/README.md) | 文法（EBNF）と意味論の規範 |
 | [FAQ](faq.md) | 文字列・複数出力・デバッグなどのよくある疑問 |

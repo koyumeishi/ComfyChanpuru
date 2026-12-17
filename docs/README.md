@@ -28,6 +28,7 @@ The Japanese tree mirrors this exactly under [`ja/`](ja/)
 | English | Japanese | What it is |
 |---|---|---|
 | [User guide](en/human/user-guide.md) | [ユーザーガイド](ja/human/user-guide.md) | Install → first graph → Web Editor / Generate, with screenshots |
+| [Full feature reference](en/README.full.md) | [全機能リファレンス](ja/README.full.md) | Detailed CLI, Web UI, recipe, and Generate reference (former root README) |
 | [FAQ](en/human/faq.md) | [FAQ](ja/human/faq.md) | Anticipated questions and answers about the language and toolchain |
 | [Tutorial](en/human/tutorial.md) | [チュートリアル](ja/human/tutorial.md) | Learn `.chanpuru` basics by reading working examples |
 | [Licensing & Distribution](en/human/licensing.md) | [ライセンスと配布](ja/human/licensing.md) | MIT license, bundled dependency licenses, release-bundle procedure |
@@ -66,6 +67,8 @@ is the base language).
 ## Repository layout notes
 
 The root [README](../README.md) (and its Japanese edition
-[README.ja.md](../README.ja.md)) is the project's front door. Recipe
+[README.ja.md](../README.ja.md)) is the project's concise front door. The
+detailed feature reference lives at [en/README.full.md](en/README.full.md) /
+[ja/README.full.md](ja/README.full.md) (formerly the root README). Recipe
 bundles under `recipes/` carry their own `README.md` (English) /
 `README.ja.md` (Japanese) where needed.
