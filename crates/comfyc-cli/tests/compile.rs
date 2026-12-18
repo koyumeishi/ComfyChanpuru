@@ -327,6 +327,85 @@ pub graph g() {
 }
 
 #[test]
+fn compile_autogrow_constant_list_to_widgets_values() {
+    // 定数リストを AUTOGROW 入力に渡したとき、workflow.json の widgets_values に
+    // 正しく値が含まれることを確認する。
+    let dir = test_dir("autogrow_const_list");
+    let schema = r#"{
+  "SaveImage": {
+    "input": { "required": { "images": ["IMAGE"], "filename_prefix": ["STRING", {"default": "ComfyUI"}] } },
+    "output": [], "output_name": [], "output_node": true
+  },
+  "LoadImage": {
+    "input": { "required": { "image": [["test.png"]] } },
+    "output": ["IMAGE", "MASK"],
+    "output_name": ["IMAGE", "MASK"]
+  },
+  "GLSLShader": {
+    "input": { "required": {
+      "fragment_shader": ["STRING", {"multiline": true, "default": ""}],
+      "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+        {"key": "from_input", "inputs": {"required": {}}},
+        {"key": "custom", "inputs": {"required": {"width": ["INT", {"default": 512}]}}}
+      ]}],
+      "images": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"image": ["IMAGE", {}]}},
+        "prefix": "image", "min": 1, "max": 5
+      }}],
+      "floats": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"float": ["FLOAT", {"default": 0.0, "forceInput": true}]}},
+        "names": ["float_0", "float_1", "float_2", "float_3"], "min": 0
+      }}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE0"]
+  }
+}"#;
+    let schema_path = write(&dir, "schema.json", schema);
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() {
+    let img = n.LoadImage(image = "test.png");
+    let out = n.GLSLShader(
+        fragment_shader = "void main() {}",
+        size_mode = "from_input",
+        images = [img.image],
+        floats = [0.25, 0.5, 0.75],
+    );
+    n.SaveImage(images = out);
+    out
+}
+"#;
+    let source = write(&dir, "g.chanpuru", src);
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema_path, &out_dir, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let workflow: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap(),
+    )
+    .unwrap();
+
+    // GLSLShader ノードを探す
+    let glsl_node = workflow["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "GLSLShader");
+    assert!(glsl_node.is_some(), "GLSLShader node not found");
+
+    let glsl = glsl_node.unwrap();
+
+    // widgets_values に定数値が含まれていることを確認
+    let widgets_values = glsl["widgets_values"].as_array().unwrap();
+    assert_eq!(widgets_values.len(), 5, "Expected 5 widget values");
+
+    // 定数値の順序: fragment_shader, size_mode, floats.float_0, floats.float_1, floats.float_2
+    assert_eq!(widgets_values[0], "void main() {}");
+    assert_eq!(widgets_values[1], "from_input");
+    assert_eq!(widgets_values[2], 0.25);
+    assert_eq!(widgets_values[3], 0.5);
+    assert_eq!(widgets_values[4], 0.75);
+}
+
+#[test]
 fn compile_dynamiccombo_custom_subs_and_default_fill() {
     let dir = test_dir("dyncombo");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);

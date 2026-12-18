@@ -599,9 +599,80 @@ impl<'a> Builder<'a> {
                 }
             }
             Value::Const(ConstValue::List(items)) => {
+                // 定数リストの場合は PrimitiveFloat/PrimitiveInt ノードを生成して接続する。
+                // これにより workflow.json で正しく扱える。
                 for (i, item) in items.iter().enumerate() {
                     let key = format!("{}.{}", full_name, tpl.expanded_name(i));
-                    inputs.insert(key, InputValue::Const(item.clone()));
+                    match item {
+                        ConstValue::Float(f) => {
+                            let node_inputs: BTreeMap<String, InputValue> = vec![
+                                ("value".into(), InputValue::Const(ConstValue::Float(*f))),
+                            ]
+                            .into_iter()
+                            .collect();
+                            self.nodes.push(Node {
+                                id: format!("{}-{}-{}", full_name, i, "primitive"),
+                                class: "PrimitiveFloat".to_string(),
+                                inputs: node_inputs,
+                            });
+                            inputs.insert(key, InputValue::Link {
+                                node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                slot: 0,
+                            });
+                        }
+                        ConstValue::Int(i) => {
+                            let node_inputs: BTreeMap<String, InputValue> = vec![
+                                ("value".into(), InputValue::Const(ConstValue::Int(*i))),
+                            ]
+                            .into_iter()
+                            .collect();
+                            self.nodes.push(Node {
+                                id: format!("{}-{}-{}", full_name, i, "primitive"),
+                                class: "PrimitiveInt".to_string(),
+                                inputs: node_inputs,
+                            });
+                            inputs.insert(key, InputValue::Link {
+                                node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                slot: 0,
+                            });
+                        }
+                        ConstValue::Str(s) => {
+                            let node_inputs: BTreeMap<String, InputValue> = vec![
+                                ("value".into(), InputValue::Const(ConstValue::Str(s.clone()))),
+                            ]
+                            .into_iter()
+                            .collect();
+                            self.nodes.push(Node {
+                                id: format!("{}-{}-{}", full_name, i, "primitive"),
+                                class: "PrimitiveString".to_string(),
+                                inputs: node_inputs,
+                            });
+                            inputs.insert(key, InputValue::Link {
+                                node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                slot: 0,
+                            });
+                        }
+                        ConstValue::Bool(b) => {
+                            let node_inputs: BTreeMap<String, InputValue> = vec![
+                                ("value".into(), InputValue::Const(ConstValue::Bool(*b))),
+                            ]
+                            .into_iter()
+                            .collect();
+                            self.nodes.push(Node {
+                                id: format!("{}-{}-{}", full_name, i, "primitive"),
+                                class: "PrimitiveBoolean".to_string(),
+                                inputs: node_inputs,
+                            });
+                            inputs.insert(key, InputValue::Link {
+                                node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                slot: 0,
+                            });
+                        }
+                        _ => {
+                            // その他の型は従来通り Const を格納（widget 値として扱われる）
+                            inputs.insert(key, InputValue::Const(item.clone()));
+                        }
+                    }
                 }
             }
             _ => {
