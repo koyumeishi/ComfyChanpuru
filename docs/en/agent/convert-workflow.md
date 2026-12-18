@@ -17,24 +17,37 @@ changing its meaning"**. Optimization and refactoring are not goals.
 
 1. **Output**: one `.chanpuru` file (single file by default; the file name is
    `<graph name>.chanpuru`) plus a conversion report in the format in §9.
-2. **Do not write by guessing**: always confirm node class names, input names,
-   output names, and choices against the schema (object_info) and the original
-   JSON before writing them. Do not fill in classes or inputs that are not in
-   the schema with "probably like this" (§1.2).
-3. **Do not change original values**: make every parameter default match the
+2. **When a schema is available**: always confirm node class names, input
+   names, output names, and choices against the schema (object_info) and the
+   original JSON before writing them. Do not fill in classes or inputs that
+   are not in the schema with "probably like this" (§1.2).
+3. **When no schema is available**: if object_info cannot be obtained at all,
+   estimate node classes from the shape of the input values. For example:
+   - If an input is a link in the `["<id>", 0]` form, refer to the class of
+     the node it connects to
+   - If an input value is an image file name, `LoadImage`; a model name,
+     `CheckpointLoaderSimple`; a string, `CLIPTextEncode`, etc.
+   - This also applies to custom node classes that are not in the schema: even
+     when a `class_type` is unknown to object_info, do not stop or skip it —
+     estimate from the shape and values of its inputs and convert it as usual
+     (mark it "inferred / unverified" in the report)
+   - State every inference explicitly in the report and try to validate it
+     (check/compile) where possible
+4. **Do not change original values**: make every parameter default match the
    value in the original workflow. Do not round values, reinterpret them, or
    change them to make things fit (if a change is unavoidable, state it
    explicitly in the report).
-4. **Validate**: after generation, always run through `check` (and `compile`
+5. **Validate**: after generation, always run through `check` (and `compile`
    if possible) and perform the equivalence check in §7. Even in an
    environment where validation is impossible, state that in the report.
-5. **Do not execute on a server**: do not run ComfyUI with `comfyc run`
+6. **Do not execute on a server**: do not run ComfyUI with `comfyc run`
    (unless the user explicitly asks). Stop at `check` / `compile` / `fmt`.
-6. **Prioritize fidelity when judging**: when in doubt, choose the form that
+7. **Prioritize fidelity when judging**: when in doubt, choose the form that
    most straightforwardly transcribes the original graph, and record the
    judgment and reason in the report. Ask a question only when there is a
-   blocker that prevents continuing the conversion (no schema can be obtained
-   at all, the JSON is broken, etc.).
+   blocker that prevents continuing the conversion (the JSON is broken, the
+   input cannot be read, etc.). Even if no schema can be obtained at all, do
+   not stop to ask: continue with the inference in §0.3.
 
 ---
 
@@ -51,11 +64,12 @@ The pasted JSON is one of the following. Determine the format first.
 | **recipe.json** | Has `graph` (API form) + `params` | Read `graph` as API form. Carry over existing params as parameters in §3 |
 
 If the whole workflow is wrapped in a subgraph in UI form
-(`definitions.subgraphs`), the first choice is to **ask the user to paste it in
-API form** (§2.3). If unavoidable, follow the expansion procedure in §2.3 and
-state the result in the report.
+(`definitions.subgraphs`), **expand the subgraph as an `fn`** as in §2.3
+(the subgraph's inputs become the fn's parameters, its outputs the return
+value). If an API-form JSON is also provided alongside, treat that as
+authoritative and state the result in the report.
 
-### 1.2 Schema (object_info) Is Mandatory
+### 1.2 Schema (object_info), and What to Do Without It
 
 `.chanpuru` type checking is performed against the schema. The schema is
 authoritative for all node input names, types, required/optional status,
@@ -67,8 +81,11 @@ numeric ranges, COMBO candidates, and output names. Input procedure:
    (saved to `./comfyui.object_info.json`)
 3. Only if neither of the above is available, temporarily use the
    repository-bundled fixture `docs/fixtures/object_info.json`.
-   This is a snapshot and may lack custom nodes. In that case, report it as a
-   "class not in the schema" and do not write unknown items by guessing.
+   This is a snapshot and may lack custom nodes.
+4. If none of these can be obtained, **do not stop the conversion**: proceed
+   with the node-class inference from input values described in §0.3, and
+   state every inferred class under "Approximations / unverified items" in
+   the report (§2.3).
 
 Schema search order (common to the CLI): `--schema <path>` → `$COMFYC_OBJECT_INFO` →
 `./comfyui.object_info.json`.
@@ -156,10 +173,10 @@ of unreachable nodes.
 | `Reroute` / `Reroute (rgthree)` | Resolve and remove. Follow the links to connect the actual nodes directly |
 | `PrimitiveNode` family (PrimitiveInt / PrimitiveFloat / PrimitiveString / PrimitiveBoolean, etc.) | Inline them. If the recipient is a widget input, write the constant value. If parameterizing, promote them to a `graph` argument following the rules in §3. There is no way to pass a constant directly to a socket input in `.chanpuru` (it is a CCP0606 warning target), so rewrite a constant sourced via a Primitive as a "constant for that widget" |
 | Node muted (`mode: 2`) | Match ComfyUI's behavior when converting to API form and **exclude the entire node** (if dependents become unreachable, prune them too). State in the report that it was excluded |
-| Node bypassed (`mode: 4`) | Replace it with a passthrough from a same-type input to the output. If the passthrough correspondence is not uniquely determined, attach `@bypass(if = true)` (§4.7). State in the report that it was converted |
-| Subgraph (UI form, `definitions.subgraphs`) | First ask for a re-paste in API form. If expanding, import the `nodes` / `links` inside the subgraph definition into the main body, rewire the boundary (external links to `inputs` / `outputs`) onto the corresponding internal nodes' inputs/outputs, and continue with the same conversion. If you cannot be confident about the boundary mapping, do not guess; ask for API form |
+| Node bypassed (`mode: 4`) | **Keep in comment-out state in `.chanpuru`**: comment out the node's definition and its original connections, while rewiring downstream links onto the input side so they pass through (the actual output is passed along as-is). Only use `@bypass(if = true)` if you want to keep it as a toggle (§4.7). State in the report that it was commented out |
+| Subgraph (UI form, `definitions.subgraphs`) | **Expand as an `fn`**: extract the `nodes` / `links` inside the subgraph definition as an `fn` helper, with the subgraph boundary's `inputs` as the fn's parameters and `outputs` as the return value. On the main-graph side, rewire external links to the boundary onto the fn call's arguments / return value and call the fn. If you cannot be confident about the boundary mapping, do not guess; write it in the report as "needs confirmation" |
 | Unreachable node (not reachable from any output node) | Discard (leaving it in `.chanpuru` triggers warning CCP0402). List the discarded nodes (id and class) in the report |
-| Class not in the schema | Do not stop conversion; report that the node is included, keep it for now as a comment line, or ask the user to sync the schema. Do not arbitrarily substitute another node |
+| Class not in the schema | Do not stop conversion. Estimate the node class from the shape of the input values (link targets, file names, strings, etc.) (§0.3), convert it as-is, and state it under "Approximations / unverified items" in the report as "inferred / unverified". Only keep it as a comment line if estimation is impossible. Do not arbitrarily substitute another node with a different meaning |
 
 ---
 
@@ -387,9 +404,10 @@ pub graph my_workflow(
   are not allowed (CCP0208). Calls also use named arguments only. When
   returning multiple values, annotate a record type:
   `fn load(f: DynamicEnum) -> {image: IMAGE, path: str} { {image: ..., path: f} }`
-- `fn` extraction is not needed for a first conversion. Extract only when the
-  same subgraph repeats and can clearly be componentized; if you do not
-  extract, leave that in the report
+- `fn` extraction is not needed for a first conversion (exception: expand
+  subgraphs as `fn` per §2.3). Extract only when the same subgraph repeats
+  and can clearly be componentized; if you do not extract, leave that in the
+  report
 - Attributes (written immediately before a statement):
   - `@no_cse` — stops merging nodes with identical inputs (CSE). Attach only
     when the original workflow intentionally has multiple identical nodes
@@ -489,7 +507,7 @@ cargo run -p comfyc-cli -- compile <name>.chanpuru `
 | CCP0108 | Missing `;` at the end of a statement (also when `;` is attached to a final expression) |
 | CCP0107 | Binding without `let` (`x = ...` → `let x = ...`) |
 | CCP0106 | Positional argument (form `f(1, 2)` other than builtin functions). Make everything `name = value` |
-| CCP0202 | Undefined node class (the schema is old / a custom node is not installed). Do not guess-write; go to §2.3 |
+| CCP0202 | Undefined node class (the schema is old / a custom node is not installed). If you wrote the class from the §0.3 inference, state in the report that `check` will not pass until the schema is synced. Do not rewrite it to a different node on your own (§2.3) |
 | CCP0203 | Unqualified node call (missing `n.`) or an undefined namespace |
 | CCP0204 | Module not found (should not happen in single-file conversion. Suspect a misspelled `use`) |
 | CCP0301 / CCP0302 | Type mismatch. Typical causes: forgetting field access on a multi-output node (`img` instead of `img.image`), passing a constant to a socket input, writing a string to a bool-enum, etc. |
@@ -570,13 +588,16 @@ After conversion completes, report the following to the user:
 
 ## Excluded / replaced items
 - Reroute / Primitive / Note: …
-- mute / bypass nodes: …
+- mute nodes (excluded): …
+- bypass nodes (kept commented out, links rewired to pass through): …
 - Pruned unreachable nodes: <id and class> …
 
 ## Approximations / unverified items
-- Omitted socketless widgets, whether a subgraph was expanded, classes held
-  back because they were not in the schema, seeds randomized to `random`, and
-  other points that may differ from the original
+- Node classes inferred from input values with no schema (listed as
+  "inferred / unverified")
+- Omitted socketless widgets, boundary mapping of subgraph `fn` expansion,
+  seeds randomized to `random`, and other points that may differ from the
+  original
 ```
 
 ---

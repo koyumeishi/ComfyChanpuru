@@ -11,6 +11,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Agent conversion guide** (`docs/en|ja/agent/convert-workflow.md`): when
+  object_info is unavailable, infer node classes (including custom-node
+  classes absent from the schema) from the shape and values of inputs instead
+  of stopping; bypassed nodes are kept in commented-out state with downstream
+  links rewired to pass through; UI-form subgraphs are expanded as `fn`
+  helpers.
+
 ## [0.1.0-beta.1] — beta freeze (pending tag)
 
 First beta. Highlights since the pre-release development line:
