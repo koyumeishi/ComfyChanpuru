@@ -379,7 +379,12 @@ pub graph g() {
     let source = write(&dir, "g.chanpuru", src);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema_path, &out_dir, &[]));
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema_path,
+        &out_dir,
+        &["--workflow"],
+    ));
     assert_eq!(code, 0, "stderr={stderr}");
 
     let workflow: serde_json::Value =
