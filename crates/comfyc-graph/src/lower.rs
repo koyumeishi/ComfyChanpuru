@@ -605,41 +605,46 @@ impl<'a> Builder<'a> {
                     let key = format!("{}.{}", full_name, tpl.expanded_name(i));
                     match item {
                         ConstValue::Float(f) => {
-                            let node_inputs: BTreeMap<String, InputValue> = vec![
-                                ("value".into(), InputValue::Const(ConstValue::Float(*f))),
-                            ]
-                            .into_iter()
-                            .collect();
+                            let node_inputs: BTreeMap<String, InputValue> =
+                                vec![("value".into(), InputValue::Const(ConstValue::Float(*f)))]
+                                    .into_iter()
+                                    .collect();
                             self.nodes.push(Node {
                                 id: format!("{}-{}-{}", full_name, i, "primitive"),
                                 class: "PrimitiveFloat".to_string(),
                                 inputs: node_inputs,
                             });
-                            inputs.insert(key, InputValue::Link {
-                                node: format!("{}-{}-{}", full_name, i, "primitive"),
-                                slot: 0,
-                            });
+                            inputs.insert(
+                                key,
+                                InputValue::Link {
+                                    node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                    slot: 0,
+                                },
+                            );
                         }
                         ConstValue::Int(i) => {
-                            let node_inputs: BTreeMap<String, InputValue> = vec![
-                                ("value".into(), InputValue::Const(ConstValue::Int(*i))),
-                            ]
-                            .into_iter()
-                            .collect();
+                            let node_inputs: BTreeMap<String, InputValue> =
+                                vec![("value".into(), InputValue::Const(ConstValue::Int(*i)))]
+                                    .into_iter()
+                                    .collect();
                             self.nodes.push(Node {
                                 id: format!("{}-{}-{}", full_name, i, "primitive"),
                                 class: "PrimitiveInt".to_string(),
                                 inputs: node_inputs,
                             });
-                            inputs.insert(key, InputValue::Link {
-                                node: format!("{}-{}-{}", full_name, i, "primitive"),
-                                slot: 0,
-                            });
+                            inputs.insert(
+                                key,
+                                InputValue::Link {
+                                    node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                    slot: 0,
+                                },
+                            );
                         }
                         ConstValue::Str(s) => {
-                            let node_inputs: BTreeMap<String, InputValue> = vec![
-                                ("value".into(), InputValue::Const(ConstValue::Str(s.clone()))),
-                            ]
+                            let node_inputs: BTreeMap<String, InputValue> = vec![(
+                                "value".into(),
+                                InputValue::Const(ConstValue::Str(s.clone())),
+                            )]
                             .into_iter()
                             .collect();
                             self.nodes.push(Node {
@@ -647,26 +652,31 @@ impl<'a> Builder<'a> {
                                 class: "PrimitiveString".to_string(),
                                 inputs: node_inputs,
                             });
-                            inputs.insert(key, InputValue::Link {
-                                node: format!("{}-{}-{}", full_name, i, "primitive"),
-                                slot: 0,
-                            });
+                            inputs.insert(
+                                key,
+                                InputValue::Link {
+                                    node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                    slot: 0,
+                                },
+                            );
                         }
                         ConstValue::Bool(b) => {
-                            let node_inputs: BTreeMap<String, InputValue> = vec![
-                                ("value".into(), InputValue::Const(ConstValue::Bool(*b))),
-                            ]
-                            .into_iter()
-                            .collect();
+                            let node_inputs: BTreeMap<String, InputValue> =
+                                vec![("value".into(), InputValue::Const(ConstValue::Bool(*b)))]
+                                    .into_iter()
+                                    .collect();
                             self.nodes.push(Node {
                                 id: format!("{}-{}-{}", full_name, i, "primitive"),
                                 class: "PrimitiveBoolean".to_string(),
                                 inputs: node_inputs,
                             });
-                            inputs.insert(key, InputValue::Link {
-                                node: format!("{}-{}-{}", full_name, i, "primitive"),
-                                slot: 0,
-                            });
+                            inputs.insert(
+                                key,
+                                InputValue::Link {
+                                    node: format!("{}-{}-{}", full_name, i, "primitive"),
+                                    slot: 0,
+                                },
+                            );
                         }
                         _ => {
                             // その他の型は従来通り Const を格納（widget 値として扱われる）

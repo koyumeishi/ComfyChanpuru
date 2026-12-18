@@ -382,13 +382,16 @@ pub graph g() {
     let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema_path, &out_dir, &[]));
     assert_eq!(code, 0, "stderr={stderr}");
 
-    let workflow: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap(),
-    )
-    .unwrap();
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap())
+            .unwrap();
 
     // GLSLShader ノードを探す
-    let glsl_node = workflow["nodes"].as_array().unwrap().iter().find(|n| n["type"] == "GLSLShader");
+    let glsl_node = workflow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "GLSLShader");
     assert!(glsl_node.is_some(), "GLSLShader node not found");
 
     let glsl = glsl_node.unwrap();
