@@ -327,9 +327,10 @@ pub graph g() {
 }
 
 #[test]
-fn compile_autogrow_constant_list_to_widgets_values() {
-    // 定数リストを AUTOGROW 入力に渡したとき、workflow.json の widgets_values に
-    // 正しく値が含まれることを確認する。
+fn compile_autogrow_constant_list_generates_primitive_nodes() {
+    // 定数リストを AUTOGROW 入力に渡したとき、各要素が PrimitiveFloat ノードに
+    // 昇格され、展開行 (floats.float_N) へのリンクとして接続されることを確認する。
+    // 実機の GLSLShader ワークフロー (docs/fixtures/workflows/*.json) と同じ形式。
     let dir = test_dir("autogrow_const_list");
     let schema = r#"{
   "SaveImage": {
@@ -340,6 +341,11 @@ fn compile_autogrow_constant_list_to_widgets_values() {
     "input": { "required": { "image": [["test.png"]] } },
     "output": ["IMAGE", "MASK"],
     "output_name": ["IMAGE", "MASK"]
+  },
+  "PrimitiveFloat": {
+    "input": { "required": { "value": ["FLOAT", {"default": 0.0}] } },
+    "output": ["FLOAT"],
+    "output_name": ["FLOAT"]
   },
   "GLSLShader": {
     "input": { "required": {
@@ -391,26 +397,61 @@ pub graph g() {
         serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap())
             .unwrap();
 
-    // GLSLShader ノードを探す
-    let glsl_node = workflow["nodes"]
-        .as_array()
-        .unwrap()
+    let nodes = workflow["nodes"].as_array().unwrap();
+    let glsl = nodes
         .iter()
-        .find(|n| n["type"] == "GLSLShader");
-    assert!(glsl_node.is_some(), "GLSLShader node not found");
+        .find(|n| n["type"] == "GLSLShader")
+        .expect("GLSLShader node not found");
 
-    let glsl = glsl_node.unwrap();
+    // AUTOGROW 行はリンク接続になるため、widgets_values には
+    // テンプレート外の widget (fragment_shader, size_mode) だけが並ぶ。
+    assert_eq!(
+        glsl["widgets_values"],
+        serde_json::json!(["void main() {}", "from_input"]),
+        "glsl={glsl}"
+    );
 
-    // widgets_values に定数値が含まれていることを確認
-    let widgets_values = glsl["widgets_values"].as_array().unwrap();
-    assert_eq!(widgets_values.len(), 5, "Expected 5 widget values");
+    // 定数リストの各要素が PrimitiveFloat ノードになる。
+    let mut values: Vec<f64> = nodes
+        .iter()
+        .filter(|n| n["type"] == "PrimitiveFloat")
+        .map(|n| n["widgets_values"][0].as_f64().expect("float widget"))
+        .collect();
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(values, vec![0.25, 0.5, 0.75], "nodes={}", workflow["nodes"]);
 
-    // 定数値の順序: fragment_shader, size_mode, floats.float_0, floats.float_1, floats.float_2
-    assert_eq!(widgets_values[0], "void main() {}");
-    assert_eq!(widgets_values[1], "from_input");
-    assert_eq!(widgets_values[2], 0.25);
-    assert_eq!(widgets_values[3], 0.5);
-    assert_eq!(widgets_values[4], 0.75);
+    // 展開行 floats.float_0..2 は、それぞれ対応する値の PrimitiveFloat へリンクする。
+    let links = workflow["links"].as_array().unwrap();
+    for (name, expected) in [
+        ("floats.float_0", 0.25),
+        ("floats.float_1", 0.5),
+        ("floats.float_2", 0.75),
+    ] {
+        let link_id = glsl["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == name)
+            .unwrap_or_else(|| panic!("input {name} missing: {}", glsl["inputs"]))["link"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("input {name} must be linked"));
+        let origin_id = links
+            .iter()
+            .find(|l| l[0].as_i64() == Some(link_id))
+            .unwrap_or_else(|| panic!("link {link_id} missing"))[1]
+            .as_i64()
+            .unwrap();
+        let origin = nodes
+            .iter()
+            .find(|n| n["id"].as_i64() == Some(origin_id))
+            .unwrap_or_else(|| panic!("origin node {origin_id} missing"));
+        assert_eq!(origin["type"], "PrimitiveFloat", "{name} origin: {origin}");
+        assert_eq!(
+            origin["widgets_values"][0].as_f64(),
+            Some(expected),
+            "{name} origin: {origin}"
+        );
+    }
 }
 
 #[test]

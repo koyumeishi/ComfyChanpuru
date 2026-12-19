@@ -622,9 +622,9 @@ impl<'a> Builder<'a> {
                                 },
                             );
                         }
-                        ConstValue::Int(i) => {
+                        ConstValue::Int(v) => {
                             let node_inputs: BTreeMap<String, InputValue> =
-                                vec![("value".into(), InputValue::Const(ConstValue::Int(*i)))]
+                                vec![("value".into(), InputValue::Const(ConstValue::Int(*v)))]
                                     .into_iter()
                                     .collect();
                             self.nodes.push(Node {
