@@ -25,7 +25,8 @@ const COMFYC_I18N = {
     sidebarToggleTitle: 'Toggle recipe sidebar', recipes: 'Recipes',
     comfyuiServerSettings: 'ComfyUI server settings', langSelectAria: 'Interface language',
     settings: 'Settings', closeSettings: 'Close settings', backendComfyui: 'Backend — ComfyUI',
-    comfyuiServerUrl: 'ComfyUI server URL', uploadedImage: 'Uploaded image',
+    comfyuiServerUrl: 'ComfyUI URL (browser)', uploadedImage: 'Uploaded image',
+    publicUrlHint: 'The address the browser uses (e.g. http://localhost:8188). Set it with COMFYUI_PUBLIC_URL. Backend API calls always use COMFYUI_INTERNAL_URL and never this address.',
     persistUploadHint: 'Persist to the ComfyUI input folder', comfyuiHeaders: 'ComfyUI request headers',
     headersHint: 'Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.',
     persistUploadLongHint: 'By default, uploaded images go to a temporary area (temp) and are deleted on the next ComfyUI startup. Check the box to persist them in the input folder.',
@@ -97,7 +98,8 @@ const COMFYC_I18N = {
     sidebarToggleTitle: 'レシピサイドバーの開閉', recipes: 'レシピ',
     comfyuiServerSettings: 'ComfyUI サーバーの設定', langSelectAria: 'UI 言語',
     settings: '設定', closeSettings: '設定を閉じる', backendComfyui: 'バックエンド — ComfyUI',
-    comfyuiServerUrl: 'ComfyUI サーバー URL', uploadedImage: 'アップロード画像',
+    comfyuiServerUrl: 'ComfyUI URL (ブラウザ用)', uploadedImage: 'アップロード画像',
+    publicUrlHint: 'ブラウザから見えるアドレス (例: http://localhost:8188)。COMFYUI_PUBLIC_URL で設定します。バックエンドの API 呼び出しは常に COMFYUI_INTERNAL_URL を使い、このアドレスは使いません。',
     persistUploadHint: 'ComfyUI の input フォルダに永続化する', comfyuiHeaders: 'ComfyUI リクエストヘッダー',
     headersHint: 'ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。',
     persistUploadLongHint: '既定ではアップロード画像は一時領域 (temp) に置かれ、次回 ComfyUI 起動時に消去されます。チェックすると input フォルダへ永続保存されます。',
@@ -479,13 +481,22 @@ const fmtDate = (unixSecs) => {
 };
 const trunc = (s, n) => { s = String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 
-// ---------- server URL persistence ----------
-try {
-  const srv = localStorage.getItem('comfyc-generate-server');
-  if (srv) $('server').value = srv;
-} catch (e) {}
+// ---------- server URL (browser-facing / public) ----------
+// ComfyUI のブラウザ用 URL はサーバ側設定 (COMFYUI_PUBLIC_URL) が唯一の情報源。
+// 旧バージョンが localStorage に保存した内部用 URL は無視する。
+async function loadComfyPublicUrl() {
+  try {
+    const resp = await fetch('/api/comfy-url');
+    const data = await resp.json().catch(() => null);
+    if (data && data.server) {
+      $('server').value = data.server;
+      pollBackendStatus();
+      if (recipe) populateFileSelects();
+    }
+  } catch (e) {}
+}
+loadComfyPublicUrl();
 $('server').addEventListener('change', () => {
-  try { localStorage.setItem('comfyc-generate-server', $('server').value); } catch (e) {}
   if (recipe) populateFileSelects();
 });
 
@@ -3639,7 +3650,6 @@ document.addEventListener('keydown', (e) => {
       const data = await resp.json();
       if (data.server) {
         $('server').value = data.server;
-        try { localStorage.setItem('comfyc-generate-server', data.server); } catch (e) {}
         pollBackendStatus();
       }
       loadRecipeObject(data.recipe, 'editor', null);

@@ -54,7 +54,7 @@ cargo build --workspace
 ```
 
 Below, commands are written as `cargo run -p comfyc-cli -- ...`, but a built binary works identically when run directly as
-`comfyc ...` (version `comfyc 0.1.0-beta.1`).
+`comfyc ...` (version `comfyc 0.1.0-beta.2`).
 
 ### 2.2 Fetch the node schema
 

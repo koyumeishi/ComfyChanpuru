@@ -4,7 +4,8 @@
 #   docker build -f Dockerfile -t comfy-chanpuru-web:dev .
 #   docker run --rm -p 127.0.0.1:8765:8765 \
 #     -e COMFYC_API_TOKEN=change-me \
-#     -e COMFYC_COMFY_SERVER=http://host.docker.internal:8188 \
+#     -e COMFYUI_INTERNAL_URL=http://host.docker.internal:8188 \
+#     -e COMFYUI_PUBLIC_URL=http://localhost:8188 \
 #     --add-host host.docker.internal:host-gateway \
 #     -v comfy-data:/data/comfyc comfy-chanpuru-web:dev
 #

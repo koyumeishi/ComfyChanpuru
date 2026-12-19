@@ -11,6 +11,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] — pending tag
+
+- **ComfyUI URL split** (`COMFYUI_INTERNAL_URL` / `COMFYUI_PUBLIC_URL`,
+  `--comfy-server` / `--comfy-public-url`): backend API calls now always use
+  the internal address (e.g. `host.docker.internal:8188` in Docker) while the
+  browser only sees the public one (e.g. `localhost:8188`). The old
+  `COMFYC_COMFY_SERVER` is still accepted as a legacy alias for the internal
+  URL. The web editor no longer persists the server address in localStorage;
+  it is seeded from the server config via `GET /api/comfy-url`.
 - **Formatter** (`comfyc fmt` / LSP / Web): raw string literals (`r"..."`,
   `r#"..."#`) are now preserved verbatim — newlines, content, and hash
   count stay as written instead of being collapsed into a single escaped
@@ -77,4 +86,5 @@ First beta. Highlights since the pre-release development line:
 - ComfyUI server URLs must be origins (`http://host:port`); path-prefixed
   proxy URLs (e.g. `https://host/comfyui`) are rejected by the editor API.
 
+[0.1.0-beta.2]: https://github.com/koyumeishi/ComfyChanpuru/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/koyumeishi/ComfyChanpuru/releases/tag/v0.1.0-beta.1

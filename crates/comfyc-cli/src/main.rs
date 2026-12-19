@@ -361,9 +361,15 @@ fn maybe_mxc_wrap_cli(cli: &Cli) {
         if let Ok(cwd) = std::env::current_dir() {
             extra_read.push(cwd);
         }
-        if let Ok(env_server) = std::env::var("COMFYC_COMFY_SERVER") {
-            if !env_server.trim().is_empty() {
-                servers.push(env_server);
+        for key in [
+            "COMFYUI_INTERNAL_URL",
+            "COMFYUI_PUBLIC_URL",
+            "COMFYC_COMFY_SERVER",
+        ] {
+            if let Ok(env_server) = std::env::var(key) {
+                if !env_server.trim().is_empty() {
+                    servers.push(env_server);
+                }
             }
         }
         let policy =

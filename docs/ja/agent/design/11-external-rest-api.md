@@ -147,7 +147,7 @@ upload/download は `comfyc-client` を再利用する (§14)。
 ### 5.1 `GET /api/ext/v1/health`
 
 ```json
-{ "status": "ok", "version": "0.1.0-beta.1", "apiVersion": "v1",
+{ "status": "ok", "version": "0.1.0-beta.2", "apiVersion": "v1",
   "comfyui": { "connected": true } }
 ```
 
@@ -676,7 +676,8 @@ PromptRejected / ExecutionFailed / Timeout / Json) が文字列化で潰れる�
 
 | 設定 | 環境変数 | 既定 | 備考 |
 |---|---|---|---|
-| `--comfy-server` | `COMFYC_COMFY_SERVER` | — (リクエスト側で allowlist 内を指定可。要指定) | 新 API の固定上流 |
+| `--comfy-server` | `COMFYUI_INTERNAL_URL` (レガシー: `COMFYC_COMFY_SERVER`) | `http://127.0.0.1:8188` | バックエンド専用の ComfyUI 上流 (API 呼び出し先)。新 API の固定上流 (リクエスト側 server は allowlist 内のみ) |
+| `--comfy-public-url` | `COMFYUI_PUBLIC_URL` | `http://localhost:8188` | ブラウザに露出するアドレス (Settings 入力欄 / "Open ComfyUI")。上流 API 呼び出しには使わない |
 | `--allow-server` (反復可) | `COMFYC_ALLOW_SERVER` (PATH 区切り) | 空 | 完全一致 allowlist |
 | `--comfy-temp-dir` | `COMFYC_COMFY_TEMP_DIR` | 未設定 (削除なし、起動時消去のみ) | 同一FS運用時の後片付け用 (§6.4) |
 | `--api-token` | `COMFYC_API_TOKEN` | 未設定 (loopback のみ可、§12.1) | env 優先 |
@@ -755,7 +756,7 @@ recipe 解決) はユニットテストで担保する。
 
 ### 14.4 バージョニング
 
-workspace の版数は `0.1.0-beta.1`（ベータで、互換性保証はまだ無い。`CHANGELOG.md` 参照）のため、
+workspace の版数は `0.1.0-beta.2`（ベータで、互換性保証はまだ無い。`CHANGELOG.md` 参照）のため、
 内部 `/api/*` の破壊変更は許容できる。一方 `/api/ext/v1` は**公開した瞬間から
 契約**として扱う: v1 内では additive のみ (フィールド追加可、削除・改名・型変更は
 v2 を新設)、エラー形とステータス意味論を凍結する。

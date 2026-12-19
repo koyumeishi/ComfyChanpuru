@@ -57,7 +57,7 @@ cargo build --workspace
 ```
 
 以下では `cargo run -p comfyc-cli -- ...` の形で書きますが、ビルド済みなら
-`comfyc ...` と直接実行しても同じです（バージョンは `comfyc 0.1.0-beta.1`）。
+`comfyc ...` と直接実行しても同じです（バージョンは `comfyc 0.1.0-beta.2`）。
 
 ### 2.2 ノードスキーマを取得する
 

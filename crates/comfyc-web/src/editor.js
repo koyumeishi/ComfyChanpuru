@@ -35,7 +35,8 @@ const COMFYC_I18N = {
     copyWorkflow: 'Copy Workflow', copyWorkflowTitle: 'Copy workflow.json to the clipboard (for pasting into the ComfyUI web app)',
     artNote: 'Paste into ComfyUI yourself.', notRunYet: 'not run yet',
     stLspTitle: 'Built-in LSP in comfyc-web (completion, diagnostics)', stBackendTitle: 'Connection state of the ComfyUI server',
-    openProblems: 'Open Problems', backendComfyui: 'Backend — ComfyUI', comfyuiUrl: 'ComfyUI URL',
+    openProblems: 'Open Problems', backendComfyui: 'Backend — ComfyUI', comfyuiUrl: 'ComfyUI URL (browser)',
+    publicUrlHint: 'The address the browser uses (e.g. http://localhost:8188). Set it with COMFYUI_PUBLIC_URL. Backend API calls always use COMFYUI_INTERNAL_URL and never this address.',
     comfyuiHeaders: 'ComfyUI request headers',
     headersHint: 'Custom headers added to ComfyUI requests (run, upload, history, …), one per line as `Name: value`. Saving persists them to the server settings (config.json) and applies them immediately.',
     syncNodes: 'Sync nodes', syncNodesTitle: 'Fetch /object_info from the server and use it as the node schema',
@@ -98,7 +99,8 @@ const COMFYC_I18N = {
     copyWorkflow: 'Workflow をコピー', copyWorkflowTitle: 'workflow.json をクリップボードへコピー (ComfyUI Web app への貼り付け用)',
     artNote: 'ComfyUI への貼り付けはユーザー側で行います。', notRunYet: '未実行',
     stLspTitle: 'comfyc-web 内蔵の LSP (補完・診断)', stBackendTitle: 'ComfyUI サーバへの接続状態',
-    openProblems: '問題を開く', backendComfyui: 'バックエンド — ComfyUI', comfyuiUrl: 'ComfyUI URL',
+    openProblems: '問題を開く', backendComfyui: 'バックエンド — ComfyUI', comfyuiUrl: 'ComfyUI URL (ブラウザ用)',
+    publicUrlHint: 'ブラウザから見えるアドレス (例: http://localhost:8188)。COMFYUI_PUBLIC_URL で設定します。バックエンドの API 呼び出しは常に COMFYUI_INTERNAL_URL を使い、このアドレスは使いません。',
     comfyuiHeaders: 'ComfyUI リクエストヘッダー',
     headersHint: 'ComfyUI へのリクエスト (実行・upload・履歴取得など) に付加するカスタムヘッダを1行1件 (`名前: 値`) で書きます。保存するとサーバ設定 (config.json) に永続化され即時適用されます。',
     syncNodes: 'ノードを同期', syncNodesTitle: 'サーバーから /object_info を取得してノードスキーマとして使います',
@@ -431,16 +433,26 @@ function saveLocal() {
   syncActiveTabBuffer();
   persistTabs();
   try {
-    localStorage.setItem('comfyc-editor-server', $('server').value);
     localStorage.setItem('comfyc-editor-project', $('projectDir').value);
   } catch (e) {}
 }
 function restoreLocal() {
   try {
-    const srv = localStorage.getItem('comfyc-editor-server');
-    if (srv) $('server').value = srv;
     const prj = localStorage.getItem('comfyc-editor-project');
     if (prj) $('projectDir').value = prj;
+  } catch (e) {}
+}
+// ComfyUI のブラウザ用 URL はサーバ側設定 (COMFYUI_PUBLIC_URL) が唯一の信息来源。
+// 旧バージョンが localStorage に保存した値は、内部的な host.docker.internal 等
+// なので上書きしないよう無視する。
+async function loadComfyPublicUrl() {
+  try {
+    const resp = await fetch('/api/comfy-url');
+    const data = await resp.json().catch(() => null);
+    if (data && data.server) {
+      $('server').value = data.server;
+      pollBackend();
+    }
   } catch (e) {}
 }
 // ComfyUI 向けカスタムヘッダ設定 (サーバ側 config.json に永続化、generate と共有)。
@@ -2470,6 +2482,7 @@ renderOutput();
 startBackendPolling();
 logConsole(t('editorGreeting'));
 restoreLocal();
+loadComfyPublicUrl();
 $('projectDir').addEventListener('change', () => { saveLocal(); scheduleCheck(); });
 // サーバ側の既定プロジェクトディレクトリ (--project-dir) を入力欄へ反映する
 // (ローカル保存値がある場合はそちらを優先し、上書きしない)。

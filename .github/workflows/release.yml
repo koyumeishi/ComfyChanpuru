@@ -48,7 +48,7 @@ jobs:
           case "$TAG" in *-*) PRE=true ;; esac
           # The binaries report the workspace package version, so the tag
           # must match it exactly (e.g. bump Cargo.toml + Cargo.lock to
-          # 0.1.0-beta.1 before tagging v0.1.0-beta.1). Fail here, not
+          # 0.1.0-beta.2 before tagging v0.1.0-beta.2). Fail here, not
           # after building both platforms.
           VERSION="$(awk -F'"' '/^\[workspace\.package\]/{f=1;next} f&&/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
           if [ -z "$VERSION" ]; then

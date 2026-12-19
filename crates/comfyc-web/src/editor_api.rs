@@ -117,6 +117,12 @@ pub(crate) fn handle_comfy_headers_post(mut request: Request, state: &State) {
     respond_json(request, 200, json!({"headers": headers}));
 }
 
+/// `GET /api/comfy-url` — ブラウザに露出する ComfyUI URL を返す。
+/// バックエンドが実際に接続する INTERNAL URL は返さない (内部情報)。
+pub(crate) fn handle_comfy_url(request: Request, state: &State) {
+    respond_json(request, 200, json!({"server": state.ext.public_server}));
+}
+
 /// `GET /api/backend?server=<urlencoded>` — ComfyUI バックエンドの死活確認。
 /// エディタのステータスバーが定期的に叩き、接続が切れたら即座に表示へ反映する
 /// (サーバ停止後に "Connected" のまま固まる問題の対策)。応答は常に 200 で
@@ -150,7 +156,7 @@ pub(crate) fn handle_backend_status(request: Request, query: &str, state: &State
         respond_json(request, 200, json!({"connected": false, "error": e}));
         return;
     }
-    let url = format!("{server}/system_stats");
+    let url = format!("{}/system_stats", crate::comfy_upstream(state, &server));
     let headers = comfy_headers_snapshot(state);
     match apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(3)), &headers).call() {
         Ok(_) => respond_json(request, 200, json!({"connected": true, "error": null})),
@@ -243,7 +249,7 @@ pub(crate) fn handle_nodes_sync(mut request: Request, state: &State) {
         respond_json(request, 403, json!({"error": e, "loaded": false}));
         return;
     }
-    let url = format!("{server}/object_info");
+    let url = format!("{}/object_info", crate::comfy_upstream(state, &server));
     let headers = comfy_headers_snapshot(state);
     let resp =
         apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), &headers).call();

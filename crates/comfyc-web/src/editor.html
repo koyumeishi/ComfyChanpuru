@@ -201,8 +201,9 @@ __COMFYC_CSS__
       <div class="settingsLabel" data-i18n="backendComfyui">Backend — ComfyUI</div>
       <div class="settingsRow">
         <label for="server" data-i18n="comfyuiUrl">ComfyUI URL</label>
-        <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+        <input type="text" id="server" value="http://localhost:8188" spellcheck="false">
       </div>
+      <p class="muted settingsHint" data-i18n="publicUrlHint">The address the browser uses (e.g. http://localhost:8188). Set it with COMFYUI_PUBLIC_URL. Backend API calls always use COMFYUI_INTERNAL_URL and never this address.</p>
       <div class="settingsRow">
         <label for="comfyHeaders" data-i18n="comfyuiHeaders">ComfyUI request headers</label>
         <textarea id="comfyHeaders" rows="3" spellcheck="false" placeholder="Authorization: Bearer token"></textarea>
