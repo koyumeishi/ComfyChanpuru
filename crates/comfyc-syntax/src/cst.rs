@@ -396,6 +396,25 @@ pub fn extract_comments(source: &str) -> Vec<CommentSpan> {
     out
 }
 
+/// ソース中の raw string トークン (`r"..."` / `r#"..."#`) を
+/// (開始バイトオフセット, トークン全文) の組で出現順に返す。
+/// 整形器が raw string を原文のまま維持するための参照に使う
+/// (raw string は字句解析で 1 トークンになり、改行もその中に含まれる)。
+pub fn extract_raw_strings(source: &str) -> Vec<(usize, String)> {
+    let (green, _) = parse_cst(source);
+    let root = SyntaxNode::new_root(green);
+    let mut out = Vec::new();
+    for el in root.descendants_with_tokens() {
+        if let rowan::NodeOrToken::Token(tok) = el {
+            if tok.kind() == SyntaxKind::Str && tok.text().starts_with('r') {
+                let range = tok.text_range();
+                out.push((u32::from(range.start()) as usize, tok.text().to_owned()));
+            }
+        }
+    }
+    out
+}
+
 fn interleave(source: &str, tokens: &[Token]) -> Vec<Leaf> {
     let mut leaves: Vec<Leaf> = Vec::new();
     let mut prev_end = 0usize;

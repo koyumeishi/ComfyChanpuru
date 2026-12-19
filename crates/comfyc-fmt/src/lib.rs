@@ -10,6 +10,8 @@
 //! - インデント 4 スペース、`name = value` の間隔統一、カンマ後スペース
 //! - 呼び出しは 1 行 100 文字以内ならインライン、超えるなら引数ごとに改行
 //! - 項目間は空行、`use` 連続は改行のみ。末尾に改行を1つ
+//! - raw string リテラル (`r"..."` / `r#"..."#`) は改行・内容・ハッシュ数を
+//!   含めて原文をそのまま維持する (raw string 以外は通常どおり再エスケープ)
 
 use comfyc_syntax::ast::*;
 use comfyc_syntax::cst::CommentSpan;
@@ -27,7 +29,8 @@ pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
         return Err(diags);
     }
     let mut comments = CommentCursor::new(src);
-    Ok(format_file(&file, &mut comments))
+    let raws = RawStrings::new(src);
+    Ok(format_file(&file, &mut comments, &raws))
 }
 
 /// コメントを出現順に保持し、整形の進行に合わせて消費するカーソル。
@@ -94,6 +97,30 @@ impl CommentCursor {
 const INDENT: usize = 4;
 const MAX_LINE: usize = 100;
 
+/// 原文中の raw string トークン (開始オフセットとトークン全文)。
+/// 整形では raw string の内容を書き替えず、この原文をそのまま出力する。
+struct RawStrings {
+    entries: Vec<(usize, String)>,
+}
+
+impl RawStrings {
+    fn new(source: &str) -> Self {
+        Self {
+            entries: comfyc_syntax::cst::extract_raw_strings(source),
+        }
+    }
+
+    /// `span` に含まれる raw string トークンの原文。
+    /// 式ノードの span は先行 trivia を含むため、一致判定は
+    /// トークン開始位置の包含で行う (式の中の文字列トークンは 1 つだけ)。
+    fn in_span(&self, span: &Span) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(start, _)| *start >= span.start && *start < span.end)
+            .map(|(_, text)| text.as_str())
+    }
+}
+
 fn spaces(n: usize) -> String {
     " ".repeat(n)
 }
@@ -127,7 +154,7 @@ fn stmt_sig_start(stmt: &Stmt) -> usize {
     }
 }
 
-fn format_file(file: &File, comments: &mut CommentCursor) -> String {
+fn format_file(file: &File, comments: &mut CommentCursor, raws: &RawStrings) -> String {
     let mut out = String::new();
     let mut prev_was_use = false;
     for (i, item) in file.items.iter().enumerate() {
@@ -139,7 +166,7 @@ fn format_file(file: &File, comments: &mut CommentCursor) -> String {
             block.push_str(line);
             block.push('\n');
         }
-        let mut text = format_item(item, comments);
+        let mut text = format_item(item, comments, raws);
         // 項目と同じ行の行末コメントは最終行の末尾へ
         if let Some(trailing) = comments.take_trailing(item.span().end) {
             text.push_str("  ");
@@ -171,10 +198,10 @@ fn format_file(file: &File, comments: &mut CommentCursor) -> String {
     out
 }
 
-fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
+fn format_item(item: &Item, comments: &mut CommentCursor, raws: &RawStrings) -> String {
     match item {
         Item::Use(u) => {
-            let mut lines = format_attrs(&u.attrs, 0);
+            let mut lines = format_attrs(&u.attrs, 0, raws);
             let mut s = format!("use {}", u.path.join("."));
             if let Some(alias) = &u.alias {
                 s.push_str(&format!(" as {alias}"));
@@ -183,9 +210,9 @@ fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
             lines.push(s);
             lines.join("\n")
         }
-        Item::Decl(d) => format_decl(d, comments),
+        Item::Decl(d) => format_decl(d, comments, raws),
         Item::Const(c) => {
-            let mut lines = format_attrs(&c.attrs, 0);
+            let mut lines = format_attrs(&c.attrs, 0, raws);
             let mut s = if c.public {
                 "pub const ".to_owned()
             } else {
@@ -195,14 +222,14 @@ fn format_item(item: &Item, comments: &mut CommentCursor) -> String {
             if let Some(t) = &c.ty {
                 s.push_str(&format!(": {}", format_type(t)));
             }
-            s.push_str(&format!(" = {};", fmt_expr(&c.value, 0)));
+            s.push_str(&format!(" = {};", fmt_expr(&c.value, 0, raws)));
             lines.push(s);
             lines.join("\n")
         }
     }
 }
 
-fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
+fn format_attrs(attrs: &[Attr], indent: usize, raws: &RawStrings) -> Vec<String> {
     attrs
         .iter()
         .map(|a| {
@@ -212,7 +239,7 @@ fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
                 let args: Vec<String> = a
                     .args
                     .iter()
-                    .map(|arg| format_arg_inline(arg, indent))
+                    .map(|arg| format_arg_inline(arg, indent, raws))
                     .collect();
                 format!("{}@{}({})", spaces(indent), a.name, args.join(", "))
             }
@@ -220,9 +247,9 @@ fn format_attrs(attrs: &[Attr], indent: usize) -> Vec<String> {
         .collect()
 }
 
-fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
+fn format_decl(d: &Decl, comments: &mut CommentCursor, raws: &RawStrings) -> String {
     let mut out = String::new();
-    for line in format_attrs(&d.attrs, 0) {
+    for line in format_attrs(&d.attrs, 0, raws) {
         out.push_str(&line);
         out.push('\n');
     }
@@ -239,7 +266,7 @@ fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
         Some(t) => format!(" -> {}", format_type(t)),
         None => String::new(),
     };
-    let params_inline: Vec<String> = d.params.iter().map(|p| format_param(p, 0)).collect();
+    let params_inline: Vec<String> = d.params.iter().map(|p| format_param(p, 0, raws)).collect();
     let inline_header = format!("{header_prefix}({}){ret}", params_inline.join(", "));
     if inline_header.chars().count() + 2 <= MAX_LINE {
         out.push_str(&inline_header);
@@ -254,7 +281,7 @@ fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
                 out.push_str(&line);
             }
             out.push('\n');
-            out.push_str(&format_param(p, INDENT));
+            out.push_str(&format_param(p, INDENT, raws));
             out.push(',');
         }
         out.push('\n');
@@ -278,7 +305,7 @@ fn format_decl(d: &Decl, comments: &mut CommentCursor) -> String {
         return out;
     }
     out.push_str(" {\n");
-    for line in format_block_lines(&d.body, INDENT, d.span.end, comments) {
+    for line in format_block_lines(&d.body, INDENT, d.span.end, comments, raws) {
         out.push_str(&line);
         out.push('\n');
     }
@@ -290,24 +317,24 @@ fn block_is_empty(b: &Block) -> bool {
     b.stmts.is_empty() && b.trailing.is_none()
 }
 
-fn format_attr_inline(a: &Attr, indent: usize) -> String {
+fn format_attr_inline(a: &Attr, indent: usize, raws: &RawStrings) -> String {
     if a.args.is_empty() {
         format!("@{}", a.name)
     } else {
         let args: Vec<String> = a
             .args
             .iter()
-            .map(|arg| format_arg_inline(arg, indent))
+            .map(|arg| format_arg_inline(arg, indent, raws))
             .collect();
         format!("@{}({})", a.name, args.join(", "))
     }
 }
 
-fn format_param(p: &Param, indent: usize) -> String {
+fn format_param(p: &Param, indent: usize, raws: &RawStrings) -> String {
     let attrs = p
         .attrs
         .iter()
-        .map(|a| format_attr_inline(a, indent))
+        .map(|a| format_attr_inline(a, indent, raws))
         .collect::<Vec<_>>()
         .join(" ");
     let mut s = format!(
@@ -317,7 +344,7 @@ fn format_param(p: &Param, indent: usize) -> String {
     );
     s.push_str(&format!("{}: {}", p.name, format_type(&p.ty)));
     if let Some(def) = &p.default {
-        s.push_str(&format!(" = {}", fmt_expr(def, indent)));
+        s.push_str(&format!(" = {}", fmt_expr(def, indent, raws)));
     }
     s
 }
@@ -329,23 +356,34 @@ fn format_block_lines(
     indent: usize,
     block_end: usize,
     comments: &mut CommentCursor,
+    raws: &RawStrings,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for stmt in &block.stmts {
         comments.take_leading(stmt_sig_start(stmt), indent, &mut lines);
-        format_stmt(stmt, indent, comments, &mut lines);
+        format_stmt(stmt, indent, comments, raws, &mut lines);
     }
     if let Some(trailing) = &block.trailing {
         comments.take_leading(trailing.span.start, indent, &mut lines);
-        lines.push(format!("{}{}", spaces(indent), fmt_expr(trailing, indent)));
+        lines.push(format!(
+            "{}{}",
+            spaces(indent),
+            fmt_expr(trailing, indent, raws)
+        ));
         comments.append_trailing(&mut lines, trailing.span.end);
     }
     comments.take_leading(block_end, indent, &mut lines);
     lines
 }
 
-fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: &mut Vec<String>) {
-    for line in format_attrs(&stmt.attrs, indent) {
+fn format_stmt(
+    stmt: &Stmt,
+    indent: usize,
+    comments: &mut CommentCursor,
+    raws: &RawStrings,
+    lines: &mut Vec<String>,
+) {
+    for line in format_attrs(&stmt.attrs, indent, raws) {
         lines.push(line);
     }
     let pad = spaces(indent);
@@ -363,29 +401,36 @@ fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: 
                     lines.push(format!(
                         "{pad}{decl} {name}: {} = {};",
                         format_type(t),
-                        fmt_expr(value, indent)
+                        fmt_expr(value, indent, raws)
                     ));
                 }
                 None => {
-                    lines.push(format!("{pad}{decl} {name} = {};", fmt_expr(value, indent)));
+                    lines.push(format!(
+                        "{pad}{decl} {name} = {};",
+                        fmt_expr(value, indent, raws)
+                    ));
                 }
             }
         }
         StmtKind::Assign { name, value, .. } => {
-            lines.push(format!("{pad}{name} = {};", fmt_expr(value, indent)));
+            lines.push(format!("{pad}{name} = {};", fmt_expr(value, indent, raws)));
         }
         StmtKind::Expr(e) => {
-            lines.push(format!("{pad}{};", fmt_expr(e, indent)));
+            lines.push(format!("{pad}{};", fmt_expr(e, indent, raws)));
         }
         StmtKind::For {
             var, iter, body, ..
         } => {
-            let header = format!("{pad}for {var} in {} {{", fmt_expr(iter, indent));
+            let header = format!("{pad}for {var} in {} {{", fmt_expr(iter, indent, raws));
             if block_is_empty(body) && !comments.has_pending_before(stmt.span.end) {
-                lines.push(format!("{pad}for {var} in {} {{}}", fmt_expr(iter, indent)));
+                lines.push(format!(
+                    "{pad}for {var} in {} {{}}",
+                    fmt_expr(iter, indent, raws)
+                ));
             } else {
                 lines.push(header);
-                for line in format_block_lines(body, indent + INDENT, stmt.span.end, comments) {
+                for line in format_block_lines(body, indent + INDENT, stmt.span.end, comments, raws)
+                {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
@@ -405,6 +450,7 @@ fn format_stmt(stmt: &Stmt, indent: usize, comments: &mut CommentCursor, lines: 
                 "if",
                 stmt.span.end,
                 comments,
+                raws,
             );
         }
     }
@@ -440,9 +486,10 @@ fn format_if(
     keyword: &str,
     stmt_end: usize,
     comments: &mut CommentCursor,
+    raws: &RawStrings,
 ) {
     let pad = spaces(indent);
-    let cond_s = fmt_expr(cond, indent);
+    let cond_s = fmt_expr(cond, indent, raws);
     if block_is_empty(then_block) && else_block.is_none() && !comments.has_pending_before(stmt_end)
     {
         lines.push(format!("{pad}{keyword} {cond_s} {{}}"));
@@ -454,7 +501,7 @@ fn format_if(
         Some(eb) => block_content_start(eb, stmt_end),
         None => stmt_end,
     };
-    for line in format_block_lines(then_block, indent + INDENT, then_bound, comments) {
+    for line in format_block_lines(then_block, indent + INDENT, then_bound, comments, raws) {
         lines.push(line);
     }
     match else_block {
@@ -478,6 +525,7 @@ fn format_if(
                         "else if",
                         eb.stmts[0].span.end,
                         comments,
+                        raws,
                     );
                     // sub の先頭行は "pad + else if ..." 形式。"} else if" に繋ぐ
                     let first = sub.remove(0);
@@ -491,7 +539,7 @@ fn format_if(
                 lines.push(format!("{pad}}} else {{}}"));
             } else {
                 lines.push(format!("{pad}}} else {{"));
-                for line in format_block_lines(eb, indent + INDENT, stmt_end, comments) {
+                for line in format_block_lines(eb, indent + INDENT, stmt_end, comments, raws) {
                     lines.push(line);
                 }
                 lines.push(format!("{pad}}}"));
@@ -500,23 +548,27 @@ fn format_if(
     }
 }
 
-fn format_arg_inline(arg: &Arg, indent: usize) -> String {
+fn format_arg_inline(arg: &Arg, indent: usize, raws: &RawStrings) -> String {
     match &arg.name {
-        Some(name) => format!("{name} = {}", fmt_expr(&arg.value, indent)),
-        None => fmt_expr(&arg.value, indent),
+        Some(name) => format!("{name} = {}", fmt_expr(&arg.value, indent, raws)),
+        None => fmt_expr(&arg.value, indent, raws),
     }
 }
 
 /// 式中のブロックをコメントなしでレンダリングする (式内部のコメントは
 /// 既存の呼び出し引数と同様に扱い、次文の手前へ寄せる)。
-fn fmt_block_pure_lines(block: &Block, indent: usize) -> Vec<String> {
+fn fmt_block_pure_lines(block: &Block, indent: usize, raws: &RawStrings) -> Vec<String> {
     let mut dummy = CommentCursor::new("");
     let mut lines = Vec::new();
     for stmt in &block.stmts {
-        format_stmt(stmt, indent, &mut dummy, &mut lines);
+        format_stmt(stmt, indent, &mut dummy, raws, &mut lines);
     }
     if let Some(trailing) = &block.trailing {
-        lines.push(format!("{}{}", spaces(indent), fmt_expr(trailing, indent)));
+        lines.push(format!(
+            "{}{}",
+            spaces(indent),
+            fmt_expr(trailing, indent, raws)
+        ));
     }
     lines
 }
@@ -524,14 +576,20 @@ fn fmt_block_pure_lines(block: &Block, indent: usize) -> Vec<String> {
 /// `if` 式を複数行でレンダリングする。1 行目は呼び出し側の位置に置かれ、
 /// 枝の中身は一段深く、閉じ括弧は `indent` に寄せる。
 /// `else if` 連鎖は平坦化する。
-fn fmt_if_expr(cond: &Expr, then_block: &Block, else_block: &Block, indent: usize) -> String {
+fn fmt_if_expr(
+    cond: &Expr,
+    then_block: &Block,
+    else_block: &Block,
+    indent: usize,
+    raws: &RawStrings,
+) -> String {
     let pad = spaces(indent);
-    let cond_s = fmt_expr(cond, indent);
+    let cond_s = fmt_expr(cond, indent, raws);
     let mut out = if block_is_empty(then_block) {
         format!("if {cond_s} {{}}")
     } else {
         let mut s = format!("if {cond_s} {{\n");
-        for line in fmt_block_pure_lines(then_block, indent + INDENT) {
+        for line in fmt_block_pure_lines(then_block, indent + INDENT, raws) {
             s.push_str(&line);
             s.push('\n');
         }
@@ -553,14 +611,14 @@ fn fmt_if_expr(cond: &Expr, then_block: &Block, else_block: &Block, indent: usiz
     };
     if let Some((c2, t2, e2)) = else_if {
         out.push_str(" else ");
-        out.push_str(&fmt_if_expr(c2, t2, e2, indent));
+        out.push_str(&fmt_if_expr(c2, t2, e2, indent, raws));
         return out;
     }
     if block_is_empty(else_block) {
         out.push_str(" else {}");
     } else {
         out.push_str(" else {\n");
-        for line in fmt_block_pure_lines(else_block, indent + INDENT) {
+        for line in fmt_block_pure_lines(else_block, indent + INDENT, raws) {
             out.push_str(&line);
             out.push('\n');
         }
@@ -570,21 +628,31 @@ fn fmt_if_expr(cond: &Expr, then_block: &Block, else_block: &Block, indent: usiz
     out
 }
 
-fn fmt_expr(expr: &Expr, indent: usize) -> String {
+fn fmt_expr(expr: &Expr, indent: usize, raws: &RawStrings) -> String {
     match &expr.kind {
         ExprKind::Int(v) => v.to_string(),
         ExprKind::Float(v) => fmt_float_literal(*v),
-        ExprKind::Str(s) => quote_string(s),
+        // raw string は原文をそのまま維持する (改行を `\n` に潰さない)。
+        ExprKind::Str(s) => match raws.in_span(&expr.span) {
+            Some(verbatim) => verbatim.to_owned(),
+            None => quote_string(s),
+        },
         ExprKind::FString(raw) => format!("f\"{}\"", escape_fstring(raw)),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Field { base, name, .. } => {
-            format!("{}.{}", fmt_operand(base, indent, 8, Side::Left), name)
+            format!(
+                "{}.{}",
+                fmt_operand(base, indent, 8, Side::Left, raws),
+                name
+            )
         }
         ExprKind::Call { callee, args } => {
-            let callee_s = fmt_operand_top(callee, indent);
-            let inline_args: Vec<String> =
-                args.iter().map(|a| format_arg_inline(a, indent)).collect();
+            let callee_s = fmt_operand_top(callee, indent, raws);
+            let inline_args: Vec<String> = args
+                .iter()
+                .map(|a| format_arg_inline(a, indent, raws))
+                .collect();
             let inline = format!("{}({})", callee_s, inline_args.join(", "));
             let line_len = indent + inline.chars().count();
             if line_len <= MAX_LINE && !inline.contains('\n') {
@@ -594,7 +662,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 for a in args {
                     s.push('\n');
                     s.push_str(&spaces(indent + INDENT));
-                    s.push_str(&format_arg_inline(a, indent + INDENT));
+                    s.push_str(&format_arg_inline(a, indent + INDENT, raws));
                     s.push(',');
                 }
                 s.push('\n');
@@ -604,7 +672,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
             }
         }
         ExprKind::List(items) => {
-            let parts: Vec<String> = items.iter().map(|e| fmt_expr(e, indent)).collect();
+            let parts: Vec<String> = items.iter().map(|e| fmt_expr(e, indent, raws)).collect();
             let inline = format!("[{}]", parts.join(", "));
             if indent + inline.chars().count() <= MAX_LINE && !inline.contains('\n') {
                 inline
@@ -614,7 +682,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 for e in items {
                     s.push('\n');
                     s.push_str(&spaces(indent + INDENT));
-                    s.push_str(&fmt_expr(e, indent + INDENT));
+                    s.push_str(&fmt_expr(e, indent + INDENT, raws));
                     s.push(',');
                 }
                 s.push('\n');
@@ -626,7 +694,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
         ExprKind::Record(fields) => {
             let parts: Vec<String> = fields
                 .iter()
-                .map(|(name, _, value)| format!("{name}: {}", fmt_expr(value, indent)))
+                .map(|(name, _, value)| format!("{name}: {}", fmt_expr(value, indent, raws)))
                 .collect();
             let inline = format!("{{{}}}", parts.join(", "));
             if indent + inline.chars().count() <= MAX_LINE && !inline.contains('\n') {
@@ -636,7 +704,10 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 for (name, _, value) in fields {
                     s.push('\n');
                     s.push_str(&spaces(indent + INDENT));
-                    s.push_str(&format!("{name}: {},", fmt_expr(value, indent + INDENT)));
+                    s.push_str(&format!(
+                        "{name}: {},",
+                        fmt_expr(value, indent + INDENT, raws)
+                    ));
                 }
                 s.push('\n');
                 s.push_str(&spaces(indent));
@@ -645,7 +716,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
             }
         }
         ExprKind::Tuple(items) => {
-            let parts: Vec<String> = items.iter().map(|e| fmt_expr(e, indent)).collect();
+            let parts: Vec<String> = items.iter().map(|e| fmt_expr(e, indent, raws)).collect();
             // 1要素タプルは末尾カンマが無いと括弧に戻るため必ず付ける。
             let suffix = if items.len() == 1 { "," } else { "" };
             let inline = format!("({}{suffix})", parts.join(", "));
@@ -656,7 +727,7 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
                 for e in items {
                     s.push('\n');
                     s.push_str(&spaces(indent + INDENT));
-                    s.push_str(&fmt_expr(e, indent + INDENT));
+                    s.push_str(&fmt_expr(e, indent + INDENT, raws));
                     s.push(',');
                 }
                 s.push('\n');
@@ -668,8 +739,8 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
         ExprKind::Index { base, index } => {
             format!(
                 "{}[{}]",
-                fmt_operand(base, indent, 8, Side::Left),
-                fmt_expr(index, indent)
+                fmt_operand(base, indent, 8, Side::Left, raws),
+                fmt_expr(index, indent, raws)
             )
         }
         ExprKind::Range {
@@ -680,12 +751,12 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
             let op = if *inclusive { "..=" } else { ".." };
             format!(
                 "{} {op} {}",
-                fmt_operand(start, indent, 8, Side::Left),
-                fmt_operand(end, indent, 8, Side::Right)
+                fmt_operand(start, indent, 8, Side::Left, raws),
+                fmt_operand(end, indent, 8, Side::Right, raws)
             )
         }
         ExprKind::Unary { op, expr: inner } => {
-            let inner_s = fmt_operand(inner, indent, 7, Side::Left);
+            let inner_s = fmt_operand(inner, indent, 7, Side::Left, raws);
             match op {
                 UnOp::Neg => format!("-{inner_s}"),
                 UnOp::Not => format!("!{inner_s}"),
@@ -695,11 +766,11 @@ fn fmt_expr(expr: &Expr, indent: usize) -> String {
             cond,
             then_block,
             else_block,
-        } => fmt_if_expr(cond, then_block, else_block, indent),
+        } => fmt_if_expr(cond, then_block, else_block, indent, raws),
         ExprKind::Binary { op, lhs, rhs } => {
             let prec = binop_prec(*op);
-            let l = fmt_operand(lhs, indent, prec, Side::Left);
-            let r = fmt_operand(rhs, indent, prec, Side::Right);
+            let l = fmt_operand(lhs, indent, prec, Side::Left, raws);
+            let r = fmt_operand(rhs, indent, prec, Side::Right, raws);
             format!("{l} {} {r}", binop_str(*op))
         }
     }
@@ -711,13 +782,19 @@ enum Side {
     Right,
 }
 
-fn fmt_operand_top(expr: &Expr, indent: usize) -> String {
+fn fmt_operand_top(expr: &Expr, indent: usize, raws: &RawStrings) -> String {
     // 呼び出し対象は原子式のはず。変則形でもそのまま出す。
-    fmt_expr(expr, indent)
+    fmt_expr(expr, indent, raws)
 }
 
-fn fmt_operand(expr: &Expr, indent: usize, parent_prec: u8, side: Side) -> String {
-    let s = fmt_expr(expr, indent);
+fn fmt_operand(
+    expr: &Expr,
+    indent: usize,
+    parent_prec: u8,
+    side: Side,
+    raws: &RawStrings,
+) -> String {
+    let s = fmt_expr(expr, indent, raws);
     if needs_paren(&expr.kind, parent_prec, side) {
         format!("({s})")
     } else {

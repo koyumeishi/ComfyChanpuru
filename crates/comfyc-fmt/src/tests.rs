@@ -349,3 +349,63 @@ fn syntax_error_is_returned() {
     let err = format_source("pub graph g( { ");
     assert!(err.is_err());
 }
+
+#[test]
+fn raw_string_literal_keeps_multiline_form() {
+    // raw string (GLSL シェーダ等の複数行リテラル) は `\n` に潰されず
+    // 原文の行構造・内容ごと維持される。
+    let src = r##"use comfy.nodes as n;
+
+pub graph g() -> str {
+    let s = r#"precision highp float;
+void main() {
+    gl_FragColor = vec4(1.0);
+}"#;
+    s
+}
+"##;
+    let expected = src;
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "raw string must stay verbatim");
+}
+
+#[test]
+fn raw_string_keeps_hash_count_and_single_line_form() {
+    // `"#` を含む内容にはハッシュ 2 個が必要。ハッシュ数も原文のまま維持する。
+    // 1 行の raw string も raw のまま (通常文字列には戻さない)。
+    let src = r###"pub graph g() -> str {
+    let a = r##"x"#y"##;
+    let b = r"z";
+    a
+}
+"###;
+    let expected = src;
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "raw string must stay verbatim");
+}
+
+#[test]
+fn regular_string_with_newline_escape_stays_escaped() {
+    // raw string でない通常文字列の `\n` は従来どおりエスケープのまま。
+    let src = "pub graph g() -> str {\n    let s = \"a\\nb\";\n    s\n}\n";
+    let expected = src;
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
+}
+
+#[test]
+fn raw_string_argument_wraps_call_and_keeps_lines() {
+    // raw string を含む呼び出しは折り返し形式になり、引数の raw string は維持される。
+    let src = r##"pub graph g() -> Image {
+    let out = n.GLSLShader(
+        fragment_shader = r#"void main() {
+    gl_FragColor = vec4(1.0);
+}"#,
+    );
+    out
+}
+"##;
+    let expected = src;
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "raw string must stay verbatim");
+}
