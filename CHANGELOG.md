@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Formatter** (`comfyc fmt` / LSP / Web): raw string literals (`r"..."`,
+  `r#"..."#`) are now preserved verbatim — newlines, content, and hash
+  count stay as written instead of being collapsed into a single escaped
+  line.
 - **Compile**: constant lists passed to `COMFY_AUTOGROW_V3` inputs whose
   element is `forceInput` are lowered to `PrimitiveFloat`/`PrimitiveInt`/
   `PrimitiveString`/`PrimitiveBoolean` nodes linked to the expanded rows —
