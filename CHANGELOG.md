@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Compile**: constant lists passed to `COMFY_AUTOGROW_V3` inputs whose
+  element is `forceInput` are lowered to `PrimitiveFloat`/`PrimitiveInt`/
+  `PrimitiveString`/`PrimitiveBoolean` nodes linked to the expanded rows —
+  the same shape real ComfyUI workflows (e.g. GLSLShader float sliders)
+  use.
 - **Agent conversion guide** (`docs/en|ja/agent/convert-workflow.md`): when
   object_info is unavailable, infer node classes (including custom-node
   classes absent from the schema) from the shape and values of inputs instead

@@ -8,6 +8,8 @@ cargo test --workspace
 cargo fmt --check --all
 ```
 
+> **⚠️ Formatting requirement**: All code must be formatted with `cargo fmt --all` before committing. The CI will automatically reject PRs that fail the format check.
+
 Requirements: a current stable Rust toolchain (see `rust-toolchain` in CI
 workflows; no `rust-toolchain.toml` is pinned yet) and, optionally, a
 ComfyUI server for `run` / `nodes sync` (tests use fixtures/mocks and do
