@@ -171,14 +171,19 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # または .env に書く
 docker compose up -d
 ```
 
-`compose.yaml` は beta の正確なタグ (`0.1.0-beta.1`。`v0.1.0-beta.1` タグの
+`compose.yaml` は beta の正確なタグ (`0.1.0-beta.2`。`v0.1.0-beta.2` タグの
 push 時に公開される。`latest` は main ブランチを
 追う浮動タグでありリリースではない) を使い、
 `/data/comfyc` に名前付きボリュームをマウントし、ポートを
-`127.0.0.1:8765` (ホスト側 loopback) へ公開し、`COMFYC_COMFY_SERVER` を
-`host.docker.internal:8188` (ホスト上の ComfyUI。ComfyUI 自体は
-GPU とモデルが必要なためここではコンテナ化しない) に向ける。
-各ディレクトリは `COMFYC_*_DIR` 環境変数で上書きできる。recipe はイメージ
+`127.0.0.1:8765` (ホスト側 loopback) へ公開する。ComfyUI 自体は
+GPU とモデルが必要なためここではコンテナ化しないため、アドレスを2つ設定する:
+`COMFYUI_INTERNAL_URL` はコンテナから ComfyUI API を叩く先
+(`host.docker.internal:8188`、`extra_hosts` 経由) で、
+`COMFYUI_PUBLIC_URL` はブラウザに見せるアドレス
+(`localhost:8188`。Settings の入力欄と "Open ComfyUI" リンクに使う)。
+ブラウザからは `host.docker.internal` に到達できないため、両者を分けることで
+どちらも動作する。レガシーの `COMFYC_COMFY_SERVER` も internal URL の別名として
+受け付ける。各ディレクトリは `COMFYC_*_DIR` 環境変数で上書きできる。recipe はイメージ
 同梱のものをそのまま使う。自分のツリーを使う場合は `/app/recipes` に
 読み取り専用で重ねる (`compose.yaml` のコメント行参照。`docker compose up`
 前にパスが存在する必要がある)。
@@ -195,7 +200,8 @@ loopback 以外のホスト名で UI にアクセスする場合は
 docker build -f Dockerfile -t comfy-chanpuru-web:dev .
 docker run --rm -p 127.0.0.1:8765:8765 \
   -e COMFYC_API_TOKEN=change-me \
-  -e COMFYC_COMFY_SERVER=http://host.docker.internal:8188 \
+  -e COMFYUI_INTERNAL_URL=http://host.docker.internal:8188 \
+  -e COMFYUI_PUBLIC_URL=http://localhost:8188 \
   --add-host host.docker.internal:host-gateway \
   -v comfy-data:/data/comfyc comfy-chanpuru-web:dev
 ```

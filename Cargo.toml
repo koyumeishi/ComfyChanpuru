@@ -18,10 +18,10 @@ members = [
 ]
 
 [workspace.package]
-# Beta 1. Tag must match exactly: v0.1.0-beta.1 (enforced in release.yml).
+# Beta 2. Tag must match exactly: v0.1.0-beta.2 (enforced in release.yml).
 # NOTE: comfyc-emit's COMFYC_VERSION ("0.1.0") is the recipe/workflow
 # artifact *format* version and intentionally does not track this.
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/koyumeishi/ComfyChanpuru"

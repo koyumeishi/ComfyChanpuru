@@ -2196,3 +2196,46 @@ fn app_restrict_fs_denies_non_allowlisted_server() {
 
     app.stop();
 }
+
+/// ComfyUI の URL は2つに分かれる: ブラウザに見せる PUBLIC と、
+/// バックエンドが API を叩く INTERNAL。`/api/comfy-url` は PUBLIC のみ返し、
+/// ブラウザが PUBLIC を渡しても上流接続は INTERNAL へ向かう。
+#[test]
+fn app_comfy_internal_public_url_split() {
+    let data_dir = unique_data_dir();
+    let comfy = spawn_mock_comfyui();
+    let public = "http://public.invalid:8188";
+    let mut app = App::spawn_inner(
+        &data_dir,
+        &[
+            "--comfy-server".to_owned(),
+            comfy.clone(),
+            "--comfy-public-url".to_owned(),
+            public.to_owned(),
+        ],
+    );
+
+    // ブラウザ向け設定には PUBLIC だけが見え、INTERNAL は漏れない。
+    let resp = app.get("/api/comfy-url");
+    assert!(resp.contains("200"), "comfy-url response: {resp}");
+    let body = json_body(&resp);
+    assert!(
+        body.contains("\"server\":\"http://public.invalid:8188\""),
+        "comfy-url must expose the public URL: {body}"
+    );
+    assert!(
+        !body.contains(&comfy),
+        "comfy-url must not expose the internal URL: {body}"
+    );
+
+    // ブラウザが PUBLIC を渡しても、実際の接続先は INTERNAL (モック) なので
+    // 到達可能と判定される。
+    let resp = app.get("/api/backend?server=http%3A%2F%2Fpublic.invalid%3A8188");
+    assert!(resp.contains("200"), "backend response: {resp}");
+    assert!(
+        json_body(&resp).contains("\"connected\":true"),
+        "public URL must be routed to the internal ComfyUI: {resp}"
+    );
+
+    app.stop();
+}

@@ -32,8 +32,9 @@ __COMFYC_CSS__
       <div class="genSettingsLabel" data-i18n="backendComfyui">Backend — ComfyUI</div>
       <div class="genSettingsRow">
         <label for="server" data-i18n="comfyuiServerUrl">ComfyUI server URL</label>
-        <input type="text" id="server" value="http://127.0.0.1:8188" spellcheck="false">
+        <input type="text" id="server" value="http://localhost:8188" spellcheck="false">
       </div>
+      <p class="muted genSettingsHint" data-i18n="publicUrlHint">The address the browser uses (e.g. http://localhost:8188). Set it with COMFYUI_PUBLIC_URL. Backend API calls always use COMFYUI_INTERNAL_URL and never this address.</p>
       <div class="genSettingsRow">
         <label for="persistUpload" data-i18n="uploadedImage">Uploaded image</label>
         <label><input type="checkbox" id="persistUpload"> <span data-i18n="persistUploadHint">Persist to the ComfyUI input folder</span></label>

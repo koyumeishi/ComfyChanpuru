@@ -4,10 +4,12 @@
 #   docker compose up -d
 #   open http://127.0.0.1:8765/
 #
-# ComfyUI itself is NOT containerized here (it needs your GPU/models);
-# point COMFYC_COMFY_SERVER at your existing ComfyUI. On Windows/macOS
-# host.docker.internal reaches the host; on Linux the extra_hosts entry
-# below does the same via host-gateway.
+# ComfyUI itself is NOT containerized here (it needs your GPU/models).
+# COMFYUI_INTERNAL_URL is where the container reaches ComfyUI (the API calls):
+# on Windows/macOS host.docker.internal reaches the host; on Linux the
+# extra_hosts entry below does the same via host-gateway.
+# COMFYUI_PUBLIC_URL is the address exposed to the browser (Settings /
+# "Open ComfyUI"), which must be reachable from the host, e.g. localhost.
 #
 # All app state (config, generate store, projects, inputs, outputs) lives
 # in the comfy-data volume (COMFYC_USER_DIR=/data/comfyc). Override any
@@ -17,7 +19,7 @@ services:
   comfy-chanpuru-web:
     # Pinned to the beta release (no floating tag: `latest` tracks the
     # main branch, not releases — see container.yml metadata rules).
-    image: ghcr.io/koyumeishi/comfy-chanpuru-web:0.1.0-beta.1
+    image: ghcr.io/koyumeishi/comfy-chanpuru-web:0.1.0-beta.2
     # Local/source build alternatives:
     # build:
     #   context: .
@@ -34,7 +36,10 @@ services:
       # start without a token (fail-closed). Set it in .env or the shell.
       COMFYC_API_TOKEN: ${COMFYC_API_TOKEN:?COMFYC_API_TOKEN is required — set it in .env or your shell}
       COMFYC_USER_DIR: /data/comfyc
-      COMFYC_COMFY_SERVER: ${COMFYC_COMFY_SERVER:-http://host.docker.internal:8188}
+      # Legacy COMFYC_COMFY_SERVER is still read by the app when no
+      # COMFYUI_INTERNAL_URL is set (e.g. docker run without compose).
+      COMFYUI_INTERNAL_URL: ${COMFYUI_INTERNAL_URL:-http://host.docker.internal:8188}
+      COMFYUI_PUBLIC_URL: ${COMFYUI_PUBLIC_URL:-http://localhost:8188}
       TZ: ${TZ:-UTC}
     extra_hosts:
       - "host.docker.internal:host-gateway"

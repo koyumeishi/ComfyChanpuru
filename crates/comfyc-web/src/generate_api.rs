@@ -33,7 +33,12 @@ pub(crate) fn invalidate_object_info(server: &str) {
 }
 
 /// キャッシュ付きで `/object_info` を取得する。失敗時はメッセージを返す。
-fn fetch_object_info_cached(server: &str, headers: &[(String, String)]) -> Result<Value, String> {
+fn fetch_object_info_cached(
+    server: &str,
+    upstream: &str,
+    headers: &[(String, String)],
+) -> Result<Value, String> {
+    // キャッシュはブラウザが渡す URL 単位。上流への接続には常に INTERNAL URL を使う。
     let key = server.trim_end_matches('/').to_owned();
     if let Ok(cache) = object_info_cache().lock() {
         if let Some((at, value)) = cache.get(&key) {
@@ -42,7 +47,7 @@ fn fetch_object_info_cached(server: &str, headers: &[(String, String)]) -> Resul
             }
         }
     }
-    let url = format!("{key}/object_info");
+    let url = format!("{}/object_info", upstream.trim_end_matches('/'));
     let resp =
         apply_upstream_headers(ureq::get(&url).timeout(Duration::from_secs(30)), headers).call();
     let value: Value = match resp {
@@ -415,13 +420,14 @@ pub(crate) fn handle_input_files(request: Request, query: &str, state: &State) {
         return;
     }
     let headers = comfy_headers_snapshot(state);
-    let value = match fetch_object_info_cached(&server, &headers) {
-        Ok(v) => v,
-        Err(e) => {
-            respond_json(request, 502, json!({"error": e}));
-            return;
-        }
-    };
+    let value =
+        match fetch_object_info_cached(&server, &crate::comfy_upstream(state, &server), &headers) {
+            Ok(v) => v,
+            Err(e) => {
+                respond_json(request, 502, json!({"error": e}));
+                return;
+            }
+        };
     let kind_raw = params.get("kind").map(|s| s.as_str()).unwrap_or("image");
     let kind = if matches!(kind_raw, "image" | "audio" | "video" | "all") {
         kind_raw
@@ -679,13 +685,14 @@ pub(crate) fn handle_combo_options(request: Request, query: &str, state: &State)
         return;
     }
     let headers = comfy_headers_snapshot(state);
-    let value = match fetch_object_info_cached(&server, &headers) {
-        Ok(v) => v,
-        Err(e) => {
-            respond_json(request, 502, json!({"error": e}));
-            return;
-        }
-    };
+    let value =
+        match fetch_object_info_cached(&server, &crate::comfy_upstream(state, &server), &headers) {
+            Ok(v) => v,
+            Err(e) => {
+                respond_json(request, 502, json!({"error": e}));
+                return;
+            }
+        };
     let options = combo_options_from_object_info(&value, &class, &input);
     respond_json(
         request,

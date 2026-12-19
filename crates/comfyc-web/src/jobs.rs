@@ -134,10 +134,13 @@ pub(crate) fn spawn_run_job(
         .lock()
         .unwrap()
         .insert(job_id.clone(), job.clone());
+    // ブラウザからは PUBLIC URL が渡るが、ComfyUI への接続は INTERNAL URL を使う。
+    let upstream = crate::comfy_upstream(state, &server);
     std::thread::spawn(move || {
         run_job(
             job,
             server,
+            upstream,
             prompt,
             Duration::from_secs(timeout_secs),
             history_ctx,
@@ -219,13 +222,16 @@ pub(crate) fn set_job<F: FnOnce(&mut Job)>(job: &Arc<Mutex<Job>>, f: F) {
 
 pub(crate) fn run_job(
     job: Arc<Mutex<Job>>,
+    // ブラウザに見せる URL (job / history に記録する PUBLIC URL)。
     server: String,
+    // ComfyUI への実際の接続先 (INTERNAL URL、または許可済みの別サーバ)。
+    upstream: String,
     prompt: Value,
     timeout: Duration,
     history_ctx: Option<HistoryCtx>,
     headers: Vec<(String, String)>,
 ) {
-    let client = comfyc_client::Client::new_with_headers(server.clone(), headers);
+    let client = comfyc_client::Client::new_with_headers(upstream, headers);
     let progress_job = job.clone();
     let result = client.submit_and_wait_with_progress(&prompt, timeout, &mut |ev| {
         let mut j = progress_job.lock().unwrap();

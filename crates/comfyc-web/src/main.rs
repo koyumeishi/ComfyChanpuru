@@ -103,11 +103,18 @@ struct Args {
     /// 省略時は `$COMFYC_RECIPE_DIR`、無ければ `./recipes` (design/03 §4.1)。
     #[arg(long = "recipe-dir")]
     recipe_dir: Vec<PathBuf>,
-    /// 外部 API (`/api/ext/v1/*`, design/11) の固定 ComfyUI サーバ。
-    /// 省略時は `$COMFYC_COMFY_SERVER`、無ければ `http://127.0.0.1:8188`。
+    /// ComfyUI へ API を投げるときのバックエンド専用 URL。
+    /// 省略時は `$COMFYUI_INTERNAL_URL`、無ければレガシーの
+    /// `$COMFYC_COMFY_SERVER`、それも無ければ `http://127.0.0.1:8188`。
+    /// 外部 API (`/api/ext/v1/*`, design/11) の固定上流でもあり、
     /// リクエスト側の server 指定はこの値か `--allow-server` 一致時のみ受理する。
     #[arg(long = "comfy-server")]
     comfy_server: Option<String>,
+    /// ブラウザに露出する ComfyUI の URL (Web UI の入力欄・"Open ComfyUI" リンク用)。
+    /// 省略時は `$COMFYUI_PUBLIC_URL`、無ければ `http://localhost:8188`。
+    /// バックエンドはこの値を ComfyUI への API 呼び出しには使わない。
+    #[arg(long = "comfy-public-url")]
+    comfy_public_url: Option<String>,
     /// 外部 API でリクエスト側から指定を許可する ComfyUI サーバ (完全一致、複数指定可)。
     /// 省略時は `$COMFYC_ALLOW_SERVER` (OS 区切り)。
     #[arg(long = "allow-server")]
@@ -513,7 +520,7 @@ pub(crate) fn current_policy(state: &State) -> comfyc_dirs::AccessPolicy {
         extra_read.push(d.clone());
     }
     drop(settings);
-    let mut servers = vec![state.ext.server.clone()];
+    let mut servers = vec![state.ext.server.clone(), state.ext.public_server.clone()];
     servers.extend(state.ext.allow_servers.iter().cloned());
     comfyc_dirs::AccessPolicy::from_dirs(&dirs, &extra_read, &[], &servers)
 }
@@ -557,7 +564,14 @@ fn maybe_mxc_wrap(args: &Args, dirs: &comfyc_dirs::Dirs) {
         let mut servers: Vec<String> = Vec::new();
         if let Some(s) = &args.comfy_server {
             servers.push(s.clone());
+        } else if let Some(s) = ext_api::env_nonempty("COMFYUI_INTERNAL_URL") {
+            servers.push(s);
         } else if let Some(s) = ext_api::env_nonempty("COMFYC_COMFY_SERVER") {
+            servers.push(s);
+        }
+        if let Some(s) = &args.comfy_public_url {
+            servers.push(s.clone());
+        } else if let Some(s) = ext_api::env_nonempty("COMFYUI_PUBLIC_URL") {
             servers.push(s);
         }
         servers.extend(args.allow_server.iter().cloned());
@@ -805,9 +819,24 @@ pub(crate) fn comfy_headers_snapshot(state: &State) -> Vec<(String, String)> {
     state.comfy_headers.lock().unwrap().clone()
 }
 
+/// Web UI が送る `server` はブラウザ用の PUBLIC URL なので、バックエンドから
+/// ComfyUI への実際の API 呼び出しは常に INTERNAL URL へ向ける。
+/// `--allow-server` 等で明示的に許可された別サーバ (外部 API) はそのまま使う。
+pub(crate) fn comfy_upstream(state: &State, server: &str) -> String {
+    let server = server.trim_end_matches('/');
+    if server == state.ext.public_server || server == state.ext.server {
+        state.ext.server.clone()
+    } else {
+        server.to_owned()
+    }
+}
+
 /// 設定済みヘッダ付きの ComfyUI クライアントを作る。
 pub(crate) fn comfy_client(state: &State, server: String) -> comfyc_client::Client {
-    comfyc_client::Client::new_with_headers(server, comfy_headers_snapshot(state))
+    comfyc_client::Client::new_with_headers(
+        comfy_upstream(state, &server),
+        comfy_headers_snapshot(state),
+    )
 }
 
 /// ureq リクエストへ設定済みヘッダを付加する (Client を使わない直接呼び出し用)。
@@ -1030,6 +1059,7 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/schema") => editor_api::handle_schema_upload(request, state),
         (Method::Get, "/api/schema") => editor_api::handle_schema_info(request, state),
         (Method::Get, "/api/backend") => editor_api::handle_backend_status(request, &query, state),
+        (Method::Get, "/api/comfy-url") => editor_api::handle_comfy_url(request, state),
         (Method::Get, "/api/comfy-headers") => editor_api::handle_comfy_headers_get(request, state),
         (Method::Post, "/api/comfy-headers") => {
             editor_api::handle_comfy_headers_post(request, state)

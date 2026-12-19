@@ -249,7 +249,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "comfyc-cli"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "clap",
  "codespan-reporting",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-client"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-graph",
  "serde_json",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-dirs"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "mxc-sdk",
  "serde_json",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-emit"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-graph",
  "comfyc-schema",
@@ -297,14 +297,14 @@ dependencies = [
 
 [[package]]
 name = "comfyc-fmt"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-syntax",
 ]
 
 [[package]]
 name = "comfyc-graph"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-schema",
  "comfyc-syntax",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-licenses"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-lsp"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-dirs",
  "comfyc-fmt",
@@ -339,14 +339,14 @@ dependencies = [
 
 [[package]]
 name = "comfyc-project"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-syntax",
 ]
 
 [[package]]
 name = "comfyc-schema"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-syntax"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "rowan",
  "serde",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-typeck"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-graph",
  "comfyc-schema",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-wasm"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "comfyc-emit",
  "comfyc-graph",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "comfyc-web"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 dependencies = [
  "base64 0.21.7",
  "clap",

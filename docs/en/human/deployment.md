@@ -175,13 +175,18 @@ export COMFYC_API_TOKEN=$(openssl rand -hex 16)   # or put it in .env
 docker compose up -d
 ```
 
-`compose.yaml` pins the beta image tag (`0.1.0-beta.1`, published when the
-`v0.1.0-beta.1` tag is pushed; `latest` tracks the
+`compose.yaml` pins the beta image tag (`0.1.0-beta.2`, published when the
+`v0.1.0-beta.2` tag is pushed; `latest` tracks the
 main branch, not releases), mounts a named volume at `/data/comfyc`,
-publishes `127.0.0.1:8765` (loopback on the host), and points
-`COMFYC_COMFY_SERVER` at `host.docker.internal:8188` (your ComfyUI on the
-host — ComfyUI itself is not containerized here because it needs your
-GPU and models). Override any directory with `COMFYC_*_DIR` env vars.
+publishes `127.0.0.1:8765` (loopback on the host). ComfyUI itself is not
+containerized here because it needs your GPU and models, so two addresses
+are configured: `COMFYUI_INTERNAL_URL` is where the container calls the
+ComfyUI API (`host.docker.internal:8188`, reached via `extra_hosts`), and
+`COMFYUI_PUBLIC_URL` is the address the browser sees (`localhost:8188`,
+used by the settings UI and "Open ComfyUI"). The browser cannot reach
+`host.docker.internal`, so keeping the two separate lets both work.
+`COMFYC_COMFY_SERVER` is still accepted as a legacy alias for the internal
+URL. Override any directory with `COMFYC_*_DIR` env vars.
 The recipes bundled in the image are used as-is; to use your own tree,
 mount it read-only over `/app/recipes` (see the commented lines in
 `compose.yaml`; the path must exist before `docker compose up`).
@@ -198,7 +203,8 @@ if you access the UI by a non-loopback hostname (Host check).
 docker build -f Dockerfile -t comfy-chanpuru-web:dev .
 docker run --rm -p 127.0.0.1:8765:8765 \
   -e COMFYC_API_TOKEN=change-me \
-  -e COMFYC_COMFY_SERVER=http://host.docker.internal:8188 \
+  -e COMFYUI_INTERNAL_URL=http://host.docker.internal:8188 \
+  -e COMFYUI_PUBLIC_URL=http://localhost:8188 \
   --add-host host.docker.internal:host-gateway \
   -v comfy-data:/data/comfyc comfy-chanpuru-web:dev
 ```

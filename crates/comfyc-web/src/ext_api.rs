@@ -34,8 +34,11 @@ use tiny_http::{Header, Method, Request, Response};
 pub(crate) struct ExtConfig {
     pub token: Option<String>,
     pub previous_token: Option<String>,
-    /// 固定の ComfyUI サーバ URL (正規化済み)。
+    /// バックエンドが ComfyUI へ API を投げるための URL (正規化済み)。
     pub server: String,
+    /// ブラウザに露出する ComfyUI の URL (正規化済み)。
+    /// Web UI の入力欄と "Open ComfyUI" リンクに使い、上流接続には使わない。
+    pub public_server: String,
     /// リクエスト指定を許可する追加サーバ (正規化済み、完全一致)。
     pub allow_servers: Vec<String>,
     pub allow_inline_recipe: bool,
@@ -90,10 +93,22 @@ impl ExtConfig {
         let server_raw = args
             .comfy_server
             .clone()
+            .or_else(|| env_nonempty("COMFYUI_INTERNAL_URL"))
             .or_else(|| env_nonempty("COMFYC_COMFY_SERVER"))
             .unwrap_or_else(|| "http://127.0.0.1:8188".to_owned());
-        let server = normalize_server(&server_raw)
-            .unwrap_or_else(|| panic!("invalid --comfy-server: {server_raw}"));
+        let server = normalize_server(&server_raw).unwrap_or_else(|| {
+            panic!("invalid --comfy-server / COMFYUI_INTERNAL_URL: {server_raw}")
+        });
+        // ブラウザ側は別のアドレス (例: localhost) を見せる。Docker 内からは
+        // host.docker.internal に到達するが、ブラウザからは到達できないため。
+        let public_raw = args
+            .comfy_public_url
+            .clone()
+            .or_else(|| env_nonempty("COMFYUI_PUBLIC_URL"))
+            .unwrap_or_else(|| "http://localhost:8188".to_owned());
+        let public_server = normalize_server(&public_raw).unwrap_or_else(|| {
+            panic!("invalid --comfy-public-url / COMFYUI_PUBLIC_URL: {public_raw}")
+        });
         let mut allow_servers: Vec<String> = args
             .allow_server
             .iter()
@@ -101,6 +116,11 @@ impl ExtConfig {
             .collect();
         if allow_servers.len() != args.allow_server.len() {
             panic!("invalid --allow-server entry");
+        }
+        // ブラウザが渡す PUBLIC URL もリクエスト側から指定できるようにする
+        // (上流への接続は comfy_upstream が INTERNAL へ読み替える)。
+        if public_server != server {
+            allow_servers.push(public_server.clone());
         }
         if let Some(env_allow) = env_nonempty("COMFYC_ALLOW_SERVER") {
             // URLs are not filesystem paths: std::env::split_paths would
@@ -148,6 +168,7 @@ impl ExtConfig {
                 .or_else(|| env_nonempty("COMFYC_API_TOKEN_PREVIOUS"))
                 .filter(|s| !s.is_empty()),
             server,
+            public_server,
             allow_servers,
             allow_inline_recipe: args.allow_inline_recipe,
             record_history: args.record_history,
