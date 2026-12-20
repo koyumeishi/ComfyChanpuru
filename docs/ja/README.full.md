@@ -145,7 +145,9 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 - **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
   進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）。
   実行中にもう一度 Run（または Ctrl+Enter）を押すと実行がキューに追加され、
-  現在の実行が終わったら enqueue 時のソースで FIFO 順に実行されます
+  現在の実行が終わったら enqueue 時のソースで FIFO 順に実行されます。
+  実行待ちは Results パネルに一覧表示され、各行のキャンセルボタンで任意の 1 件だけ
+  取り消せます (実行中のものには影響しません)
 
 recipe.json からパラメータフォームで生成するページは
 `/generate` にあります。

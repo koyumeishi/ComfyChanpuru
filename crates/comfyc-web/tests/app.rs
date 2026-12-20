@@ -570,6 +570,35 @@ fn app_editor_run_enqueues_while_running_fifo() {
 }
 
 #[test]
+fn app_editor_queued_run_can_be_cancelled_individually() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert!(editor.contains("200"), "editor response: {editor}");
+
+    // 実行待ちは一覧表示され、各行のボタンから任意の 1 件だけキャンセルできる。
+    // 実行中のジョブは対象外 (待ち行列からだけ取り除く)。
+    for needle in [
+        "id=\"runQueuePanel\"",
+        "id=\"runQueueList\"",
+        "id=\"runQueueCount\"",
+        "function renderRunQueue()",
+        "function cancelQueuedRun(id)",
+        "runQueue.findIndex",
+        "runQueue.splice(i, 1)",
+        "cancel.addEventListener('click', () => cancelQueuedRun(req.id))",
+        "runQueueCancel",
+        "runQueueCancelled",
+        "label.title = label.textContent",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must cancel a waiting run individually ({needle}): {editor}"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_check_compile_format_endpoints() {
     let mut app = App::spawn();
 

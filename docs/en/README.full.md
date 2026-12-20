@@ -139,7 +139,9 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 - **▶ Run** (Ctrl+Enter) compiles and submits to ComfyUI via the server,
   showing a progress bar and the result images (WebSocket preferred, history polling as a fallback).
   Pressing Run (or Ctrl+Enter) again while a run is in progress enqueues another run;
-  queued runs start in FIFO order after the current one finishes, using the source captured when enqueued
+  queued runs start in FIFO order after the current one finishes, using the source captured when enqueued.
+  Waiting runs are listed in the Results panel; each row has a Cancel button so any single
+  waiting run can be removed without affecting the one currently executing
 
 The page that generates from a parameter form built from recipe.json is at
 `/generate`.

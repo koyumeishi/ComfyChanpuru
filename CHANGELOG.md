@@ -14,7 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Web editor Run**: pressing Run (or Ctrl+Enter) while a run is in progress now
   enqueues another run instead of being ignored. Queued runs start in FIFO order
   after the current one finishes, using the source captured at enqueue time; the
-  button shows the number of pending runs and stays clickable.
+  button shows the number of pending runs and stays clickable. Waiting runs are
+  listed in the Results panel with a per-row Cancel button, so any single queued
+  run can be dropped without touching the currently executing one.
 
 ## [0.1.0-beta.2] — pending tag
 

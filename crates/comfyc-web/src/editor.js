@@ -14,6 +14,11 @@ const COMFYC_I18N = {
     runRunning: 'Running…', runEnqueueCount: 'Enqueue ({count})',
     runEnqueueTitle: 'Run is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
     runQueued: 'Run enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
+    runQueueTitle: 'Queued runs (waiting)',
+    runQueueItem: '#{id} — {name} · {time}',
+    runQueueCancel: '✕ Cancel',
+    runQueueCancelTitle: 'Cancel queued run #{id} (only waiting runs can be cancelled)',
+    runQueueCancelled: 'Queued run #{id} cancelled',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
     buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
@@ -82,6 +87,11 @@ const COMFYC_I18N = {
     runRunning: '実行中…', runEnqueueCount: 'キューに追加 ({count})',
     runEnqueueTitle: '実行中です — 押すと別の実行をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
     runQueued: '実行をキューに追加しました (待ち {count} 件) — 現在の実行が終わると順に実行されます (FIFO)。',
+    runQueueTitle: '実行待ちキュー',
+    runQueueItem: '#{id} — {name} · {time}',
+    runQueueCancel: '✕ キャンセル',
+    runQueueCancelTitle: '実行待ち # {id} をキャンセル (実行中のものはキャンセルできません)',
+    runQueueCancelled: '実行待ち # {id} をキャンセルしました',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
     buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
@@ -160,6 +170,7 @@ function applyUiLang(lang) {
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
   if (typeof updateRunButton === 'function') updateRunButton();
+  if (typeof renderRunQueue === 'function') renderRunQueue();
   const sel = $('uiLangSelect');
   if (sel) sel.value = uiLang;
 }
@@ -184,7 +195,9 @@ let currentOut = 'recipe';
 let checkTimer = null;
 let running = false;
 // Run 実行中に押されたリクエストを FIFO で溜める (Ctrl+Enter / ボタンどちらも enqueue される)。
+// 各要素は id を持ち、実行待ちのものを個別にキャンセルできる。
 const runQueue = [];
+let runSeq = 0;
 let currentFileName = 'workflow.chanpuru';
 
 // ---------- status bar / debug console / file name ----------
@@ -1125,10 +1138,52 @@ function updateRunButton() {
   btn.setAttribute('aria-label', title);
 }
 
+// 実行待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+function renderRunQueue() {
+  const panel = $('runQueuePanel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', runQueue.length === 0);
+  const list = $('runQueueList');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const req of runQueue) {
+    const row = document.createElement('div');
+    row.className = 'runQueueItem';
+    const label = document.createElement('span');
+    label.className = 'runQueueLabel';
+    label.title = label.textContent = t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ghostBtn small runQueueCancel';
+    cancel.textContent = t('runQueueCancel');
+    cancel.title = t('runQueueCancelTitle', { id: req.id });
+    cancel.setAttribute('aria-label', cancel.title);
+    cancel.addEventListener('click', () => cancelQueuedRun(req.id));
+    row.appendChild(label);
+    row.appendChild(cancel);
+    list.appendChild(row);
+  }
+  const count = $('runQueueCount');
+  if (count) count.textContent = String(runQueue.length);
+}
+
+// 待ち行列から指定された 1 件だけ取り除く。実行中のジョブには影響しない。
+function cancelQueuedRun(id) {
+  const i = runQueue.findIndex(r => r.id === id);
+  if (i < 0) return;
+  const [removed] = runQueue.splice(i, 1);
+  updateRunButton();
+  renderRunQueue();
+  logConsole(t('runQueueCancelled', { id: removed.id }));
+}
+
 // enqueue した時点のエディタ状態をスナップショットとして残す。
 // 実行中にソースを書き換えても、積んだ順にその時点のソースが走る。
 function captureRunRequest() {
   return {
+    id: ++runSeq,
+    name: currentFileName,
+    time: new Date().toLocaleTimeString(),
     source: sourceEl.value,
     server: $('server').value.replace(/\/+$/, ''),
     project: projectFields(),
@@ -1140,6 +1195,7 @@ function run() {
   if (running) {
     runQueue.push(req);
     updateRunButton();
+    renderRunQueue();
     logConsole(t('runQueued', { count: runQueue.length }));
     return;
   }
@@ -1150,16 +1206,19 @@ function run() {
 async function runNext(req) {
   running = true;
   updateRunButton();
+  renderRunQueue();
   try {
     await runOne(req);
   } finally {
     if (runQueue.length) {
       const next = runQueue.shift();
       updateRunButton();
+      renderRunQueue();
       runNext(next);
     } else {
       running = false;
       updateRunButton();
+      renderRunQueue();
     }
   }
 }
