@@ -1002,3 +1002,97 @@ fn compile_unknown_graph_fails_loudly() {
     assert_eq!(code, 0, "stderr={stderr}");
     assert!(out_dir.join("txt2img.prompt.json").exists());
 }
+
+#[test]
+fn compile_autogrow_graph_param_generates_primitive_nodes() {
+    // graph の param を AUTOGROW 入力に渡したとき、各行が Primitive ノードに昇格され
+    // リンク接続されることを確認する (graph input が autogrow に接続されていると
+    // primitive node 化されない、という不具合の回帰テスト)。
+    // fn のデフォルト引数経由 (gen が param を渡す) の形で issue の再現コードを踏む。
+    let dir = test_dir("autogrow_function_default");
+    let schema_path = write(
+        &dir,
+        "schema.json",
+        include_str!("autogrow_function_default/schema.json"),
+    );
+    let source = write(
+        &dir,
+        "g.chanpuru",
+        include_str!("autogrow_function_default/g.chanpuru"),
+    );
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(
+        &source,
+        &schema_path,
+        &out_dir,
+        &["--workflow"],
+    ));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    // prompt: 展開行は Primitive ノードへのリンクで、value は param の宣言既定値。
+    let prompt: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.prompt.json")).unwrap())
+            .unwrap();
+    let glsl = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|n| n["class_type"] == "GLSLShader")
+        .expect("GLSLShader node");
+    for (row, expected) in [
+        ("floats.float_0", serde_json::json!(4.5)),
+        ("floats.float_1", serde_json::json!(20.0)),
+        ("ints.int_0", serde_json::json!(1)),
+    ] {
+        let link = glsl["inputs"][row]
+            .as_array()
+            .unwrap_or_else(|| panic!("{row} must be a link: {}", glsl["inputs"]));
+        let src = prompt
+            .as_object()
+            .unwrap()
+            .get(link[0].as_str().expect("link target id"))
+            .unwrap_or_else(|| panic!("link target of {row} must exist"));
+        assert_eq!(src["inputs"]["value"], expected, "{row}: {src}");
+    }
+
+    // workflow: 各行が対応する値の Primitive ノードへのリンクになる。
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("g.workflow.json")).unwrap())
+            .unwrap();
+    let nodes = workflow["nodes"].as_array().unwrap();
+    let glsl = nodes
+        .iter()
+        .find(|n| n["type"] == "GLSLShader")
+        .expect("GLSLShader node not found");
+    let links = workflow["links"].as_array().unwrap();
+    for (row, ty, expected) in [
+        ("floats.float_0", "PrimitiveFloat", serde_json::json!(4.5)),
+        ("floats.float_1", "PrimitiveFloat", serde_json::json!(20.0)),
+        ("ints.int_0", "PrimitiveInt", serde_json::json!(1)),
+    ] {
+        let link_id = glsl["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == row)
+            .unwrap_or_else(|| panic!("input {row} missing: {}", glsl["inputs"]))["link"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("input {row} must be linked"));
+        let origin_id = links
+            .iter()
+            .find(|l| l[0].as_i64() == Some(link_id))
+            .unwrap_or_else(|| panic!("link {link_id} missing"))[1]
+            .as_i64()
+            .unwrap();
+        let origin = nodes
+            .iter()
+            .find(|n| n["id"].as_i64() == Some(origin_id))
+            .unwrap_or_else(|| panic!("origin node {origin_id} missing"));
+        assert_eq!(origin["type"], ty, "{row} origin: {origin}");
+        assert_eq!(
+            origin["widgets_values"][0], expected,
+            "{row} origin: {origin}"
+        );
+    }
+}

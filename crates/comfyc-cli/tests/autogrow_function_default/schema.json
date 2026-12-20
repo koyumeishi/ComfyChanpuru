@@ -1,0 +1,44 @@
+{
+  "SaveImage": {
+    "input": { "required": { "images": ["IMAGE"], "filename_prefix": ["STRING", {"default": "ComfyUI"}] } },
+    "output": [], "output_name": [], "output_node": true
+  },
+  "LoadImage": {
+    "input": { "required": { "image": [["test.png"]] } },
+    "output": ["IMAGE", "MASK"],
+    "output_name": ["IMAGE", "MASK"]
+  },
+  "PrimitiveFloat": {
+    "input": { "required": { "value": ["FLOAT", {"default": 0.0}] } },
+    "output": ["FLOAT"],
+    "output_name": ["FLOAT"]
+  },
+  "PrimitiveInt": {
+    "input": { "required": { "value": ["INT", {"default": 0}] } },
+    "output": ["INT"],
+    "output_name": ["INT"]
+  },
+  "GLSLShader": {
+    "input": { "required": {
+      "fragment_shader": ["STRING", {"multiline": true, "default": ""}],
+      "size_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+        {"key": "from_input", "inputs": {"required": {}}},
+        {"key": "custom", "inputs": {"required": {"width": ["INT", {"default": 512}]}}}
+      ]}],
+      "images": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"image": ["IMAGE", {}]}},
+        "prefix": "image", "min": 1, "max": 5
+      }}],
+      "floats": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"float": ["FLOAT", {"default": 0.0, "forceInput": true}]}},
+        "names": ["float_0", "float_1", "float_2", "float_3"], "min": 0
+      }}],
+      "ints": ["COMFY_AUTOGROW_V3", {"template": {
+        "input": {"required": {"int": ["INT", {"default": 0, "forceInput": true}]}},
+        "names": ["int_0", "int_1"], "min": 0
+      }}]
+    }},
+    "output": ["IMAGE"],
+    "output_name": ["IMAGE0"]
+  }
+}
