@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Web editor Run**: pressing Run (or Ctrl+Enter) while a run is in progress now
+  enqueues another run instead of being ignored. Queued runs start in FIFO order
+  after the current one finishes, using the source captured at enqueue time; the
+  button shows the number of pending runs and stays clickable.
+
 ## [0.1.0-beta.2] — pending tag
 
 - **ComfyUI URL split** (`COMFYUI_INTERNAL_URL` / `COMFYUI_PUBLIC_URL`,

@@ -143,7 +143,9 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 - **Sync nodes** で ComfyUI サーバの `/object_info` を取得してスキーマを更新。
   代わりに object_info JSON ファイルを直接読み込むこともできます
 - **▶ Run**（Ctrl+Enter）でコンパイル → サーバ経由で ComfyUI へ投入し、
-  進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）
+  進捗バーと結果画像を表示（WebSocket 優先、不可時は履歴ポーリング）。
+  実行中にもう一度 Run（または Ctrl+Enter）を押すと実行がキューに追加され、
+  現在の実行が終わったら enqueue 時のソースで FIFO 順に実行されます
 
 recipe.json からパラメータフォームで生成するページは
 `/generate` にあります。

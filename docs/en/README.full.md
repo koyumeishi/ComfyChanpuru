@@ -137,7 +137,9 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 - **Sync nodes** fetches `/object_info` from the ComfyUI server to update the schema.
   Alternatively, you can load an object_info JSON file directly
 - **▶ Run** (Ctrl+Enter) compiles and submits to ComfyUI via the server,
-  showing a progress bar and the result images (WebSocket preferred, history polling as a fallback)
+  showing a progress bar and the result images (WebSocket preferred, history polling as a fallback).
+  Pressing Run (or Ctrl+Enter) again while a run is in progress enqueues another run;
+  queued runs start in FIFO order after the current one finishes, using the source captured when enqueued
 
 The page that generates from a parameter form built from recipe.json is at
 `/generate`.
