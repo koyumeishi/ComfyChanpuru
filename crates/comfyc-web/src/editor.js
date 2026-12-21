@@ -10,7 +10,16 @@ const COMFYC_I18N = {
   en: {
     project: 'Project', format: 'Format', formatTitle: 'Format DSL (re-indent the source)',
     check: 'Check', checkTitle: 'Check: LSP diagnostics, syntax and static problems',
-    run: 'Run', runTitle: 'Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.',
+    run: 'Run', runTitle: 'Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). While a run is in progress, press again (or Ctrl+Enter) to enqueue another run; queued runs start FIFO after the current one. Repeated / sweep generation lives in Generate mode.',
+    runRunning: 'Running…', runEnqueueCount: 'Enqueue ({count})',
+    runEnqueueTitle: 'Run is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
+    runQueued: 'Run enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
+    runQueueTitle: 'Queued runs (waiting)',
+    runQueueItem: '#{id} — {name} · {time}',
+    runQueueCancel: '✕ Cancel',
+    runQueueCancelTitle: 'Cancel queued run #{id} (only waiting runs can be cancelled)',
+    runQueueCancelled: 'Queued run #{id} cancelled',
+    runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
     buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
     openComfyTitle: 'Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)',
@@ -74,7 +83,16 @@ const COMFYC_I18N = {
   ja: {
     project: 'プロジェクト', format: '整形', formatTitle: 'DSL を整形 (ソースの再インデント)',
     check: 'チェック', checkTitle: 'チェック: LSP 診断・構文・静的な問題',
-    run: '実行', runTitle: '実行: prompt.json にコンパイルして ComfyUI で実行し .chanpuru を検証します (Ctrl+Enter)。繰り返し生成は Generate mode で行います。',
+    run: '実行', runTitle: '実行: prompt.json にコンパイルして ComfyUI で実行し .chanpuru を検証します (Ctrl+Enter)。実行中にもう一度押す (または Ctrl+Enter) と実行をキューに追加でき、現在の実行が終わると FIFO で順に実行されます。繰り返し・スイープ生成は Generate mode で行います。',
+    runRunning: '実行中…', runEnqueueCount: 'キューに追加 ({count})',
+    runEnqueueTitle: '実行中です — 押すと別の実行をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
+    runQueued: '実行をキューに追加しました (待ち {count} 件) — 現在の実行が終わると順に実行されます (FIFO)。',
+    runQueueTitle: '実行待ちキュー',
+    runQueueItem: '#{id} — {name} · {time}',
+    runQueueCancel: '✕ キャンセル',
+    runQueueCancelTitle: '実行待ち # {id} をキャンセル (実行中のものはキャンセルできません)',
+    runQueueCancelled: '実行待ち # {id} をキャンセルしました',
+    runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
     buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
     openComfyTitle: 'ComfyUI で開く: workflow.json をクリップボードへコピーして ComfyUI Web app を開きます (貼り付けはユーザー側で行います)',
@@ -151,6 +169,8 @@ function applyUiLang(lang) {
   document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  if (typeof updateRunButton === 'function') updateRunButton();
+  if (typeof renderRunQueue === 'function') renderRunQueue();
   const sel = $('uiLangSelect');
   if (sel) sel.value = uiLang;
 }
@@ -174,6 +194,10 @@ let outputStale = false;
 let currentOut = 'recipe';
 let checkTimer = null;
 let running = false;
+// Run 実行中に押されたリクエストを FIFO で溜める (Ctrl+Enter / ボタンどちらも enqueue される)。
+// 各要素は id を持ち、実行待ちのものを個別にキャンセルできる。
+const runQueue = [];
+let runSeq = 0;
 let currentFileName = 'workflow.chanpuru';
 
 // ---------- status bar / debug console / file name ----------
@@ -1053,8 +1077,10 @@ function setBuildStale(stale) {
 // コンパイルは安いので、Run / Send to Generate の前にも必ず最新ソースで行う
 // (古い outputs.recipe を送ってしまう事故を防ぐ)。
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
-async function compile(showOutput) {
-  const sentSource = sourceEl.value;
+// sourceOverride を渡すと、キューに入れた時点のソースをコンパイルする
+// (実行中にエディタが書き換わっても enqueue 時のスナップショットを使う)。
+async function compile(showOutput, sourceOverride) {
+  const sentSource = sourceOverride !== undefined ? sourceOverride : sourceEl.value;
   const sentTab = activeTab();
   let ok = false, data = null;
   try {
@@ -1073,7 +1099,8 @@ async function compile(showOutput) {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
-  if (sentTab) sentTab.builtSource = sentSource;
+  // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
+  if (sentTab && sentSource === sourceEl.value) sentTab.builtSource = sentSource;
   refreshStaleForActive();
   renderTabs();
   persistTabs();
@@ -1098,23 +1125,118 @@ function setProgress(pct, msg) {
   $('runError').textContent = '';
 }
 
-async function run() {
-  if (running) return;
-  const server = $('server').value.replace(/\/+$/, '');
-  if (!server) { showTab('results'); setProgress(0, 'error: ComfyUI server URL is empty'); return; }
+function updateRunButton() {
+  const btn = $('runBtn');
+  if (!btn) return;
+  const label = btn.querySelector('[data-i18n="run"]');
+  const pending = runQueue.length;
+  if (label) label.textContent = running
+    ? (pending ? t('runEnqueueCount', { count: pending }) : t('runRunning'))
+    : t('run');
+  const title = running ? t('runEnqueueTitle') : t('runTitle');
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+}
+
+// 実行待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+function renderRunQueue() {
+  const panel = $('runQueuePanel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', runQueue.length === 0);
+  const list = $('runQueueList');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const req of runQueue) {
+    const row = document.createElement('div');
+    row.className = 'runQueueItem';
+    const label = document.createElement('span');
+    label.className = 'runQueueLabel';
+    label.title = label.textContent = t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ghostBtn small runQueueCancel';
+    cancel.textContent = t('runQueueCancel');
+    cancel.title = t('runQueueCancelTitle', { id: req.id });
+    cancel.setAttribute('aria-label', cancel.title);
+    cancel.addEventListener('click', () => cancelQueuedRun(req.id));
+    row.appendChild(label);
+    row.appendChild(cancel);
+    list.appendChild(row);
+  }
+  const count = $('runQueueCount');
+  if (count) count.textContent = String(runQueue.length);
+}
+
+// 待ち行列から指定された 1 件だけ取り除く。実行中のジョブには影響しない。
+function cancelQueuedRun(id) {
+  const i = runQueue.findIndex(r => r.id === id);
+  if (i < 0) return;
+  const [removed] = runQueue.splice(i, 1);
+  updateRunButton();
+  renderRunQueue();
+  logConsole(t('runQueueCancelled', { id: removed.id }));
+}
+
+// enqueue した時点のエディタ状態をスナップショットとして残す。
+// 実行中にソースを書き換えても、積んだ順にその時点のソースが走る。
+function captureRunRequest() {
+  return {
+    id: ++runSeq,
+    name: currentFileName,
+    time: new Date().toLocaleTimeString(),
+    source: sourceEl.value,
+    server: $('server').value.replace(/\/+$/, ''),
+    project: projectFields(),
+  };
+}
+
+function run() {
+  const req = captureRunRequest();
+  if (running) {
+    runQueue.push(req);
+    updateRunButton();
+    renderRunQueue();
+    logConsole(t('runQueued', { count: runQueue.length }));
+    return;
+  }
+  runNext(req);
+}
+
+// キューを FIFO で 1 件ずつ捌く。1 件が終わってから次の実行を開始する。
+async function runNext(req) {
   running = true;
-  $('runBtn').disabled = true;
+  updateRunButton();
+  renderRunQueue();
+  try {
+    await runOne(req);
+  } finally {
+    if (runQueue.length) {
+      const next = runQueue.shift();
+      updateRunButton();
+      renderRunQueue();
+      runNext(next);
+    } else {
+      running = false;
+      updateRunButton();
+      renderRunQueue();
+    }
+  }
+}
+
+async function runOne(req) {
+  const server = req.server;
+  if (!server) { showTab('results'); setProgress(0, 'error: ComfyUI server URL is empty'); return; }
   showTab('results');
   $('gallery').innerHTML = '';
-  setProgress(2, 'compiling…');
+  setProgress(2, t('runCompiling'));
   try {
     // Run 前にも必ずコンパイルして Output / 診断を最新化する (失敗時は実行しない)。
-    const compiled = await compile(false);
-    if (!compiled) throw new Error('compile failed — see Problems panel');
+    const compiled = await compile(false, req.source);
+    if (!compiled) throw new Error(t('runCompileFailed'));
     showTab('results');
     logConsole('Run: prompt.json → ' + server + ' …');
     const { ok, data } = await postJson('/api/run', {
-      source: sourceEl.value, server, timeoutSecs: 600, ...projectFields(),
+      source: req.source, server, timeoutSecs: 600, ...req.project,
     });
     if (data && data.diagnostics) renderDiags(data.diagnostics);
     if (!ok || !data || !data.jobId) {
@@ -1208,9 +1330,6 @@ async function run() {
     setProgress(0, 'error');
     logConsole('Run error: ' + e.message, 'logErr');
     $('runError').textContent = e.message;
-  } finally {
-    running = false;
-    $('runBtn').disabled = false;
   }
 }
 

@@ -535,6 +535,70 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 }
 
 #[test]
+fn app_editor_run_enqueues_while_running_fifo() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert!(editor.contains("200"), "editor response: {editor}");
+
+    // issue #9: Run 継続中に同じボタン / Ctrl+Enter を押すと enqueue され、
+    // 実行中の処理が終わったら FIFO で次の実行が走る。
+    for needle in [
+        "const runQueue = []",          // FIFO キュー
+        "function captureRunRequest()", // enqueue 時にソース等をスナップショット
+        "if (running) {",               // 実行中は enqueue へ回す
+        "runQueue.push(req)",
+        "function runNext(req)",
+        "runQueue.shift()", // FIFO で取り出して順番に実行
+        "await runOne(req)",
+        "function updateRunButton()", // 待ち件数を表示 (disabled にしない)
+        "runEnqueueCount",
+        "runQueued",
+        "compile(false, req.source)", // enqueue 時点のソースをコンパイル
+        "source: req.source, server, timeoutSecs: 600",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must enqueue runs while running ({needle}): {editor}"
+        );
+    }
+    // 実行中にボタンを disabled にする旧挙動が残っていると enqueue できない。
+    assert!(
+        !editor.contains("$('runBtn').disabled = true"),
+        "run button must stay clickable so it can enqueue: {editor}"
+    );
+    app.stop();
+}
+
+#[test]
+fn app_editor_queued_run_can_be_cancelled_individually() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert!(editor.contains("200"), "editor response: {editor}");
+
+    // 実行待ちは一覧表示され、各行のボタンから任意の 1 件だけキャンセルできる。
+    // 実行中のジョブは対象外 (待ち行列からだけ取り除く)。
+    for needle in [
+        "id=\"runQueuePanel\"",
+        "id=\"runQueueList\"",
+        "id=\"runQueueCount\"",
+        "function renderRunQueue()",
+        "function cancelQueuedRun(id)",
+        "runQueue.findIndex",
+        "runQueue.splice(i, 1)",
+        "cancel.addEventListener('click', () => cancelQueuedRun(req.id))",
+        "runQueueCancel",
+        "runQueueCancelled",
+        "label.title = label.textContent",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must cancel a waiting run individually ({needle}): {editor}"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_check_compile_format_endpoints() {
     let mut app = App::spawn();
 

@@ -1,0 +1,34 @@
+use comfy.nodes as n;
+
+pub fn edge_preserving_blur(
+    image: IMAGE,
+    blur_radius: float = 4.5,
+    edge_threshold: float = 20.0,
+    step_size: int = 1,
+) -> IMAGE {
+    let img = n.LoadImage(image = "test.png");
+    let img = n.GLSLShader(
+        fragment_shader = "void main() {}",
+        size_mode = "from_input",
+        images = [image],
+        floats = [blur_radius, edge_threshold],
+        ints = [step_size],
+    );
+    img
+}
+
+pub graph gen(
+    blur_radius: float = 4.5,
+    edge_threshold: float = 20.0,
+    step_size: int = 1,
+) {
+    let img = n.LoadImage(image = "test.png");
+    let out = edge_preserving_blur(
+        image = img.image,
+        blur_radius = blur_radius,
+        edge_threshold = edge_threshold,
+        step_size = step_size,
+    );
+    n.SaveImage(images = out);
+    out
+}

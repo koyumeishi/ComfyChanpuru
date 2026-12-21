@@ -361,6 +361,11 @@
   #progressBar { height: 100%; width: 0%; background: var(--accent); transition: width .3s; }
   #runStatus { color: var(--accent-hover); font-size: .88rem; min-height: 1.2em; white-space: pre-wrap; }
   #runError { color: var(--err); font-size: .85rem; white-space: pre-wrap; }
+  #runQueuePanel { margin-top: .6rem; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: 6px; }
+  .runQueueHead { font-size: .8rem; color: var(--muted); margin-bottom: .25rem; }
+  .runQueueItem { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .15rem 0; }
+  .runQueueLabel { font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .runQueueCancel { flex: none; }
   #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .8rem; margin-top: .8rem; }
   #gallery img, #gallery video { width: 100%; border-radius: 6px; }
   #gallery a { color: var(--accent-hover); font-size: .82rem; word-break: break-all; }

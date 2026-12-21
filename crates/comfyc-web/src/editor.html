@@ -29,7 +29,7 @@ __COMFYC_CSS__
       <span data-i18n="check">Check</span>
     </button>
   </div>
-  <button id="runBtn" class="secondaryBtn" data-i18n-title="runTitle" title="Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). Repeated generation lives in Generate mode.">
+  <button id="runBtn" class="secondaryBtn" data-i18n-title="runTitle" title="Run: compile to prompt.json and run it on ComfyUI to verify the .chanpuru (Ctrl+Enter). While a run is in progress, press again (or Ctrl+Enter) to enqueue another run; queued runs start FIFO after the current one. Repeated / sweep generation lives in Generate mode.">
     <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
     <span data-i18n="run">Run</span>
   </button>
@@ -173,6 +173,10 @@ __COMFYC_CSS__
         <div id="progressWrap"><div id="progressBar"></div></div>
         <div id="runStatus" data-i18n="notRunYet">not run yet</div>
         <div id="runError"></div>
+        <div id="runQueuePanel" class="hidden">
+          <div class="runQueueHead"><span data-i18n="runQueueTitle">Queued runs (waiting)</span> <span id="runQueueCount">0</span></div>
+          <div id="runQueueList"></div>
+        </div>
         <div id="gallery"></div>
       </div>
     </section>
