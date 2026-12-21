@@ -298,6 +298,7 @@ __COMFYC_CSS__
           <label for="historySearch" style="margin-top:0" data-i18n="filterHistory">Filter history</label>
           <input type="text" id="historySearch" data-i18n-placeholder="historySearchPlaceholder" placeholder="recipe name / values / filename…" spellcheck="false">
         </div>
+        <button id="historyCompactBtn" class="secondary" type="button" data-i18n="historyCompact" title="Hide recipe name / parameters and show only the representative output (Details still lists every output)">Compact</button>
         <button id="refreshHistoryBtn" class="secondary" data-i18n="refresh">Refresh</button>
         <button id="clearHistoryBtn" class="secondary danger" data-i18n="clearAll">Clear all</button>
       </div>
@@ -339,7 +340,6 @@ __COMFYC_CSS__
   <div id="lightboxMeta"></div>
   <div class="lbTools">
     <button id="lbPrev" class="secondary" data-i18n="prev">← Prev</button>
-    <button id="lbUseInput" class="secondary" data-i18n-title="useAsInputTitle" title="Copy this image into the ComfyUI input folder and set it as the current recipe's image parameter" data-i18n="useAsInput">Use as input image</button>
     <button id="lbDownload" class="secondary" data-i18n="download">Download</button>
     <button id="lbNext" class="secondary" data-i18n="next">Next →</button>
     <button id="lbClose" class="secondary" data-i18n="closeEsc">Close (Esc)</button>

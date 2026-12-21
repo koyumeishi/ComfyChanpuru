@@ -168,21 +168,24 @@ Features of `/generate`:
 - **Around image input/output** — image file parameters have a thumbnail and
   **Upload** (file selection / drag & drop / clipboard paste =
   screenshot), and can be uploaded directly to the ComfyUI input folder.
-  **Use as input** or **Use latest output** in the history can loop the previous
-  generated image back as the input image (repeated img2img).
+  **Use latest output** on an image parameter can loop the previous generated
+  image back as its input (repeated img2img). History no longer has a separate
+  Use-as-input action — the destination parameter was hard to predict.
   When there are multiple image parameters, a dialog to choose the destination appears.
   Enum parameters can re-fetch the server's latest options with **↻ options**
 - **Batch / sweep / auto-generation** — repetition with the same input (with the seed changeable each time),
   sweeps over numeric parameters and enum, string, and file values (changing one item at a time for continuous generation),
   and a capped auto-generation mode (with interval and stop-on-error) are supported. Each run remains in the history, tagged as a batch, one entry at a time. Saving and applying per-recipe value presets, Copy/Paste of values as JSON, generation with `Ctrl+Enter`, and writing a random seed back into the
-  input (for reproducibility) also exist. From a history card you can also use **Re-run** (resubmit the saved prompt), **Copy values**, and **Download**
+  input (for reproducibility) also exist. From a history card you can also copy values and download outputs. Resubmitting the exact saved prompt (Re-run) was removed because the seed does not change — use **Reuse inputs** and Generate instead.
 - **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, and
   references to the image files in the history, reviewable as a thumbnail list. The actual image files are not saved; at display time they are fetched by proxy from the ComfyUI server's `/view`
   (this still works from the history after comfyc-web is restarted).
-  From each card, **Expand** shows an enlarged view (previous/next navigation, click for original-size zoom, download),
-  **Inputs** lets you check the input values used and the prompt JSON,
-  **Reuse inputs** pours those values into a recipe in the library to regenerate,
-  and **Copy prompt** copies only the prompt's input values.
+  Click a thumbnail to open the enlarged view (previous/next navigation, click for original-size zoom, download).
+  **Details** shows every input value with a per-input copy button and the submitted prompt JSON;
+  **Reuse inputs** pours those values into a recipe in the library to regenerate.
+  **Compact** hides the recipe name, parameters, and actions so only outputs are shown. In compact mode the
+  representative output is the graph's return-value sink (`PreviewImage` / `PreviewAudio`) when present;
+  the remaining outputs are one click away in **Details**.
   History can be filtered by recipe name, input values, and file name.
   History is displayed as a temporary overlay over **Last output** (on the right side) and can be closed. The latest generation result is also
   shown in Last output (multiple image outputs are all shown as thumbnails, with previous/next navigation in the enlarged view).

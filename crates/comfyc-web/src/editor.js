@@ -34,6 +34,10 @@ const COMFYC_I18N = {
     libModeCategory: 'Category', libModeProvider: 'Provider', libModeFlat: 'Flat',
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
+    widgetHintsTitle: 'Input widgets / hints', selectNodeHintWidget: 'Select a node to list its input widgets.',
+    hintDefault: 'default', hintOptions: 'options', hintRange: 'range', hintRequired: 'required',
+    hintSocket: 'socket', hintHidden: 'hidden',
+    hintNoWidgets: 'No widget inputs — all inputs are sockets.',
     showNodeDetails: 'Show node details', showNodeDetailsText: '▸ Node details',
     resizeSidebar: 'Drag to resize the sidebar', newTab: '+ New', newTabTitle: 'New tab (untitled .chanpuru)',
     highlight: 'Highlight', hlToggleTitle: 'Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)',
@@ -107,6 +111,10 @@ const COMFYC_I18N = {
     libModeCategory: 'カテゴリー', libModeProvider: 'プロバイダー', libModeFlat: '一覧',
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
+    widgetHintsTitle: '入力 widget / hint', selectNodeHintWidget: 'ノードを選ぶと入力 widget の一覧を表示します。',
+    hintDefault: '既定値', hintOptions: '選択肢', hintRange: '範囲', hintRequired: '必須',
+    hintSocket: 'socket', hintHidden: '非表示',
+    hintNoWidgets: 'widget 入力はありません (すべて socket です)。',
     showNodeDetails: 'ノード詳細を表示', showNodeDetailsText: '▸ ノード詳細',
     resizeSidebar: 'ドラッグしてサイドバーをリサイズ', newTab: '+ 新規', newTabTitle: '新しいタブ (無題の .chanpuru)',
     highlight: 'ハイライト', hlToggleTitle: '構文ハイライト + 診断の下線 (ホバーで型・定義情報を表示、Ctrl+クリックで定義へジャンプ)',
@@ -190,6 +198,10 @@ const SAMPLE = [
 
 let currentDiags = [];
 let outputs = { prompt: null, workflow: null, recipe: null };
+// 成果物 (outputs) は「どのバッファから作ったか」を覚えておく。
+// 無いと別バッファへ移動したときに outputStale だけが再計算され、
+// 直前のバッファの recipe をそのまま Generate へ送ってしまう (#19)。
+let outputsTabId = null;
 let outputStale = false;
 let currentOut = 'recipe';
 let checkTimer = null;
@@ -271,6 +283,8 @@ function activeTab() {
 }
 function isTabStale(t) {
   if (!t || !outputs.prompt) return false;
+  // 表示中の成果物が別バッファのものなら、このタブは未ビルドとして扱う。
+  if (outputsTabId !== t.id) return true;
   if (t.builtSource !== null && t.builtSource !== undefined) return t.builtSource !== t.buffer;
   return true; // 成果物はあるがこのタブでは未ビルド
 }
@@ -397,12 +411,19 @@ function openTab(name, buffer) {
 function closeTab(id) {
   const idx = tabs.findIndex(t => t.id === id);
   if (idx < 0) return;
-  const t = tabs[idx];
+  const tab = tabs[idx];
   const wasActive = id === activeTabId;
   // 閉じるタブがアクティブなら表示中の編集内容を先にバッファへ反映してから判定する。
   if (wasActive) syncActiveTabBuffer();
-  if (isTabStale(t) && !confirm(t('staleTabConfirm'))) return;
+  if (isTabStale(tab) && !confirm(t('staleTabConfirm'))) return;
   tabs.splice(idx, 1);
+  if (outputsTabId === id) {
+    // 成果物の元になったバッファが消えたら再利用できないように破棄する。
+    outputs = { prompt: null, workflow: null, recipe: null };
+    outputsTabId = null;
+    outputStale = false;
+    setBuildStale(false);
+  }
   if (!tabs.length) {
     // 最後のタブを閉じたときは空の Untitled を開く。
     // 注意: activeTabId を先に新タブへ差し替えてから activateTab() を呼ぶと、
@@ -1100,7 +1121,10 @@ async function compile(showOutput, sourceOverride) {
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
-  if (sentTab && sentSource === sourceEl.value) sentTab.builtSource = sentSource;
+  // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
+  const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
+  outputsTabId = ownsOutputs ? sentTab.id : null;
+  if (ownsOutputs) sentTab.builtSource = sentSource;
   refreshStaleForActive();
   renderTabs();
   persistTabs();
@@ -1581,6 +1605,7 @@ async function selectNode(name, force) {
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const d = await resp.json();
     detail.innerHTML = '';
+    renderWidgetHints(d);
     $('libDetailTitle').textContent = d.name;
     const sub = document.createElement('div');
     sub.className = 'muted';
@@ -1631,6 +1656,96 @@ async function selectNode(name, force) {
     }
   } catch (e) {
     detail.innerHTML = '<span class="muted">failed to load: ' + escapeHtml(e.message) + '</span>';
+  }
+}
+
+// API Reference サイドバー: 選択中ノードの input widget とその機能 (hint) を一覧表示する。
+// /api/node が返す inputOrder / default / options / range / tooltip / flags を使う。
+function renderWidgetHints(d) {
+  const host = $('widgetHintList');
+  if (!host) return;
+  host.innerHTML = '';
+  const inputs = d.inputs || [];
+  const order = d.inputOrder || [];
+  const sorted = inputs.slice().sort((a, b) => {
+    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+    return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
+  });
+  const widgets = sorted.filter(i => i.kind === 'widget');
+  if (!widgets.length) {
+    host.className = 'muted';
+    host.textContent = t('hintNoWidgets');
+    return;
+  }
+  host.className = '';
+  for (const inp of sorted.slice(0, 40)) {
+    const row = document.createElement('div');
+    row.className = 'widgetHintRow';
+    const head = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'widgetHintName';
+    name.textContent = inp.name + (inp.required ? ' *' : '');
+    head.appendChild(name);
+    const kind = document.createElement('span');
+    kind.className = 'widgetHintKind';
+    const kindText = inp.kind === 'widget' ? (inp.type || 'widget')
+      : (inp.kind === 'socket' ? t('hintSocket') : t('hintHidden'));
+    kind.textContent = '[' + kindText + ']';
+    head.appendChild(kind);
+    row.appendChild(head);
+    if (inp.kind === 'widget') {
+      const bits = [];
+      if (inp.default !== null && inp.default !== undefined) {
+        bits.push(t('hintDefault') + ': ' + JSON.stringify(inp.default));
+      }
+      if (inp.range) {
+        const parts = [];
+        for (const k of ['min', 'max', 'step']) {
+          if (inp.range[k] !== null && inp.range[k] !== undefined) parts.push(k + '=' + JSON.stringify(inp.range[k]));
+        }
+        if (inp.range.round !== null && inp.range.round !== undefined) parts.push('round=' + inp.range.round);
+        if (parts.length) bits.push(t('hintRange') + ': ' + parts.join(', '));
+      }
+      if ((inp.options || []).length) {
+        bits.push(t('hintOptions') + ': ' + inp.options.slice(0, 12).map(x => JSON.stringify(x)).join(' | ')
+          + (inp.options.length > 12 ? ' …' : ''));
+      }
+      if (inp.boolMap) bits.push('bool: ' + inp.boolMap.on + ' / ' + inp.boolMap.off);
+      if (bits.length) {
+        const det = document.createElement('div');
+        det.className = 'widgetHintDetail';
+        det.textContent = bits.join(' · ');
+        row.appendChild(det);
+      }
+      const flags = [];
+      if (inp.required) flags.push(t('hintRequired'));
+      if (inp.control_after_generate) flags.push('control_after_generate');
+      if (inp.multiline) flags.push('multiline');
+      if (inp.upload) flags.push('image_upload');
+      if (inp.socketless) flags.push('socketless');
+      if (inp.dynamic) flags.push('dynamic');
+      if (inp.remote) flags.push('remote');
+      for (const f of flags) {
+        const chip = document.createElement('span');
+        chip.className = 'widgetHintFlag';
+        chip.textContent = f;
+        row.appendChild(chip);
+      }
+      if (inp.tooltip) {
+        const tip = document.createElement('div');
+        tip.className = 'widgetHintTip';
+        tip.textContent = inp.tooltip;
+        row.appendChild(tip);
+      }
+    }
+    host.appendChild(row);
+  }
+  if (sorted.length > 40 || sorted.length > widgets.length) {
+    const note = document.createElement('div');
+    note.className = 'muted';
+    note.textContent = (sorted.length - Math.min(sorted.length, 40)) + ' more… · '
+      + (sorted.length - widgets.length) + ' socket / hidden inputs';
+    host.appendChild(note);
   }
 }
 
@@ -2348,7 +2463,7 @@ async function buildOnly() {
   const btn = $('buildBtn');
   btn.disabled = true;
   try {
-    if (!outputStale && outputs.prompt) {
+    if (!outputStale && outputs.prompt && outputsTabId === activeTabId) {
       logConsole(t('skipRebuild'));
       currentOut = 'recipe';
       renderOutput();
@@ -2384,7 +2499,7 @@ async function sendToGenerate() {
   const btn = $('compileBtn');
   btn.disabled = true;
   let data = null;
-  if (!outputStale && outputs.recipe) {
+  if (!outputStale && outputs.recipe && outputsTabId === activeTabId) {
     logConsole(t('skipRebuildOpenGenerate'));
     data = { recipe: outputs.recipe, graphName: outputs.recipe.meta && outputs.recipe.meta.name };
   } else {

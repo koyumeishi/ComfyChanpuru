@@ -39,6 +39,8 @@ pub(crate) struct HistoryEntry {
     pub(crate) prompt: Value,
     /// [{filename, subfolder, type, node}] — url は返却時に組み立てる。
     pub(crate) images: Vec<Value>,
+    /// 代表として表示する出力 node id (graph の return value 由来の出力)。
+    pub(crate) primary_node: Option<String>,
     /// batch 実行時の情報 ({id, index, total, label})。単発生成では None。
     pub(crate) batch: Option<Value>,
 }
@@ -105,6 +107,7 @@ impl GenerateStore {
             "label": h.label,
             "values": h.values,
             "images": images,
+            "primaryNode": h.primary_node,
             "hasPrompt": !h.prompt.is_null(),
         });
         if let Some(batch) = &h.batch {
@@ -128,6 +131,7 @@ impl GenerateStore {
             "values": h.values,
             "prompt": h.prompt,
             "images": h.images,
+            "primaryNode": h.primary_node,
             "batch": h.batch.clone().unwrap_or(Value::Null),
         })
     }
@@ -173,6 +177,10 @@ impl GenerateStore {
             values: v.get("values").cloned().unwrap_or(json!({})),
             prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
             images,
+            primary_node: v
+                .get("primaryNode")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             batch: v.get("batch").cloned().filter(|b| b.is_object()),
         })
     }

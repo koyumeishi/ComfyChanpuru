@@ -149,6 +149,14 @@
   .chips { margin-top: .45rem; display: flex; flex-wrap: wrap; gap: .3rem; }
   .chip { font-family: var(--font-mono); font-size: .72rem; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 6px; padding: .1rem .5rem; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .histActions { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .6rem; }
+  /* compact mode: recipe 名 / パラメータ / 操作を隠し、代表出力だけにフォーカスする。
+     他の出力は Details をワンクッションはさんで参照する。 */
+  .histCompact .histTitle, .histCompact .histSub, .histCompact .chips,
+  .histCompact .lastMeta, .histCompact .histMore { display: none; }
+  .histCompact .histActions button:not(.histDetailsBtn) { display: none; }
+  .histCompact #gallery { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .histCompact .histThumbs { grid-template-columns: 1fr; }
+  .histCompact #historyCompactBtn { border-color: var(--accent); color: var(--accent-hover); }
   /* ---------- history detail view: history -> detail -> 各 input の一覧 + 個別 copy ---------- */
   .histDetailOverlay { position: fixed; inset: 0; background: rgba(8,9,12,.85); z-index: 90; display: flex; align-items: flex-start; justify-content: center; padding: 1rem; overflow: auto; }
   .histDetailOverlay.hidden { display: none; }

@@ -11,12 +11,33 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Bug fixes (#18, #19, #20)**: Generate forms again render every exposed graph
+  parameter (a local `t` in `buildForm` shadowed the i18n function `t()`, which
+  aborted the form at the first toggle param with `t is not a function`); the
+  Editor now records which buffer produced the artifacts so Build / Build & Open
+  never silently reuses the last-built buffer's recipe after switching tabs;
+  Editor Run now embeds parameter values (a fresh random seed for
+  `seed = random`, declared defaults otherwise) before submitting the prompt, so
+  required widget inputs are present in the ComfyUI prompt.
 - **Web editor Run**: pressing Run (or Ctrl+Enter) while a run is in progress now
   enqueues another run instead of being ignored. Queued runs start in FIFO order
   after the current one finishes, using the source captured at enqueue time; the
   button shows the number of pending runs and stays clickable. Waiting runs are
   listed in the Results panel with a per-row Cancel button, so any single queued
   run can be dropped without touching the currently executing one.
+- **Generate history Compact mode**: a toggle in the history tools hides the recipe
+  name, parameters, and actions so only outputs are shown. The representative output
+  is the graph's return-value sink (`PreviewImage` / `PreviewAudio`) when present;
+  the other outputs remain reachable through Details. The primary node is recorded
+  with the history entry (`primaryNode`).
+- **Generate history UX**: removed the redundant Expand button (thumbnails already
+  open the lightbox), the ambiguous Use as input action (output→input chaining stays
+  on image parameters as "Use latest output"), and Re-run (it resubmitted the same
+  prompt with the same seed — use Reuse inputs + Generate instead).
+- **Editor sidebar**: the API Reference now lists the selected node's input widgets
+  and their hints (type, default, options, range, tooltip, `control_after_generate`,
+  multiline/upload/socketless/dynamic/remote, bool on/off) alongside the node
+  details. `/api/node` exposes `inputOrder` and the extra widget fields.
 
 ## [0.1.0-beta.2] — pending tag
 

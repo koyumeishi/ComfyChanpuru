@@ -1,5 +1,7 @@
 use super::*;
-use crate::compile::{compile_source, current_schema, web_diags_to_json, ProjectContext};
+use crate::compile::{
+    compile_source, current_schema, web_diags_to_json, CompileOk, ProjectContext,
+};
 use crate::http::{
     content_type_for, percent_encode, read_json, respond_json, respond_text, valid_server_url,
     MAX_UPLOAD_BYTES,
@@ -70,7 +72,8 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
     };
 
     let ctx = ProjectContext::from_request(&parsed, state);
-    let compiled = match compile_source(&source, &schema, graph_name.as_deref(), false, false, &ctx)
+    // recipe も作っておき、実行直前に param を実値へ埋める (issue #20)。
+    let compiled = match compile_source(&source, &schema, graph_name.as_deref(), false, true, &ctx)
     {
         Ok(ok) => ok,
         Err(diags) => {
@@ -87,15 +90,73 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
     };
 
     let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
+    let prompt = run_prompt(&compiled);
     let job_id = spawn_run_job(
         state,
         server,
-        compiled.prompt,
+        prompt,
         timeout_secs,
         meta,
         comfy_headers_snapshot(state),
     );
     respond_json(request, 202, json!({"jobId": job_id, "status": "running"}));
+}
+
+/// 実行直前に graph param を実値へ埋めた prompt を作る (issue #20)。
+///
+/// `seed: seed = random` は compile 時に整数が決まらないため、prompt.json の
+/// 必須 widget (例: KSampler.seed) が欠落して ComfyUI に弾かれる。Generate と
+/// 同じ `comfyc_client::apply_params` 経路で、既定値がある param はその値を、
+/// randomize 指定の seed は実行ごとの乱数を埋める。recipe が無い / パッチに
+/// 失敗した場合は compile 結果をそのまま使う (従来挙動を維持)。
+pub(crate) fn run_prompt(compiled: &CompileOk) -> Value {
+    let Some(recipe) = compiled.recipe.as_ref() else {
+        return compiled.prompt.clone();
+    };
+    let mut values = serde_json::Map::new();
+    if let Some(params) = recipe.get("params").and_then(Value::as_array) {
+        for param in params {
+            let Some(name) = param.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let default = param.get("default").filter(|v| !v.is_null());
+            let is_seed = param
+                .get("control")
+                .and_then(Value::as_str)
+                .map_or(false, |c| c == "randomize")
+                || param
+                    .get("type")
+                    .and_then(|t| t.get("kind"))
+                    .and_then(Value::as_str)
+                    == Some("seed");
+            if let Some(value) = default {
+                values.insert(name.to_owned(), value.clone());
+            } else if is_seed {
+                values.insert(name.to_owned(), json!(random_seed()));
+            }
+        }
+    }
+    comfyc_client::apply_params(recipe, &values).unwrap_or_else(|_| compiled.prompt.clone())
+}
+
+/// 実行ごとに異なる seed を作る (Math.random() に依存しないサーバ側処理)。
+fn random_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut x = nanos
+        ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    // xorshift64* (2^48 未満に丸めて ComfyUI の seed 範囲に収める)
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    x.wrapping_mul(0x2545_f491_4f6c_dd1d) % (1u64 << 48)
 }
 
 /// prompt 投入ジョブを別スレッドで開始し、job_id を返す。
@@ -333,6 +394,10 @@ pub(crate) fn run_job(
                         values: meta.get("values").cloned().unwrap_or(json!({})),
                         prompt: prompt.clone(),
                         images: images_from_entry(&entry),
+                        primary_node: meta
+                            .get("primaryNode")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         batch: meta.get("batch").cloned().filter(|b| b.is_object()),
                     };
                     let mut store = ctx.store.lock().unwrap();
@@ -570,5 +635,61 @@ pub(crate) fn handle_view(request: Request, state: &State, query: &str) {
         Err(e) => {
             respond_text(request, 502, "text/plain; charset=utf-8", &e.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compiled(prompt: Value, recipe: Option<Value>) -> CompileOk {
+        CompileOk {
+            prompt,
+            workflow: None,
+            recipe,
+            graph_name: "g".to_owned(),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn run_prompt_embeds_a_random_seed_and_param_defaults() {
+        // issue #20: seed = random は compile 時に値が無く、prompt から
+        // seed キーが欠落する。実行前に乱数を埋めて有効な prompt にする。
+        let recipe = json!({
+            "graph": {
+                "g/Sampler#0": {
+                    "class_type": "KSampler",
+                    "inputs": { "seed": null, "steps": null }
+                }
+            },
+            "params": [
+                {
+                    "name": "seed",
+                    "json_paths": [["g/Sampler#0", "inputs", "seed"]],
+                    "default": null,
+                    "control": "randomize",
+                    "type": { "kind": "seed" }
+                },
+                {
+                    "name": "steps",
+                    "json_paths": [["g/Sampler#0", "inputs", "steps"]],
+                    "default": 20,
+                    "type": { "kind": "int" }
+                }
+            ]
+        });
+        let out = run_prompt(&compiled(json!({}), Some(recipe)));
+        let seed = out["g/Sampler#0"]["inputs"]["seed"]
+            .as_u64()
+            .expect("seed must be an integer, not missing/null");
+        assert!(seed < (1u64 << 48), "seed out of range: {seed}");
+        assert_eq!(out["g/Sampler#0"]["inputs"]["steps"], json!(20));
+    }
+
+    #[test]
+    fn run_prompt_without_recipe_keeps_compiled_prompt() {
+        let prompt = json!({"g/N#0": {"class_type": "N", "inputs": {}}});
+        assert_eq!(run_prompt(&compiled(prompt.clone(), None)), prompt);
     }
 }
