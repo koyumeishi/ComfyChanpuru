@@ -7,6 +7,8 @@ let recipeSearchQuery = '';
 let currentEntryId = null;
 let selectedSavedId = null;
 let historyEntries = [];
+let historyCompact = false;
+try { historyCompact = localStorage.getItem('comfyc-generate-history-compact') === '1'; } catch (e) {}
 let detailCache = {};
 let flatImages = [];
 let lightboxIdx = 0;
@@ -77,11 +79,12 @@ const COMFYC_I18N = {
     lastOutput: 'Last output', history: 'History',
     noOutputYet: 'No output yet — generated images will appear here (they also land in History).',
     close: 'Close', filterHistory: 'Filter history',
+    historyCompact: 'Compact', historyCompactOn: 'Compact: on', historyCompactOff: 'Compact: off',
+    moreOutputs: 'more outputs',
     historySearchPlaceholder: 'recipe name / values / filename…', refresh: 'Refresh', clearAll: 'Clear all',
     generationDetail: 'Generation detail', closeEsc: 'Close (Esc)', inputs: 'Inputs',
     chooseParam: 'choose target parameter', sendToWhichParam: 'Send to which parameter?', cancel: 'Cancel',
-    imageViewer: 'image viewer', prev: '← Prev', useAsInput: 'Use as input image',
-    useAsInputTitle: "Copy this image into the ComfyUI input folder and set it as the current recipe's image parameter",
+    imageViewer: 'image viewer', prev: '← Prev',
     download: 'Download', next: 'Next →',
     colorPickerNoOpenPicker: 'The color-picker plugin does not provide openPicker — edit the color as text',
     colorPickerMissing: 'The color-picker plugin is missing (check widgets/color-picker.js in the plugin directory) — edit the color as text',
@@ -150,11 +153,12 @@ const COMFYC_I18N = {
     lastOutput: '最後の出力', history: '履歴',
     noOutputYet: 'まだ出力がありません — 生成した画像はここに表示されます (History にも残ります)。',
     close: '閉じる', filterHistory: '履歴を絞り込む',
+    historyCompact: 'コンパクト', historyCompactOn: 'コンパクト: ON', historyCompactOff: 'コンパクト: OFF',
+    moreOutputs: '他の出力',
     historySearchPlaceholder: 'レシピ名 / 値 / ファイル名…', refresh: '再読み込み', clearAll: 'すべて消去',
     generationDetail: '生成の詳細', closeEsc: '閉じる (Esc)', inputs: '入力',
     chooseParam: '投入先パラメータの選択', sendToWhichParam: 'どのパラメータに送りますか？', cancel: 'キャンセル',
-    imageViewer: '画像ビューアー', prev: '← 前へ', useAsInput: '入力画像として使う',
-    useAsInputTitle: 'この画像を ComfyUI の input フォルダへコピーし、現在のレシピの画像パラメータに設定します',
+    imageViewer: '画像ビューアー', prev: '← 前へ',
     download: 'ダウンロード', next: '次へ →',
     colorPickerNoOpenPicker: 'color-picker プラグインが openPicker を提供していません — テキストで色を編集してください',
     colorPickerMissing: 'color-picker プラグインがありません (plugin directory の widgets/color-picker.js を確認してください) — テキストで色を編集してください',
@@ -183,6 +187,11 @@ function applyUiLang(lang) {
   document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  const compactBtn = document.getElementById('historyCompactBtn');
+  if (compactBtn) {
+    const label = historyCompact ? 'historyCompactOn' : 'historyCompactOff';
+    compactBtn.textContent = compactBtn.title = t(label);
+  }
   const sel = document.getElementById('uiLangSelect');
   if (sel) sel.value = uiLang;
   try { if (typeof updateBatchModeHelp === 'function') updateBatchModeHelp(); } catch (e) {}
@@ -2312,21 +2321,8 @@ async function useAsInputForParam(name, refBody) {
     status('error: failed to use output as input: ' + e.message);
   }
 }
-async function useAsInputForEntry(entry, imageIndex) {
-  const img = ((entry && entry.images) || [])[imageIndex || 0];
-  const kind = (img && mediaKindOfFilename(img.filename || '')) || 'image';
-  const candidates = fileParamCandidates(kind);
-  if (!candidates.length) {
-    status('error: load a recipe with an image parameter first, then use a generated output as its input');
-    return;
-  }
-  const target = await chooseFileParam(candidates, 'Use output as input');
-  if (!target) {
-    status('use as input cancelled');
-    return;
-  }
-  useAsInputForParam(target, { historyId: entry.id, imageIndex: imageIndex || 0 });
-}
+// 出力画像→入力チェーンは file param の「Use latest output」に集約したため、
+// 履歴カード / 拡大表示からの画像 input チェーンは廃止 (投入先が分かりにくかった)。
 async function refreshComboOptions(p) {
   const usage = firstUsage(p);
   const el = $('param-' + p.name);
@@ -2710,11 +2706,14 @@ async function runOne(overrides, metaExtra, runLabel) {
   if (invalid) throw new Error(invalid);
   status((runLabel ? runLabel + ' — ' : '') + 'patching params...');
   const prompt = await patchPrompt(values);
+  // 代表出力 (return value 由来の sink) を履歴に残し、compact mode で使う。
+  const primaryNode = primaryOutputNode(prompt);
   const meta = {
     recipeName: currentRecipeLabel,
     recipeId: currentLibraryId,
     label: currentRecipeLabel,
     values,
+    primaryNode,
     ...(metaExtra || {}),
   };
   const job = await submitAndWait(prompt, meta, runLabel);
@@ -2734,6 +2733,7 @@ async function runOne(overrides, metaExtra, runLabel) {
       label: currentRecipeLabel,
       values,
       prompt,
+      primaryNode,
       batch: (metaExtra && metaExtra.batch) || null,
       images: (job.images || []).map(img => ({...img})),
     });
@@ -3245,7 +3245,6 @@ function renderHistoryDetail(detail, fallbackEntry) {
     return b;
   };
   actions.appendChild(mkDetailBtn('Copy all values (JSON)', (e) => copyInputValue(JSON.stringify(values, null, 2), 'all values', e.currentTarget)));
-  actions.appendChild(mkDetailBtn('Re-run', () => rerunEntry(entry)));
   const inLibrary = recipeId && libraryCache.some(b => b.id === recipeId);
   actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(entry), {
     disabled: !inLibrary, title: 'this recipe is not in the library — save it to the library to reuse its inputs',
@@ -3278,30 +3277,8 @@ function renderHistoryDetail(detail, fallbackEntry) {
 }
 
 // history エントリ共通の操作 (カードと詳細ビューから使う)
-async function rerunEntry(entry) {
-  if (generating || batchRunning) { status('error: another generation is running'); return; }
-  closeHistoryDetail();
-  generating = true;
-  $('generate').disabled = true;
-  setProgress(2, true);
-  try {
-    const detail = await fetchHistoryDetail(entry);
-    if (!detail.prompt) throw new Error('the submitted prompt is not stored for this entry');
-    await submitAndWait(detail.prompt, {
-      recipeName: entry.recipeName || currentRecipeLabel,
-      recipeId: entry.recipeId || currentLibraryId,
-      label: entry.label || entry.recipeName || '',
-      values: entry.values || {},
-    }, 're-run');
-    await refreshHistory();
-  } catch (e) {
-    status('error: re-run failed: ' + e.message);
-  } finally {
-    generating = false;
-    $('generate').disabled = batchRunning;
-    setTimeout(() => setProgress(0, false), 1200);
-  }
-}
+// 同じ prompt をそのまま再実行する機能は廃止 (seed も変わらないため)。
+// 入力を戻して Generate し直すのは reuseEntryInputs で行う。
 async function reuseEntryInputs(entry) {
   closeHistoryDetail();
   try {
@@ -3326,6 +3303,45 @@ async function deleteEntry(entry) {
   } catch (e) {
     status('error: failed to delete history entry: ' + e.message);
   }
+}
+
+// 代表出力: graph の return value から合成された sink (PreviewImage / PreviewAudio) を優先する。
+// 明示的な output node だけの場合は最初の output を使う。
+function primaryOutputNode(prompt) {
+  const outs = (recipe && recipe.outputs) || [];
+  if (!outs.length) return null;
+  const isReturnSink = o => {
+    const node = prompt && prompt[o.node || o.json_id];
+    const cls = node && node.class_type;
+    return cls === 'PreviewImage' || cls === 'PreviewAudio';
+  };
+  const primary = outs.find(isReturnSink) || outs[0];
+  return primary ? (primary.node || primary.json_id || null) : null;
+}
+
+// 履歴エントリの代表画像 index (primaryNode が無い / 見つからない場合は先頭)。
+function representativeImageIndex(entry) {
+  const imgs = (entry && entry.images) || [];
+  if (!imgs.length) return -1;
+  const primary = entry.primaryNode;
+  if (primary) {
+    const i = imgs.findIndex(im => im.node === primary);
+    if (i >= 0) return i;
+  }
+  return 0;
+}
+
+function setHistoryCompact(on) {
+  historyCompact = !!on;
+  const pane = $('historyPane');
+  if (pane) pane.classList.toggle('histCompact', historyCompact);
+  const btn = $('historyCompactBtn');
+  if (btn) {
+    btn.textContent = t(historyCompact ? 'historyCompactOn' : 'historyCompactOff');
+    btn.title = t(historyCompact ? 'historyCompactOn' : 'historyCompactOff');
+  }
+  try { localStorage.setItem('comfyc-generate-history-compact', historyCompact ? '1' : '0'); } catch (e) {}
+  renderHistory();
 }
 
 function renderHistory() {
@@ -3357,16 +3373,32 @@ function renderHistory() {
 
     const thumbs = document.createElement('div');
     thumbs.className = 'histThumbs';
-    (entry.images || []).forEach((img, imgIdx) => {
+    const imgs = entry.images || [];
+    // compact: 代表 (return value 由来) だけを大きく表示。他は Details で参照する。
+    const shown = historyCompact && imgs.length
+      ? [representativeImageIndex(entry)] : imgs.map((_, i) => i);
+    shown.forEach(imgIdx => {
+      const img = imgs[imgIdx];
+      if (!img) return;
       thumbs.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
     });
-    if (!(entry.images || []).length) {
+    if (!imgs.length) {
       const none = document.createElement('div');
       none.className = 'muted';
       none.textContent = '(no file outputs)';
       thumbs.appendChild(none);
     }
     card.appendChild(thumbs);
+    if (historyCompact && imgs.length > 1) {
+      const more = document.createElement('div');
+      more.className = 'muted histMore';
+      more.textContent = (imgs.length - 1) + ' ' + t('moreOutputs') + ' — Details';
+      more.style.cursor = 'pointer';
+      more.style.marginTop = '.3rem';
+      more.style.fontSize = '.78rem';
+      more.addEventListener('click', () => openHistoryDetail(entry));
+      card.appendChild(more);
+    }
 
     const title = document.createElement('div');
     title.className = 'histTitle';
@@ -3397,10 +3429,8 @@ function renderHistory() {
     };
 
     if ((entry.images || []).length) {
-      actions.appendChild(mkBtn('Expand', () => openLightbox(entry.id, 0)));
-      actions.appendChild(mkBtn('Use as input', () => useAsInputForEntry(entry, 0), {
-        title: 'Copy this image into the ComfyUI input folder and set it as the current recipe\'s image parameter',
-      }));
+      // 拡大はサムネイルをクリックすれば lightbox が開くため専用ボタンは不要。
+      // 出力→入力のチェーンは file param の「Use latest output」に集約する。
       actions.appendChild(mkBtn('Download', () => {
         const img = entry.images[0];
         const a = document.createElement('a');
@@ -3432,11 +3462,11 @@ function renderHistory() {
     }
 
     // 入力一覧とコピーは詳細ビューに集約する (カードには Details のみ置く)。
-    actions.appendChild(mkBtn('Details', () => openHistoryDetail(entry), {
+    const detailsBtn = mkBtn('Details', () => openHistoryDetail(entry), {
       title: 'Open detail — every input listed with its own copy button',
-    }));
-
-    actions.appendChild(mkBtn('Re-run', () => rerunEntry(entry)));
+    });
+    detailsBtn.classList.add('histDetailsBtn');
+    actions.appendChild(detailsBtn);
 
     const inLibrary = entry.recipeId && libraryCache.some(b => b.id === entry.recipeId);
     actions.appendChild(mkBtn('Reuse inputs', () => reuseEntryInputs(entry),
@@ -3465,7 +3495,12 @@ function renderLastOutput() {
   host.innerHTML = '';
   const thumbs = document.createElement('div');
   thumbs.className = 'lastThumbs';
-  (entry.images || []).forEach((img, imgIdx) => {
+  const imgs = entry.images || [];
+  const shown = historyCompact && imgs.length
+    ? [representativeImageIndex(entry)] : imgs.map((_, i) => i);
+  shown.forEach(imgIdx => {
+    const img = imgs[imgIdx];
+    if (!img) return;
     thumbs.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
   });
   host.appendChild(thumbs);
@@ -3479,12 +3514,8 @@ function renderLastOutput() {
 
   const row = document.createElement('div');
   row.className = 'histActions';
-  const expand = document.createElement('button');
-  expand.type = 'button'; expand.className = 'secondary small'; expand.textContent = 'Expand';
-  expand.addEventListener('click', () => openLightbox(entry.id, 0));
-  row.appendChild(expand);
   const detailsBtn = document.createElement('button');
-  detailsBtn.type = 'button'; detailsBtn.className = 'secondary small'; detailsBtn.textContent = 'Details';
+  detailsBtn.type = 'button'; detailsBtn.className = 'secondary small histDetailsBtn'; detailsBtn.textContent = 'Details';
   detailsBtn.title = 'Open detail — every input listed with its own copy button';
   detailsBtn.addEventListener('click', () => openHistoryDetail(entry));
   row.appendChild(detailsBtn);
@@ -3523,6 +3554,7 @@ $('historyToggle').addEventListener('click', () => {
   setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
 });
 $('historyClose').addEventListener('click', () => setHistoryPaneOpen(false));
+$('historyCompactBtn').addEventListener('click', () => setHistoryCompact(!historyCompact));
 
 // ---------- history detail view の閉じ操作 ----------
 $('histDetailClose').addEventListener('click', closeHistoryDetail);
@@ -3593,14 +3625,6 @@ function closeLightbox() {
 $('lbClose').addEventListener('click', closeLightbox);
 $('lbPrev').addEventListener('click', () => showLightbox(lightboxIdx - 1));
 $('lbNext').addEventListener('click', () => showLightbox(lightboxIdx + 1));
-$('lbUseInput').addEventListener('click', () => {
-  const cur = flatImages[lightboxIdx];
-  if (!cur) return;
-  const idx = (cur.entry.images || []).findIndex(
-    im => im.filename === cur.img.filename && im.subfolder === cur.img.subfolder);
-  useAsInputForEntry(cur.entry, idx >= 0 ? idx : 0);
-  closeLightbox();
-});
 $('lbDownload').addEventListener('click', () => {
   const cur = flatImages[lightboxIdx];
   if (!cur) return;
@@ -3636,6 +3660,7 @@ document.addEventListener('keydown', (e) => {
   initSidebar();
   initSplitHandle();
   setHistoryPaneOpen(historyPaneOpen());
+  setHistoryCompact(historyCompact);
   const bg = [
     loadLibrary().catch(() => {}),
     loadRecipes().catch(() => {}),

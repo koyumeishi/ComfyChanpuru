@@ -303,6 +303,20 @@ fn app_serves_editor_generate_and_patch_endpoint() {
             "editor node detail must be closable ({needle}): {editor}"
         );
     }
+    // issue #15: 選択中ノードの input widget / hint をサイドバーに一覧表示する。
+    for needle in [
+        "id=\"widgetHints\"",
+        "id=\"widgetHintList\"",
+        "function renderWidgetHints",
+        "widgetHintsTitle",
+        "control_after_generate",
+        "inp.boolMap",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor sidebar must list input widget hints ({needle}): {editor}"
+        );
+    }
     // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・主導線は
     // Build & Open in Generate・Run は Secondary・Bottom Panel・Backend は
     // Settings。接続死活は定期ポーリングで Status Bar に反映する。
@@ -378,9 +392,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "renderRecipeTree", // ツリー描画
         "recipeExamples",   // 生成例ストリップ
         "/api/generate/recipes",
-        "saveRecipeBtn", // ライブラリへ保存
-        "historySearch", // 履歴の絞り込み
-        "lightbox",      // 画像拡大表示
+        "saveRecipeBtn",            // ライブラリへ保存
+        "historySearch",            // 履歴の絞り込み
+        "id=\"historyCompactBtn\"", // issue #8: 出力だけにフォーカスする compact mode
+        "function setHistoryCompact",
+        "function representativeImageIndex",
+        "function primaryOutputNode",
+        "comfyc-generate-history-compact",
+        "lightbox", // 画像拡大表示
         "/api/generate/library",
         "/api/generate/history",
         "/api/generate/input-files",
@@ -409,14 +428,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "listColorSwatch",
         "colorListFor",
         "uploadImageFileToParam",
-        "useAsInputForEntry",
         "/api/generate/upload-image",
-        "/api/generate/use-as-input",
+        "/api/generate/use-as-input", // file param の「Use latest output」は残す
         "/api/generate/combo-options",
         "refreshComboOptions",
         "presetSelect",
-        "Use as input",
-        "Re-run",
         // recipe 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
         "id=\"recipeBanner\"",
@@ -497,6 +513,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "renderInputsPanel",
         "'Copy prompt'",
         ">Copy prompt<",
+        // issue #13: サムネイルクリックで拡大できるため Expand ボタンは不要、
+        // 投入先が分かりにくい Use as input / seed が変わらない Re-run も廃止。
+        "'Expand'",
+        "'Use as input'",
+        "'Re-run'",
+        "id=\"lbUseInput\"",
+        "useAsInputForEntry",
+        "function rerunEntry",
     ] {
         assert!(
             !generate.contains(absent),
@@ -948,6 +972,20 @@ fn app_samples_completion_and_node_detail_endpoints() {
         json_body(&resp).contains("sampler_name"),
         "inputs listed: {resp}"
     );
+    // issue #15: widget の機能表示に必要な hint が返る (range / flags / inputOrder)。
+    let b = json_body(&resp);
+    for needle in [
+        "\"inputOrder\"",
+        "\"kind\":\"widget\"",
+        "\"range\"",
+        "\"tooltip\"",
+        "\"control_after_generate\"",
+    ] {
+        assert!(
+            b.contains(needle),
+            "node detail must expose widget hints ({needle}): {b}"
+        );
+    }
     let resp = app.get("/api/node?name=NoSuchNodeXyz");
     assert!(resp.contains("404"), "unknown node must be 404: {resp}");
 
@@ -1243,6 +1281,7 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
             "recipeName": "txt2img",
             "recipeId": "recipe-x",
             "values": {"seed": 777, "prompt": "hello cat"},
+            "primaryNode": "save", // graph の return value 由来の代表出力
         },
     })
     .to_string();
@@ -1275,6 +1314,10 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(entry["values"]["seed"], 777);
     assert_eq!(entry["values"]["prompt"], "hello cat");
     assert_eq!(entry["images"][0]["filename"], "o_00001_.png");
+    assert_eq!(
+        entry["primaryNode"], "save",
+        "representative node must round-trip: {entry}"
+    );
     let view_url = entry["images"][0]["url"].as_str().expect("view url");
     assert!(
         view_url.contains("/api/view?server=http%3A%2F%2F127.0.0.1%3A"),
@@ -1296,6 +1339,10 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert!(
         b.contains("\"class_type\":\"SaveImage\""),
         "prompt in detail: {b}"
+    );
+    assert!(
+        b.contains("\"primaryNode\":\"save\""),
+        "representative node in detail: {b}"
     );
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く

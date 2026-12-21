@@ -836,6 +836,19 @@ pub(crate) fn input_spec_json(spec: &comfyc_schema::InputSpec, required: bool) -
                 "options": options.unwrap_or_default(),
                 "tooltip": w.tooltip,
                 "control_after_generate": w.control_after_generate,
+                // editor サイドバーの input widget 一覧 / 機能表示で使う付加情報。
+                "range": w.range.as_ref().map(|r| json!({
+                    "min": r.min.as_ref().map(schema_const_plain).unwrap_or(Value::Null),
+                    "max": r.max.as_ref().map(schema_const_plain).unwrap_or(Value::Null),
+                    "step": r.step.as_ref().map(schema_const_plain).unwrap_or(Value::Null),
+                    "round": r.round,
+                })).unwrap_or(Value::Null),
+                "multiline": w.multiline,
+                "upload": w.upload,
+                "dynamic": w.dynamic,
+                "remote": w.remote,
+                "socketless": w.socketless,
+                "boolMap": w.bool_map.as_ref().map(|b| json!({"on": b.on, "off": b.off})).unwrap_or(Value::Null),
             })
         }
     }

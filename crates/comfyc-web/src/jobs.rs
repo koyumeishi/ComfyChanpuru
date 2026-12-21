@@ -333,6 +333,10 @@ pub(crate) fn run_job(
                         values: meta.get("values").cloned().unwrap_or(json!({})),
                         prompt: prompt.clone(),
                         images: images_from_entry(&entry),
+                        primary_node: meta
+                            .get("primaryNode")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         batch: meta.get("batch").cloned().filter(|b| b.is_object()),
                     };
                     let mut store = ctx.store.lock().unwrap();

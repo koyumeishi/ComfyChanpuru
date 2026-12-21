@@ -613,6 +613,7 @@ pub(crate) fn handle_node_detail(request: Request, state: &State, query: &str) {
             "outputNode": ns.output_node,
             "deprecated": ns.deprecated,
             "inputs": inputs,
+            "inputOrder": ns.input_order,
             "outputs": outputs,
         }),
     );
