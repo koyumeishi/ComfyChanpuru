@@ -935,9 +935,8 @@ fn app_run_embeds_random_seed_into_submitted_prompt() {
         .iter()
         .find(|r| r.starts_with("POST /prompt"))
         .expect("ComfyUI must receive POST /prompt");
-    let body: serde_json::Value =
-        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or(""))
-            .expect("prompt JSON posted to ComfyUI");
+    let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or(""))
+        .expect("prompt JSON posted to ComfyUI");
     // POST /prompt の body は {"prompt": <graph>, "client_id": ...}。
     let graph = &body["prompt"];
     let seed = graph
