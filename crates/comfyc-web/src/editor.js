@@ -198,6 +198,10 @@ const SAMPLE = [
 
 let currentDiags = [];
 let outputs = { prompt: null, workflow: null, recipe: null };
+// 成果物 (outputs) は「どのバッファから作ったか」を覚えておく。
+// 無いと別バッファへ移動したときに outputStale だけが再計算され、
+// 直前のバッファの recipe をそのまま Generate へ送ってしまう (#19)。
+let outputsTabId = null;
 let outputStale = false;
 let currentOut = 'recipe';
 let checkTimer = null;
@@ -279,6 +283,8 @@ function activeTab() {
 }
 function isTabStale(t) {
   if (!t || !outputs.prompt) return false;
+  // 表示中の成果物が別バッファのものなら、このタブは未ビルドとして扱う。
+  if (outputsTabId !== t.id) return true;
   if (t.builtSource !== null && t.builtSource !== undefined) return t.builtSource !== t.buffer;
   return true; // 成果物はあるがこのタブでは未ビルド
 }
@@ -405,12 +411,19 @@ function openTab(name, buffer) {
 function closeTab(id) {
   const idx = tabs.findIndex(t => t.id === id);
   if (idx < 0) return;
-  const t = tabs[idx];
+  const tab = tabs[idx];
   const wasActive = id === activeTabId;
   // 閉じるタブがアクティブなら表示中の編集内容を先にバッファへ反映してから判定する。
   if (wasActive) syncActiveTabBuffer();
-  if (isTabStale(t) && !confirm(t('staleTabConfirm'))) return;
+  if (isTabStale(tab) && !confirm(t('staleTabConfirm'))) return;
   tabs.splice(idx, 1);
+  if (outputsTabId === id) {
+    // 成果物の元になったバッファが消えたら再利用できないように破棄する。
+    outputs = { prompt: null, workflow: null, recipe: null };
+    outputsTabId = null;
+    outputStale = false;
+    setBuildStale(false);
+  }
   if (!tabs.length) {
     // 最後のタブを閉じたときは空の Untitled を開く。
     // 注意: activeTabId を先に新タブへ差し替えてから activateTab() を呼ぶと、
@@ -1108,7 +1121,10 @@ async function compile(showOutput, sourceOverride) {
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
-  if (sentTab && sentSource === sourceEl.value) sentTab.builtSource = sentSource;
+  // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
+  const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
+  outputsTabId = ownsOutputs ? sentTab.id : null;
+  if (ownsOutputs) sentTab.builtSource = sentSource;
   refreshStaleForActive();
   renderTabs();
   persistTabs();
@@ -2447,7 +2463,7 @@ async function buildOnly() {
   const btn = $('buildBtn');
   btn.disabled = true;
   try {
-    if (!outputStale && outputs.prompt) {
+    if (!outputStale && outputs.prompt && outputsTabId === activeTabId) {
       logConsole(t('skipRebuild'));
       currentOut = 'recipe';
       renderOutput();
@@ -2483,7 +2499,7 @@ async function sendToGenerate() {
   const btn = $('compileBtn');
   btn.disabled = true;
   let data = null;
-  if (!outputStale && outputs.recipe) {
+  if (!outputStale && outputs.recipe && outputsTabId === activeTabId) {
     logConsole(t('skipRebuildOpenGenerate'));
     data = { recipe: outputs.recipe, graphName: outputs.recipe.meta && outputs.recipe.meta.name };
   } else {

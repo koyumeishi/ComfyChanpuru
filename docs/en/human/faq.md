@@ -321,6 +321,10 @@ pub graph txt2img(
 - Arguments with defaults are recorded in recipe.json as params, and
   the generated app auto-generates a form and substitutes values (no recompilation needed).
 - For the `seed` type you can specify `random` / `fixed(42)` / `increment(0)`.
+  A `random` seed is left unset in `prompt.json` at compile time; Generate mode and
+  Editor Run fill in a concrete value immediately before execution. To fix the value
+  (so every run is reproducible), declare `fixed(42)` or pass a literal `42` to the
+  node; in Generate mode you can also uncheck **randomize** and type a number.
 - For a list of declarable types and their `/generate` form support, see the table in README,
   "Conditions for becoming an input form on the generate page".
 

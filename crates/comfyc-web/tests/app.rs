@@ -265,6 +265,14 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         editor.contains("/api/generate/handoff"),
         "editor must hand recipes off to /generate: {editor}"
     );
+    // issue #19: Build / Build & Open は成果物の所有者バッファを記録し、
+    // 別バッファでは再利用しない (最後にビルドした recipe を開かせない)。
+    for needle in ["outputsTabId", "outputsTabId === activeTabId"] {
+        assert!(
+            editor.contains(needle),
+            "editor must track which buffer produced the artifacts ({needle}): {editor}"
+        );
+    }
     // Output の Copy は成功/失敗をボタンに表示する (無言で終わらない)
     for needle in ["id=\"copyOutBtn\"", "flashCopyButton", "Copied ✓"] {
         assert!(
@@ -405,6 +413,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/input-files",
         "populateFileSelects",
         "isFileParam",
+        // issue #18: buildForm の型ローカル変数は ty (翻訳関数 t() を隠蔽しない)
+        "const ty = paramTypeOf(p)",
+        "hint.textContent = t('toggleHint'",
         // slider / 範囲 / 色pick / 画像upload・chain / batch queue / presets
         "batchMode",
         "batchRun",
@@ -887,6 +898,57 @@ fn app_run_posts_to_comfyui_and_collects_result() {
         "view url must go through the comfyc-web proxy: {last}"
     );
 
+    app.stop();
+}
+
+#[test]
+fn app_run_embeds_random_seed_into_submitted_prompt() {
+    // issue #20: `seed: seed = random` の compile 結果は seed キーが欠落する。
+    // Editor の Run (/api/run) は実行直前に乱数を埋めて ComfyUI へ送る。
+    let mut app = App::spawn();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let comfy = spawn_mock_comfyui_recording(log.clone());
+    let body = serde_json::json!({
+        "source": include_str!("../../../examples/txt2img.chanpuru"),
+        "server": comfy,
+        "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_json("/api/run", &body);
+    assert!(resp.contains("202"), "run must accept as job: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish");
+        let job = app.get(&format!("/api/jobs/{job_id}"));
+        if job.contains("\"status\":\"succeeded\"") || job.contains("\"status\":\"failed\"") {
+            assert!(
+                job.contains("\"status\":\"succeeded\""),
+                "job failed: {job}"
+            );
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let posted = log.lock().unwrap().clone();
+    let req = posted
+        .iter()
+        .find(|r| r.starts_with("POST /prompt"))
+        .expect("ComfyUI must receive POST /prompt");
+    let body: serde_json::Value =
+        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or(""))
+            .expect("prompt JSON posted to ComfyUI");
+    // POST /prompt の body は {"prompt": <graph>, "client_id": ...}。
+    let graph = &body["prompt"];
+    let seed = graph
+        .as_object()
+        .expect("prompt graph object")
+        .values()
+        .find(|n| n["class_type"] == "KSampler")
+        .expect("KSampler node in prompt")["inputs"]["seed"]
+        .as_u64()
+        .expect("seed must be an integer");
+    assert!(seed < (1u64 << 48), "seed out of range: {seed}");
     app.stop();
 }
 

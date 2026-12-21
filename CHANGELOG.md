@@ -11,6 +11,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Bug fixes (#18, #19, #20)**: Generate forms again render every exposed graph
+  parameter (a local `t` in `buildForm` shadowed the i18n function `t()`, which
+  aborted the form at the first toggle param with `t is not a function`); the
+  Editor now records which buffer produced the artifacts so Build / Build & Open
+  never silently reuses the last-built buffer's recipe after switching tabs;
+  Editor Run now embeds parameter values (a fresh random seed for
+  `seed = random`, declared defaults otherwise) before submitting the prompt, so
+  required widget inputs are present in the ComfyUI prompt.
 - **Web editor Run**: pressing Run (or Ctrl+Enter) while a run is in progress now
   enqueues another run instead of being ignored. Queued runs start in FIFO order
   after the current one finishes, using the source captured at enqueue time; the

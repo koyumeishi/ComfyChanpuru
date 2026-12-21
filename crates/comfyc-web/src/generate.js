@@ -1549,7 +1549,7 @@ function buildForm(restoreValues) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
     if (!hasAnyPaths(p) && !isToggleParam(p)) wrap.classList.add('unused');
-    const t = paramTypeOf(p);
+    const ty = paramTypeOf(p);
     const isFileList = isFileListParam(p);
     const isFile = isFileParam(p) || isFileList;
     if (isFile) wrap.classList.add('fileDropZone');
@@ -1576,11 +1576,11 @@ function buildForm(restoreValues) {
     if (isCustom) {
       // フォールバック入力: plugin が mount できたらホスト側で隠す (10 §3.3)。
       // 値は宣言型のまま保持し、collectValues / applyValues は従来経路のまま効く。
-      if (t.kind === 'bool') {
+      if (ty.kind === 'bool') {
         input = document.createElement('input');
         input.type = 'checkbox';
         input.checked = !!p.default;
-      } else if (t.kind === 'list') {
+      } else if (ty.kind === 'list') {
         input = document.createElement('input');
         input.type = 'text';
         input.value = JSON.stringify(Array.isArray(p.default) ? p.default : []);
@@ -1589,15 +1589,15 @@ function buildForm(restoreValues) {
         input.type = 'text';
         if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       }
-    } else if (t.kind === 'enum') {
-      if (t.widget === 'radio') {
+    } else if (ty.kind === 'enum') {
+      if (ty.widget === 'radio') {
         // 隠し入力 + ラジオ群 (buildRadioGroup)。値は従来通り hidden 経由。
         input = document.createElement('input');
         input.type = 'text'; input.hidden = true;
         if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       } else {
         input = document.createElement('select');
-        for (const opt of t.options || []) {
+        for (const opt of ty.options || []) {
           const o = document.createElement('option');
           o.value = String(opt); o.textContent = String(opt);
           input.appendChild(o);
@@ -1605,29 +1605,29 @@ function buildForm(restoreValues) {
         if (p.default !== null && p.default !== undefined) input.value = String(p.default);
         if (isFile) input.dataset.fileParam = '1';
       }
-    } else if (t.kind === 'bool') {
+    } else if (ty.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
       // グラフを切り替えるトグル param は常にスイッチとして出す。
-      if (t.widget === 'toggle' || isToggleParam(p)) input.className = 'toggleSwitch';
+      if (ty.widget === 'toggle' || isToggleParam(p)) input.className = 'toggleSwitch';
       input.checked = !!p.default;
-    } else if (t.kind === 'str') {
-      if (t.multiline || t.widget === 'textarea') { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
+    } else if (ty.kind === 'str') {
+      if (ty.multiline || ty.widget === 'textarea') { input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4; }
       else { input = document.createElement('input'); input.type = 'text'; }
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-      if (!t.multiline && isFile) input.dataset.fileParam = '1';
-    } else if (t.kind === 'color') {
+      if (!ty.multiline && isFile) input.dataset.fileParam = '1';
+    } else if (ty.kind === 'color') {
       input = document.createElement('input');
       input.type = 'text';
       input.value = (p.default !== null && p.default !== undefined) ? String(p.default) : '#000000';
-    } else if (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed') {
+    } else if (ty.kind === 'int' || ty.kind === 'float' || ty.kind === 'seed') {
       input = document.createElement('input');
       input.type = 'number';
-      input.step = range ? String(range.step) : (t.kind === 'float' ? 'any' : '1');
-      if (typeof t.min === 'number' && t.kind !== 'seed') input.min = String(t.min);
-      if (typeof t.max === 'number' && t.kind !== 'seed' && Math.abs(t.max) < 1e15) input.max = String(t.max);
+      input.step = range ? String(range.step) : (ty.kind === 'float' ? 'any' : '1');
+      if (typeof ty.min === 'number' && ty.kind !== 'seed') input.min = String(ty.min);
+      if (typeof ty.max === 'number' && ty.kind !== 'seed' && Math.abs(ty.max) < 1e15) input.max = String(ty.max);
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
-    } else if (t.kind === 'list') {
+    } else if (ty.kind === 'list') {
       input = document.createElement('input');
       input.type = 'text'; input.hidden = true;
       input.value = JSON.stringify(Array.isArray(p.default) ? p.default : []);
@@ -1637,9 +1637,9 @@ function buildForm(restoreValues) {
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
     }
     input.id = 'param-' + p.name;
-    input.dataset.kind = t.kind || '';
+    input.dataset.kind = ty.kind || '';
     wrap.appendChild(label);
-    if (!isCustom && (t.kind === 'int' || t.kind === 'float' || t.kind === 'seed')) {
+    if (!isCustom && (ty.kind === 'int' || ty.kind === 'float' || ty.kind === 'seed')) {
       const row = document.createElement('div');
       row.className = 'numRow';
       if (range) {
@@ -1654,7 +1654,7 @@ function buildForm(restoreValues) {
       }
       row.appendChild(input);
       // dice (random) は seed 専用。通常の数値 param には付けない。
-      if (t.kind === 'seed') {
+      if (ty.kind === 'seed') {
         const dice = document.createElement('button');
         dice.type = 'button';
         dice.className = 'miniBtn';
@@ -1668,8 +1668,8 @@ function buildForm(restoreValues) {
         const hint = document.createElement('div');
         hint.className = 'rangeHint';
         hint.textContent = fmtRangeNum(range.min) + ' … ' + fmtRangeNum(range.max)
-          + (typeof t.step === 'number' ? ' · step ' + t.step : '')
-          + (t.max_exclusive ? ' · max exclusive' : '');
+          + (typeof ty.step === 'number' ? ' · step ' + ty.step : '')
+          + (ty.max_exclusive ? ' · max exclusive' : '');
         wrap.appendChild(hint);
       }
     } else {
@@ -1682,20 +1682,20 @@ function buildForm(restoreValues) {
       wrap.appendChild(host);
       mountCustomWidget(p, host, input);
     }
-    if (t.kind === 'list' && !isCustom) {
-      if (t.widget === 'tags') wrap.appendChild(buildTagsEditor(p, input));
+    if (ty.kind === 'list' && !isCustom) {
+      if (ty.widget === 'tags') wrap.appendChild(buildTagsEditor(p, input));
       else {
         wrap.appendChild(buildListEditor(p));
         syncListHidden(p.name);
       }
     }
-    if (t.kind === 'enum' && t.widget === 'radio' && !isCustom) {
+    if (ty.kind === 'enum' && ty.widget === 'radio' && !isCustom) {
       wrap.appendChild(buildRadioGroup(p, input));
     }
-    if (t.kind === 'bool' && (t.on || t.off)) {
+    if (ty.kind === 'bool' && (ty.on || ty.off)) {
       const hint = document.createElement('div');
       hint.className = 'paramHint';
-      hint.textContent = (t.on || 'true') + ' / ' + (t.off || 'false');
+      hint.textContent = (ty.on || 'true') + ' / ' + (ty.off || 'false');
       wrap.appendChild(hint);
     }
     if (isToggleParam(p)) {
@@ -1704,7 +1704,7 @@ function buildForm(restoreValues) {
       hint.textContent = t('toggleHint', { def: !!p.default ? 'ON' : 'OFF' });
       wrap.appendChild(hint);
     }
-    if (t.kind === 'color' && !isCustom) {
+    if (ty.kind === 'color' && !isCustom) {
       // 色ピッカーは同梱 plugin (widgets/color-picker.js) へ移行済み (10 §11)。
       // plugin が mount できたらフォールバックのテキスト入力を隠し、
       // 無ければテキスト入力のまま残る (スウォッチボタンは plugin の領分)。
@@ -1714,7 +1714,7 @@ function buildForm(restoreValues) {
       wrap.appendChild(host);
       mountWidgetPlugin(p, host, input, 'color-picker');
     }
-    if (t.kind === 'enum' && !isFile && !isCustom && t.widget !== 'radio') {
+    if (ty.kind === 'enum' && !isFile && !isCustom && ty.widget !== 'radio') {
       const row = document.createElement('div');
       row.className = 'fileTools';
       const b = document.createElement('button');
@@ -1746,7 +1746,7 @@ function buildForm(restoreValues) {
         }
       });
     }
-    if (t.kind === 'seed' && p.control === 'randomize' && !isCustom) {
+    if (ty.kind === 'seed' && p.control === 'randomize' && !isCustom) {
       const cbWrap = document.createElement('div');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.id = 'param-' + p.name + '-random'; cb.checked = true;
@@ -1755,10 +1755,10 @@ function buildForm(restoreValues) {
       cbWrap.appendChild(cb); cbWrap.appendChild(cbLabel);
       wrap.appendChild(cbWrap);
     }
-    if (t.tooltip) {
+    if (ty.tooltip) {
       const hint = document.createElement('div');
       hint.className = 'paramHint';
-      hint.textContent = t.tooltip;
+      hint.textContent = ty.tooltip;
       wrap.appendChild(hint);
     }
     form.appendChild(wrap);
