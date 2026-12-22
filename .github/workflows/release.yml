@@ -195,8 +195,12 @@ jobs:
     env:
       TAG: ${{ needs.meta.outputs.tag }}
     steps:
+      # Only the two release bundles: without a pattern, this also downloads
+      # docker/build-push-action's hidden *.dockerbuild cache artifacts from
+      # the same run (which can fail after retries and break publishing).
       - uses: actions/download-artifact@v4
         with:
+          pattern: bundle-*
           path: dist
           merge-multiple: true
       - name: Merge per-target checksums
