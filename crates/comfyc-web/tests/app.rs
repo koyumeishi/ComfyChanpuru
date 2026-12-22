@@ -189,12 +189,23 @@ fn json_body(resp: &str) -> &str {
     resp.split("\r\n\r\n").nth(1).unwrap_or(resp)
 }
 
+/// ステータス行のコードだけを取り出す。レスポンス全体に `contains` すると
+/// 本文の一時ディレクトリ名 (nanos タイムスタンプ) に `403` 等が偶然
+/// 含まれて誤判定するため、ガードのテストはステータス行で検証する。
+fn status_code(resp: &str) -> Option<u16> {
+    resp.lines().next()?.split_whitespace().nth(1)?.parse().ok()
+}
+
 #[test]
 fn app_editor_guard_rejects_bad_host_and_cross_origin() {
     let mut app = App::spawn();
     // DNS リバインディング相当: 非 loopback の Host は 403。
     let resp = app.request("GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n");
-    assert!(resp.contains("403"), "bad Host must be 403: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(403),
+        "bad Host must be 403: {resp}"
+    );
     // クロスオリジンの Origin を伴う POST は 403。
     let body = "{}";
     let resp = app.request(&format!(
@@ -202,8 +213,9 @@ fn app_editor_guard_rejects_bad_host_and_cross_origin() {
         body.len(),
         body
     ));
-    assert!(
-        resp.contains("403"),
+    assert_eq!(
+        status_code(&resp),
+        Some(403),
         "cross-origin POST must be 403: {resp}"
     );
     // 別ポートの Origin も拒否される (authority 完全一致)。
@@ -213,21 +225,27 @@ fn app_editor_guard_rejects_bad_host_and_cross_origin() {
         body.len(),
         body
     ));
-    assert!(
-        resp.contains("403"),
+    assert_eq!(
+        status_code(&resp),
+        Some(403),
         "different-port Origin must be 403: {resp}"
     );
     // 同一オリジン (Host と同 authority) は従来どおり通る。
     let resp = app.post_json("/api/check", "{\"source\":\"\"}");
-    assert!(!resp.contains("403"), "same-origin must pass guard: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "same-origin must pass guard: {resp}"
+    );
     // application/json でない Content-Type の JSON POST は 400。
     let resp = app.post_with_headers(
         "/api/check",
         b"{\"source\":\"\"}",
         &[("Content-Type", "text/plain")],
     );
-    assert!(
-        resp.contains("400"),
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
         "non-JSON Content-Type must be 400: {resp}"
     );
     app.stop();
