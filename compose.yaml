@@ -18,7 +18,7 @@
 services:
   comfy-chanpuru-web:
     # Pinned to the beta release (no floating tag: `latest` tracks the
-    # main branch, not releases — see container.yml metadata rules).
+    # newest stable release, not betas — see container.yml metadata rules).
     image: ghcr.io/koyumeishi/comfy-chanpuru-web:0.1.0-beta.2
     # Local/source build alternatives:
     # build:

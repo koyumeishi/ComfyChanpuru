@@ -1,8 +1,10 @@
 name: Release
 
 # Cut a release by pushing a `v*` tag (e.g. v0.1.0), or run this workflow
-# manually with an existing tag name. Each platform archive gets a GitHub
-# build-provenance attestation (see docs/en/human/licensing.md).
+# manually with an existing tag name. After the tag/version check and the full
+# test gate pass, this publishes both the platform archives (with GitHub
+# build-provenance attestations, see docs/en/human/licensing.md) and the
+# Distroless container image on GHCR via container.yml.
 
 on:
   push:
@@ -30,6 +32,9 @@ jobs:
   meta:
     name: Resolve tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
@@ -70,6 +75,9 @@ jobs:
     name: Test gate (${{ matrix.os }})
     needs: meta
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -89,6 +97,7 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: [meta, gate]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -161,10 +170,26 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  # Container images are built only here (after meta + gate), never on
+  # ordinary main pushes or pull requests.
+  container:
+    name: Container image (GHCR)
+    needs: [meta, gate]
+    uses: ./.github/workflows/container.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ needs.meta.outputs.tag }}
+      push: true
+
   release:
     name: Publish GitHub Release
-    needs: [meta, build]
+    needs: [meta, build, container]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -199,7 +224,7 @@ jobs:
           2. Verify the build provenance attestation (requires the GitHub CLI):
 
           \`\`\`
-          gh attestation verify <archive> --repo koyumeishi/ComfyChanpuru
+          gh attestation verify <archive> --repo ${{ github.repository }}
           \`\`\`
 
           See docs/en/human/licensing.md and CHANGELOG.md in the repository for details.

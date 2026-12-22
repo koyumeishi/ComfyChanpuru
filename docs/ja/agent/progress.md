@@ -87,8 +87,9 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 - **Docker**: `Dockerfile` (マルチステージのソースビルド)、
   `Dockerfile.distroless` (CI musl バイナリを Distroless へ)、
   `compose.yaml` (GHCR イメージ・データボリューム・トークン必須)、
-  `.github/workflows/container.yml` (musl → GHCR へ attestation 付きで
-  プッシュし、ソース版イメージは毎回スモークテスト。PR ではプッシュしない)。
+  `.github/workflows/container.yml` (`release.yml` がテストゲート通过后に
+  呼ぶリリース専用ワークフロー。musl → GHCR へ attestation 付きでプッシュし、
+  ソース版イメージは実行ごとにスモークテスト。PR/main ではビルドしない)。
 - **GitHub Pages WASM エディタ**: `crates/comfyc-wasm` は依存ゼロの
   `extern "C"` コンパイラモジュールで、通常の `wasm32-unknown-unknown`
   ビルドだけで済む。`webapp/` + `pages.yml` で単一ファイルの

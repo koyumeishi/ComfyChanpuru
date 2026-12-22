@@ -89,8 +89,9 @@ user guide: [`../human/deployment.md`](../human/deployment.md).
 - **Docker**: `Dockerfile` (multi-stage source build), 
   `Dockerfile.distroless` (CI musl binaries on Distroless), `compose.yaml`
   (GHCR image, data volume, token required), and
-  `.github/workflows/container.yml` (musl → GHCR with attestations;
-  source image smoke-tested every run; PRs never push).
+  `.github/workflows/container.yml` (release-only reusable workflow called
+  from `release.yml` after the test gate; musl → GHCR with attestations;
+  source image smoke-tested on each container run; PRs/main never build).
 - **GitHub Pages WASM editor**: `crates/comfyc-wasm` is a
   dependency-free `extern "C"` compiler module so the plain
   `wasm32-unknown-unknown` build suffices; `webapp/` + `pages.yml`

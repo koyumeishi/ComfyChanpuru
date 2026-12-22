@@ -96,10 +96,12 @@ MXC = Microsoft Execution Containers (`mxc-sdk` 1.2)。組み込みは
   トークン、`host.docker.internal` 経由のホスト側 ComfyUI、データ
   ボリューム、読み取り専用の `./recipes` オーバーレイ。ComfyUI 自体は
   GPU/モデルがホスト側に残るため意図的にコンテナ化しない。
-- `.github/workflows/container.yml`: musl ビルド → Distroless イメージを
-  attestation 付きで GHCR へプッシュ (タグ/main)。ソース版 Dockerfile は
-  毎回ビルドとスモークテスト (healthz + ページ取得) を行う。PR では
-  プッシュしない。
+- `.github/workflows/container.yml`: リリース専用の再利用可能ワークフロー
+  (`release.yml` がテストゲート通过后に呼び出す)。musl ビルド →
+  Distroless イメージを attestation 付きで GHCR へプッシュ。`latest` は
+  安定リリースのみを追う。ソース版 Dockerfile はこのワークフローの実行ごとに
+  ビルドとスモークテスト (healthz + ページ取得) を行う。main への push や
+  PR ではイメージをビルドしない。
 - 両イメージとも `0.0.0.0` bind のため、既存の非 loopback トークン必須
   (fail-closed) がそのまま適用される。ディレクトリ場所は
   `COMFYC_*_DIR` 環境変数で決める (§1)。

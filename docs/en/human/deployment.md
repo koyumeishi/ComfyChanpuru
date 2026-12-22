@@ -177,7 +177,7 @@ docker compose up -d
 
 `compose.yaml` pins the beta image tag (`0.1.0-beta.2`, published when the
 `v0.1.0-beta.2` tag is pushed; `latest` tracks the
-main branch, not releases), mounts a named volume at `/data/comfyc`,
+newest stable release, not betas), mounts a named volume at `/data/comfyc`,
 publishes `127.0.0.1:8765` (loopback on the host). ComfyUI itself is not
 containerized here because it needs your GPU and models, so two addresses
 are configured: `COMFYUI_INTERNAL_URL` is where the container calls the
@@ -211,14 +211,17 @@ docker run --rm -p 127.0.0.1:8765:8765 \
 
 ### GHCR distribution image
 
-`.github/workflows/container.yml` builds static musl binaries, stages
-them into `dist/docker/`, builds `Dockerfile.distroless`, smoke-tests the
-loaded image (health check + page fetch) and only then pushes
-`ghcr.io/koyumeishi/comfy-chanpuru-web` with semver/`latest` tags and
-build-provenance attestations (`latest` tracks the default branch; release
-versions are the exact semver tags). The source `Dockerfile` is also built
-and smoke-tested on every run. The distroless image bundles `comfyc`,
-`comfyc-lsp`, the recipe tree, license texts/SBOM, and the fixture schema.
+`.github/workflows/release.yml` calls `.github/workflows/container.yml`
+only after the tag/version check and the full test suite pass, so images
+are built for releases (and explicit manual runs), not on every main push
+or PR. The container workflow builds static musl binaries, stages them
+into `dist/docker/`, builds `Dockerfile.distroless`, smoke-tests the loaded
+image (health check + page fetch) and only then pushes
+`ghcr.io/koyumeishi/comfy-chanpuru-web` with semver tags and build-provenance
+attestations (`latest` tracks the newest stable release; beta releases get
+only their exact semver tag). The source `Dockerfile` is also built and
+smoke-tested on every container workflow run. The distroless image bundles
+`comfyc`, `comfyc-lsp`, the recipe tree, license texts/SBOM, and the fixture schema.
 
 ## 4. GitHub Pages: browser-only editor (WASM)
 
