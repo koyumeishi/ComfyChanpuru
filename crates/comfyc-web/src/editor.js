@@ -183,6 +183,21 @@ function applyUiLang(lang) {
   if (sel) sel.value = uiLang;
 }
 
+// 処理時間 (ms) を読みやすい形にする (issue #10)。
+function fmtDuration(ms) {
+  if (ms === null || ms === undefined || ms === '') return '';
+  const n = Number(ms);
+  if (!isFinite(n) || n < 0) return '';
+  const secs = Math.round(n / 100) / 10;
+  if (secs < 60) return secs.toFixed(1) + 's';
+  const total = Math.floor(secs);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h) return (h ? h + 'h ' : '') + (m ? String(m).padStart(2, '0') + 'm ' : '') + String(s).padStart(2, '0') + 's';
+  return m + 'm ' + String(s).padStart(2, '0') + 's';
+}
+
 const SAMPLE = [
   'use comfy.nodes as n;',
   '',
@@ -1283,9 +1298,10 @@ async function runOne(req) {
         continue;
       }
       if (job.status === 'succeeded') {
-        setProgress(100, 'done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
+        const took = fmtDuration(job.durationMs);
+        setProgress(100, 'done' + (took ? ' in ' + took : '') + (job.promptId ? ' — prompt ' + job.promptId : ''));
         setBackendStatus('ok');
-        logConsole('Run done' + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
+        logConsole('Run done' + (took ? ' in ' + took : '') + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
         for (const img of job.images || []) {
           let el;
           if (img.kind === 'video') {
@@ -1344,8 +1360,9 @@ async function runOne(req) {
         break;
       }
       // failed
-      setProgress(0, 'failed');
-      logConsole('Run failed: ' + (job.error || 'execution failed'), 'logErr');
+      const took = fmtDuration(job.durationMs);
+      setProgress(0, 'failed' + (took ? ' after ' + took : ''));
+      logConsole('Run failed' + (took ? ' after ' + took : '') + ': ' + (job.error || 'execution failed'), 'logErr');
       $('runError').textContent = job.error || 'execution failed';
       if (job.entry) $('runError').textContent += '\n' + JSON.stringify(job.entry, null, 2);
       break;

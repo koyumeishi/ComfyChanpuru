@@ -182,6 +182,7 @@ pub(crate) fn spawn_run_job(
         store: state.store.clone(),
         store_path: state.store_path.clone(),
     });
+    let started = std::time::Instant::now();
     let job = Arc::new(Mutex::new(Job {
         status: "running",
         message: "submitting…".to_owned(),
@@ -206,6 +207,7 @@ pub(crate) fn spawn_run_job(
             Duration::from_secs(timeout_secs),
             history_ctx,
             headers,
+            started,
         );
     });
     job_id
@@ -291,6 +293,7 @@ pub(crate) fn run_job(
     timeout: Duration,
     history_ctx: Option<HistoryCtx>,
     headers: Vec<(String, String)>,
+    started: std::time::Instant,
 ) {
     let client = comfyc_client::Client::new_with_headers(upstream, headers);
     let progress_job = job.clone();
@@ -355,6 +358,8 @@ pub(crate) fn run_job(
         Err(e) => Err(e),
     };
 
+    let duration_ms = started.elapsed().as_millis() as u64;
+
     match entry {
         Ok(entry) => {
             // prompt_id がイベントで取れなかった場合は履歴エントリから拾う
@@ -399,6 +404,7 @@ pub(crate) fn run_job(
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         batch: meta.get("batch").cloned().filter(|b| b.is_object()),
+                        duration_ms: Some(duration_ms),
                     };
                     let mut store = ctx.store.lock().unwrap();
                     store.push_history(entry);
@@ -408,6 +414,7 @@ pub(crate) fn run_job(
             set_job(&job, |j| {
                 j.status = "succeeded";
                 j.finished_at = Some(now_unix());
+                j.duration_ms = Some(duration_ms);
                 j.message = "done".to_owned();
                 if j.prompt_id.is_none() {
                     j.prompt_id = pid_from_entry;
@@ -419,6 +426,7 @@ pub(crate) fn run_job(
             set_job(&job, |j| {
                 j.status = "failed";
                 j.finished_at = Some(now_unix());
+                j.duration_ms = Some(duration_ms);
                 j.message = "failed".to_owned();
                 j.error = Some(e.to_string());
             });
@@ -522,6 +530,7 @@ pub(crate) fn job_to_json(job_id: &str, job: &Job) -> Value {
         "images": images,
         "createdAt": job.created_at,
         "finishedAt": job.finished_at,
+        "durationMs": job.duration_ms,
     })
 }
 

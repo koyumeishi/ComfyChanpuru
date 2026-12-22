@@ -43,6 +43,8 @@ pub(crate) struct HistoryEntry {
     pub(crate) primary_node: Option<String>,
     /// batch 実行時の情報 ({id, index, total, label})。単発生成では None。
     pub(crate) batch: Option<Value>,
+    /// 投入から完了までの処理時間 (ミリ秒、issue #10)。
+    pub(crate) duration_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -109,6 +111,7 @@ impl GenerateStore {
             "images": images,
             "primaryNode": h.primary_node,
             "hasPrompt": !h.prompt.is_null(),
+            "durationMs": h.duration_ms,
         });
         if let Some(batch) = &h.batch {
             v["batch"] = batch.clone();
@@ -133,6 +136,7 @@ impl GenerateStore {
             "images": h.images,
             "primaryNode": h.primary_node,
             "batch": h.batch.clone().unwrap_or(Value::Null),
+            "durationMs": h.duration_ms,
         })
     }
 
@@ -182,6 +186,7 @@ impl GenerateStore {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             batch: v.get("batch").cloned().filter(|b| b.is_object()),
+            duration_ms: v.get("durationMs").and_then(Value::as_u64),
         })
     }
 

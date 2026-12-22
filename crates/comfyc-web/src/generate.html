@@ -147,6 +147,10 @@ __COMFYC_CSS__
         </div>
         <div id="progressWrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="generationProgress" aria-label="generation progress"><div id="progressBar"></div></div>
         <div class="progressRow"><span id="progressPct"></span><div id="status"></div></div>
+        <div id="genQueuePanel" class="hidden">
+          <div class="genQueueHead"><span data-i18n="genQueueTitle">Queued generations (waiting)</span> <span id="genQueueCount">0</span></div>
+          <div id="genQueueList"></div>
+        </div>
       </div>
       <div id="recipeExamples"></div>
       <form id="params"><div class="muted" data-i18n="noRecipeForm">No recipe loaded yet — the parameter form will appear here.</div></form>

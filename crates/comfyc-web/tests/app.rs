@@ -605,6 +605,96 @@ fn app_editor_run_enqueues_while_running_fifo() {
 }
 
 #[test]
+fn app_generate_enqueues_while_running_fifo() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert!(generate.contains("200"), "generate response: {generate}");
+
+    // issue #22: Editor だけでなく Generate も、実行中の ▶ Generate / Ctrl+Enter で
+    // FIFO に積める。積んだ時点の入力値と recipe をスナップショットする。
+    for needle in [
+        "const genQueue = []",
+        "function captureGenRequest()",
+        "values: collectValues()",
+        "recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null",
+        "genQueue.push(req)",
+        "function generateNext(req)",
+        "genQueue.shift()",
+        "await runOne({}, null, null, req)",
+        "function updateGenerateButton()",
+        "function renderGenQueue()",
+        "function cancelQueuedGen(id)",
+        "cancel.addEventListener('click', () => cancelQueuedGen(req.id))",
+        "id=\"genQueuePanel\"",
+        "id=\"genQueueList\"",
+        "id=\"genQueueCount\"",
+        "genEnqueueCount",
+        "genQueued",
+        "genQueueCancel",
+        "btn.disabled = !recipe || batchRunning", // 実行中でもクリックして enqueue できる
+        "&& e.key === 'Enter' && !batchRunning",  // 実行中でも Ctrl+Enter で enqueue できる
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must enqueue while running ({needle}): {generate}"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_duration_display_and_last_output_enlargement() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    let editor = app.get("/");
+    assert!(generate.contains("200") && editor.contains("200"));
+
+    // issue #10: 処理時間を editor / generate の両方で表示する。
+    for needle in [
+        "const fmtDuration =",
+        "fmtDuration(job.durationMs)",
+        "fmtDuration(entry.durationMs)",
+        "'done in ' + fmtDuration(job.durationMs)",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must display processing time ({needle})"
+        );
+    }
+    assert!(
+        editor.contains("function fmtDuration(ms)")
+            && editor.contains("fmtDuration(job.durationMs)"),
+        "editor must display processing time (issue #10)"
+    );
+
+    // issue #16: Last output の代表画像をペインいっぱいに大きく表示する。
+    for needle in [
+        "const repIdx = representativeImageIndex(entry)",
+        "thumbs.appendChild(outputThumbElement(imgs[repIdx]",
+        ".lastThumbs img, .lastThumbs video",
+        "max-height: min(70vh, 760px)",
+        "object-fit: contain",
+        "lastMoreLabel",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate last output must show the representative output large ({needle})"
+        );
+    }
+    // issue #8: compact mode で「他の出力 → Details」の導線を隠さない。
+    assert!(
+        !generate.contains(".histCompact .histMore { display: none; }"),
+        "compact mode must not hide the more-outputs hint"
+    );
+    assert!(
+        generate.contains("representativeImageIndex(entry)")
+            && generate.contains("imageIndex: repIdx"),
+        "compact mode representative output must be used for save/download actions"
+    );
+    app.stop();
+}
+
+#[test]
 fn app_editor_queued_run_can_be_cancelled_individually() {
     let mut app = App::spawn();
     let editor = app.get("/");
@@ -1355,6 +1445,15 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         assert!(Instant::now() < deadline, "job did not finish");
         let last = app.get(&format!("/api/jobs/{job_id}"));
         if last.contains("\"status\":\"succeeded\"") {
+            let job_json: serde_json::Value =
+                serde_json::from_str(json_body(&last)).expect("job json");
+            assert!(
+                job_json
+                    .get("durationMs")
+                    .and_then(serde_json::Value::as_u64)
+                    .is_some(),
+                "succeeded job must report processing time (issue #10): {job_json}"
+            );
             break;
         }
         assert!(
@@ -1378,6 +1477,13 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(
         entry["primaryNode"], "save",
         "representative node must round-trip: {entry}"
+    );
+    assert!(
+        entry
+            .get("durationMs")
+            .and_then(serde_json::Value::as_u64)
+            .is_some(),
+        "history entry must persist processing time (issue #10): {entry}"
     );
     let view_url = entry["images"][0]["url"].as_str().expect("view url");
     assert!(
@@ -1404,6 +1510,10 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert!(
         b.contains("\"primaryNode\":\"save\""),
         "representative node in detail: {b}"
+    );
+    assert!(
+        b.contains("\"durationMs\":"),
+        "processing time in detail (issue #10): {b}"
     );
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く

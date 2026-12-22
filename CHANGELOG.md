@@ -11,6 +11,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate enqueue (#22)**: pressing ▶ Generate (or Ctrl+Enter) while a generation is
+  in progress now enqueues it (FIFO) instead of being ignored, just like Editor Run.
+  Each request snapshots the form values and recipe at enqueue time; waiting runs are
+  listed with a per-row Cancel button.
+- **Processing time (#10)**: jobs and history entries now record the elapsed time
+  (`durationMs`), displayed in Generate's status / history / detail / Last output /
+  lightbox and in Editor's Run status and Console log.
+- **Last output (#16)**: the representative output (graph return-value sink) is now
+  displayed large (up to the output pane width / 70vh), with the remaining outputs
+  shown as smaller thumbnails below (hidden in Compact mode).
+- **Generate history Compact mode (#8, #13)**: fixed the hidden "more outputs — Details"
+  hint so other outputs stay reachable in Compact mode; Download / Save to outputs now
+  use the representative output.
 - **Bug fixes (#18, #19, #20)**: Generate forms again render every exposed graph
   parameter (a local `t` in `buildForm` shadowed the i18n function `t()`, which
   aborted the form at the first toggle param with `t is not a function`); the

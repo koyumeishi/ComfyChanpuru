@@ -249,6 +249,8 @@ struct Job {
     /// 掃除 (prune) 用の作成・終了時刻 (unix 秒)。
     created_at: u64,
     finished_at: Option<u64>,
+    /// 投入から完了 (または失敗) までの処理時間 (ミリ秒、issue #10)。
+    duration_ms: Option<u64>,
 }
 
 /// editor から generate へ渡す recipe (リダイレクト直後に1回だけ取得できる)。
@@ -1312,6 +1314,7 @@ mod tests {
             meta: None,
             created_at: 0,
             finished_at: None,
+            duration_ms: Some(1234),
         };
         let v = job_to_json("job-1", &job);
         assert_eq!(v["status"], "succeeded");
@@ -1343,6 +1346,7 @@ mod tests {
             meta: None,
             created_at: 0,
             finished_at: None,
+            duration_ms: Some(1234),
         };
         let v = job_to_json("job-1", &job);
         let kinds: Vec<&str> = v["images"]
