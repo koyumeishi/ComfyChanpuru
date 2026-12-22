@@ -141,7 +141,8 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
   Pressing Run (or Ctrl+Enter) again while a run is in progress enqueues another run;
   queued runs start in FIFO order after the current one finishes, using the source captured when enqueued.
   Waiting runs are listed in the Results panel; each row has a Cancel button so any single
-  waiting run can be removed without affecting the one currently executing
+  waiting run can be removed without affecting the one currently executing.
+  The processing time of each run is shown in the status and Console log
 
 The page that generates from a parameter form built from recipe.json is at
 `/generate`.
@@ -177,7 +178,8 @@ Features of `/generate`:
   sweeps over numeric parameters and enum, string, and file values (changing one item at a time for continuous generation),
   and a capped auto-generation mode (with interval and stop-on-error) are supported. Each run remains in the history, tagged as a batch, one entry at a time. Saving and applying per-recipe value presets, Copy/Paste of values as JSON, generation with `Ctrl+Enter`, and writing a random seed back into the
   input (for reproducibility) also exist. From a history card you can also copy values and download outputs. Resubmitting the exact saved prompt (Re-run) was removed because the seed does not change — use **Reuse inputs** and Generate instead.
-- **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, and
+  Pressing ▶ Generate (or Ctrl+Enter) while a generation is in progress enqueues another run (FIFO), snapshotting the form values and recipe at that moment; waiting runs are listed with a per-row Cancel button
+- **History gallery** — each successful generation leaves its input values, the submitted prompt, the destination server, the processing time, and
   references to the image files in the history, reviewable as a thumbnail list. The actual image files are not saved; at display time they are fetched by proxy from the ComfyUI server's `/view`
   (this still works from the history after comfyc-web is restarted).
   Click a thumbnail to open the enlarged view (previous/next navigation, click for original-size zoom, download).
@@ -188,7 +190,7 @@ Features of `/generate`:
   the remaining outputs are one click away in **Details**.
   History can be filtered by recipe name, input values, and file name.
   History is displayed as a temporary overlay over **Last output** (on the right side) and can be closed. The latest generation result is also
-  shown in Last output (multiple image outputs are all shown as thumbnails, with previous/next navigation in the enlarged view).
+  shown in Last output with the representative output enlarged (up to the pane width / 70vh) and the other outputs as smaller thumbnails below; clicking an output opens the enlarged view with previous/next navigation.
   Recipe selection, saving, and loading are compacted into a single row at the top of the screen.
   Image-list-type parameters (multiple input images) have per-element file selection,
   upload, and thumbnails

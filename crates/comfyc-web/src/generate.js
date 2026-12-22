@@ -17,6 +17,9 @@ let lastFileParamName = null;
 let generating = false;
 let batchRunning = false;
 let batchStopRequested = false;
+// 生成中に押された ▶ Generate / Ctrl+Enter を FIFO で溜める (issue #22)。
+const genQueue = [];
+let genSeq = 0;
 
 // ---------- UI localization (default: English; Japanese optional) ----------
 // Static text is keyed from the HTML via data-i18n / data-i18n-title /
@@ -49,6 +52,14 @@ const COMFYC_I18N = {
     recipeFile: 'Recipe file (.recipe.json)', pasteRecipeJson: 'Paste recipe JSON',
     recipeJsonLabel: 'Recipe JSON (or a prompt JSON)', loadPastedRecipe: 'Load pasted recipe',
     parameters: 'Parameters', generateBtn: '▶ Generate', resetToDefaults: 'Reset to defaults',
+    genRunning: 'Generating…', genEnqueueCount: 'Enqueue ({count})',
+    genEnqueueTitle: 'Generation is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
+    genQueued: 'Generation enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
+    genQueueTitle: 'Queued generations (waiting)',
+    genQueueItem: '#{id} — {name} · {time}',
+    genQueueCancel: '✕ Cancel',
+    genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
+    genQueueCancelled: 'Queued generation #{id} cancelled',
     generationProgress: 'generation progress', noRecipeForm: 'No recipe loaded yet — the parameter form will appear here.',
     batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
     batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
@@ -123,6 +134,14 @@ const COMFYC_I18N = {
     recipeFile: 'レシピファイル (.recipe.json)', pasteRecipeJson: 'レシピ JSON を貼り付け',
     recipeJsonLabel: 'レシピ JSON (または prompt JSON)', loadPastedRecipe: '貼り付けたレシピを読み込む',
     parameters: 'パラメータ', generateBtn: '▶ 生成', resetToDefaults: '既定値に戻す',
+    genRunning: '生成中…', genEnqueueCount: 'キューに追加 ({count})',
+    genEnqueueTitle: '生成中です — 押すと別の生成をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
+    genQueued: '生成をキューに追加しました (待ち {count} 件) — 現在の生成が終わると順に実行されます (FIFO)。',
+    genQueueTitle: '生成待ちキュー',
+    genQueueItem: '#{id} — {name} · {time}',
+    genQueueCancel: '✕ キャンセル',
+    genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
+    genQueueCancelled: '生成待ち #{id} をキャンセルしました',
     generationProgress: '生成の進捗', noRecipeForm: 'レシピがまだ読み込まれていません — パラメータフォームはここに表示されます。',
     batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
     batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
@@ -195,6 +214,8 @@ function applyUiLang(lang) {
   const sel = document.getElementById('uiLangSelect');
   if (sel) sel.value = uiLang;
   try { if (typeof updateBatchModeHelp === 'function') updateBatchModeHelp(); } catch (e) {}
+  try { if (typeof updateGenerateButton === 'function') updateGenerateButton(); } catch (e) {}
+  try { if (typeof renderGenQueue === 'function') renderGenQueue(); } catch (e) {}
 }
 
 function randomSeedValue() {
@@ -488,6 +509,20 @@ const fmtDate = (unixSecs) => {
   if (!unixSecs) return '';
   return new Date(unixSecs * 1000).toLocaleString();
 };
+// 処理時間 (ms) を読みやすい形にする (issue #10: 「どれぐらいで画像が生成されたか」)。
+const fmtDuration = (ms) => {
+  if (ms === null || ms === undefined || ms === '') return '';
+  const n = Number(ms);
+  if (!isFinite(n) || n < 0) return '';
+  const secs = Math.round(n / 100) / 10;
+  if (secs < 60) return secs.toFixed(1) + 's';
+  const total = Math.floor(secs);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h) return (h ? h + 'h ' : '') + (m ? String(m).padStart(2, '0') + 'm ' : '') + String(s).padStart(2, '0') + 's';
+  return m + 'm ' + String(s).padStart(2, '0') + 's';
+};
 const trunc = (s, n) => { s = String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 
 // ---------- server URL (browser-facing / public) ----------
@@ -740,7 +775,7 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   currentLibraryId = libraryId || null;
   currentRecipeLabel = (recipe.meta && recipe.meta.name) || '';
   buildForm(loadStoredValues());
-  $('generate').disabled = false;
+  updateGenerateButton();
   $('batchRun').disabled = false;
   $('resetParamsBtn').disabled = false;
   $('previewBtn').disabled = false;
@@ -2638,14 +2673,17 @@ function setProgress(pct, show) {
   if (pctEl) pctEl.textContent = show ? clamped + '%' : '';
 }
 
-async function patchPrompt(values) {
+async function patchPromptForRecipe(rec, values) {
   const resp = await fetch('/api/patch', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({recipe, values}),
+    body: JSON.stringify({recipe: rec, values}),
   });
   if (!resp.ok) throw new Error('patch failed: ' + (await resp.text()));
   return resp.json();
+}
+async function patchPrompt(values) {
+  return patchPromptForRecipe(recipe, values);
 }
 
 $('previewBtn').addEventListener('click', async () => {
@@ -2694,31 +2732,37 @@ async function submitAndWait(prompt, meta, labelPrefix) {
       throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
     }
     setProgress(100, true);
-    status(prefix + 'done' + (job.promptId ? ' — prompt ' + job.promptId : ''));
+    status(prefix + 'done in ' + fmtDuration(job.durationMs) + (job.promptId ? ' — prompt ' + job.promptId : ''));
     return job;
   }
 }
 
-// 1回分の生成 (patch → submit → 履歴反映)。batch の各回もこれを使う。
-async function runOne(overrides, metaExtra, runLabel) {
-  const values = { ...collectValues(), ...(overrides || {}) };
+// 1回分の生成 (patch → submit → 履歴反映)。batch / enqueue の各回もこれを使う。
+// snapshot を渡すと、キューに入れた時点の recipe / values で実行する (issue #22)。
+async function runOne(overrides, metaExtra, runLabel, snapshot) {
+  const values = { ...(snapshot ? snapshot.values : collectValues()), ...(overrides || {}) };
+  const rec = snapshot ? snapshot.recipe : recipe;
   const invalid = validateValues(values);
   if (invalid) throw new Error(invalid);
   status((runLabel ? runLabel + ' — ' : '') + 'patching params...');
-  const prompt = await patchPrompt(values);
+  const prompt = await patchPromptForRecipe(rec, values);
   // 代表出力 (return value 由来の sink) を履歴に残し、compact mode で使う。
-  const primaryNode = primaryOutputNode(prompt);
+  const primaryNode = primaryOutputNode(prompt, rec);
+  const recipeName = snapshot ? snapshot.label : currentRecipeLabel;
+  const recipeId = snapshot ? snapshot.recipeId : currentLibraryId;
   const meta = {
-    recipeName: currentRecipeLabel,
-    recipeId: currentLibraryId,
-    label: currentRecipeLabel,
+    recipeName,
+    recipeId,
+    label: recipeName,
     values,
     primaryNode,
     ...(metaExtra || {}),
   };
   const job = await submitAndWait(prompt, meta, runLabel);
-  writeBackRandomSeeds(values);
-  storeValues(collectRawValues());
+  if (!snapshot) {
+    writeBackRandomSeeds(values);
+    storeValues(collectRawValues());
+  }
   // サーバ側で履歴に記録済みのはず。取り直してギャラリーへ反映する。
   const refreshed = await refreshHistory();
   if (!refreshed) {
@@ -2728,12 +2772,13 @@ async function runOne(overrides, metaExtra, runLabel) {
       createdAt: Math.floor(Date.now() / 1000),
       server: $('server').value.replace(/\/+$/, ''),
       promptId: job.promptId || null,
-      recipeId: currentLibraryId,
-      recipeName: currentRecipeLabel,
-      label: currentRecipeLabel,
+      recipeId,
+      recipeName,
+      label: recipeName,
       values,
       prompt,
       primaryNode,
+      durationMs: job.durationMs || null,
       batch: (metaExtra && metaExtra.batch) || null,
       images: (job.images || []).map(img => ({...img})),
     });
@@ -2742,24 +2787,114 @@ async function runOne(overrides, metaExtra, runLabel) {
   return job;
 }
 
-async function generate() {
-  if (generating || batchRunning) return;
+// enqueue した時点のフォーム値と recipe をスナップショットとして残す。
+// 実行中にフォームを書き換えても、積んだ順にその時点の入力が走る。
+function captureGenRequest() {
+  return {
+    id: ++genSeq,
+    name: currentRecipeLabel || '(recipe)',
+    time: new Date().toLocaleTimeString(),
+    values: collectValues(),
+    recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null,
+    recipeId: currentLibraryId,
+    label: currentRecipeLabel,
+  };
+}
+
+function updateGenerateButton() {
+  const btn = $('generate');
+  if (!btn) return;
+  const pending = genQueue.length;
+  const text = generating
+    ? (pending ? t('genEnqueueCount', { count: pending }) : t('genRunning'))
+    : t('generateBtn');
+  const label = btn.querySelector('[data-i18n="generateBtn"]');
+  if (label) label.textContent = text;
+  else if (btn.dataset.i18n === 'generateBtn') btn.textContent = text;
+  const title = generating ? t('genEnqueueTitle') : '';
+  btn.title = title;
+  btn.setAttribute('aria-label', title || t('generateBtn'));
+  btn.disabled = !recipe || batchRunning;
+}
+
+// 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+function renderGenQueue() {
+  const panel = $('genQueuePanel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', genQueue.length === 0);
+  const list = $('genQueueList');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const req of genQueue) {
+    const row = document.createElement('div');
+    row.className = 'genQueueItem';
+    const label = document.createElement('span');
+    label.className = 'genQueueLabel';
+    label.title = label.textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'secondary small genQueueCancel';
+    cancel.textContent = t('genQueueCancel');
+    cancel.title = t('genQueueCancelTitle', { id: req.id });
+    cancel.setAttribute('aria-label', cancel.title);
+    cancel.addEventListener('click', () => cancelQueuedGen(req.id));
+    row.appendChild(label);
+    row.appendChild(cancel);
+    list.appendChild(row);
+  }
+  const count = $('genQueueCount');
+  if (count) count.textContent = String(genQueue.length);
+}
+
+function cancelQueuedGen(id) {
+  const i = genQueue.findIndex(r => r.id === id);
+  if (i < 0) return;
+  const [removed] = genQueue.splice(i, 1);
+  updateGenerateButton();
+  renderGenQueue();
+  status(t('genQueueCancelled', { id: removed.id }));
+}
+
+// キューを FIFO で 1 件ずつ捌く (issue #22)。
+async function generateNext(req) {
   generating = true;
-  $('generate').disabled = true;
   setProgress(2, true);
+  updateGenerateButton();
+  renderGenQueue();
   try {
-    await runOne({}, null, null);
+    await runOne({}, null, null, req);
   } catch (e) {
     status('error: ' + e.message);
   } finally {
-    generating = false;
-    $('generate').disabled = batchRunning;
-    setTimeout(() => setProgress(0, false), 1200);
+    if (genQueue.length) {
+      const next = genQueue.shift();
+      updateGenerateButton();
+      renderGenQueue();
+      generateNext(next);
+    } else {
+      generating = false;
+      updateGenerateButton();
+      renderGenQueue();
+      setTimeout(() => setProgress(0, false), 1200);
+    }
   }
+}
+
+function generate() {
+  if (batchRunning || !recipe) return;
+  const req = captureGenRequest();
+  if (generating) {
+    genQueue.push(req);
+    updateGenerateButton();
+    renderGenQueue();
+    status(t('genQueued', { count: genQueue.length }));
+    return;
+  }
+  generateNext(req);
 }
 $('generate').addEventListener('click', generate);
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning && !generating) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning) {
     e.preventDefault();
     generate();
   }
@@ -2770,7 +2905,7 @@ function setBatchRunning(on) {
   batchRunning = on;
   $('batchRun').disabled = on || !recipe;
   $('batchStop').disabled = !on;
-  $('generate').disabled = on || generating;
+  updateGenerateButton();
 }
 function seedOverrides() {
   const overrides = {};
@@ -3184,6 +3319,7 @@ function renderHistoryDetail(detail, fallbackEntry) {
   $('histDetailTitle').textContent = recipeName || detail.label || entry.label || '(generation)';
   $('histDetailMeta').textContent = [
     fmtDate(detail.createdAt || entry.createdAt),
+    fmtDuration(detail.durationMs || entry.durationMs),
     detail.promptId ? 'prompt ' + detail.promptId : (entry.promptId ? 'prompt ' + entry.promptId : ''),
     detail.server || entry.server || '',
     (detail.batch || entry.batch) ? 'batch ' + ((detail.batch || entry.batch).index || '?') + '/' + ((detail.batch || entry.batch).total || '?') + ((detail.batch || entry.batch).label ? ' · ' + (detail.batch || entry.batch).label : '') : '',
@@ -3307,8 +3443,9 @@ async function deleteEntry(entry) {
 
 // 代表出力: graph の return value から合成された sink (PreviewImage / PreviewAudio) を優先する。
 // 明示的な output node だけの場合は最初の output を使う。
-function primaryOutputNode(prompt) {
-  const outs = (recipe && recipe.outputs) || [];
+function primaryOutputNode(prompt, rec) {
+  const r = rec || recipe;
+  const outs = (r && r.outputs) || [];
   if (!outs.length) return null;
   const isReturnSink = o => {
     const node = prompt && prompt[o.node || o.json_id];
@@ -3410,7 +3547,8 @@ function renderHistory() {
 
     const sub = document.createElement('div');
     sub.className = 'histSub';
-    sub.textContent = [fmtDate(entry.createdAt), entry.promptId ? 'prompt ' + entry.promptId : '', entry.server || '',
+    sub.textContent = [fmtDate(entry.createdAt), fmtDuration(entry.durationMs),
+      entry.promptId ? 'prompt ' + entry.promptId : '', entry.server || '',
       entry.batch ? 'batch ' + (entry.batch.index || '?') + '/' + (entry.batch.total || '?') + (entry.batch.label ? ' · ' + entry.batch.label : '') : '']
       .filter(Boolean).join(' · ');
     card.appendChild(sub);
@@ -3431,8 +3569,9 @@ function renderHistory() {
     if ((entry.images || []).length) {
       // 拡大はサムネイルをクリックすれば lightbox が開くため専用ボタンは不要。
       // 出力→入力のチェーンは file param の「Use latest output」に集約する。
+      const repIdx = Math.max(0, representativeImageIndex(entry));
       actions.appendChild(mkBtn('Download', () => {
-        const img = entry.images[0];
+        const img = entry.images[repIdx] || entry.images[0];
         const a = document.createElement('a');
         a.href = img.url;
         a.download = img.filename;
@@ -3446,7 +3585,7 @@ function renderHistory() {
           const resp = await fetch('/api/outputs/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ historyId: entry.id, imageIndex: 0 }),
+            body: JSON.stringify({ historyId: entry.id, imageIndex: repIdx }),
           });
           const data = await resp.json().catch(() => null);
           if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
@@ -3493,22 +3632,35 @@ function renderLastOutput() {
   }
   host.className = '';
   host.innerHTML = '';
-  const thumbs = document.createElement('div');
-  thumbs.className = 'lastThumbs';
   const imgs = entry.images || [];
-  const shown = historyCompact && imgs.length
-    ? [representativeImageIndex(entry)] : imgs.map((_, i) => i);
-  shown.forEach(imgIdx => {
-    const img = imgs[imgIdx];
-    if (!img) return;
-    thumbs.appendChild(outputThumbElement(img, () => openLightbox(entry.id, imgIdx)));
-  });
-  host.appendChild(thumbs);
+  const repIdx = representativeImageIndex(entry);
+  // 代表出力 (graph の return value 由来) をペインいっぱいに大きく表示する (issue #16)。
+  if (repIdx >= 0 && imgs[repIdx]) {
+    const thumbs = document.createElement('div');
+    thumbs.className = 'lastThumbs';
+    thumbs.appendChild(outputThumbElement(imgs[repIdx], () => openLightbox(entry.id, repIdx)));
+    host.appendChild(thumbs);
+  }
+  const others = imgs.map((_, i) => i).filter(i => i !== repIdx);
+  if (!historyCompact && others.length) {
+    const moreLabel = document.createElement('div');
+    moreLabel.className = 'muted lastMoreLabel';
+    moreLabel.textContent = others.length + ' ' + t('moreOutputs') + ' — Details';
+    moreLabel.style.cursor = 'pointer';
+    moreLabel.addEventListener('click', () => openHistoryDetail(entry));
+    host.appendChild(moreLabel);
+    const more = document.createElement('div');
+    more.className = 'lastMore';
+    others.forEach(imgIdx => {
+      more.appendChild(outputThumbElement(imgs[imgIdx], () => openLightbox(entry.id, imgIdx)));
+    });
+    host.appendChild(more);
+  }
 
   const meta = document.createElement('div');
   meta.className = 'lastMeta';
   meta.textContent = [entry.recipeName || entry.label || '(generation)', fmtDate(entry.createdAt),
-    entry.promptId ? 'prompt ' + entry.promptId : '']
+    fmtDuration(entry.durationMs), entry.promptId ? 'prompt ' + entry.promptId : '']
     .filter(Boolean).join(' · ');
   host.appendChild(meta);
 
@@ -3612,7 +3764,8 @@ function showLightbox(idx) {
   const vs = Object.entries(entry.values || {}).slice(0, 5)
     .map(([k, v]) => k + '=' + trunc(typeof v === 'string' ? v : JSON.stringify(v), 36))
     .join(' · ');
-  $('lightboxMeta').textContent = vs + (entry.promptId ? ' · prompt ' + entry.promptId : '');
+  $('lightboxMeta').textContent = [vs, fmtDuration(entry.durationMs), entry.promptId ? 'prompt ' + entry.promptId : '']
+    .filter(Boolean).join(' · ');
   $('lbDownload').disabled = false;
   $('lightbox').classList.remove('hidden');
 }

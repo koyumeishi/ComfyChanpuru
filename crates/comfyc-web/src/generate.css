@@ -152,11 +152,17 @@
   /* compact mode: recipe 名 / パラメータ / 操作を隠し、代表出力だけにフォーカスする。
      他の出力は Details をワンクッションはさんで参照する。 */
   .histCompact .histTitle, .histCompact .histSub, .histCompact .chips,
-  .histCompact .lastMeta, .histCompact .histMore { display: none; }
+  .histCompact .lastMeta, .histCompact .lastMore, .histCompact .lastMoreLabel { display: none; }
   .histCompact .histActions button:not(.histDetailsBtn) { display: none; }
   .histCompact #gallery { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
   .histCompact .histThumbs { grid-template-columns: 1fr; }
   .histCompact #historyCompactBtn { border-color: var(--accent); color: var(--accent-hover); }
+  /* 生成待ちキュー (issue #22) */
+  .genQueueHead { font-size: .82rem; font-weight: 600; color: var(--accent-hover); margin-top: .45rem; }
+  .genQueueItem { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .3rem .55rem; margin-top: .3rem; }
+  .genQueueLabel { font-size: .8rem; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .genQueueCancel { margin-top: 0; }
+  #genQueuePanel.hidden { display: none; }
   /* ---------- history detail view: history -> detail -> 各 input の一覧 + 個別 copy ---------- */
   .histDetailOverlay { position: fixed; inset: 0; background: rgba(8,9,12,.85); z-index: 90; display: flex; align-items: flex-start; justify-content: center; padding: 1rem; overflow: auto; }
   .histDetailOverlay.hidden { display: none; }
@@ -290,9 +296,14 @@
   .histOverlay { position: absolute; inset: 0; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .7rem .8rem; z-index: 6; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
   .histOverlay.hidden { display: none; }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
-  .lastThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; margin-top: .5rem; }
-  .lastThumbs img { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
+  /* Last output: 代表出力をペインいっぱいに大きく表示する (issue #16) */
+  .lastThumbs { margin-top: .5rem; }
+  .lastThumbs img, .lastThumbs video { width: 100%; max-height: min(70vh, 760px); object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
   .lastThumbs img.broken { opacity: .35; cursor: default; }
+  .lastMoreLabel { font-size: .78rem; margin-top: .5rem; }
+  .lastMore { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; margin-top: .3rem; }
+  .lastMore img, .lastMore video { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
+  .lastMore img.broken { opacity: .35; cursor: default; }
   .lastMeta { color: var(--muted); font-size: .78rem; margin-top: .4rem; word-break: break-all; }
   .listFileSelect { flex: 1; min-width: 110px; }
   .listFileThumb { width: 64px; height: 48px; flex: none; object-fit: cover; border-radius: 6px; display: block; background: var(--panel-deep); }
