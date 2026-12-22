@@ -257,7 +257,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 
     // `/` はエディタ
     let editor = app.get("/");
-    assert!(editor.contains("200"), "editor response: {editor}");
+    assert_eq!(status_code(&editor), Some(200), "editor response: {editor}");
     assert!(
         editor.contains("id=\"source\""),
         "editor must contain source textarea: {editor}"
@@ -402,7 +402,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 
     // `/generate` は recipe 生成ページ (file / paste / library / 履歴ギャラリー)
     let generate = app.get("/generate");
-    assert!(generate.contains("200"), "generate response: {generate}");
+    assert_eq!(
+        status_code(&generate),
+        Some(200),
+        "generate response: {generate}"
+    );
     for needle in [
         "recipeFile",       // file から開く (従来)
         "recipePaste",      // paste で入力
@@ -563,13 +567,17 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 
     // `/api/backend` 死活確認: server 未指定・到達不能でも 200 + connected:false
     let resp = app.get("/api/backend");
-    assert!(resp.contains("200"), "backend (no server): {resp}");
+    assert_eq!(status_code(&resp), Some(200), "backend (no server): {resp}");
     assert!(
         json_body(&resp).contains("\"connected\":false"),
         "backend without server must be disconnected: {resp}"
     );
     let resp = app.get("/api/backend?server=http%3A%2F%2F127.0.0.1%3A59999");
-    assert!(resp.contains("200"), "backend (unreachable): {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "backend (unreachable): {resp}"
+    );
     assert!(
         json_body(&resp).contains("\"connected\":false"),
         "unreachable backend must be disconnected: {resp}"
@@ -578,7 +586,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     // `/api/patch` (既存互換)
     let body = r#"{"recipe":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
     let resp = app.post_json("/api/patch", body);
-    assert!(resp.contains("200"), "patch response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "patch response: {resp}");
     assert!(
         resp.contains("\"seed\":777"),
         "patched prompt must contain seed: {resp}"
@@ -591,7 +599,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 fn app_editor_run_enqueues_while_running_fifo() {
     let mut app = App::spawn();
     let editor = app.get("/");
-    assert!(editor.contains("200"), "editor response: {editor}");
+    assert_eq!(status_code(&editor), Some(200), "editor response: {editor}");
 
     // issue #9: Run 継続中に同じボタン / Ctrl+Enter を押すと enqueue され、
     // 実行中の処理が終わったら FIFO で次の実行が走る。
@@ -626,7 +634,11 @@ fn app_editor_run_enqueues_while_running_fifo() {
 fn app_generate_enqueues_while_running_fifo() {
     let mut app = App::spawn();
     let generate = app.get("/generate");
-    assert!(generate.contains("200"), "generate response: {generate}");
+    assert_eq!(
+        status_code(&generate),
+        Some(200),
+        "generate response: {generate}"
+    );
 
     // issue #22: Editor だけでなく Generate も、実行中の ▶ Generate / Ctrl+Enter で
     // FIFO に積める。積んだ時点の入力値と recipe をスナップショットする。
@@ -665,7 +677,8 @@ fn app_duration_display_and_last_output_enlargement() {
     let mut app = App::spawn();
     let generate = app.get("/generate");
     let editor = app.get("/");
-    assert!(generate.contains("200") && editor.contains("200"));
+    assert_eq!(status_code(&generate), Some(200));
+    assert_eq!(status_code(&editor), Some(200));
 
     // issue #10: 処理時間を editor / generate の両方で表示する。
     for needle in [
@@ -716,7 +729,7 @@ fn app_duration_display_and_last_output_enlargement() {
 fn app_editor_queued_run_can_be_cancelled_individually() {
     let mut app = App::spawn();
     let editor = app.get("/");
-    assert!(editor.contains("200"), "editor response: {editor}");
+    assert_eq!(status_code(&editor), Some(200), "editor response: {editor}");
 
     // 実行待ちは一覧表示され、各行のボタンから任意の 1 件だけキャンセルできる。
     // 実行中のジョブは対象外 (待ち行列からだけ取り除く)。
@@ -751,7 +764,7 @@ fn app_check_compile_format_endpoints() {
         serde_json::to_string(EXAMPLE_SOURCE).unwrap()
     );
     let resp = app.post_json("/api/check", &body);
-    assert!(resp.contains("200"), "check response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "check response: {resp}");
     assert!(
         resp.contains("\"errors\":0"),
         "check must report 0 errors: {resp}"
@@ -760,7 +773,7 @@ fn app_check_compile_format_endpoints() {
     // 不正なノード名は診断 (コード + 行列つき) が返る
     let bad = r#"{"source":"use comfy.nodes as n\npub graph g() -> Image {\n    n.SaveImage(images = n.NoSuchNode(), filename_prefix = \"x\")\n}\n"}"#;
     let resp = app.post_json("/api/check", bad);
-    assert!(resp.contains("200"), "bad check response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "bad check response: {resp}");
     let b = json_body(&resp);
     assert!(
         b.contains("\"code\":\"CCP0"),
@@ -778,7 +791,7 @@ fn app_check_compile_format_endpoints() {
         serde_json::to_string(EXAMPLE_SOURCE).unwrap()
     );
     let resp = app.post_json("/api/compile", &body);
-    assert!(resp.contains("200"), "compile response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "compile response: {resp}");
     let b = json_body(&resp);
     assert!(
         b.contains("LoadImage"),
@@ -812,7 +825,11 @@ fn app_check_compile_format_endpoints() {
     assert!(b.contains("\"source_sha256\""), "embedded source meta: {b}");
     // 未変更の再コンパイルはキャッシュから同一応答を返す (2回目も成功し内容一致)。
     let resp2 = app.post_json("/api/compile", &body);
-    assert!(resp2.contains("200"), "second compile response: {resp2}");
+    assert_eq!(
+        status_code(&resp2),
+        Some(200),
+        "second compile response: {resp2}"
+    );
     assert!(
         json_body(&resp2).contains("ImageScaleBy"),
         "second compile must return the same prompt: {resp2}"
@@ -820,7 +837,11 @@ fn app_check_compile_format_endpoints() {
 
     // compile 失敗時は 400 + 診断
     let resp = app.post_json("/api/compile", bad);
-    assert!(resp.contains("400"), "bad compile must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "bad compile must be 400: {resp}"
+    );
     assert!(
         json_body(&resp).contains("\"diagnostics\""),
         "diagnostics on failure: {resp}"
@@ -829,7 +850,7 @@ fn app_check_compile_format_endpoints() {
     // format
     let messy = "{\"source\":\"pub graph g() -> Image {\\n    up\\n}\"}";
     let resp = app.post_json("/api/format", messy);
-    assert!(resp.contains("200"), "format response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "format response: {resp}");
     assert!(
         json_body(&resp).contains("pub graph g"),
         "formatted source: {resp}"
@@ -969,7 +990,11 @@ fn app_run_posts_to_comfyui_and_collects_result() {
         comfy
     );
     let resp = app.post_json("/api/run", &body);
-    assert!(resp.contains("202"), "run must accept as job: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
+        "run must accept as job: {resp}"
+    );
     let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
 
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -999,7 +1024,7 @@ fn app_run_posts_to_comfyui_and_collects_result() {
     let view = app.get(&format!(
         "/api/view?job={job_id}&filename=o_00001_.png&subfolder=&type=output"
     ));
-    assert!(view.contains("200"), "view proxy response: {view}");
+    assert_eq!(status_code(&view), Some(200), "view proxy response: {view}");
     assert!(view.contains("PNGDATA"), "view proxy body: {view}");
     assert!(
         last.contains("/api/view?job=") && last.contains("filename=o_00001_.png"),
@@ -1023,7 +1048,11 @@ fn app_run_embeds_random_seed_into_submitted_prompt() {
     })
     .to_string();
     let resp = app.post_json("/api/run", &body);
-    assert!(resp.contains("202"), "run must accept as job: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
+        "run must accept as job: {resp}"
+    );
     let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -1065,7 +1094,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
 
     // samples: 全サンプルが配信され、全てコンパイルできる
     let resp = app.get("/api/samples");
-    assert!(resp.contains("200"), "samples response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "samples response: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("samples json");
     let samples = body["samples"].as_array().expect("samples array");
     assert!(
@@ -1099,8 +1128,9 @@ fn app_samples_completion_and_node_detail_endpoints() {
         })
         .to_string();
         let resp = app.post_json("/api/compile", &compile_body);
-        assert!(
-            resp.contains("200"),
+        assert_eq!(
+            status_code(&resp),
+            Some(200),
             "sample {} must compile: {}",
             s["file"],
             resp
@@ -1111,7 +1141,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let src = "use comfy.nodes as n\npub graph g() { let x = n.KS";
     let body = serde_json::json!({"source": src, "offset": src.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
-    assert!(resp.contains("200"), "completion response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "completion response: {resp}");
     let b = json_body(&resp);
     assert!(
         b.contains("\"label\":\"KSampler\""),
@@ -1123,7 +1153,11 @@ fn app_samples_completion_and_node_detail_endpoints() {
     let src2 = "use comfy.nodes as n\npub graph g() { let x = n.KSampler(";
     let body = serde_json::json!({"source": src2, "offset": src2.len()}).to_string();
     let resp = app.post_json("/api/completion", &body);
-    assert!(resp.contains("200"), "arg completion response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "arg completion response: {resp}"
+    );
     let b = json_body(&resp);
     assert!(
         b.contains("\"label\":\"sampler_name\""),
@@ -1132,7 +1166,11 @@ fn app_samples_completion_and_node_detail_endpoints() {
 
     // node detail: 入力一覧が返る / 不明なクラスは 404
     let resp = app.get("/api/node?name=KSampler");
-    assert!(resp.contains("200"), "node detail response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "node detail response: {resp}"
+    );
     assert!(
         json_body(&resp).contains("\"name\":\"KSampler\""),
         "detail: {resp}"
@@ -1156,11 +1194,15 @@ fn app_samples_completion_and_node_detail_endpoints() {
         );
     }
     let resp = app.get("/api/node?name=NoSuchNodeXyz");
-    assert!(resp.contains("404"), "unknown node must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "unknown node must be 404: {resp}"
+    );
 
     // library: 分類用メタデータ (category / provider) が全件返る
     let resp = app.get("/api/library");
-    assert!(resp.contains("200"), "library response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "library response: {resp}");
     let b = json_body(&resp);
     assert!(b.contains("\"name\":\"KSampler\""), "library entry: {b}");
     assert!(
@@ -1189,7 +1231,11 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
     })
     .to_string();
     let resp = app.post_json("/api/submit", &body);
-    assert!(resp.contains("202"), "submit must accept as job: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
+        "submit must accept as job: {resp}"
+    );
     let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
 
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1231,7 +1277,7 @@ fn app_generate_recipe_library_and_handoff() {
 
     // 初期状態: ライブラリは空
     let resp = app.get("/api/generate/library");
-    assert!(resp.contains("200"), "recipes list: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "recipes list: {resp}");
     assert!(
         json_body(&resp).contains("\"recipes\":[]"),
         "initially empty: {resp}"
@@ -1240,7 +1286,7 @@ fn app_generate_recipe_library_and_handoff() {
     // 保存 (新規)
     let body = serde_json::json!({"name": "my txt2img", "recipe": sample_recipe()}).to_string();
     let resp = app.post_json("/api/generate/library", &body);
-    assert!(resp.contains("200"), "save recipe: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "save recipe: {resp}");
     let recipe_id = extract_string(json_body(&resp), "id").expect("recipe id");
     assert!(
         recipe_id.starts_with("recipe-"),
@@ -1259,7 +1305,7 @@ fn app_generate_recipe_library_and_handoff() {
     // 個別取得で recipe 本体が返る
     let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
     let b = json_body(&resp);
-    assert!(resp.contains("200"), "get recipe: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "get recipe: {resp}");
     assert!(
         b.contains("\"class_type\":\"KSampler\""),
         "recipe graph returned: {b}"
@@ -1271,7 +1317,7 @@ fn app_generate_recipe_library_and_handoff() {
     })
     .to_string();
     let resp = app.post_json("/api/generate/library", &body);
-    assert!(resp.contains("200"), "update recipe: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "update recipe: {resp}");
     let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
     assert!(
         json_body(&resp).contains("\"name\":\"renamed txt2img\""),
@@ -1280,7 +1326,11 @@ fn app_generate_recipe_library_and_handoff() {
 
     // 不正な recipe は 400
     let resp = app.post_json("/api/generate/library", r#"{"recipe":{"nope":1}}"#);
-    assert!(resp.contains("400"), "invalid recipe must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "invalid recipe must be 400: {resp}"
+    );
 
     // editor → generate handoff: 保存 → 1回だけ取得 → 再取得は 404
     let body = serde_json::json!({
@@ -1289,13 +1339,13 @@ fn app_generate_recipe_library_and_handoff() {
     })
     .to_string();
     let resp = app.post_json("/api/generate/handoff", &body);
-    assert!(resp.contains("200"), "handoff save: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "handoff save: {resp}");
     let hb = json_body(&resp);
     assert!(hb.contains("/generate?handoff="), "handoff url: {hb}");
     let handoff_id = extract_string(hb, "id").expect("handoff id");
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
     let b = json_body(&resp);
-    assert!(resp.contains("200"), "handoff get: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "handoff get: {resp}");
     assert!(
         b.contains("\"server\":\"http://127.0.0.1:8188\""),
         "handoff server: {b}"
@@ -1305,7 +1355,7 @@ fn app_generate_recipe_library_and_handoff() {
         "handoff name from meta: {b}"
     );
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
-    assert!(resp.contains("404"), "handoff is one-time: {resp}");
+    assert_eq!(status_code(&resp), Some(404), "handoff is one-time: {resp}");
 
     // 再起動してもライブラリが残る (ファイル永続化)
     app.stop_keep();
@@ -1318,11 +1368,19 @@ fn app_generate_recipe_library_and_handoff() {
 
     // 削除できる / 以後は 404
     let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
-    assert!(resp.contains("200"), "delete recipe: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "delete recipe: {resp}");
     let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
-    assert!(resp.contains("404"), "deleted recipe must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "deleted recipe must be 404: {resp}"
+    );
     let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
-    assert!(resp.contains("404"), "double delete must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "double delete must be 404: {resp}"
+    );
 
     app.stop();
 }
@@ -1362,7 +1420,7 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
 
     let resp = app.get("/api/generate/recipes");
-    assert!(resp.contains("200"), "recipes list: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "recipes list: {resp}");
     let body = json_body(&resp);
     assert!(
         body.contains("\"path\":[\"category\",\"testpack\"]"),
@@ -1406,7 +1464,7 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
 
     // Recipe 本体は .chanpuru からその場でコンパイルされる。
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img");
-    assert!(resp.contains("200"), "recipe get: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "recipe get: {resp}");
     let body = json_body(&resp);
     assert!(body.contains("\"graph\""), "compiled recipe graph: {body}");
     assert!(body.contains("テスト用グラフ"), "meta description: {body}");
@@ -1418,17 +1476,22 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     // 生成例画像の配信 (拡張子ベースの Content-Type)。
     let resp =
         app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
-    assert!(resp.contains("200"), "example image: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "example image: {resp}");
     assert!(resp.contains("image/png"), "example content type: {resp}");
     assert!(resp.contains("fake-png-bytes"), "example bytes: {resp}");
 
     // パストラバーサルや未知 stem は弾く。
     let resp =
         app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
-    assert!(resp.contains("404"), "traversal must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "traversal must be 404: {resp}"
+    );
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Fnope");
-    assert!(
-        resp.contains("400"),
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
         "missing recipe entry must be 400: {resp}"
     );
 
@@ -1455,7 +1518,11 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     })
     .to_string();
     let resp = app.post_json("/api/submit", &body);
-    assert!(resp.contains("202"), "submit must accept as job: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
+        "submit must accept as job: {resp}"
+    );
     let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
 
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1483,7 +1550,7 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 
     // 履歴に1件記録される (入力値・ファイル名・サーバ指定の view url)
     let resp = app.get("/api/generate/history");
-    assert!(resp.contains("200"), "history list: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "history list: {resp}");
     let history: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("history json");
     let entries = history["entries"].as_array().expect("entries array");
     assert_eq!(entries.len(), 1, "one history entry expected: {entries:?}");
@@ -1513,14 +1580,14 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 
     // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
     let view = app.get(view_url);
-    assert!(view.contains("200"), "view by server: {view}");
+    assert_eq!(status_code(&view), Some(200), "view by server: {view}");
     assert!(view.contains("PNGDATA"), "view by server body: {view}");
 
     // 詳細取得では投入した prompt 全文が付く (input の確認用)
     let entry_id = entry["id"].as_str().expect("entry id");
     let resp = app.get(&format!("/api/generate/history/{entry_id}"));
     let b = json_body(&resp);
-    assert!(resp.contains("200"), "history detail: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "history detail: {resp}");
     assert!(
         b.contains("\"class_type\":\"SaveImage\""),
         "prompt in detail: {b}"
@@ -1536,9 +1603,13 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く
     let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
-    assert!(resp.contains("200"), "delete history entry: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "delete history entry: {resp}"
+    );
     let resp = app.post_json("/api/generate/history/clear", "{}");
-    assert!(resp.contains("200"), "clear history: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "clear history: {resp}");
     let resp = app.get("/api/generate/history");
     let history: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("history json");
     assert_eq!(history["entries"].as_array().unwrap().len(), 0);
@@ -1561,15 +1632,16 @@ pub graph g() {
     let inside = src.find('・').unwrap() + 1; // '・' (3 bytes) の途中
     let body = serde_json::json!({"source": src, "offset": inside}).to_string();
     let resp = app.post_json("/api/completion", &body);
-    assert!(
-        resp.contains("200"),
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
         "non-boundary offset must not crash: {resp}"
     );
 
     // サーバは生き続けている
     let resp = app.get("/healthz");
     assert!(
-        resp.contains("200") && resp.contains("ok"),
+        status_code(&resp) == Some(200) && resp.contains("ok"),
         "server still alive: {resp}"
     );
 
@@ -1577,7 +1649,11 @@ pub graph g() {
     let offset = src.find("n.KS").unwrap() + 4;
     let body = serde_json::json!({"source": src, "offset": offset}).to_string();
     let resp = app.post_json("/api/completion", &body);
-    assert!(resp.contains("200"), "byte offset completion: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "byte offset completion: {resp}"
+    );
     assert!(
         json_body(&resp).contains("\"label\":\"KSampler\""),
         "KSampler completion after Japanese comment: {resp}"
@@ -1630,7 +1706,11 @@ fn app_input_files_endpoint_lists_server_images() {
     let enc = comfy.replace(':', "%3A").replace('/', "%2F");
 
     let resp = app.get(&format!("/api/generate/input-files?server={enc}"));
-    assert!(resp.contains("200"), "input files response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "input files response: {resp}"
+    );
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("input files json");
     // LoadImage + LoadImageMask の選択肢を重複排除してソートしたもの
     assert_eq!(
@@ -1643,14 +1723,22 @@ fn app_input_files_endpoint_lists_server_images() {
     let resp = app.get(&format!(
         "/api/generate/input-files?server={enc}&kind=audio"
     ));
-    assert!(resp.contains("200"), "audio input files response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "audio input files response: {resp}"
+    );
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("audio files json");
     assert_eq!(body["kind"], "audio");
     assert_eq!(body["files"], serde_json::json!([]));
 
     // server 無しは 400
     let resp = app.get("/api/generate/input-files");
-    assert!(resp.contains("400"), "missing server must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "missing server must be 400: {resp}"
+    );
 
     app.stop();
 }
@@ -1671,7 +1759,7 @@ pub graph g() {
     let offset = src.find("KSampler").unwrap() + 2;
     let body = serde_json::json!({"source": src, "offset": offset}).to_string();
     let resp = app.post_json("/api/hover", &body);
-    assert!(resp.contains("200"), "hover response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "hover response: {resp}");
     let b = json_body(&resp);
     assert!(b.contains("\"found\":true"), "hover found: {b}");
     assert!(b.contains("KSampler"), "hover markdown: {b}");
@@ -1699,7 +1787,7 @@ pub graph g(prompt: str) {
     let use_off = src2.find("text = prompt").unwrap() + "text = ".len() + 2;
     let body = serde_json::json!({"source": src2, "offset": use_off}).to_string();
     let resp = app.post_json("/api/definition", &body);
-    assert!(resp.contains("200"), "definition response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "definition response: {resp}");
     let v: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("definition json");
     let def_start = v["definition"]["start"]
         .as_u64()
@@ -1714,7 +1802,7 @@ pub graph g(prompt: str) {
         "POST /api/generate/upload-image?server={enc}&filename=my%20pic.png HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA"
     );
     let resp = app.request(&req);
-    assert!(resp.contains("200"), "upload response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "upload response: {resp}");
     assert!(
         json_body(&resp).contains("\"value\":\"comfyc-web/my pic.png[temp]\""),
         "temp uploaded value: {resp}"
@@ -1729,7 +1817,11 @@ pub graph g(prompt: str) {
         "POST /api/generate/upload-image?server={enc}&filename=my%20pic.png&type=input HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA"
     );
     let resp = app.request(&req);
-    assert!(resp.contains("200"), "persist upload response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "persist upload response: {resp}"
+    );
     assert!(
         json_body(&resp).contains("\"value\":\"my pic.png\""),
         "persisted value: {resp}"
@@ -1748,7 +1840,11 @@ pub graph g(prompt: str) {
     })
     .to_string();
     let resp = app.post_json("/api/generate/use-as-input", &body);
-    assert!(resp.contains("200"), "use-as-input response: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "use-as-input response: {resp}"
+    );
     assert!(
         json_body(&resp).contains("comfyc-chain_o_00001_.png"),
         "chained name: {resp}"
@@ -1758,7 +1854,7 @@ pub graph g(prompt: str) {
     let resp = app.get(&format!(
         "/api/generate/combo-options?server={enc}&class=CheckpointLoaderSimple&input=ckpt_name"
     ));
-    assert!(resp.contains("200"), "combo response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "combo response: {resp}");
     assert!(
         json_body(&resp).contains("m1.safetensors"),
         "combo options: {resp}"
@@ -1797,7 +1893,7 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
 
     let resp = app.get("/api/generate/widgets");
-    assert!(resp.contains("200"), "widget list: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "widget list: {resp}");
     let body = json_body(&resp);
     assert!(body.contains("\"xy-curve\""), "root widget listed: {body}");
     assert!(body.contains("\"grad\""), "pack widget listed: {body}");
@@ -1807,7 +1903,7 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     );
 
     let resp = app.get("/api/generate/widgets/xy-curve.js");
-    assert!(resp.contains("200"), "widget script: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "widget script: {resp}");
     assert!(
         resp.contains("text/javascript"),
         "widget content type: {resp}"
@@ -1816,7 +1912,7 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
     assert!(resp.contains("xy-curve"), "widget body: {resp}");
 
     let resp = app.get("/api/generate/widgets/grad.js");
-    assert!(resp.contains("200"), "pack widget script: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "pack widget script: {resp}");
     assert!(
         resp.contains("grad plugin marker"),
         "pack widget body: {resp}"
@@ -1824,13 +1920,29 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
 
     // 未知の id は 404、形式違い (拡張子なし・大文字・パス要素) は 400。
     let resp = app.get("/api/generate/widgets/nope.js");
-    assert!(resp.contains("404"), "missing widget must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "missing widget must be 404: {resp}"
+    );
     let resp = app.get("/api/generate/widgets/xy-curve");
-    assert!(resp.contains("400"), "missing .js must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "missing .js must be 400: {resp}"
+    );
     let resp = app.get("/api/generate/widgets/XY-Curve.js");
-    assert!(resp.contains("400"), "uppercase id must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "uppercase id must be 400: {resp}"
+    );
     let resp = app.get("/api/generate/widgets/..%2Fevil.js");
-    assert!(resp.contains("400"), "traversal must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "traversal must be 400: {resp}"
+    );
 
     app.stop();
     let _ = std::fs::remove_dir_all(&recipe_root);
@@ -1851,7 +1963,7 @@ fn app_custom_widget_scripts_served_from_recipe_widgets() {
         "bundled xy-curve listed: {body}"
     );
     let resp = app2.get("/api/generate/widgets/color-picker.js");
-    assert!(resp.contains("200"), "color-picker script: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "color-picker script: {resp}");
     assert!(
         resp.contains("register('color-picker'"),
         "color-picker registers itself: {resp}"
@@ -1886,7 +1998,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
 
     // Editor HTML に Project 入力があること。
     let resp = app.get("/");
-    assert!(resp.contains("200"), "editor html: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "editor html: {resp}");
     assert!(
         json_body(&resp).contains("id=\"projectDir\""),
         "project input in editor html"
@@ -1908,7 +2020,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // プロジェクト未指定では CCP0204 (モジュールを読めない案内) になる。
     let body = serde_json::json!({ "source": entry }).to_string();
     let resp = app.post_json("/api/check", &body);
-    assert!(resp.contains("200"), "check response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "check response: {resp}");
     assert!(
         json_body(&resp).contains("CCP0204"),
         "no project dir: {resp}"
@@ -1917,7 +2029,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // GET /api/project で既定が読める。未指定時はユーザー directory 配下の
     // `projects/` が基本プロジェクトとして用意される。
     let resp = app.get("/api/project");
-    assert!(resp.contains("200"), "get project: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "get project: {resp}");
     let default_proj = app.user_dir.join("projects");
     let default_proj_str = default_proj.to_string_lossy().into_owned();
     let proj_json: serde_json::Value =
@@ -1939,19 +2051,19 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // 不存在ディレクトリは弾かれる。
     let body = serde_json::json!({ "projectDir": proj.join("nope") }).to_string();
     let resp = app.post_json("/api/project", &body);
-    assert!(resp.contains("400"), "bad dir rejected: {resp}");
+    assert_eq!(status_code(&resp), Some(400), "bad dir rejected: {resp}");
 
     // プロジェクトディレクトリを設定する。
     let body = serde_json::json!({ "projectDir": proj_str }).to_string();
     let resp = app.post_json("/api/project", &body);
-    assert!(resp.contains("200"), "set project: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "set project: {resp}");
     let set_resp: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("project json");
     assert_eq!(set_resp["projectDir"], proj_str.as_str(), "{set_resp}");
 
     // check: モジュール解決されて診断ゼロになる。
     let body = serde_json::json!({ "source": entry }).to_string();
     let resp = app.post_json("/api/check", &body);
-    assert!(resp.contains("200"), "check with project: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "check with project: {resp}");
     let checked: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("check json");
     assert_eq!(checked["errors"], 0, "{checked}");
     assert_eq!(checked["hasProject"], true, "{checked}");
@@ -1959,7 +2071,11 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     // compile: ライブラリのノードが入り、依存モジュールが同梱される。
     let body = serde_json::json!({ "source": entry, "workflow": true, "recipe": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
-    assert!(resp.contains("200"), "compile with project: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "compile with project: {resp}"
+    );
     let compiled: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
     let prompt_text = compiled["prompt"].to_string();
     assert!(
@@ -1988,7 +2104,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     );
     let body = serde_json::json!({ "source": entry_bad }).to_string();
     let resp = app.post_json("/api/check", &body);
-    assert!(resp.contains("200"), "check bad lib: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "check bad lib: {resp}");
     let checked: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("check json");
     let diags = checked["diagnostics"].as_array().expect("diagnostics");
     let ext: Vec<&serde_json::Value> = diags.iter().filter(|d| d["external"] == true).collect();
@@ -2037,7 +2153,7 @@ fn user_dir_default_project_and_config_persistence() {
     let proj_str = proj.to_string_lossy().into_owned();
     let body = serde_json::json!({ "projectDir": proj_str }).to_string();
     let resp = app.post_json("/api/project", &body);
-    assert!(resp.contains("200"), "set project: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "set project: {resp}");
 
     // config.json に書かれている。
     let cfg_text =
@@ -2092,7 +2208,7 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
 
     // health
     let resp = app.get("/api/ext/v1/health");
-    assert!(resp.contains("200"), "health: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "health: {resp}");
     assert!(
         json_body(&resp).contains("\"apiVersion\":\"v1\""),
         "health body: {resp}"
@@ -2104,13 +2220,13 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
 
     // 一覧と descriptor
     let resp = app.get("/api/ext/v1/recipes");
-    assert!(resp.contains("200"), "recipes: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "recipes: {resp}");
     assert!(
         json_body(&resp).contains("\"ref\":\"tree:category/testpack/tone\""),
         "tree ref listed: {resp}"
     );
     let resp = app.get("/api/ext/v1/recipes/tree/category%2Ftestpack%2Ftone/descriptor");
-    assert!(resp.contains("200"), "descriptor: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "descriptor: {resp}");
     let desc: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("descriptor json");
     assert_eq!(desc["ref"], "tree:category/testpack/tone");
     let params = desc["params"].as_array().expect("params array");
@@ -2144,7 +2260,7 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
         &png,
         &[("Content-Type", "image/png")],
     );
-    assert!(resp.contains("201"), "ext upload: {resp}");
+    assert_eq!(status_code(&resp), Some(201), "ext upload: {resp}");
     let upload: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("upload json");
     let upload_id = upload["uploadId"].as_str().expect("uploadId").to_owned();
     assert!(
@@ -2163,7 +2279,7 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     })
     .to_string();
     let resp = app.post_json("/api/ext/v1/generations", &body);
-    assert!(resp.contains("202"), "create generation: {resp}");
+    assert_eq!(status_code(&resp), Some(202), "create generation: {resp}");
     let job_id = extract_string(json_body(&resp), "id")
         .unwrap_or_else(|| panic!("generation id missing; resp: {resp}"));
     assert!(
@@ -2198,7 +2314,7 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     );
 
     let out = app.get(&format!("/api/ext/v1/generations/{job_id}/outputs/0"));
-    assert!(out.contains("200"), "output fetch: {out}");
+    assert_eq!(status_code(&out), Some(200), "output fetch: {out}");
     assert!(out.contains("PNGDATA"), "output bytes: {out}");
     assert!(
         out.to_ascii_lowercase().contains("etag:"),
@@ -2221,7 +2337,7 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
             ("Accept", "image/png"),
         ],
     );
-    assert!(resp.contains("200"), "sync generation: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "sync generation: {resp}");
     assert!(resp.contains("image/png"), "binary content type: {resp}");
     assert!(resp.contains("PNGDATA"), "sync binary body: {resp}");
 
@@ -2233,7 +2349,11 @@ fn app_ext_api_roundtrip_temp_upload_and_generation() {
     })
     .to_string();
     let resp = app.post_json("/api/ext/v1/generations", &body3);
-    assert!(resp.contains("422"), "unknown param must be 422: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(422),
+        "unknown param must be 422: {resp}"
+    );
     assert!(resp.contains("validation_failed"), "problem code: {resp}");
     assert!(resp.contains("unknown param"), "param error detail: {resp}");
 
@@ -2254,11 +2374,19 @@ fn app_ext_api_requires_token_when_configured() {
         &["--api-token", "secret-token-123"],
     );
     let resp = app.get("/api/ext/v1/recipes");
-    assert!(resp.contains("401"), "no token must be 401: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(401),
+        "no token must be 401: {resp}"
+    );
     let resp = app.request(
         "GET /api/ext/v1/recipes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-token-123\r\nConnection: close\r\n\r\n",
     );
-    assert!(resp.contains("200"), "valid token must pass: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "valid token must pass: {resp}"
+    );
     app.stop();
     let _ = std::fs::remove_dir_all(&recipe_root);
 }
@@ -2274,15 +2402,20 @@ fn app_comfy_headers_setting_applies_to_run() {
         "/api/comfy-headers",
         r#"{"headers":[{"name":"Bad Name","value":"x"}]}"#,
     );
-    assert!(
-        resp.contains("400"),
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
         "invalid header name must be 400: {resp}"
     );
     let resp = app.post_json(
         "/api/comfy-headers",
         r#"{"headers":[{"name":"Content-Type","value":"text/plain"}]}"#,
     );
-    assert!(resp.contains("400"), "blocked header must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "blocked header must be 400: {resp}"
+    );
     assert!(
         resp.contains("cannot be overridden"),
         "blocked detail: {resp}"
@@ -2295,9 +2428,9 @@ fn app_comfy_headers_setting_applies_to_run() {
     ]})
     .to_string();
     let resp = app.post_json("/api/comfy-headers", &body);
-    assert!(resp.contains("200"), "set headers: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "set headers: {resp}");
     let resp = app.get("/api/comfy-headers");
-    assert!(resp.contains("200"), "get headers: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "get headers: {resp}");
     // 値は秘密情報として伏せて返されること (名前とマスクのみ)。
     assert!(
         !json_body(&resp).contains("secret-token"),
@@ -2313,8 +2446,9 @@ fn app_comfy_headers_setting_applies_to_run() {
         "/api/comfy-headers",
         r#"{"headers":[{"name":"Authorization","value":"***"},{"name":"X-Api-Key","value":"***"}]}"#,
     );
-    assert!(
-        resp.contains("200"),
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
         "masked re-save must keep values: {resp}"
     );
 
@@ -2337,7 +2471,7 @@ fn app_comfy_headers_setting_applies_to_run() {
         comfy
     );
     let resp = app.post_json("/api/run", &body);
-    assert!(resp.contains("202"), "run must accept: {resp}");
+    assert_eq!(status_code(&resp), Some(202), "run must accept: {resp}");
     let job_id = extract_string(json_body(&resp), "jobId").expect("jobId");
 
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -2381,7 +2515,7 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
 
     // /api/dirs: 固定レイアウト (user_dir 配下) が解決されている。
     let resp = app.get("/api/dirs");
-    assert!(resp.contains("200"), "dirs: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "dirs: {resp}");
     let dirs: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("dirs json");
     let inputs_dir = std::path::PathBuf::from(dirs["inputsDir"].as_str().expect("inputsDir"));
     let outputs_dir = std::path::PathBuf::from(dirs["outputsDir"].as_str().expect("outputsDir"));
@@ -2394,13 +2528,13 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
     // 入力アセット: inputs/ へ置いたファイルが一覧に出る。
     std::fs::write(inputs_dir.join("ref.png"), b"fakepng").expect("write asset");
     let resp = app.get("/api/generate/input-assets");
-    assert!(resp.contains("200"), "assets: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "assets: {resp}");
     assert!(json_body(&resp).contains("ref.png"), "asset listed: {resp}");
 
     // upload-asset: inputs 内のファイルが ComfyUI へ中継される。
     let body = serde_json::json!({"server": comfy, "name": "ref.png"}).to_string();
     let resp = app.post_json("/api/generate/upload-asset", &body);
-    assert!(resp.contains("200"), "upload asset: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "upload asset: {resp}");
     assert!(
         json_body(&resp).contains("ref.png"),
         "uploaded name: {resp}"
@@ -2409,7 +2543,11 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
     // パストラバーサルは 404 (領域外)。
     let body = serde_json::json!({"server": comfy, "name": "../secret.png"}).to_string();
     let resp = app.post_json("/api/generate/upload-asset", &body);
-    assert!(resp.contains("404"), "traversal must be 404: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "traversal must be 404: {resp}"
+    );
 
     // outputs/save: モック ComfyUI の /view 応答が outputs/ へ保存される。
     let enc = comfy.replace(':', "%3A").replace('/', "%2F");
@@ -2418,7 +2556,7 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
     })
     .to_string();
     let resp = app.post_json("/api/outputs/save", &body);
-    assert!(resp.contains("200"), "save output: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "save output: {resp}");
     let saved = outputs_dir.join("o_00001_.png");
     assert_eq!(std::fs::read(&saved).expect("saved file"), b"PNGDATA");
     let _ = enc;
@@ -2428,7 +2566,7 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
     let new_outputs = unique_data_dir().join("elsewhere");
     let body = serde_json::json!({"outputsDir": new_outputs.to_string_lossy()}).to_string();
     let resp = app.post_json("/api/dirs", &body);
-    assert!(resp.contains("200"), "set outputsDir: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "set outputsDir: {resp}");
     let dirs2: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("dirs json after set");
     assert_eq!(
@@ -2446,7 +2584,11 @@ fn app_dirs_fixed_locations_assets_outputs_and_traversal_guards() {
 
     // open-directory は種別ホワイトリストのみ (任意パスは受け付けない)。
     let resp = app.get("/api/open-directory?kind=%.2e%2e%2fetc");
-    assert!(resp.contains("400"), "unknown kind must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "unknown kind must be 400: {resp}"
+    );
 
     app.stop();
     let _ = std::fs::remove_dir_all(&new_outputs);
@@ -2463,8 +2605,9 @@ fn app_restrict_fs_denies_non_allowlisted_server() {
     })
     .to_string();
     let resp = app.post_json("/api/run", &body);
-    assert!(
-        resp.contains("202"),
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
         "loopback run must be accepted: {resp}"
     );
 
@@ -2476,8 +2619,9 @@ fn app_restrict_fs_denies_non_allowlisted_server() {
     })
     .to_string();
     let resp = app.post_json("/api/run", &body);
-    assert!(
-        resp.contains("403"),
+    assert_eq!(
+        status_code(&resp),
+        Some(403),
         "non-allowlisted server must be 403: {resp}"
     );
 
@@ -2489,8 +2633,9 @@ fn app_restrict_fs_denies_non_allowlisted_server() {
     let outside_dir = if cfg!(windows) { "C:\\Windows" } else { "/etc" };
     let body = serde_json::json!({"projectDir": outside_dir}).to_string();
     let resp = app.post_json("/api/project", &body);
-    assert!(
-        resp.contains("403"),
+    assert_eq!(
+        status_code(&resp),
+        Some(403),
         "outside projectDir must be 403: {resp}"
     );
 
@@ -2517,7 +2662,7 @@ fn app_comfy_internal_public_url_split() {
 
     // ブラウザ向け設定には PUBLIC だけが見え、INTERNAL は漏れない。
     let resp = app.get("/api/comfy-url");
-    assert!(resp.contains("200"), "comfy-url response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "comfy-url response: {resp}");
     let body = json_body(&resp);
     assert!(
         body.contains("\"server\":\"http://public.invalid:8188\""),
@@ -2531,7 +2676,7 @@ fn app_comfy_internal_public_url_split() {
     // ブラウザが PUBLIC を渡しても、実際の接続先は INTERNAL (モック) なので
     // 到達可能と判定される。
     let resp = app.get("/api/backend?server=http%3A%2F%2Fpublic.invalid%3A8188");
-    assert!(resp.contains("200"), "backend response: {resp}");
+    assert_eq!(status_code(&resp), Some(200), "backend response: {resp}");
     assert!(
         json_body(&resp).contains("\"connected\":true"),
         "public URL must be routed to the internal ComfyUI: {resp}"
