@@ -172,8 +172,8 @@ docker compose up -d
 ```
 
 `compose.yaml` は beta の正確なタグ (`0.1.0-beta.2`。`v0.1.0-beta.2` タグの
-push 時に公開される。`latest` は main ブランチを
-追う浮動タグでありリリースではない) を使い、
+push 時に公開される。`latest` は最新の安定リリースを
+追う浮動タグであり beta には付かない) を使い、
 `/data/comfyc` に名前付きボリュームをマウントし、ポートを
 `127.0.0.1:8765` (ホスト側 loopback) へ公開する。ComfyUI 自体は
 GPU とモデルが必要なためここではコンテナ化しないため、アドレスを2つ設定する:
@@ -208,15 +208,18 @@ docker run --rm -p 127.0.0.1:8765:8765 \
 
 ### GHCR 配布イメージ
 
-`.github/workflows/container.yml` が静的 musl バイナリをビルドして
+`.github/workflows/release.yml` がタグ/バージョン検証と全テストの合格を
+待ってから `.github/workflows/container.yml` を呼ぶため、イメージはリリース
+時 (および明示的な手動実行時) にのみビルドされ、main への push や PR ごとには
+ビルドされない。container.yml は静的 musl バイナリをビルドして
 `dist/docker/` に揃え、`Dockerfile.distroless` でイメージ化し、ロードした
 イメージをスモークテスト (healthz + ページ取得) してから
-`ghcr.io/koyumeishi/comfy-chanpuru-web` へ semver/`latest` タグと
-ビルドプロビナンス attestation 付きでプッシュする (`latest` は既定
-ブランチを追い、リリース版は正確な semver タグ)。ソース版
-`Dockerfile` も毎回ビルドとスモークテストを行う。Distroless イメージには
-`comfyc`、`comfyc-lsp`、recipe ツリー、ライセンス全文集/SBOM、
-フィクスチャスキーマが同梱される。
+`ghcr.io/koyumeishi/comfy-chanpuru-web` へ semver タグと
+ビルドプロビナンス attestation 付きでプッシュする (`latest` は最新の安定
+リリースを追い、beta には正確な semver タグのみ)。ソース版
+`Dockerfile` も container.yml の実行ごとにビルドとスモークテストを行う。
+Distroless イメージには `comfyc`、`comfyc-lsp`、recipe ツリー、
+ライセンス全文集/SBOM、フィクスチャスキーマが同梱される。
 
 ## 4. GitHub Pages: ブラウザ完結のエディタ (WASM)
 

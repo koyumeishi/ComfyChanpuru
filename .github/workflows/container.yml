@@ -1,39 +1,40 @@
 name: Container (Distroless on GHCR + source image smoke test)
 
+# Release-only container pipeline. It is called by release.yml *after* the
+# tag/version check and the full test gate have passed, so main pushes and PRs
+# never build or publish container images. It can also be run manually
+# (workflow_dispatch) for smoke testing; pushing to GHCR is opt-in there.
+#
 # Two image tracks:
 # 1. Distribution: musl static binaries built here → Dockerfile.distroless
-#    → ghcr.io/<owner>/comfy-chanpuru-web (published on tags / main pushes).
+#    → ghcr.io/<owner>/comfy-chanpuru-web (published for release tags only).
 # 2. Source: Dockerfile (multi-stage rust build) is built and smoke-tested
-#    on every run so the local `docker build` path stays verified.
-#
-# Pull requests build both images but never push.
+#    on every run of this workflow so the local `docker build` path stays
+#    verified.
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths:
-      - "Dockerfile"
-      - "Dockerfile.distroless"
-      - "compose.yaml"
-      - ".dockerignore"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "recipes/**"
-      - ".github/workflows/container.yml"
-  pull_request:
-    paths:
-      - "Dockerfile"
-      - "Dockerfile.distroless"
-      - "compose.yaml"
-      - ".dockerignore"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "recipes/**"
-      - ".github/workflows/container.yml"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v0.1.0-beta.2)"
+        required: true
+        type: string
+      push:
+        description: "Push the built image to GHCR"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build (e.g. v0.1.0-beta.2)"
+        required: true
+        type: string
+      push:
+        description: "Push to GHCR (false = local build + smoke test only)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,13 +45,18 @@ concurrency:
 
 env:
   IMAGE_NAME: ${{ github.repository_owner }}/comfy-chanpuru-web
+  TAG: ${{ inputs.tag }}
+  SHOULD_PUSH: ${{ inputs.push }}
 
 jobs:
   musl:
     name: Build musl binaries
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -95,6 +101,7 @@ jobs:
     name: Distroless image → GHCR
     needs: musl
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -102,6 +109,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
@@ -114,7 +123,7 @@ jobs:
             --target x86_64-unknown-linux-musl --out-dir dist/licenses --strict
       - uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: env.SHOULD_PUSH == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -125,11 +134,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ env.IMAGE_NAME }}
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=main,enable={{is_default_branch}}
+            type=semver,pattern={{version}},value=${{ env.TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
+            # `latest` follows the newest stable release, never a beta.
+            type=raw,value=latest,enable=${{ env.SHOULD_PUSH == 'true' && !contains(env.TAG, '-') }}
             type=sha,prefix=sha-,format=short
       # Build + smoke-test locally first; only a passing image is pushed
       # (the second build-push is a cache hit re-tagging the same layers).
@@ -171,18 +181,21 @@ jobs:
           context: .
           file: Dockerfile.distroless
           platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ env.SHOULD_PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=distroless
           cache-to: type=gha,mode=max,scope=distroless
-          provenance: ${{ github.event_name != 'pull_request' }}
+          provenance: ${{ env.SHOULD_PUSH == 'true' }}
 
   source-image:
     name: Source image smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: docker/setup-buildx-action@v3
       - name: Build Dockerfile (source, multi-stage)
         uses: docker/build-push-action@v6
