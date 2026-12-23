@@ -673,6 +673,41 @@ fn app_generate_enqueues_while_running_fifo() {
 }
 
 #[test]
+fn app_generate_status_scrollable_and_header_stable() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+
+    // issue #7: 長いエラーがヘッダを押しつぶさず、ボックス内でスクロールできる。
+    for needle in [
+        "height: 4.2em; overflow-y: auto",
+        "overflow-wrap: anywhere",
+        "#status.statusError",
+        "el.classList.toggle('statusError'",
+        "el.title = el.textContent.length > 120 ? el.textContent : ''",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must keep long errors scrollable ({needle})"
+        );
+    }
+    // issue #27: enqueue / progress / status の変化で下の input widget が上下しない。
+    for needle in [
+        "wrap.classList.toggle('active', !!show)",
+        "#progressWrap.active { visibility: visible; }",
+        "#progressPct:empty { visibility: hidden; }",
+        ".paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem",
+        "position: absolute; top: 100%; right: .7rem; z-index: 20",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate header must not shift on enqueue ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_duration_display_and_last_output_enlargement() {
     let mut app = App::spawn();
     let generate = app.get("/generate");
