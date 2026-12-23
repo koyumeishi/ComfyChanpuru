@@ -11,6 +11,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Fully qualified builtin node calls (#12)**: `comfy.nodes.<Class>(...)` now works in
+  addition to `use comfy.nodes as n; n.<Class>(...)` — in type checking, lowering,
+  diagnostics, completion, hover and syntax highlighting. `use` still provides the
+  shorter alias, and other `comfy.*` paths remain invalid.
+- **Editor Run history (#23)**: the Results panel now keeps a session-only list of
+  past runs (up to 50). Selecting an entry shows its outputs, status and error;
+  the list has a Clear button and is not persisted across reloads.
+- **Generate header stability and scrollable errors (#7, #27)**: long errors are
+  contained in a fixed-height scrollable status box (highlighted in red), and
+  progress / status / enqueue queue changes no longer shift the input widgets
+  below the sticky header. The queue is now a popover anchored to the header.
+- **Settings modal layout (#14)**: aligned two-column rows, styled textareas,
+  monospace path chips and sticky header/footer in both Editor and Generate.
 - **Generate enqueue (#22)**: pressing ▶ Generate (or Ctrl+Enter) while a generation is
   in progress now enqueues it (FIFO) instead of being ignored, just like Editor Run.
   Each request snapshots the form values and recipe at enqueue time; waiting runs are
