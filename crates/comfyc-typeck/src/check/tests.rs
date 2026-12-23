@@ -215,6 +215,34 @@ fn assert_has(src: &str, code: &str) {
 }
 
 #[test]
+fn fully_qualified_comfy_nodes_call_is_valid() {
+    // issue #12: `use comfy.nodes as n;` のエイリアスと完全修飾パスの両方が有効。
+    assert_clean(
+        r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let img = comfy.nodes.LoadImage(image = "test.png");
+    let blurred = comfy.nodes.ImageBlur(image = img.image, blur_radius = 2.0);
+    comfy.nodes.SaveImage(images = blurred, filename_prefix = "comfyc_qualified");
+    let via_alias = n.LoadImage(image = "test.png");
+    via_alias.image
+}
+"#,
+    );
+    assert_clean(
+        r#"pub graph g() -> Image {
+    let img = comfy.nodes.LoadImage(image = "test.png");
+    img.image
+}
+"#,
+    );
+    assert_has(
+        "pub graph g() -> Image {\n    let img = comfy.other.LoadImage(image = \"test.png\");\n    img.image\n}\n",
+        "CCP0301",
+    );
+}
+
+#[test]
 fn return_image_without_sink_is_not_ccp0401() {
     // 出力ノード呼び出しが無くても戻り値が IMAGE なら自動シンク前提で診断しない。
     let src = r#"use comfy.nodes as n;

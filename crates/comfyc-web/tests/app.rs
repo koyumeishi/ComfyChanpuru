@@ -673,6 +673,134 @@ fn app_generate_enqueues_while_running_fifo() {
 }
 
 #[test]
+fn app_generate_status_scrollable_and_header_stable() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+
+    // issue #7: 長いエラーがヘッダを押しつぶさず、ボックス内でスクロールできる。
+    for needle in [
+        "height: 4.2em; overflow-y: auto",
+        "overflow-wrap: anywhere",
+        "#status.statusError",
+        "el.classList.toggle('statusError'",
+        "el.title = el.textContent.length > 120 ? el.textContent : ''",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must keep long errors scrollable ({needle})"
+        );
+    }
+    // issue #27: enqueue / progress / status の変化で下の input widget が上下しない。
+    for needle in [
+        "wrap.classList.toggle('active', !!show)",
+        "#progressWrap.active { visibility: visible; }",
+        "#progressPct:empty { visibility: hidden; }",
+        ".paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem",
+        "position: absolute; top: 100%; right: .7rem; z-index: 20",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate header must not shift on enqueue ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_fully_qualified_comfy_nodes_check() {
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g() -> Image {
+    let img = comfy.nodes.LoadImage(image = "cfl_test.png");
+    let blurred = comfy.nodes.ImageBlur(image = img.image, blur_radius = 2);
+    comfy.nodes.SaveImage(images = blurred);
+    let via_alias = n.LoadImage(image = "cfl_test.png");
+    via_alias.image
+}
+"#;
+    let resp = app.post_json("/api/check", &format!("{{\"source\":{:?}}}", src));
+    assert_eq!(status_code(&resp), Some(200));
+    let body = json_body(&resp);
+    assert!(
+        !body.contains("\"severity\":\"error\""),
+        "fully qualified comfy.nodes calls must pass check: {body}"
+    );
+    let editor = app.get("/");
+    assert!(
+        editor.contains("const aliases = new Set(['nodes'])"),
+        "editor highlighter must recognize comfy.nodes without a use alias"
+    );
+    app.stop();
+}
+
+#[test]
+fn app_editor_run_session_history() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200));
+
+    // issue #23: Editor Run の過去の output を session 中だけ参照できる。
+    for needle in [
+        "id=\"runHistorySection\"",
+        "id=\"runHistoryList\"",
+        "id=\"runHistorySelected\"",
+        "id=\"runHistoryClearBtn\"",
+        "const runHistory = [];",
+        "const RUN_HISTORY_MAX = 50;",
+        "function renderRunHistory()",
+        "function selectRunHistory(id)",
+        "function renderResultGallery(entry)",
+        "runHistory.unshift(entry)",
+        "btn.addEventListener('click', () => selectRunHistory(entry.id))",
+        "runHistory.length = 0;",
+        "runHistoryTitle: 'Run history (this session)'",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must keep session-only run history ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_settings_modal_layout() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&editor), Some(200));
+    assert_eq!(status_code(&generate), Some(200));
+
+    // issue #14: 設定モーダルのラベル幅を揃え、textarea もダークテーマで表示する。
+    for needle in [
+        "input[type=text], textarea, select {",
+        ".settingsRow > label:first-child:not(.filelab)",
+        ".settingsRow > .dirPath",
+        ".settingsHead {\n    position: sticky;",
+        ".settingsFoot {\n    position: sticky;",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor settings modal must be aligned ({needle})"
+        );
+    }
+    for needle in [
+        ".genSettingsRow > label:first-child",
+        ".genDirPath { word-break: break-all; font-size: .76rem; font-family: var(--font-mono);",
+        ".genSettingsHead { position: sticky;",
+        ".genSettingsFoot { position: sticky;",
+        "@media (max-width: 560px)",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate settings modal must be aligned ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_duration_display_and_last_output_enlargement() {
     let mut app = App::spawn();
     let generate = app.get("/generate");

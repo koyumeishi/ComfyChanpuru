@@ -667,6 +667,9 @@ Interpretation of a `use` path is as follows:
   be used.
 - If the alias is omitted, the final element of the path becomes the alias
   (`use image_ops;` → `image_ops.…`).
+- The built-in node namespace can also be used fully qualified without an alias:
+  `comfy.nodes.LoadImage(image = "example.png")`. An alias (`use comfy.nodes as n;`)
+  is just a shorter way to write the same calls (`n.LoadImage(...)`).
 
 ### 11.2 Module Resolution
 

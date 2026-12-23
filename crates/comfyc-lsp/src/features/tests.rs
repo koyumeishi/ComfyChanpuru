@@ -1,5 +1,8 @@
 use super::*;
+use crate::features::text::word_at;
+use comfyc_schema::SchemaSet;
 use serde_json::json;
+use tower_lsp_server::ls_types::*;
 
 fn test_schema() -> SchemaSet {
     comfyc_schema::normalize_object_info(&json!({
@@ -80,6 +83,18 @@ pub graph g() {
 }
 ";
     let offset = src.find("n.KS").unwrap() + 4;
+    let items = completion_items(src, offset, Some(&test_schema()));
+    assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
+}
+
+#[test]
+fn completes_classes_after_fully_qualified_comfy_nodes_dot() {
+    // issue #12: `use` のalias が無くても `comfy.nodes.` でノードクラスを補完する。
+    let src = r"pub graph g() {
+    let x = comfy.nodes.KS;
+}
+";
+    let offset = src.find("comfy.nodes.KS").unwrap() + "comfy.nodes.KS".len();
     let items = completion_items(src, offset, Some(&test_schema()));
     assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
 }

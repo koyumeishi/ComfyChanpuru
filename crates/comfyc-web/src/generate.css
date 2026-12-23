@@ -48,19 +48,24 @@
   button.backendStatus:hover { color: var(--text); }
   /* ---------- Settings モーダル (ComfyUI URL はここに収める) ---------- */
   .genSettingsOverlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(10, 12, 16, .62); }
-  .genSettingsCard { width: min(520px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
-  .genSettingsHead { display: flex; align-items: center; justify-content: space-between; padding: .8rem 1rem; font-weight: 650; border-bottom: 1px solid var(--border); }
-  .genSettingsBody { padding: .9rem 1rem .4rem; }
-  .genSettingsLabel { font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: .6rem; }
-  .genSettingsRow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-  .genSettingsRow label { color: var(--muted); font-size: .83rem; min-width: 120px; }
-  .genSettingsRow input { flex: 1; min-width: 200px; }
-  .genSettingsRow textarea { flex: 1; min-width: 200px; }
-  .genSettingsHint { font-size: .78rem; line-height: 1.55; }
-  .genDirPath { flex: 1; min-width: 200px; word-break: break-all; font-size: .8rem; color: var(--muted); }
-  .genSettingsRow .genSettingsLabel { margin-top: .8rem; }
+  .genSettingsCard { width: min(560px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+  .genSettingsHead { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: center; justify-content: space-between; padding: .8rem 1rem; font-weight: 650; border-bottom: 1px solid var(--border); }
+  .genSettingsBody { padding: .9rem 1rem .7rem; }
+  .genSettingsLabel { font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-hover); margin: .9rem 0 .6rem; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
+  .genSettingsBody > .genSettingsLabel:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  /* ラベル幅を固定して入力欄・Open ボタンを縦に揃える (issue #14) */
+  .genSettingsRow { display: flex; align-items: center; gap: .5rem .7rem; flex-wrap: wrap; margin-bottom: .6rem; }
+  .genSettingsRow > label:first-child { flex: 0 0 168px; color: var(--muted); font-size: .83rem; line-height: 1.35; margin: 0; }
+  .genSettingsRow > label:not(:first-child) { flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: center; gap: .4rem; color: var(--text); font-size: .83rem; margin: 0; }
+  .genSettingsRow > input, .genSettingsRow > textarea, .genSettingsRow > .genDirPath { flex: 1 1 200px; min-width: 0; margin: 0; }
+  .genSettingsRow > button { flex: none; margin-top: 0; }
+  .genSettingsHint { font-size: .78rem; line-height: 1.55; margin: 0 0 .7rem; }
+  .genDirPath { word-break: break-all; font-size: .76rem; font-family: var(--font-mono); color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .34rem .45rem; }
   .assetSelect { max-width: 220px; }
-  .genSettingsFoot { display: flex; justify-content: flex-end; padding: .8rem 1rem; border-top: 1px solid var(--border); }
+  .genSettingsFoot { position: sticky; bottom: 0; z-index: 1; background: var(--panel); display: flex; justify-content: flex-end; padding: .8rem 1rem; border-top: 1px solid var(--border); }
+  @media (max-width: 560px) {
+    .genSettingsRow > label:first-child { flex-basis: 100%; }
+  }
   .hidden { display: none !important; }
   .recipeSearchRow { padding: .35rem 0 .45rem; }
   .recipeSearchRow input { width: 100%; }
@@ -117,8 +122,15 @@
   button.secondary:hover { background: var(--hover); border-color: var(--border); }
   button.small { font-size: .78rem; padding: .25rem .6rem; margin-top: 0; }
   button.danger { color: var(--err); }
-  #status { margin-top: .4rem; color: var(--muted); white-space: pre-wrap; }
-  #status:empty { display: none; }
+  /* status / error は常に同じ高さのスクロール領域に収める (issue #7, #27)。
+     長いエラーでヘッダが肥大化して input widget が押し出されたり、
+     状態変化で下のフォームが上下にズレたりしないようにする。 */
+  #status {
+    margin-top: .4rem; color: var(--muted); white-space: pre-wrap;
+    height: 4.2em; overflow-y: auto; overflow-wrap: anywhere; word-break: break-word;
+    padding-right: .35rem; scrollbar-width: thin;
+  }
+  #status.statusError { color: var(--err); }
   .muted { color: var(--muted); font-size: .85rem; }
   .row { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 180px; }
@@ -129,12 +141,14 @@
   .badge { font-size: .68rem; background: var(--hover); color: var(--muted); border-radius: 6px; padding: .05rem .45rem; margin-left: .4rem; vertical-align: middle; }
   .unused label { color: var(--faint); }
   #meta { margin-top: .3rem; color: var(--text); font-size: .85rem; }
-  #progressWrap { height: 10px; background: var(--panel-deep); border-radius: 5px; overflow: hidden; margin-top: .8rem; display: none; }
+  /* progress も非表示ではなく visibility で切り替え、高さを常に確保する (issue #27) */
+  #progressWrap { height: 10px; background: var(--panel-deep); border-radius: 5px; overflow: hidden; margin-top: .8rem; visibility: hidden; }
+  #progressWrap.active { visibility: visible; }
   #progressBar { height: 100%; width: 0%; background: var(--accent); transition: width .3s; }
-  .progressRow { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
-  #progressPct { font-family: var(--font-mono); font-size: .85rem; font-weight: 600; color: var(--accent-hover); }
-  #progressPct:empty { display: none; }
-  .progressRow #status { margin-top: .15rem; }
+  .progressRow { display: flex; align-items: flex-start; gap: .6rem; flex-wrap: wrap; }
+  #progressPct { font-family: var(--font-mono); font-size: .85rem; font-weight: 600; color: var(--accent-hover); min-width: 3.6rem; flex: none; }
+  #progressPct:empty { visibility: hidden; }
+  .progressRow #status { flex: 1; min-width: 180px; margin-top: 0; }
   pre.prompt { margin: .5rem 0 0; font-family: var(--font-mono); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-all; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .6rem; max-height: 420px; overflow: auto; }
   /* ---------- history gallery ---------- */
   .histTools { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
@@ -157,10 +171,17 @@
   .histCompact #gallery { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
   .histCompact .histThumbs { grid-template-columns: 1fr; }
   .histCompact #historyCompactBtn { border-color: var(--accent); color: var(--accent-hover); }
-  /* 生成待ちキュー (issue #22) */
-  .genQueueHead { font-size: .82rem; font-weight: 600; color: var(--accent-hover); margin-top: .45rem; }
+  /* 生成待ちキュー (issue #22): paramHead の下に重ねるポップオーバーにして
+     キュー件数の増減で下の input widget が動かないようにする (issue #27) */
+  #genQueuePanel {
+    position: absolute; top: 100%; right: .7rem; z-index: 20;
+    width: min(420px, calc(100% - 1.4rem)); max-height: 220px; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.55); padding: .45rem .6rem .6rem;
+  }
+  .genQueueHead { font-size: .82rem; font-weight: 600; color: var(--accent-hover); margin-top: 0; }
   .genQueueItem { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .3rem .55rem; margin-top: .3rem; }
-  .genQueueLabel { font-size: .8rem; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .genQueueLabel { flex: 1; min-width: 120px; font-size: .8rem; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .genQueueCancel { margin-top: 0; }
   #genQueuePanel.hidden { display: none; }
   /* ---------- history detail view: history -> detail -> 各 input の一覧 + 個別 copy ---------- */
@@ -323,6 +344,9 @@
   .paramHead .genBar { margin-top: 0; }
   .paramHead #progressWrap { flex-basis: 100%; margin-top: .2rem; }
   .paramHead .progressRow { flex-basis: 100%; }
+  /* ボタンのラベルが変わっても横幅が変わらないようにする (issue #27) */
+  .paramHead .genBar button { white-space: nowrap; }
+  .paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
   .batchHelp { font-size: .82rem; color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .6rem; margin: .45rem 0 .2rem; line-height: 1.5; }
   .batchHelpList { font-size: .8rem; line-height: 1.55; margin-top: .45rem; }
   .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }

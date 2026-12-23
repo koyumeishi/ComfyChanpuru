@@ -19,6 +19,9 @@ const COMFYC_I18N = {
     runQueueCancel: '✕ Cancel',
     runQueueCancelTitle: 'Cancel queued run #{id} (only waiting runs can be cancelled)',
     runQueueCancelled: 'Queued run #{id} cancelled',
+    runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
+    runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed',
+    runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
     buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
@@ -96,6 +99,9 @@ const COMFYC_I18N = {
     runQueueCancel: '✕ キャンセル',
     runQueueCancelTitle: '実行待ち # {id} をキャンセル (実行中のものはキャンセルできません)',
     runQueueCancelled: '実行待ち # {id} をキャンセルしました',
+    runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
+    runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗',
+    runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
     buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
@@ -225,6 +231,10 @@ let running = false;
 // 各要素は id を持ち、実行待ちのものを個別にキャンセルできる。
 const runQueue = [];
 let runSeq = 0;
+// session 中の Run 履歴 (issue #23)。リロードで消えてよく、サーバには保存しない。
+const runHistory = [];
+const RUN_HISTORY_MAX = 50;
+let selectedRunId = null;
 let currentFileName = 'workflow.chanpuru';
 
 // ---------- status bar / debug console / file name ----------
@@ -816,7 +826,7 @@ function tokenizeChanpuru(src) {
 
 // 文脈付き分類: [{start,end,cls}] (UTF-16, ソート済み・重なりなし)
 function classifyTokens(src, toks) {
-  const aliases = new Set();
+  const aliases = new Set(['nodes']); // comfy.nodes は use なしでも完全修飾で呼べる (issue #12)
   for (const m of src.matchAll(/^[ \t]*use[ \t]+([A-Za-z_][A-Za-z0-9_.]*)(?:[ \t]+as[ \t]+([A-Za-z_][A-Za-z0-9_]*))?/gm)) {
     aliases.add(m[2] || m[1].split('.').pop());
   }
@@ -1216,6 +1226,124 @@ function cancelQueuedRun(id) {
   logConsole(t('runQueueCancelled', { id: removed.id }));
 }
 
+// ---------- session-only run history (issue #23) ----------
+function renderRunHistory() {
+  const section = $('runHistorySection');
+  const list = $('runHistoryList');
+  if (!section || !list) return;
+  section.classList.toggle('hidden', runHistory.length === 0);
+  const count = $('runHistoryCount');
+  if (count) count.textContent = '(' + runHistory.length + ')';
+  list.innerHTML = '';
+  for (const entry of runHistory) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'runHistoryItem' + (entry.id === selectedRunId ? ' active' : '');
+    btn.setAttribute('aria-pressed', entry.id === selectedRunId ? 'true' : 'false');
+    const idEl = document.createElement('span');
+    idEl.className = 'runHistoryId';
+    idEl.textContent = '#' + entry.id;
+    const nameEl = document.createElement('span');
+    nameEl.className = 'runHistoryName';
+    nameEl.textContent = entry.name;
+    nameEl.title = entry.name + ' · ' + entry.time;
+    const metaEl = document.createElement('span');
+    metaEl.className = 'runHistoryMeta';
+    const outputs = (entry.images || []).length;
+    const took = fmtDuration(entry.durationMs);
+    metaEl.textContent = entry.time + (took ? ' · ' + took : '') + ' · '
+      + (outputs ? t('runHistoryImages', { count: outputs }) : t('runHistoryNoOutputs'));
+    const statusEl = document.createElement('span');
+    statusEl.className = 'runHistoryStatus ' + (entry.status === 'succeeded' ? 'ok'
+      : entry.status === 'failed' ? 'err' : 'running');
+    statusEl.textContent = entry.status === 'succeeded' ? t('runHistorySucceeded')
+      : entry.status === 'failed' ? t('runHistoryFailed') : t('runHistoryRunning');
+    btn.append(idEl, nameEl, metaEl, statusEl);
+    btn.addEventListener('click', () => selectRunHistory(entry.id));
+    list.appendChild(btn);
+  }
+}
+
+function selectRunHistory(id) {
+  const entry = runHistory.find(e => e.id === id);
+  if (!entry) return;
+  selectedRunId = id;
+  renderRunHistory();
+  renderResultGallery(entry);
+  const detail = $('runHistorySelected');
+  if (detail) {
+    detail.textContent = (entry.statusText || '') + (entry.error ? '\n' + entry.error : '');
+    detail.classList.toggle('logErr', !!entry.error);
+  }
+}
+
+function renderResultGallery(entry) {
+  const gallery = $('gallery');
+  if (!gallery) return;
+  gallery.innerHTML = '';
+  for (const img of entry.images || []) {
+    let el;
+    if (img.kind === 'video') {
+      el = document.createElement('video');
+      el.src = img.url; el.controls = true; el.preload = 'metadata';
+    } else if (img.kind === 'audio') {
+      el = document.createElement('audio');
+      el.src = img.url; el.controls = true;
+    } else if (img.kind === 'text' || img.kind === 'file') {
+      el = document.createElement('a');
+      el.href = img.url; el.download = img.filename;
+      el.textContent = '📄 ' + img.filename;
+    } else {
+      el = document.createElement('img');
+      el.src = img.url; el.alt = img.filename;
+    }
+    el.title = img.filename;
+    const item = document.createElement('div');
+    item.className = 'resultItem';
+    item.appendChild(el);
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'resultSaveBtn secondary';
+    saveBtn.textContent = t('saveOutput');
+    saveBtn.title = t('saveOutput');
+    saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      saveBtn.textContent = t('savingOutput');
+      try {
+        const resp = await fetch('/api/outputs/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            server: entry.server,
+            filename: img.filename,
+            subfolder: img.subfolder || '',
+            type: img.type || 'output',
+          }),
+        });
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        saveBtn.textContent = t('savedOutput');
+        if (data.path) saveBtn.title = data.path;
+      } catch (e) {
+        saveBtn.textContent = t('saveOutput');
+        saveBtn.disabled = false;
+        logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
+      }
+    });
+    item.appendChild(saveBtn);
+    gallery.prepend(item);
+  }
+}
+
+$('runHistoryClearBtn').addEventListener('click', () => {
+  runHistory.length = 0;
+  selectedRunId = null;
+  $('gallery').innerHTML = '';
+  const detail = $('runHistorySelected');
+  if (detail) { detail.textContent = ''; detail.classList.remove('logErr'); }
+  renderRunHistory();
+});
+
 // enqueue した時点のエディタ状態をスナップショットとして残す。
 // 実行中にソースを書き換えても、積んだ順にその時点のソースが走る。
 function captureRunRequest() {
@@ -1264,10 +1392,30 @@ async function runNext(req) {
 
 async function runOne(req) {
   const server = req.server;
-  if (!server) { showTab('results'); setProgress(0, 'error: ComfyUI server URL is empty'); return; }
+  const entry = {
+    id: req.id, name: req.name, time: req.time, server,
+    status: 'running', statusText: '', error: '',
+    images: [], durationMs: null, promptId: null,
+  };
+  runHistory.unshift(entry);
+  if (runHistory.length > RUN_HISTORY_MAX) runHistory.length = RUN_HISTORY_MAX;
+  selectedRunId = entry.id;
   showTab('results');
+  renderRunHistory();
   $('gallery').innerHTML = '';
+  const selected = $('runHistorySelected');
+  if (selected) { selected.textContent = ''; selected.classList.remove('logErr'); }
+  if (!server) {
+    setProgress(0, 'error: ComfyUI server URL is empty');
+    entry.status = 'failed';
+    entry.statusText = $('runStatus').textContent;
+    entry.error = entry.statusText;
+    renderRunHistory();
+    selectRunHistory(entry.id);
+    return;
+  }
   setProgress(2, t('runCompiling'));
+  entry.statusText = $('runStatus').textContent;
   try {
     // Run 前にも必ずコンパイルして Output / 診断を最新化する (失敗時は実行しない)。
     const compiled = await compile(false, req.source);
@@ -1282,6 +1430,7 @@ async function runOne(req) {
       throw new Error((data && data.error) || ('run request failed: HTTP ' + (data ? '' : 'unknown')));
     }
     setProgress(5, 'queued (job ' + data.jobId + ')');
+    entry.statusText = $('runStatus').textContent;
     for (;;) {
       await new Promise(r => setTimeout(r, 700));
       const resp = await fetch('/api/jobs/' + encodeURIComponent(data.jobId));
@@ -1295,6 +1444,7 @@ async function runOne(req) {
           msg = 'running ' + value + '/' + max + (node ? ' (node ' + node + ')' : '');
         }
         setProgress(pct, msg);
+        entry.statusText = $('runStatus').textContent;
         continue;
       }
       if (job.status === 'succeeded') {
@@ -1302,61 +1452,15 @@ async function runOne(req) {
         setProgress(100, 'done' + (took ? ' in ' + took : '') + (job.promptId ? ' — prompt ' + job.promptId : ''));
         setBackendStatus('ok');
         logConsole('Run done' + (took ? ' in ' + took : '') + (job.promptId ? ' — prompt ' + job.promptId : ''), 'logOk');
-        for (const img of job.images || []) {
-          let el;
-          if (img.kind === 'video') {
-            el = document.createElement('video');
-            el.src = img.url; el.controls = true; el.preload = 'metadata';
-          } else if (img.kind === 'audio') {
-            el = document.createElement('audio');
-            el.src = img.url; el.controls = true;
-          } else if (img.kind === 'text' || img.kind === 'file') {
-            el = document.createElement('a');
-            el.href = img.url; el.download = img.filename;
-            el.textContent = '📄 ' + img.filename;
-          } else {
-            el = document.createElement('img');
-            el.src = img.url; el.alt = img.filename;
-          }
-          el.title = img.filename;
-          const item = document.createElement('div');
-          item.className = 'resultItem';
-          item.appendChild(el);
-          const saveBtn = document.createElement('button');
-          saveBtn.type = 'button';
-          saveBtn.className = 'resultSaveBtn secondary';
-          saveBtn.textContent = t('saveOutput');
-          saveBtn.title = t('saveOutput');
-          saveBtn.addEventListener('click', async () => {
-            saveBtn.disabled = true;
-            saveBtn.textContent = t('savingOutput');
-            try {
-              const resp = await fetch('/api/outputs/save', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  server: job.server || server,
-                  filename: img.filename,
-                  subfolder: img.subfolder || '',
-                  type: img.type || 'output',
-                }),
-              });
-              const data = await resp.json().catch(() => null);
-              if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
-              saveBtn.textContent = t('savedOutput');
-              if (data.path) saveBtn.title = data.path;
-            } catch (e) {
-              saveBtn.textContent = t('saveOutput');
-              saveBtn.disabled = false;
-              logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
-            }
-          });
-          item.appendChild(saveBtn);
-          $('gallery').prepend(item);
-        }
-        if (!(job.images || []).length) {
-          $('runStatus').textContent += ' (no file outputs)';
-        }
+        entry.status = 'succeeded';
+        entry.durationMs = job.durationMs || null;
+        entry.promptId = job.promptId || null;
+        entry.server = job.server || server;
+        entry.images = (job.images || []).map(img => ({ ...img }));
+        if (!entry.images.length) $('runStatus').textContent += ' (no file outputs)';
+        entry.statusText = $('runStatus').textContent;
+        renderRunHistory();
+        selectRunHistory(entry.id);
         break;
       }
       // failed
@@ -1365,12 +1469,23 @@ async function runOne(req) {
       logConsole('Run failed' + (took ? ' after ' + took : '') + ': ' + (job.error || 'execution failed'), 'logErr');
       $('runError').textContent = job.error || 'execution failed';
       if (job.entry) $('runError').textContent += '\n' + JSON.stringify(job.entry, null, 2);
+      entry.status = 'failed';
+      entry.durationMs = job.durationMs || null;
+      entry.statusText = $('runStatus').textContent;
+      entry.error = $('runError').textContent;
+      renderRunHistory();
+      selectRunHistory(entry.id);
       break;
     }
   } catch (e) {
     setProgress(0, 'error');
     logConsole('Run error: ' + e.message, 'logErr');
     $('runError').textContent = e.message;
+    entry.status = 'failed';
+    entry.statusText = $('runStatus').textContent;
+    entry.error = e.message;
+    renderRunHistory();
+    selectRunHistory(entry.id);
   }
 }
 

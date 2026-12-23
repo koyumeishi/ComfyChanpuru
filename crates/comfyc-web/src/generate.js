@@ -504,7 +504,14 @@ function setColorSwatch(el, hex) {
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const $ = (id) => document.getElementById(id);
-const status = (msg) => { $('status').textContent = msg; };
+const status = (msg) => {
+  const el = $('status');
+  if (!el) return;
+  el.textContent = msg || '';
+  // 長いエラーは固定高さのボックス内でスクロールできるようにする (issue #7)
+  el.classList.toggle('statusError', /^error:/i.test(el.textContent));
+  el.title = el.textContent.length > 120 ? el.textContent : '';
+};
 const fmtDate = (unixSecs) => {
   if (!unixSecs) return '';
   return new Date(unixSecs * 1000).toLocaleString();
@@ -2666,8 +2673,10 @@ $('resetParamsBtn').addEventListener('click', () => {
 // ---------- generate ----------
 function setProgress(pct, show) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
-  $('progressWrap').style.display = show ? 'block' : 'none';
-  $('progressWrap').setAttribute('aria-valuenow', String(clamped));
+  const wrap = $('progressWrap');
+  // display ではなく visibility で切り替え、進捗バーの有無でフォームがズレないようにする (issue #27)
+  wrap.classList.toggle('active', !!show);
+  wrap.setAttribute('aria-valuenow', String(clamped));
   $('progressBar').style.width = clamped + '%';
   const pctEl = $('progressPct');
   if (pctEl) pctEl.textContent = show ? clamped + '%' : '';
