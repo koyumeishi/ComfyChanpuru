@@ -277,6 +277,25 @@ enum CallRef {
     Qualified(String),
 }
 
+/// `comfy.nodes.<Class>` の完全修飾 callee から `<Class>` を取り出す (issue #12)。
+fn builtin_node_class_of(callee: &Expr) -> Option<&str> {
+    let ExprKind::Field { base, name: class, .. } = &callee.kind else {
+        return None;
+    };
+    let ExprKind::Field {
+        base: root,
+        name: segment,
+        ..
+    } = &base.kind
+    else {
+        return None;
+    };
+    let ExprKind::Ident(root_name) = &root.kind else {
+        return None;
+    };
+    (root_name == "comfy" && segment == "nodes").then_some(class.as_str())
+}
+
 fn collect_calls_expr(e: &Expr, out: &mut Vec<CallRef>) {
     match &e.kind {
         ExprKind::Call { callee, args } => {
@@ -2875,6 +2894,12 @@ impl<'a> Checker<'a> {
             ExprKind::Field {
                 base, name: class, ..
             } => {
+                // `comfy.nodes.<Class>(...)` の完全修飾呼び出し (issue #12)。
+                // `use comfy.nodes as n;` のエイリアス経由だけでなく、組み込み
+                // 名前空間の完全パスからもノードクラスを参照できるようにする。
+                if let Some(class) = builtin_node_class_of(callee) {
+                    return self.check_node_call(class, args, whole.span, env);
+                }
                 // 色値の `.to_str(fmt = ...)` / `.to_int(fmt = ...)` は出力形式を
                 // chanpuru 側で決める唯一の変換点。形式名は定数文字列でなければならない。
                 // 数値・seed には引数なしの `.to_int()` / `.to_float()` / `.to_str()`

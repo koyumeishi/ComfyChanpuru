@@ -708,6 +708,33 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_fully_qualified_comfy_nodes_check() {
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g() -> Image {
+    let img = comfy.nodes.LoadImage(image = "cfl_test.png");
+    let blurred = comfy.nodes.ImageBlur(image = img.image, blur_radius = 2);
+    comfy.nodes.SaveImage(images = blurred);
+    let via_alias = n.LoadImage(image = "cfl_test.png");
+    via_alias.image
+}
+"#;
+    let resp = app.post_json("/api/check", &format!("{{\"source\":{:?}}}", src));
+    assert_eq!(status_code(&resp), Some(200));
+    let body = json_body(&resp);
+    assert!(
+        !body.contains("\"severity\":\"error\""),
+        "fully qualified comfy.nodes calls must pass check: {body}"
+    );
+    let editor = app.get("/");
+    assert!(
+        editor.contains("const aliases = new Set(['nodes'])"),
+        "editor highlighter must recognize comfy.nodes without a use alias"
+    );
+    app.stop();
+}
+
+#[test]
 fn app_editor_run_session_history() {
     let mut app = App::spawn();
     let editor = app.get("/");

@@ -81,8 +81,21 @@ pub fn completion_items(
         }
     }
 
-    // 2. `alias.` の後: クラス名候補 (alias が use 宣言にある場合のみ)
+    // 2. `alias.` / `comfy.nodes.` の後: クラス名候補
     if char_before == Some('.') {
+        // 組み込み名前空間の完全パス (issue #12) は use 宣言なしでも補完する。
+        let before_dot = source[..word_start - 1].trim_end();
+        if before_dot.ends_with("comfy.nodes")
+            && before_dot[..before_dot.len() - "comfy.nodes".len()]
+                .chars()
+                .last()
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        {
+            if let Some(schema) = schema {
+                return class_items(schema, &prefix);
+            }
+            return Vec::new();
+        }
         let base = source[..word_start - 1]
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .next()

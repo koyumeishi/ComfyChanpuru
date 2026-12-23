@@ -88,6 +88,18 @@ pub graph g() {
 }
 
 #[test]
+fn completes_classes_after_fully_qualified_comfy_nodes_dot() {
+    // issue #12: `use` のalias が無くても `comfy.nodes.` でノードクラスを補完する。
+    let src = r"pub graph g() {
+    let x = comfy.nodes.KS;
+}
+";
+    let offset = src.find("comfy.nodes.KS").unwrap() + "comfy.nodes.KS".len();
+    let items = completion_items(src, offset, Some(&test_schema()));
+    assert!(labels(&items).contains(&"KSampler"), "{:?}", labels(&items));
+}
+
+#[test]
 fn completes_math_library_functions_and_args() {
     let schema = test_schema();
     let src = "use math\npub graph g(width: int = 512) { let x = math. }";

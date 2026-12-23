@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// `comfy.nodes.<Class>` の完全修飾 callee から `<Class>` を取り出す (issue #12)。
+fn builtin_node_class_of(callee: &Expr) -> Option<&str> {
+    let ExprKind::Field { base, name: class, .. } = &callee.kind else {
+        return None;
+    };
+    let ExprKind::Field {
+        base: root,
+        name: segment,
+        ..
+    } = &base.kind
+    else {
+        return None;
+    };
+    let ExprKind::Ident(root_name) = &root.kind else {
+        return None;
+    };
+    (root_name == "comfy" && segment == "nodes").then_some(class.as_str())
+}
+
 impl Builder<'_> {
     pub(super) fn eval_call(
         &mut self,
@@ -56,6 +75,11 @@ impl Builder<'_> {
             ExprKind::Field {
                 base, name: class, ..
             } => {
+                // `comfy.nodes.<Class>(...)` の完全修飾呼び出し (issue #12)。
+                // typeck と同じく、エイリアスなしで組み込み名前空間の完全パスを使えるようにする。
+                if let Some(class) = builtin_node_class_of(callee) {
+                    return self.emit_node_call(class, args, whole.span, env, attrs);
+                }
                 // 数値の `.to_float()`: 定数は折り込み、実行時は math ノードの FLOAT スロット。
                 if class == "to_float" {
                     let base_val = self.eval_expr(base, env, None);

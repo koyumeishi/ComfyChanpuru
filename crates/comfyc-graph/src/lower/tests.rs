@@ -260,6 +260,29 @@ fn lower(src: &str) -> (Graph, Vec<Diagnostic>) {
     (graph.expect("graph must lower"), diags)
 }
 
+#[test]
+fn lowers_fully_qualified_comfy_nodes_calls() {
+    // issue #12: `comfy.nodes.<Class>` も `n.<Class>` と同じノードを生成する。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g() -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let img = comfy.nodes.VAEDecode(samples = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1), vae = ckpt.vae);
+    let sharp = comfy.nodes.ImageSharpen(image = img, sharpen_radius = 1.0);
+    comfy.nodes.SaveImage(images = sharp);
+    sharp
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.is_empty(),
+        "unexpected diagnostics: {diags:?}"
+    );
+    assert_eq!(nodes_of(&graph, "VAEDecode").len(), 1);
+    assert_eq!(nodes_of(&graph, "ImageSharpen").len(), 1);
+    assert_eq!(nodes_of(&graph, "SaveImage").len(), 1);
+}
+
 fn node<'a>(graph: &'a Graph, class: &str) -> &'a Node {
     graph
         .nodes

@@ -826,7 +826,7 @@ function tokenizeChanpuru(src) {
 
 // 文脈付き分類: [{start,end,cls}] (UTF-16, ソート済み・重なりなし)
 function classifyTokens(src, toks) {
-  const aliases = new Set();
+  const aliases = new Set(['nodes']); // comfy.nodes は use なしでも完全修飾で呼べる (issue #12)
   for (const m of src.matchAll(/^[ \t]*use[ \t]+([A-Za-z_][A-Za-z0-9_.]*)(?:[ \t]+as[ \t]+([A-Za-z_][A-Za-z0-9_]*))?/gm)) {
     aliases.add(m[2] || m[1].split('.').pop());
   }
