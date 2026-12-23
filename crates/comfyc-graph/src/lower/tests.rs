@@ -274,10 +274,7 @@ pub graph g() -> Image {
 }
 "#;
     let (graph, diags) = lower(src);
-    assert!(
-        diags.is_empty(),
-        "unexpected diagnostics: {diags:?}"
-    );
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     assert_eq!(nodes_of(&graph, "VAEDecode").len(), 1);
     assert_eq!(nodes_of(&graph, "ImageSharpen").len(), 1);
     assert_eq!(nodes_of(&graph, "SaveImage").len(), 1);

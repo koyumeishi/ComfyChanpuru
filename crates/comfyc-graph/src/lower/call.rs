@@ -4,7 +4,10 @@ use super::*;
 
 /// `comfy.nodes.<Class>` の完全修飾 callee から `<Class>` を取り出す (issue #12)。
 fn builtin_node_class_of(callee: &Expr) -> Option<&str> {
-    let ExprKind::Field { base, name: class, .. } = &callee.kind else {
+    let ExprKind::Field {
+        base, name: class, ..
+    } = &callee.kind
+    else {
         return None;
     };
     let ExprKind::Field {
