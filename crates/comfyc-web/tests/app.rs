@@ -708,6 +708,36 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_editor_run_session_history() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200));
+
+    // issue #23: Editor Run の過去の output を session 中だけ参照できる。
+    for needle in [
+        "id=\"runHistorySection\"",
+        "id=\"runHistoryList\"",
+        "id=\"runHistorySelected\"",
+        "id=\"runHistoryClearBtn\"",
+        "const runHistory = [];",
+        "const RUN_HISTORY_MAX = 50;",
+        "function renderRunHistory()",
+        "function selectRunHistory(id)",
+        "function renderResultGallery(entry)",
+        "runHistory.unshift(entry)",
+        "btn.addEventListener('click', () => selectRunHistory(entry.id))",
+        "runHistory.length = 0;",
+        "runHistoryTitle: 'Run history (this session)'",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor must keep session-only run history ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_settings_modal_layout() {
     let mut app = App::spawn();
     let editor = app.get("/");

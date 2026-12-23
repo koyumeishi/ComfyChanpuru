@@ -181,6 +181,16 @@ __COMFYC_CSS__
           <div class="runQueueHead"><span data-i18n="runQueueTitle">Queued runs (waiting)</span> <span id="runQueueCount">0</span></div>
           <div id="runQueueList"></div>
         </div>
+        <div id="runHistorySection" class="hidden">
+          <div class="runHistoryHead">
+            <span data-i18n="runHistoryTitle">Run history (this session)</span>
+            <span id="runHistoryCount">0</span>
+            <span class="spacer"></span>
+            <button id="runHistoryClearBtn" class="ghostBtn small" type="button" data-i18n="runHistoryClear">Clear</button>
+          </div>
+          <div id="runHistoryList"></div>
+          <div id="runHistorySelected" class="muted"></div>
+        </div>
         <div id="gallery"></div>
       </div>
     </section>
