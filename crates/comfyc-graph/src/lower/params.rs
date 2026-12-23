@@ -1,0 +1,230 @@
+//! graph param の宣言情報 (`@ui` ヒント・型・範囲) の抽出。
+
+use super::*;
+
+pub(super) fn param_is_seed(ty: &TypeExpr) -> bool {
+    matches!(&ty.kind, TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
+}
+
+/// `@ui(...)` ヒントから recipe descriptor 用の widget 種別名を合成する。
+/// ヒントは型ではなく提示情報であり、生成元はここに集約される (仕様 language §7.4)。
+/// 不正なヒントは型検査で CCP0317 として診断済みなので、ここでは無視してよい。
+pub(super) fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
+    let attr = attrs.iter().find(|a| a.name == "ui")?;
+    let mut kind: Option<&str> = None;
+    let mut media: &str = "file";
+    for a in &attr.args {
+        match a.name.as_deref() {
+            None => {
+                if let ExprKind::Ident(n) = &a.value.kind {
+                    kind = Some(match n.as_str() {
+                        "checkbox" => "checkbox",
+                        "toggle" => "toggle",
+                        "slider" => "slider",
+                        "number" => "number",
+                        "text" => "text",
+                        "textarea" => "textarea",
+                        "color" => "color",
+                        "color_chart" => "color_chart",
+                        "select" => "select",
+                        "radio" => "radio",
+                        "tags" => "tags",
+                        "custom" => "custom",
+                        "file" => "file",
+                        "file_list" => "file_list",
+                        _ => "",
+                    });
+                }
+            }
+            Some("media") => {
+                if let ExprKind::Str(s) = &a.value.kind {
+                    media = match s.as_str() {
+                        "image" => "image",
+                        "audio" => "audio",
+                        "video" => "video",
+                        _ => "file",
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+    match kind {
+        Some("file") => Some(match media {
+            "image" => "image".to_owned(),
+            "audio" => "audio".to_owned(),
+            "video" => "video".to_owned(),
+            _ => "file".to_owned(),
+        }),
+        Some("file_list") => Some(match media {
+            "image" => "image_list".to_owned(),
+            "audio" => "audio_list".to_owned(),
+            "video" => "video_list".to_owned(),
+            _ => "file_list".to_owned(),
+        }),
+        Some(other) if !other.is_empty() => Some(other.to_owned()),
+        _ => None,
+    }
+}
+
+/// `@ui(custom, plugin = "<id>", <option> = <定数>, ...)` を
+/// [`CustomWidget`] へ合成する (10-custom-widgets.md §6)。
+/// 不正なヒント (plugin 欠落・id 形式違反・非定数 option) は型検査で
+/// CCP0317 として診断済みなので、ここでは該当部分を無視する。
+pub(super) fn ui_custom_widget(attrs: &[Attr]) -> Option<CustomWidget> {
+    let attr = attrs.iter().find(|a| a.name == "ui")?;
+    let is_custom = attr
+        .args
+        .iter()
+        .any(|a| a.name.is_none() && matches!(&a.value.kind, ExprKind::Ident(n) if n == "custom"));
+    if !is_custom {
+        return None;
+    }
+    let mut plugin: Option<String> = None;
+    let mut options = serde_json::Map::new();
+    for a in &attr.args {
+        let Some(name) = a.name.as_deref() else {
+            continue;
+        };
+        if name == "plugin" {
+            if let ExprKind::Str(s) = &a.value.kind {
+                if valid_widget_plugin_id(s) {
+                    plugin = Some(s.clone());
+                }
+            }
+            continue;
+        }
+        // `media` を含む他の名前はすべて通常の option として渡す。
+        if let Some(v) = ui_option_value(&a.value) {
+            options.entry(name.to_owned()).or_insert(v);
+        }
+    }
+    Some(CustomWidget {
+        plugin: plugin?,
+        options: serde_json::Value::Object(options),
+    })
+}
+
+/// `@ui(custom)` の option として書ける定数リテラル式を JSON へ変換する。
+/// 型検査の検証範囲 (`is_ui_option_literal`) と揃えること。書けない形は None。
+fn ui_option_value(expr: &Expr) -> Option<serde_json::Value> {
+    match &expr.kind {
+        ExprKind::Int(v) => Some(serde_json::json!(*v)),
+        ExprKind::Float(v) if v.is_finite() => Some(serde_json::json!(*v)),
+        ExprKind::Str(s) => Some(serde_json::json!(s)),
+        ExprKind::Bool(b) => Some(serde_json::json!(*b)),
+        ExprKind::Ident(n) if n == "true" => Some(serde_json::json!(true)),
+        ExprKind::Ident(n) if n == "false" => Some(serde_json::json!(false)),
+        ExprKind::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for it in items {
+                out.push(ui_option_value(it)?);
+            }
+            Some(serde_json::Value::Array(out))
+        }
+        ExprKind::Record(fields) => {
+            let mut map = serde_json::Map::new();
+            for (name, _, value) in fields {
+                if map.contains_key(name) {
+                    return None;
+                }
+                map.insert(name.clone(), ui_option_value(value)?);
+            }
+            Some(serde_json::Value::Object(map))
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            expr: inner,
+        } => match &inner.kind {
+            ExprKind::Int(v) => v.checked_neg().map(|n| serde_json::json!(n)),
+            ExprKind::Float(v) if v.is_finite() => Some(serde_json::json!(-*v)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn param_ty_string(ty: &TypeExpr) -> String {
+    match &ty.kind {
+        TypeKind::Name(n) => n.clone(),
+        // Unchecked<T> は内側の型名で代表する。
+        TypeKind::Generic { base, arg } if base == "Unchecked" => param_ty_string(arg),
+        TypeKind::Generic { base, .. } => base.clone(),
+        TypeKind::Refined { base, .. } => base.clone(),
+        TypeKind::Tuple(_) => "tuple".to_owned(),
+        TypeKind::Record(_) => "record".to_owned(),
+    }
+}
+
+/// 宣言型の絞り込み範囲 (`int<64..=2048>` / `float<0.0..1.0>`) を
+/// (min, max, max_exclusive) として取り出す。`int` の排他的上限は
+/// max-1 へ丸めて包括的にし、排他は float のときだけ残す。
+/// 範囲以外の絞り込み (`str<len>=1>`) や範囲なしは (None, None, false)。
+pub(super) fn param_declared_range(
+    ty: &TypeExpr,
+) -> (Option<ConstValue>, Option<ConstValue>, bool) {
+    // `Unchecked<T>` は内側の範囲をそのまま使う。
+    if let TypeKind::Generic { base, arg } = &ty.kind {
+        if base == "Unchecked" {
+            return param_declared_range(arg);
+        }
+    }
+    let TypeKind::Refined {
+        base,
+        refinement:
+            Refinement::Range {
+                min,
+                max,
+                inclusive_end,
+            },
+    } = &ty.kind
+    else {
+        return (None, None, false);
+    };
+    let to_const = |n: &Option<NumLit>| match n {
+        Some(NumLit::Int(v)) => Some(ConstValue::Int(*v)),
+        Some(NumLit::Float(v)) => Some(ConstValue::Float(*v)),
+        None => None,
+    };
+    let is_int = base == "int";
+    let mut max = to_const(max);
+    let mut max_exclusive = false;
+    if !inclusive_end {
+        if is_int {
+            // int<64..2048> → 2047 を包括的上限にする
+            max = match &max {
+                Some(ConstValue::Int(n)) => Some(ConstValue::Int(n - 1)),
+                Some(ConstValue::Float(f)) => Some(ConstValue::Float(f.ceil() - 1.0)),
+                _ => None,
+            };
+        } else {
+            max_exclusive = true;
+        }
+    }
+    (to_const(min), max, max_exclusive)
+}
+
+/// 型式1件を要素型の基本名にする (`float` / `list` / `tuple` …)。
+fn element_ty_name(ty: &TypeExpr) -> Option<String> {
+    match &ty.kind {
+        TypeKind::Name(n) => Some(n.to_ascii_lowercase()),
+        TypeKind::Generic { base, .. } => Some(base.to_ascii_lowercase()),
+        TypeKind::Refined { base, .. } => Some(base.to_ascii_lowercase()),
+        TypeKind::Tuple(_) => Some("tuple".to_owned()),
+        TypeKind::Record(_) => Some("record".to_owned()),
+    }
+}
+
+/// `list<T>` の要素型の基本名。list 以外の Generic (`Unchecked<str>` 等) は None。
+pub(super) fn param_element_ty(ty: &TypeExpr) -> Option<String> {
+    let TypeKind::Generic { base, arg } = &ty.kind else {
+        return None;
+    };
+    if base == "Unchecked" {
+        return param_element_ty(arg);
+    }
+    if base != "list" {
+        return None;
+    }
+    element_ty_name(arg)
+}
