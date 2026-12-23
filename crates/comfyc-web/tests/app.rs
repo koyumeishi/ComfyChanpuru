@@ -708,6 +708,42 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_settings_modal_layout() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&editor), Some(200));
+    assert_eq!(status_code(&generate), Some(200));
+
+    // issue #14: 設定モーダルのラベル幅を揃え、textarea もダークテーマで表示する。
+    for needle in [
+        "input[type=text], textarea, select {",
+        ".settingsRow > label:first-child:not(.filelab)",
+        ".settingsRow > .dirPath",
+        ".settingsHead {\n    position: sticky;",
+        ".settingsFoot {\n    position: sticky;",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor settings modal must be aligned ({needle})"
+        );
+    }
+    for needle in [
+        ".genSettingsRow > label:first-child",
+        ".genDirPath { word-break: break-all; font-size: .76rem; font-family: var(--font-mono);",
+        ".genSettingsHead { position: sticky;",
+        ".genSettingsFoot { position: sticky;",
+        "@media (max-width: 560px)",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate settings modal must be aligned ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_duration_display_and_last_output_enlargement() {
     let mut app = App::spawn();
     let generate = app.get("/generate");

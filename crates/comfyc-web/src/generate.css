@@ -48,19 +48,24 @@
   button.backendStatus:hover { color: var(--text); }
   /* ---------- Settings モーダル (ComfyUI URL はここに収める) ---------- */
   .genSettingsOverlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(10, 12, 16, .62); }
-  .genSettingsCard { width: min(520px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
-  .genSettingsHead { display: flex; align-items: center; justify-content: space-between; padding: .8rem 1rem; font-weight: 650; border-bottom: 1px solid var(--border); }
-  .genSettingsBody { padding: .9rem 1rem .4rem; }
-  .genSettingsLabel { font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: .6rem; }
-  .genSettingsRow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-  .genSettingsRow label { color: var(--muted); font-size: .83rem; min-width: 120px; }
-  .genSettingsRow input { flex: 1; min-width: 200px; }
-  .genSettingsRow textarea { flex: 1; min-width: 200px; }
-  .genSettingsHint { font-size: .78rem; line-height: 1.55; }
-  .genDirPath { flex: 1; min-width: 200px; word-break: break-all; font-size: .8rem; color: var(--muted); }
-  .genSettingsRow .genSettingsLabel { margin-top: .8rem; }
+  .genSettingsCard { width: min(560px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+  .genSettingsHead { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: center; justify-content: space-between; padding: .8rem 1rem; font-weight: 650; border-bottom: 1px solid var(--border); }
+  .genSettingsBody { padding: .9rem 1rem .7rem; }
+  .genSettingsLabel { font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-hover); margin: .9rem 0 .6rem; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
+  .genSettingsBody > .genSettingsLabel:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  /* ラベル幅を固定して入力欄・Open ボタンを縦に揃える (issue #14) */
+  .genSettingsRow { display: flex; align-items: center; gap: .5rem .7rem; flex-wrap: wrap; margin-bottom: .6rem; }
+  .genSettingsRow > label:first-child { flex: 0 0 168px; color: var(--muted); font-size: .83rem; line-height: 1.35; margin: 0; }
+  .genSettingsRow > label:not(:first-child) { flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: center; gap: .4rem; color: var(--text); font-size: .83rem; margin: 0; }
+  .genSettingsRow > input, .genSettingsRow > textarea, .genSettingsRow > .genDirPath { flex: 1 1 200px; min-width: 0; margin: 0; }
+  .genSettingsRow > button { flex: none; margin-top: 0; }
+  .genSettingsHint { font-size: .78rem; line-height: 1.55; margin: 0 0 .7rem; }
+  .genDirPath { word-break: break-all; font-size: .76rem; font-family: var(--font-mono); color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .34rem .45rem; }
   .assetSelect { max-width: 220px; }
-  .genSettingsFoot { display: flex; justify-content: flex-end; padding: .8rem 1rem; border-top: 1px solid var(--border); }
+  .genSettingsFoot { position: sticky; bottom: 0; z-index: 1; background: var(--panel); display: flex; justify-content: flex-end; padding: .8rem 1rem; border-top: 1px solid var(--border); }
+  @media (max-width: 560px) {
+    .genSettingsRow > label:first-child { flex-basis: 100%; }
+  }
   .hidden { display: none !important; }
   .recipeSearchRow { padding: .35rem 0 .45rem; }
   .recipeSearchRow input { width: 100%; }
