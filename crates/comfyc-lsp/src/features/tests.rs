@@ -1,5 +1,8 @@
 use super::*;
+use crate::features::text::word_at;
+use comfyc_schema::SchemaSet;
 use serde_json::json;
+use tower_lsp_server::ls_types::*;
 
 fn test_schema() -> SchemaSet {
     comfyc_schema::normalize_object_info(&json!({
