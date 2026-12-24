@@ -36,6 +36,8 @@ pub(crate) struct HistoryEntry {
     pub(crate) recipe_name: String,
     pub(crate) label: String,
     pub(crate) values: Value,
+    /// 生成時の recipe スナップショット (issue #31: ライブラリ未保存でも復元できるようにする)
+    pub(crate) recipe: Value,
     pub(crate) prompt: Value,
     /// [{filename, subfolder, type, node}] — url は返却時に組み立てる。
     pub(crate) images: Vec<Value>,
@@ -111,6 +113,7 @@ impl GenerateStore {
             "images": images,
             "primaryNode": h.primary_node,
             "hasPrompt": !h.prompt.is_null(),
+            "hasRecipe": !h.recipe.is_null(),
             "durationMs": h.duration_ms,
         });
         if let Some(batch) = &h.batch {
@@ -118,6 +121,7 @@ impl GenerateStore {
         }
         if include_prompt {
             v["prompt"] = h.prompt.clone();
+            v["recipe"] = h.recipe.clone();
         }
         v
     }
@@ -132,6 +136,7 @@ impl GenerateStore {
             "recipeName": h.recipe_name,
             "label": h.label,
             "values": h.values,
+            "recipe": h.recipe,
             "prompt": h.prompt,
             "images": h.images,
             "primaryNode": h.primary_node,
@@ -179,6 +184,7 @@ impl GenerateStore {
                 .unwrap_or("")
                 .to_owned(),
             values: v.get("values").cloned().unwrap_or(json!({})),
+            recipe: v.get("recipe").cloned().unwrap_or(Value::Null),
             prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
             images,
             primary_node: v

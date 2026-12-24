@@ -698,10 +698,36 @@ fn app_generate_status_scrollable_and_header_stable() {
         "#progressPct:empty { visibility: hidden; }",
         ".paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem",
         "position: absolute; top: 100%; right: .7rem; z-index: 20",
+        // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
+        "id=\"genQueueToggle\"",
+        "queuePanelOpen = !queuePanelOpen && genQueue.length > 0",
+        "panel.classList.toggle('hidden', !queuePanelOpen || genQueue.length === 0)",
     ] {
         assert!(
             generate.contains(needle),
             "generate header must not shift on enqueue ({needle})"
+        );
+    }
+    // issue #34: 広い画面でも左右端までレイアウトを使い切る
+    for needle in [
+        "max-width: none; padding: 0 .8rem 2rem",
+        "grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 1fr)",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate layout must use full browser width ({needle})"
+        );
+    }
+    // issue #31: 履歴から recipe 自体を復元できる
+    for needle in [
+        "async function restoreHistoryRecipe(entry)",
+        "async function historyRecipeSnapshot(entry)",
+        "'Restore recipe'",
+        "hasRecipe",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must allow restoring recipe from history ({needle})"
         );
     }
     app.stop();
@@ -1641,6 +1667,12 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
             "recipeName": "txt2img",
             "recipeId": "recipe-x",
             "values": {"seed": 777, "prompt": "hello cat"},
+            // issue #31: ライブラリ未保存の recipe も履歴から復元できるようスナップショットを記録する
+            "recipe": {
+                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
+                "params": [{"name": "seed", "default": 777}],
+                "meta": {"name": "txt2img"}
+            },
             "primaryNode": "save", // graph の return value 由来の代表出力
         },
     })
@@ -1703,8 +1735,16 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         view_url.contains("/api/view?server=http%3A%2F%2F127.0.0.1%3A"),
         "history image must use server-based view url: {view_url}"
     );
-    // 一覧では prompt 全文は省略される
+    // 一覧では prompt / recipe 全文は省略される (hasRecipe で復元可能か分かる)
     assert!(entry.get("prompt").is_none(), "list omits prompt: {entry}");
+    assert!(
+        entry.get("recipe").is_none(),
+        "list omits recipe body: {entry}"
+    );
+    assert_eq!(
+        entry["hasRecipe"], true,
+        "history list must flag recipe snapshot (issue #31): {entry}"
+    );
 
     // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
     let view = app.get(view_url);
@@ -1728,6 +1768,13 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         b.contains("\"durationMs\":"),
         "processing time in detail (issue #10): {b}"
     );
+    let detail_json: serde_json::Value =
+        serde_json::from_str(json_body(&resp)).expect("detail json");
+    assert_eq!(
+        detail_json["recipe"]["meta"]["name"], "txt2img",
+        "history detail must include the recipe snapshot for restore (issue #31): {detail_json}"
+    );
+    assert_eq!(detail_json["recipe"]["params"][0]["name"], "seed");
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く
     let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
@@ -1743,6 +1790,70 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(history["entries"].as_array().unwrap().len(), 0);
 
     app.stop();
+}
+
+#[test]
+fn app_history_recipe_snapshot_persists_in_store_file() {
+    // issue #31: 履歴の recipe スナップショットは再起動後も復元できるようディスクに残る。
+    let data_dir = unique_data_dir();
+    let mut app = App::spawn_with_data_dir(&data_dir);
+    let comfy = spawn_mock_comfyui();
+    let body = serde_json::json!({
+        "prompt": {"1": {"class_type": "SaveImage", "inputs": {}}},
+        "server": comfy,
+        "timeoutSecs": 30,
+        "meta": {
+            "recipeName": "unsaved-recipe",
+            "values": {"seed": 42},
+            "recipe": {
+                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
+                "params": [{"name": "seed", "default": 42}],
+                "meta": {"name": "unsaved-recipe"}
+            },
+        },
+    })
+    .to_string();
+    let resp = app.post_json("/api/submit", &body);
+    assert_eq!(status_code(&resp), Some(202), "submit: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish");
+        let last = app.get(&format!("/api/jobs/{job_id}"));
+        if last.contains("\"status\":\"succeeded\"") {
+            break;
+        }
+        assert!(
+            !last.contains("\"status\":\"failed\""),
+            "job failed: {last}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    app.stop_keep();
+
+    let stored = std::fs::read_to_string(data_dir.join("generate-store.json"))
+        .expect("generate-store.json must exist");
+    let stored: serde_json::Value = serde_json::from_str(&stored).expect("store json");
+    assert_eq!(
+        stored["history"][0]["recipe"]["meta"]["name"], "unsaved-recipe",
+        "recipe snapshot must persist in store file: {stored}"
+    );
+    let entry_id = stored["history"][0]["id"].as_str().expect("history id");
+
+    // 再起動後も履歴詳細から recipe を取り出して復元できる。
+    let mut app2 = App::spawn_with_data_dir(&data_dir);
+    let resp = app2.get(&format!("/api/generate/history/{entry_id}"));
+    assert_eq!(
+        status_code(&resp),
+        Some(200),
+        "history detail after restart: {resp}"
+    );
+    let detail: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("detail json");
+    assert_eq!(
+        detail["recipe"]["meta"]["name"], "unsaved-recipe",
+        "recipe snapshot must survive restart: {detail}"
+    );
+    app2.stop();
 }
 
 #[test]

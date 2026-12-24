@@ -22,7 +22,8 @@
     --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
   }
   *, *::before, *::after { box-sizing: border-box; }
-  body { font-family: var(--font-ui); margin: 1rem auto 2rem; max-width: 1280px; padding: 0 .8rem 2rem; background: var(--bg); color: var(--text); }
+  /* 横幅いっぱいを使う (issue #34): 固定 max-width で左右に余白が残らないようにする */
+  body { font-family: var(--font-ui); margin: 1rem auto 2rem; max-width: none; padding: 0 .8rem 2rem; background: var(--bg); color: var(--text); }
   button, input, select, textarea { font-family: inherit; }
   h1 { font-size: 1.25rem; margin: .2rem 0 0; }
   h2 { font-size: 1rem; margin: 0 0 .5rem; }
@@ -149,6 +150,9 @@
   #progressPct { font-family: var(--font-mono); font-size: .85rem; font-weight: 600; color: var(--accent-hover); min-width: 3.6rem; flex: none; }
   #progressPct:empty { visibility: hidden; }
   .progressRow #status { flex: 1; min-width: 180px; margin-top: 0; }
+  /* キューは必要なときだけ展開して確認する (issue #27):
+     非表示のままでは先頭 widget を隠さず、トグルがあるので高さも変わらない。 */
+  .progressRow #genQueueToggle { flex: none; margin-left: auto; white-space: nowrap; }
   pre.prompt { margin: .5rem 0 0; font-family: var(--font-mono); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-all; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .6rem; max-height: 420px; overflow: auto; }
   /* ---------- history gallery ---------- */
   .histTools { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
@@ -172,7 +176,8 @@
   .histCompact .histThumbs { grid-template-columns: 1fr; }
   .histCompact #historyCompactBtn { border-color: var(--accent); color: var(--accent-hover); }
   /* 生成待ちキュー (issue #22): paramHead の下に重ねるポップオーバーにして
-     キュー件数の増減で下の input widget が動かないようにする (issue #27) */
+     キュー件数の増減で下の input widget が動かないようにする (issue #27)。
+     既定は閉じ、#genQueueToggle で必要なときだけ展開する (issue #27 コメント) */
   #genQueuePanel {
     position: absolute; top: 100%; right: .7rem; z-index: 20;
     width: min(420px, calc(100% - 1.4rem)); max-height: 220px; overflow-y: auto;
@@ -289,7 +294,9 @@
   .recipeTopCard #bannerNote { font-size: .78rem; }
   .recipeTopControls button { margin-top: 0; }
   .recipePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
-  .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 470px); gap: .45rem; align-items: start; margin-top: .8rem; }
+  /* 左右ペインは残り幅を均等に使い、広い画面でも右端まで使い切る (issue #34)。
+     境界ドラッグで任意の比率に変更できる。 */
+  .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 1fr); gap: .45rem; align-items: start; margin-top: .8rem; }
   .genLayout { display: flex; gap: .6rem; align-items: flex-start; margin-top: .8rem; }
   .genLayout .genMain { flex: 1; min-width: 0; margin-top: 0; }
   #recipeSidebar { width: 280px; flex: none; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .6rem .7rem; }

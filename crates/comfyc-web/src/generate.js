@@ -56,6 +56,7 @@ const COMFYC_I18N = {
     genEnqueueTitle: 'Generation is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
     genQueued: 'Generation enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
     genQueueTitle: 'Queued generations (waiting)',
+    genQueueToggle: 'Queue', genQueueToggleTitle: 'Show / hide queued generations (opens without shifting the form)',
     genQueueItem: '#{id} — {name} · {time}',
     genQueueCancel: '✕ Cancel',
     genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
@@ -138,6 +139,7 @@ const COMFYC_I18N = {
     genEnqueueTitle: '生成中です — 押すと別の生成をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
     genQueued: '生成をキューに追加しました (待ち {count} 件) — 現在の生成が終わると順に実行されます (FIFO)。',
     genQueueTitle: '生成待ちキュー',
+    genQueueToggle: '待ちキュー', genQueueToggleTitle: '生成待ちキューを開く / 閉じる (フォームはズレません)',
     genQueueItem: '#{id} — {name} · {time}',
     genQueueCancel: '✕ キャンセル',
     genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
@@ -2827,10 +2829,21 @@ function updateGenerateButton() {
 }
 
 // 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+// パネルは既定で閉じ、トグルで必要なときだけ開く (issue #27: 先頭 widget を隠さない)。
+let queuePanelOpen = false;
 function renderGenQueue() {
   const panel = $('genQueuePanel');
   if (!panel) return;
-  panel.classList.toggle('hidden', genQueue.length === 0);
+  if (genQueue.length === 0) queuePanelOpen = false;
+  panel.classList.toggle('hidden', !queuePanelOpen || genQueue.length === 0);
+  const toggle = $('genQueueToggle');
+  if (toggle) {
+    toggle.classList.toggle('hidden', genQueue.length === 0);
+    toggle.setAttribute('aria-expanded', String(queuePanelOpen && genQueue.length > 0));
+    toggle.title = t('genQueueToggleTitle');
+    const countEl = $('genQueueToggleCount');
+    if (countEl) countEl.textContent = String(genQueue.length);
+  }
   const list = $('genQueueList');
   if (!list) return;
   list.innerHTML = '';
@@ -2854,6 +2867,17 @@ function renderGenQueue() {
   const count = $('genQueueCount');
   if (count) count.textContent = String(genQueue.length);
 }
+
+$('genQueueToggle').addEventListener('click', () => {
+  queuePanelOpen = !queuePanelOpen && genQueue.length > 0;
+  renderGenQueue();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && queuePanelOpen) {
+    queuePanelOpen = false;
+    renderGenQueue();
+  }
+});
 
 function cancelQueuedGen(id) {
   const i = genQueue.findIndex(r => r.id === id);
@@ -3390,9 +3414,13 @@ function renderHistoryDetail(detail, fallbackEntry) {
     return b;
   };
   actions.appendChild(mkDetailBtn('Copy all values (JSON)', (e) => copyInputValue(JSON.stringify(values, null, 2), 'all values', e.currentTarget)));
-  const inLibrary = recipeId && libraryCache.some(b => b.id === recipeId);
-  actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(entry), {
-    disabled: !inLibrary, title: 'this recipe is not in the library — save it to the library to reuse its inputs',
+  const actionEntry = Object.assign({}, entry, { recipe: detail.recipe || entry.recipe, values });
+  actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(actionEntry), {
+    title: 'Restore the inputs of this generation (uses the library recipe, or the recipe snapshot stored in history)',
+  }));
+  actions.appendChild(mkDetailBtn('Restore recipe', () => restoreHistoryRecipe(actionEntry), {
+    disabled: !actionEntry.recipe || typeof actionEntry.recipe !== 'object',
+    title: 'Restore this history entry\'s exact recipe (graph, params, variants) and its inputs — works even if the recipe was never saved to the library',
   }));
   actions.appendChild(mkDetailBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
@@ -3423,17 +3451,48 @@ function renderHistoryDetail(detail, fallbackEntry) {
 
 // history エントリ共通の操作 (カードと詳細ビューから使う)
 // 同じ prompt をそのまま再実行する機能は廃止 (seed も変わらないため)。
-// 入力を戻して Generate し直すのは reuseEntryInputs で行う。
+// 入力を戻して Generate し直すのは reuseEntryInputs / restoreHistoryRecipe で行う。
+// 履歴には生成時の recipe スナップショットを保存しているので、ライブラリ未保存の
+// recipe でも復元できる (issue #31)。
+async function historyRecipeSnapshot(entry) {
+  if (entry.recipe && typeof entry.recipe === 'object') return entry.recipe;
+  const detail = await fetchHistoryDetail(entry);
+  if (detail.recipe && typeof detail.recipe === 'object') {
+    entry.recipe = detail.recipe;
+    return detail.recipe;
+  }
+  throw new Error('this history entry has no recipe snapshot');
+}
 async function reuseEntryInputs(entry) {
   closeHistoryDetail();
   try {
-    await loadLibraryRecipe(entry.recipeId);
+    const inLibrary = entry.recipeId && libraryCache.some(b => b.id === entry.recipeId);
+    if (inLibrary) {
+      await loadLibraryRecipe(entry.recipeId);
+    } else {
+      const rec = await historyRecipeSnapshot(entry);
+      loadRecipeObject(rec, 'history: ' + (entry.recipeName || 'generation'), null);
+    }
     applyValues(entry.values || {});
     storeValues(collectRawValues());
     status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.recipeName || 'generation') + ')');
     window.scrollTo({top: 0, behavior: 'smooth'});
   } catch (e) {
     status('error: failed to reuse inputs: ' + e.message);
+  }
+}
+// recipe 自体 (graph / params / variants) を履歴のスナップショットから復元する (issue #31)。
+async function restoreHistoryRecipe(entry) {
+  closeHistoryDetail();
+  try {
+    const rec = await historyRecipeSnapshot(entry);
+    loadRecipeObject(rec, 'history: ' + (entry.recipeName || 'generation'), null);
+    applyValues(entry.values || {});
+    storeValues(collectRawValues());
+    status('restored recipe from ' + fmtDate(entry.createdAt) + ' (' + (entry.recipeName || 'generation') + ')');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  } catch (e) {
+    status('error: failed to restore recipe: ' + e.message);
   }
 }
 async function deleteEntry(entry) {
@@ -3616,9 +3675,12 @@ function renderHistory() {
     detailsBtn.classList.add('histDetailsBtn');
     actions.appendChild(detailsBtn);
 
-    const inLibrary = entry.recipeId && libraryCache.some(b => b.id === entry.recipeId);
     actions.appendChild(mkBtn('Reuse inputs', () => reuseEntryInputs(entry),
-      {disabled: !inLibrary, title: 'this recipe is not in the library — save it to the library to reuse its inputs'}));
+      {title: 'Restore the inputs of this generation (library recipe or history recipe snapshot)'}));
+    actions.appendChild(mkBtn('Restore recipe', () => restoreHistoryRecipe(entry), {
+      disabled: !entry.hasRecipe && !(entry.recipe && typeof entry.recipe === 'object'),
+      title: 'Restore this entry\'s exact recipe (graph / params / variants) and inputs',
+    }));
 
     actions.appendChild(mkBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
