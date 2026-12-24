@@ -542,6 +542,11 @@ fn apply_explicit_widget(
             desc["multiline"] = json!(true);
             remove_media(desc);
         }
+        "commentable_textarea" => {
+            desc["widget"] = json!("commentable_textarea");
+            desc["multiline"] = json!(true);
+            remove_media(desc);
+        }
         "radio" => {
             desc["widget"] = json!("radio");
             remove_media(desc);

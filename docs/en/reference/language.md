@@ -506,6 +506,7 @@ value's type remains the declared type.
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | File selection (the default media is `file`. Extensions are limited to the union of image, audio, and video extensions) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | List of files |
 | `@ui(textarea)` | `str` | Multiple-line text |
+| `@ui(commentable_textarea)` | `str` | Line editor: click a line to toggle active/inactive; inactive lines are removed from the value at run time (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | Segmented radio-button group |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | Chip input (add/remove) |
 | `@ui(custom, plugin = "<id>", ...)` | Any graph parameter type | User-defined widget (generate-side JS plugin) |

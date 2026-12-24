@@ -426,6 +426,7 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | ファイル選択 (既定の媒体は `file`。拡張子は画像・音声・動画の和集合に限る) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
 | `@ui(textarea)` | `str` | 複数行テキスト |
+| `@ui(commentable_textarea)` | `str` | 行ごとにクリックで有効/無効を切替できる行エディタ。無効行は実行時の値から除去される (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | チップ入力 (追加・削除) |
 | `@ui(custom, plugin = "<id>", ...)` | 任意の graph パラメータ型 | ユーザー定義ウィジェット (generate 側の JS plugin) |

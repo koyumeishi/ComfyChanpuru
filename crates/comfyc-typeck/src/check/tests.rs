@@ -2053,6 +2053,13 @@ fn ui_textarea_radio_tags_and_custom_hints() {
         )
     };
     assert_clean(&with_param("@ui(textarea) _note: str = \"hi\""));
+    assert_clean(&with_param(
+        "@ui(commentable_textarea) _lines: str = \"a\\nb\"",
+    ));
+    assert_has(
+        &with_param("@ui(commentable_textarea) bad: int = 1"),
+        "CCP0317",
+    );
     assert_clean(&with_param("@ui(radio) _sel: DynamicEnum = \"euler\""));
     assert_clean(&with_param("@ui(tags) _tags: list<str> = [\"a\", \"b\"]"));
     assert_clean(&with_param(

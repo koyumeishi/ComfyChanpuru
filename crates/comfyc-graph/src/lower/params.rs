@@ -24,6 +24,7 @@ pub(super) fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
                         "number" => "number",
                         "text" => "text",
                         "textarea" => "textarea",
+                        "commentable_textarea" => "commentable_textarea",
                         "color" => "color",
                         "color_chart" => "color_chart",
                         "select" => "select",

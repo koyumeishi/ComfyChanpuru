@@ -145,7 +145,7 @@ impl<'a> Checker<'a> {
             "checkbox" | "toggle" => "bool",
             "slider" => "ranged int or float",
             "number" => "int or float",
-            "text" | "textarea" => "str",
+            "text" | "textarea" | "commentable_textarea" => "str",
             "color" => "color",
             "color_chart" => "list<color>",
             "select" | "radio" => "DynamicEnum",
@@ -179,7 +179,9 @@ impl<'a> Checker<'a> {
                 inner,
                 Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
             ),
-            "text" | "textarea" => matches!(inner, Ty::Str | Ty::RefinedStr { .. }),
+            "text" | "textarea" | "commentable_textarea" => {
+                matches!(inner, Ty::Str | Ty::RefinedStr { .. })
+            }
             "color" => matches!(inner, Ty::Color),
             "color_chart" => {
                 matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Color))

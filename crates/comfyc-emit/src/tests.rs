@@ -1254,13 +1254,15 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     let schema = widget_fixture_schema();
     let mut note = widget_param(0, "note", "str", Some(C::Str("hi".into())));
     note.widget = Some("textarea".into());
-    let mut sel = widget_param(1, "sel", "DynamicEnum", Some(C::Str("euler".into())));
+    let mut lines = widget_param(1, "lines", "str", Some(C::Str("a\nb".into())));
+    lines.widget = Some("commentable_textarea".into());
+    let mut sel = widget_param(2, "sel", "DynamicEnum", Some(C::Str("euler".into())));
     sel.widget = Some("radio".into());
-    let mut tags = widget_param(2, "tags", "list", Some(C::List(vec![C::Str("a".into())])));
+    let mut tags = widget_param(3, "tags", "list", Some(C::List(vec![C::Str("a".into())])));
     tags.element_ty = Some("str".into());
     tags.widget = Some("tags".into());
     let mut curve = widget_param(
-        3,
+        4,
         "curve",
         "list",
         Some(C::List(vec![C::Float(0.0), C::Float(1.0)])),
@@ -1273,7 +1275,7 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     });
     let graph = Graph {
         nodes: vec![],
-        params: vec![note, sel, tags, curve],
+        params: vec![note, lines, sel, tags, curve],
         outputs: vec![],
         variants: vec![],
     };
@@ -1289,6 +1291,9 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     };
     assert_eq!(by_name("note")["type"]["widget"], "textarea");
     assert_eq!(by_name("note")["type"]["multiline"], true);
+    assert_eq!(by_name("lines")["type"]["widget"], "commentable_textarea");
+    assert_eq!(by_name("lines")["type"]["multiline"], true);
+    assert_eq!(by_name("lines")["type"]["kind"], "str");
     assert_eq!(by_name("sel")["type"]["widget"], "radio");
     assert_eq!(by_name("tags")["type"]["widget"], "tags");
     assert_eq!(by_name("tags")["type"]["kind"], "list");

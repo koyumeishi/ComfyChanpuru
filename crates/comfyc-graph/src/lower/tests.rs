@@ -1420,7 +1420,7 @@ fn ui_custom_hint_records_plugin_and_options() {
     // 宣言型・既定値はそのまま記録される (values のドメインは宣言型のまま)。
     let src = TXT2IMG.replace(
         "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-        "pub graph txt2img(prompt: str, seed: seed = random, @ui(textarea) _note: str = \"hi\", @ui(radio) _sel: DynamicEnum = \"euler\", @ui(tags) _tags: list<str> = [\"a\"], @ui(custom, plugin = \"xy-curve\", width = 220, label = \"curve\", bounds = {min: 0.0, max: 1.0}, points = [-1, 0.5]) _curve: list<float> = [0.0, 0.0, 1.0, 1.0]) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(textarea) _note: str = \"hi\", @ui(commentable_textarea) _lines: str = \"a\\nb\", @ui(radio) _sel: DynamicEnum = \"euler\", @ui(tags) _tags: list<str> = [\"a\"], @ui(custom, plugin = \"xy-curve\", width = 220, label = \"curve\", bounds = {min: 0.0, max: 1.0}, points = [-1, 0.5]) _curve: list<float> = [0.0, 0.0, 1.0, 1.0]) -> Image {",
     );
     let (graph, _diags) = lower(&src);
     let by_name = |n: &str| {
@@ -1431,6 +1431,10 @@ fn ui_custom_hint_records_plugin_and_options() {
             .unwrap_or_else(|| panic!("param {n}"))
     };
     assert_eq!(by_name("_note").widget.as_deref(), Some("textarea"));
+    assert_eq!(
+        by_name("_lines").widget.as_deref(),
+        Some("commentable_textarea")
+    );
     assert_eq!(by_name("_sel").widget.as_deref(), Some("radio"));
     assert_eq!(by_name("_tags").widget.as_deref(), Some("tags"));
     let curve = by_name("_curve");

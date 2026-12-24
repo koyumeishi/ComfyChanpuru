@@ -734,6 +734,62 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_generate_commentable_textarea_widget() {
+    // issue #32: @ui(commentable_textarea) — 行単位で active / inactive を切替できる
+    // text editor widget。inactive 行は run の値から除去される。
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    for needle in [
+        "function buildCommentableTextarea(p, hiddenEl)",
+        "buildCommentableTextarea(p, input)",
+        "ty.widget === 'commentable_textarea'",
+        ".commentableTextarea { margin-top: .35rem; }",
+        ".commentLine.inactive .commentLineText",
+        "lines.filter(l => l.active).map(l => l.text).join('\\n')",
+        "commentLineAdd",
+        "host._syncCommentable",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate commentable textarea widget must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_compile_emits_commentable_textarea_widget_kind() {
+    // issue #32: recipe descriptor は widget: "commentable_textarea" を通す。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    n.SaveImage(images = img.image, filename_prefix = "c");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let params = body["recipe"]["params"].as_array().expect("params");
+    let prompt = params
+        .iter()
+        .find(|p| p["name"] == "prompt")
+        .expect("prompt param");
+    assert_eq!(
+        prompt["type"]["widget"], "commentable_textarea",
+        "descriptor widget kind: {prompt}"
+    );
+    assert_eq!(prompt["type"]["multiline"], true, "multiline: {prompt}");
+    assert_eq!(prompt["type"]["kind"], "str", "kind: {prompt}");
+    app.stop();
+}
+
+#[test]
 fn app_generate_view_modes_and_docked_history() {
     let mut app = App::spawn();
     let generate = app.get("/generate");

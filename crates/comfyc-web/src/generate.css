@@ -375,6 +375,17 @@
   .batchHelpList p { margin: .3rem 0; }
   .toggleHint { font-size: .72rem; color: var(--accent-hover); margin-top: .12rem; }
   /* ---------- radio / tags / custom widget (10-custom-widgets.md) ---------- */
+  /* 行ごとに active / inactive を切替できる text area (@ui(commentable_textarea), issue #32) */
+  .commentableTextarea { margin-top: .35rem; }
+  .commentLineList { display: flex; flex-direction: column; gap: .25rem; }
+  .commentLine { display: flex; gap: .35rem; align-items: center; }
+  .commentLineToggle { margin: 0; padding: 0 .3rem; flex: none; background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 4px; cursor: pointer; font-size: .85rem; }
+  .commentLineToggle:hover { background: var(--hover); }
+  .commentLineText { flex: 1; min-width: 0; margin: 0; }
+  .commentLine.inactive .commentLineText { opacity: .45; text-decoration: line-through; }
+  .commentLine.inactive .commentLineToggle { color: var(--faint); }
+  .commentLineRemove { flex: none; margin: 0; padding: 0 .35rem; font-size: .75rem; }
+  .commentLineAdd { margin-top: .3rem; }
   .radioGroup { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .radioOpt { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .55rem; border: 1px solid var(--border-soft); border-radius: 999px; cursor: pointer; font-size: .85rem; margin-top: 0; }
   .radioOpt input { margin: 0; }
