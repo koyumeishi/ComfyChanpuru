@@ -22,6 +22,7 @@ const COMFYC_I18N = {
     runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
     runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed',
     runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
+    resultViewer: 'Result detail viewer', prev: '← Prev', next: 'Next →', closeEsc: 'Close (Esc)',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
     buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
@@ -102,6 +103,7 @@ const COMFYC_I18N = {
     runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
     runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗',
     runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
+    resultViewer: '結果の詳細表示', prev: '← 前へ', next: '次へ →', closeEsc: '閉じる (Esc)',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
     buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
@@ -236,6 +238,9 @@ const runHistory = [];
 const RUN_HISTORY_MAX = 50;
 let selectedRunId = null;
 let currentFileName = 'workflow.chanpuru';
+// 結果の詳細 (拡大) 表示用 (issue #30)
+let resultLightboxItems = [];
+let resultLightboxIdx = 0;
 
 // ---------- status bar / debug console / file name ----------
 function setLspStatus(state) {
@@ -1268,6 +1273,7 @@ function selectRunHistory(id) {
   const entry = runHistory.find(e => e.id === id);
   if (!entry) return;
   selectedRunId = id;
+  closeResultLightbox();
   renderRunHistory();
   renderResultGallery(entry);
   const detail = $('runHistorySelected');
@@ -1281,7 +1287,11 @@ function renderResultGallery(entry) {
   const gallery = $('gallery');
   if (!gallery) return;
   gallery.innerHTML = '';
-  for (const img of entry.images || []) {
+  // 拡大表示できるのは画像 / 動画のみ (順序はギャラリーと同じ)
+  resultLightboxItems = (entry.images || []).map((img, idx) => ({ img, idx }))
+    .filter(x => x.img.kind === 'image' || x.img.kind === 'video' || !x.img.kind);
+  const lbIndexFor = (origIdx) => resultLightboxItems.findIndex(x => x.idx === origIdx);
+  (entry.images || []).forEach((img, origIdx) => {
     let el;
     if (img.kind === 'video') {
       el = document.createElement('video');
@@ -1298,6 +1308,11 @@ function renderResultGallery(entry) {
       el.src = img.url; el.alt = img.filename;
     }
     el.title = img.filename;
+    const lbIdx = lbIndexFor(origIdx);
+    if (lbIdx >= 0) {
+      el.title = img.filename + ' — click to enlarge';
+      el.addEventListener('click', () => openResultLightbox(lbIdx));
+    }
     const item = document.createElement('div');
     item.className = 'resultItem';
     item.appendChild(el);
@@ -1332,12 +1347,82 @@ function renderResultGallery(entry) {
     });
     item.appendChild(saveBtn);
     gallery.prepend(item);
-  }
+  });
 }
+
+// ---------- result detail / enlargement (issue #30) ----------
+function closeResultLightbox() {
+  const box = $('resultLightbox');
+  if (box) box.classList.add('hidden');
+}
+function openResultLightbox(idx) {
+  if (!resultLightboxItems.length) return;
+  const box = $('resultLightbox');
+  if (box) box.classList.remove('hidden');
+  showResultLightbox(idx);
+}
+function showResultLightbox(idx) {
+  const n = resultLightboxItems.length;
+  if (!n) return;
+  resultLightboxIdx = ((idx % n) + n) % n;
+  const entry = resultLightboxItems[resultLightboxIdx];
+  const img = entry.img;
+  const el = $('resultLightboxImg');
+  if (img.kind === 'video') {
+    // 動画は拡大ビューでも再生できるよう video 要素に差し替える
+    const video = document.createElement('video');
+    video.id = 'resultLightboxImg';
+    video.src = img.url; video.controls = true; video.autoplay = true;
+    video.className = 'zoomed';
+    el.replaceWith(video);
+  } else {
+    if (el.tagName !== 'IMG') {
+      const image = document.createElement('img');
+      image.id = 'resultLightboxImg';
+      image.alt = '';
+      el.replaceWith(image);
+    }
+    const image = $('resultLightboxImg');
+    image.src = img.url;
+    image.alt = img.filename;
+    image.classList.remove('zoomed');
+  }
+  $('resultLightboxCaption').textContent = img.filename + '  (' + (resultLightboxIdx + 1) + '/' + n + ')';
+  $('resultLbDownload').href = img.url;
+  $('resultLbDownload').download = img.filename;
+}
+$('resultLbClose').addEventListener('click', closeResultLightbox);
+$('resultLightbox').addEventListener('click', (e) => {
+  if (e.target === $('resultLightbox') || e.target === $('resultLightboxStage')) closeResultLightbox();
+});
+$('resultLbPrev').addEventListener('click', () => showResultLightbox(resultLightboxIdx - 1));
+$('resultLbNext').addEventListener('click', () => showResultLightbox(resultLightboxIdx + 1));
+$('resultLbDownload').addEventListener('click', (e) => {
+  // 既定のダウンロード動作 (.download が効かない場合もあるため明示的にリンクを生成)
+  const item = resultLightboxItems[resultLightboxIdx];
+  if (!item) return;
+  e.preventDefault();
+  const a = document.createElement('a');
+  a.href = item.img.url;
+  a.download = item.img.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+$('resultLightboxImg').addEventListener('click', (e) => {
+  e.currentTarget.classList.toggle('zoomed');
+});
+document.addEventListener('keydown', (e) => {
+  if ($('resultLightbox').classList.contains('hidden')) return;
+  if (e.key === 'Escape') { closeResultLightbox(); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft') { showResultLightbox(resultLightboxIdx - 1); e.preventDefault(); }
+  else if (e.key === 'ArrowRight') { showResultLightbox(resultLightboxIdx + 1); e.preventDefault(); }
+});
 
 $('runHistoryClearBtn').addEventListener('click', () => {
   runHistory.length = 0;
   selectedRunId = null;
+  closeResultLightbox();
   $('gallery').innerHTML = '';
   const detail = $('runHistorySelected');
   if (detail) { detail.textContent = ''; detail.classList.remove('logErr'); }

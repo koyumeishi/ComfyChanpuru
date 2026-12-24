@@ -814,6 +814,24 @@ fn app_editor_run_session_history() {
             "editor must keep session-only run history ({needle})"
         );
     }
+    // issue #30: 結果の詳細 (拡大) ビューア
+    for needle in [
+        "id=\"resultLightbox\"",
+        "id=\"resultLightboxImg\"",
+        "id=\"resultLbPrev\"",
+        "id=\"resultLbNext\"",
+        "id=\"resultLbDownload\"",
+        "id=\"resultLbClose\"",
+        "function openResultLightbox(idx)",
+        "function showResultLightbox(idx)",
+        "el.addEventListener('click', () => openResultLightbox(lbIdx))",
+        "#resultLightboxImg.zoomed",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor result enlargement must be present ({needle})"
+        );
+    }
     app.stop();
 }
 
@@ -1266,6 +1284,55 @@ fn app_run_embeds_random_seed_into_submitted_prompt() {
         .as_u64()
         .expect("seed must be an integer");
     assert!(seed < (1u64 << 48), "seed out of range: {seed}");
+    app.stop();
+}
+
+#[test]
+fn app_run_uses_constant_seed_when_declared() {
+    // issue #20: `seed = random` だけでなく定数 seed も宣言できる。
+    let mut app = App::spawn();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let comfy = spawn_mock_comfyui_recording(log.clone());
+    let source = include_str!("../../../examples/txt2img.chanpuru")
+        .replace("seed: seed = random", "seed: seed = fixed(42)");
+    let body = serde_json::json!({
+        "source": source,
+        "server": comfy,
+        "timeoutSecs": 30,
+    })
+    .to_string();
+    let resp = app.post_json("/api/run", &body);
+    assert_eq!(status_code(&resp), Some(202), "run must accept: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish");
+        let job = app.get(&format!("/api/jobs/{job_id}"));
+        if job.contains("\"status\":\"succeeded\"") || job.contains("\"status\":\"failed\"") {
+            assert!(
+                job.contains("\"status\":\"succeeded\""),
+                "job failed: {job}"
+            );
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let posted = log.lock().unwrap().clone();
+    let req = posted
+        .iter()
+        .find(|r| r.starts_with("POST /prompt"))
+        .expect("ComfyUI must receive POST /prompt");
+    let body: serde_json::Value =
+        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).expect("prompt JSON");
+    let seed = body["prompt"]
+        .as_object()
+        .expect("prompt graph")
+        .values()
+        .find(|n| n["class_type"] == "KSampler")
+        .expect("KSampler")["inputs"]["seed"]
+        .as_u64()
+        .expect("seed must be an integer");
+    assert_eq!(seed, 42, "fixed seed must be preserved, not randomized");
     app.stop();
 }
 
