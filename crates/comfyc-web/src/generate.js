@@ -61,6 +61,8 @@ const COMFYC_I18N = {
     genQueueCancel: '✕ Cancel',
     genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
     genQueueCancelled: 'Queued generation #{id} cancelled',
+    viewMode: 'View mode', viewSplit: 'Split', viewInputs: 'Inputs only', viewOutputs: 'Outputs only',
+    topGenerateTitle: 'Generate (Ctrl+Enter)', recipeInfoSummary: 'Recipe info',
     generationProgress: 'generation progress', noRecipeForm: 'No recipe loaded yet — the parameter form will appear here.',
     batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
     batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
@@ -144,6 +146,8 @@ const COMFYC_I18N = {
     genQueueCancel: '✕ キャンセル',
     genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
     genQueueCancelled: '生成待ち #{id} をキャンセルしました',
+    viewMode: '表示モード', viewSplit: '分割', viewInputs: '入力のみ', viewOutputs: '出力のみ',
+    topGenerateTitle: '生成 (Ctrl+Enter)', recipeInfoSummary: 'レシピ情報',
     generationProgress: '生成の進捗', noRecipeForm: 'レシピがまだ読み込まれていません — パラメータフォームはここに表示されます。',
     batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
     batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
@@ -932,6 +936,24 @@ function initSplitHandle() {
     if (e.key === 'ArrowLeft') { saveSplit(clampSplit(cur - step)); applySplit(storedSplit); e.preventDefault(); }
     else if (e.key === 'ArrowRight') { saveSplit(clampSplit(cur + step)); applySplit(storedSplit); e.preventDefault(); }
   });
+}
+
+// ---------- 表示モード (issue #36: 分割 / 入力のみ / 出力のみ) ----------
+const VIEW_MODE_KEY = 'comfyc-generate-view-mode';
+function setViewMode(mode) {
+  const m = ['split', 'inputs', 'outputs'].includes(mode) ? mode : 'split';
+  document.body.classList.toggle('viewInputs', m === 'inputs');
+  document.body.classList.toggle('viewOutputs', m === 'outputs');
+  const sel = $('viewModeSelect');
+  if (sel) sel.value = m;
+  try { localStorage.setItem(VIEW_MODE_KEY, m); } catch (e) {}
+  if (typeof applySplit === 'function') applySplit(storedSplit);
+}
+function initViewMode() {
+  let pref = 'split';
+  try { pref = localStorage.getItem(VIEW_MODE_KEY) || 'split'; } catch (e) {}
+  setViewMode(pref);
+  $('viewModeSelect').addEventListener('change', (e) => setViewMode(e.target.value));
 }
 
 // 現在の recipe をバナーに大きく表示する (どの recipe が入っているか一目で分かるように)
@@ -2826,6 +2848,13 @@ function updateGenerateButton() {
   btn.title = title;
   btn.setAttribute('aria-label', title || t('generateBtn'));
   btn.disabled = !recipe || batchRunning;
+  // issue #36: 上部にも Generate ボタンを置き、出力のみモードでも生成できるようにする。
+  const top = $('topGenerateBtn');
+  if (top) {
+    top.disabled = btn.disabled;
+    top.textContent = text;
+    top.title = title || t('topGenerateTitle');
+  }
 }
 
 // 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
@@ -2926,6 +2955,7 @@ function generate() {
   generateNext(req);
 }
 $('generate').addEventListener('click', generate);
+$('topGenerateBtn').addEventListener('click', generate);
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning) {
     e.preventDefault();
@@ -3760,22 +3790,27 @@ async function refreshHistory() {
   }
 }
 
-// ---------- 履歴オーバーレイ (output の上に一時表示する。状態は保存) ----------
+// ---------- 履歴ペイン (右 output 側に統合、折りたたみ + 高さ可変。状態は保存) ----------
 function setHistoryPaneOpen(open) {
   const pane = $('historyPane');
   if (pane) pane.classList.toggle('hidden', !open);
-  const btn = $('historyToggle');
-  if (btn) btn.textContent = open ? 'Hide history' : 'History';
+  const label = open ? 'Hide history' : 'History';
+  for (const id of ['historyToggle', 'topHistoryToggle']) {
+    const btn = $(id);
+    if (btn) btn.textContent = label;
+  }
   try { localStorage.setItem('comfyc-generate-history-open', open ? '1' : '0'); } catch (e) {}
 }
 function historyPaneOpen() {
-  // 一時的なオーバーレイなので既定は閉じる (保存されていればそれに従う)。
+  // 既定は閉じて Last output を大きく見せる (保存されていればそれに従う)。
   try { return localStorage.getItem('comfyc-generate-history-open') === '1'; } catch (e) { return false; }
 }
-$('historyToggle').addEventListener('click', () => {
-  const pane = $('historyPane');
-  setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
-});
+for (const id of ['historyToggle', 'topHistoryToggle']) {
+  $(id).addEventListener('click', () => {
+    const pane = $('historyPane');
+    setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
+  });
+}
 $('historyClose').addEventListener('click', () => setHistoryPaneOpen(false));
 $('historyCompactBtn').addEventListener('click', () => setHistoryCompact(!historyCompact));
 
@@ -3883,6 +3918,7 @@ document.addEventListener('keydown', (e) => {
   initRecipePanel();
   initSidebar();
   initSplitHandle();
+  initViewMode();
   setHistoryPaneOpen(historyPaneOpen());
   setHistoryCompact(historyCompact);
   const bg = [

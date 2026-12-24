@@ -734,6 +734,33 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_generate_view_modes_and_docked_history() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    // issue #36: 上部 Generate / 表示モード切替 / 履歴の統合と折りたたみ
+    for needle in [
+        "id=\"topGenerateBtn\"",
+        "id=\"topHistoryToggle\"",
+        "id=\"viewModeSelect\"",
+        "function setViewMode(mode)",
+        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr; }",
+        ".histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical;",
+        "for (const id of ['historyToggle', 'topHistoryToggle'])",
+        // 保存 UI は sidebar へ、recipe 詳細は折りたたみ
+        "#recipeSidebar .bannerSave",
+        "class=\"recipeInfoDetails\"",
+        "recipeInfoSummary",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate UI improvement must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_fully_qualified_comfy_nodes_check() {
     let mut app = App::spawn();
     let src = r#"use comfy.nodes as n;
