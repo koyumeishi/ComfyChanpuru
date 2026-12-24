@@ -832,6 +832,20 @@ fn app_editor_run_session_history() {
             "editor result enlargement must be present ({needle})"
         );
     }
+    // issue #15, #29: graph 引数の input widget 一覧 / node description 折りたたみ / socket 除外
+    for needle in [
+        "id=\"graphParamHints\"",
+        "id=\"graphParamHintList\"",
+        "function renderGraphParamHints(recipe)",
+        "renderGraphParamHints(data.recipe);",
+        "sum.textContent = t('nodeDescription')",
+        "for (const inp of widgets.slice(0, 40))",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor sidebar hints must be present ({needle})"
+        );
+    }
     app.stop();
 }
 

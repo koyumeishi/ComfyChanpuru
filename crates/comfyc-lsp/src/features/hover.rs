@@ -17,7 +17,7 @@ use crate::features::cst::{
 use crate::features::display::{
     arg_hover, class_hover, color_format_doc, color_format_example, color_int_format_doc,
     color_int_format_example, decl_signature_hover, fmt_type, numeric_conversion_doc,
-    to_int_method_doc, to_str_method_doc,
+    primitive_type_doc, to_int_method_doc, to_str_method_doc,
 };
 use crate::features::position::{range_of, snap_offset};
 use crate::features::schema_info::spec_of;
@@ -77,13 +77,19 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
         }
     }
 
-    // 3. パラメータ名 (宣言側)
+    let tok_text = tok.text().to_owned();
+
+    // 3. パラメータ名 (宣言側) と型注釈 (issue #29)
     let (file, _diags) = comfyc_syntax::parse_source(source);
     for item in &file.items {
         let Item::Decl(d) = item else { continue };
         for p in &d.params {
             if p.name_span.start == ts && p.name_span.end == te {
-                let value = format!("### `{}`\n\n`{}: {}`", p.name, p.name, fmt_type(&p.ty));
+                let mut value = format!("### `{}`\n\n`{}: {}`", p.name, p.name, fmt_type(&p.ty));
+                if let Some(doc) = primitive_type_doc(base_type_name(&fmt_type(&p.ty))) {
+                    value.push_str("\n\n");
+                    value.push_str(doc.lines().skip(2).collect::<Vec<_>>().join("\n").trim());
+                }
                 return Some(Hover {
                     contents: HoverContents::Markup(MarkupContent {
                         kind: MarkupKind::Markdown,
@@ -92,10 +98,33 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
                     range: Some(range),
                 });
             }
+            if p.ty.span.start <= ts && te <= p.ty.span.end {
+                if let Some(value) = primitive_type_doc(&tok_text) {
+                    return Some(Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value,
+                        }),
+                        range: Some(range),
+                    });
+                }
+            }
+        }
+        if let Some(ret) = &d.ret_ty {
+            if ret.span.start <= ts && te <= ret.span.end {
+                if let Some(value) = primitive_type_doc(&tok_text) {
+                    return Some(Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value,
+                        }),
+                        range: Some(range),
+                    });
+                }
+            }
         }
     }
 
-    let tok_text = tok.text().to_owned();
     let mk_hover = |value: String| {
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -320,6 +349,11 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
     }
 
     None
+}
+
+/// `int<1..=50>` や `list<color>` から基底型名を取り出す。
+fn base_type_name(ty: &str) -> &str {
+    ty.split('<').next().unwrap_or(ty).trim()
 }
 
 /// 名前スパンが一致するフィールド式を探し、(基部式, フィールド名) を返す。

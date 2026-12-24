@@ -442,6 +442,37 @@ fn hover_shows_param_type() {
         panic!("expected markup hover");
     };
     assert!(m.value.contains("int<64..=2048>"), "{}", m.value);
+    assert!(m.value.contains("Generate widget"), "{}", m.value);
+}
+
+#[test]
+fn hover_shows_primitive_type_doc() {
+    let src = "pub graph g(width: int<64..=2048> = 512, tint: color = \"#ff0000\", seed: seed = random) {\n    width\n}\n";
+    for (word, expect) in [
+        ("int<", "Integer primitive"),
+        ("color =", "Color primitive"),
+        ("seed =", "Seed-only primitive"),
+    ] {
+        let offset = src.find(word).unwrap();
+        let hover = hover_at(src, offset, None).expect("hover on primitive type");
+        let HoverContents::Markup(m) = hover.contents else {
+            panic!("expected markup hover");
+        };
+        assert!(m.value.contains(expect), "{}", m.value);
+        assert!(m.value.contains("Generate widget"), "{}", m.value);
+    }
+}
+
+#[test]
+fn completion_in_type_annotation_lists_primitive_types() {
+    let src = "pub graph g(width: ) {\n    width\n}\n";
+    let offset = src.find("width: )").unwrap() + "width: ".len();
+    let items = completion_items(src, offset, None);
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.contains(&"int"), "type completion: {labels:?}");
+    assert!(labels.contains(&"float"), "type completion: {labels:?}");
+    assert!(labels.contains(&"seed"), "type completion: {labels:?}");
+    assert!(labels.contains(&"color"), "type completion: {labels:?}");
 }
 
 fn hover_text(src: &str, offset: usize, schema: Option<&SchemaSet>) -> String {

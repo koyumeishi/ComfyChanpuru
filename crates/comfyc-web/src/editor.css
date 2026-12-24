@@ -197,9 +197,11 @@
   #libDetail .mono { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; }
 
   /* input widget 一覧 / 機能表示 (issue #15) */
-  #widgetHints { flex: none; max-height: 42%; overflow-y: auto; border-top: 1px solid var(--border); padding: .4rem .65rem .55rem; font-size: .75rem; background: var(--panel-deep); }
-  #widgetHints .sideHead { font-size: .78rem; color: var(--accent-hover); margin-bottom: .3rem; }
-  #widgetHintList .muted { color: var(--muted); }
+  #widgetHints, #graphParamHints { flex: none; max-height: 42%; overflow-y: auto; border-top: 1px solid var(--border); padding: .4rem .65rem .55rem; font-size: .75rem; background: var(--panel-deep); }
+  #widgetHints .sideHead, #graphParamHints .sideHead { font-size: .78rem; color: var(--accent-hover); margin-bottom: .3rem; }
+  #widgetHintList .muted, #graphParamHintList .muted { color: var(--muted); }
+  #libDetailBody details { margin-top: .3rem; }
+  #libDetailBody details summary { color: var(--accent-hover); cursor: pointer; }
   .widgetHintRow { border-bottom: 1px solid var(--border-soft); padding: .25rem 0; }
   .widgetHintName { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; color: var(--text); }
   .widgetHintKind { color: var(--muted); font-size: .72rem; margin-left: .3rem; }

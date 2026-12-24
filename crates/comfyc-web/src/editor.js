@@ -39,6 +39,10 @@ const COMFYC_I18N = {
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
     widgetHintsTitle: 'Input widgets / hints', selectNodeHintWidget: 'Select a node to list its input widgets.',
+    graphParamHintsTitle: 'Graph input widgets (recipe params)',
+    graphParamHintsEmpty: 'Build to list the input widgets of this graph\'s parameters.',
+    graphParamNoParams: '(this graph has no parameters)',
+    nodeDescription: 'Description',
     hintDefault: 'default', hintOptions: 'options', hintRange: 'range', hintRequired: 'required',
     hintSocket: 'socket', hintHidden: 'hidden',
     hintNoWidgets: 'No widget inputs — all inputs are sockets.',
@@ -120,6 +124,10 @@ const COMFYC_I18N = {
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
     widgetHintsTitle: '入力 widget / hint', selectNodeHintWidget: 'ノードを選ぶと入力 widget の一覧を表示します。',
+    graphParamHintsTitle: 'Graph の引数 widget (recipe params)',
+    graphParamHintsEmpty: 'ビルドするとこの graph の引数 widget 一覧を表示します。',
+    graphParamNoParams: '(この graph に引数はありません)',
+    nodeDescription: '説明',
     hintDefault: '既定値', hintOptions: '選択肢', hintRange: '範囲', hintRequired: '必須',
     hintSocket: 'socket', hintHidden: '非表示',
     hintNoWidgets: 'widget 入力はありません (すべて socket です)。',
@@ -1150,6 +1158,7 @@ async function compile(showOutput, sourceOverride) {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
+  renderGraphParamHints(data.recipe);
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
   // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
   const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
@@ -1828,11 +1837,15 @@ async function selectNode(name, force) {
     sub.className = 'muted';
     sub.textContent = [d.displayName, d.category, d.provider].filter(x => x && x !== d.name).join(' · ');
     detail.appendChild(sub);
+    // description は折りたたんで表示し、入力 widget 一覧と重複させない (issue #15)
     if (d.description) {
+      const det = document.createElement('details');
+      const sum = document.createElement('summary');
+      sum.textContent = t('nodeDescription');
       const p = document.createElement('div');
-      p.style.marginTop = '.3rem';
       p.textContent = d.description;
-      detail.appendChild(p);
+      det.append(sum, p);
+      detail.appendChild(det);
     }
     const btn = document.createElement('button');
     btn.textContent = 'Insert call';
@@ -1895,7 +1908,8 @@ function renderWidgetHints(d) {
     return;
   }
   host.className = '';
-  for (const inp of sorted.slice(0, 40)) {
+  // socket / hidden は widget ではないため一覧から除外する (issue #15)
+  for (const inp of widgets.slice(0, 40)) {
     const row = document.createElement('div');
     row.className = 'widgetHintRow';
     const head = document.createElement('div');
@@ -1905,12 +1919,10 @@ function renderWidgetHints(d) {
     head.appendChild(name);
     const kind = document.createElement('span');
     kind.className = 'widgetHintKind';
-    const kindText = inp.kind === 'widget' ? (inp.type || 'widget')
-      : (inp.kind === 'socket' ? t('hintSocket') : t('hintHidden'));
-    kind.textContent = '[' + kindText + ']';
+    kind.textContent = '[' + (inp.type || 'widget') + ']';
     head.appendChild(kind);
     row.appendChild(head);
-    if (inp.kind === 'widget') {
+    {
       const bits = [];
       if (inp.default !== null && inp.default !== undefined) {
         bits.push(t('hintDefault') + ': ' + JSON.stringify(inp.default));
@@ -1957,12 +1969,61 @@ function renderWidgetHints(d) {
     }
     host.appendChild(row);
   }
-  if (sorted.length > 40 || sorted.length > widgets.length) {
+  if (widgets.length > 40) {
     const note = document.createElement('div');
     note.className = 'muted';
-    note.textContent = (sorted.length - Math.min(sorted.length, 40)) + ' more… · '
-      + (sorted.length - widgets.length) + ' socket / hidden inputs';
+    note.textContent = (widgets.length - 40) + ' more widgets…';
     host.appendChild(note);
+  }
+}
+
+// API Reference サイドバー: 現在の graph の引数 = Generate input widget の一覧と機能表示 (issue #15, #29)。
+// /api/compile の recipe.params を元に、型・widget・既定値・範囲・選択肢・control を表示する。
+function renderGraphParamHints(recipe) {
+  const host = $('graphParamHintList');
+  if (!host) return;
+  host.innerHTML = '';
+  const params = (recipe && Array.isArray(recipe.params)) ? recipe.params : [];
+  if (!params.length) {
+    host.className = 'muted';
+    host.textContent = t('graphParamNoParams');
+    return;
+  }
+  host.className = '';
+  for (const p of params) {
+    const row = document.createElement('div');
+    row.className = 'widgetHintRow';
+    const head = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'widgetHintName';
+    name.textContent = p.name;
+    head.appendChild(name);
+    const ty = p.type || {};
+    const kind = document.createElement('span');
+    kind.className = 'widgetHintKind';
+    kind.textContent = '[' + (ty.widget || ty.kind || 'widget') + ']';
+    head.appendChild(kind);
+    row.appendChild(head);
+    const bits = [];
+    if (ty.kind) bits.push('type: ' + ty.kind + (ty.element_kind ? '<' + ty.element_kind + '>' : ''));
+    if (p.default !== null && p.default !== undefined) bits.push(t('hintDefault') + ': ' + JSON.stringify(p.default));
+    if (ty.min !== undefined || ty.max !== undefined || ty.step !== undefined) {
+      bits.push(t('hintRange') + ': ' + ['min', 'max', 'step']
+        .filter(k => ty[k] !== undefined).map(k => k + '=' + JSON.stringify(ty[k])).join(', '));
+    }
+    if ((ty.options || []).length) {
+      bits.push(t('hintOptions') + ': ' + ty.options.slice(0, 12).map(x => JSON.stringify(x)).join(' | '));
+    }
+    if (p.control) bits.push('control: ' + p.control);
+    if (p.toggle) bits.push('graph toggle');
+    if (p.json_paths && p.json_paths.length) bits.push('paths: ' + p.json_paths.length);
+    if (bits.length) {
+      const det = document.createElement('div');
+      det.className = 'widgetHintDetail';
+      det.textContent = bits.join(' · ');
+      row.appendChild(det);
+    }
+    host.appendChild(row);
   }
 }
 

@@ -115,6 +115,55 @@ pub(crate) fn numeric_conversion_doc(name: &str) -> String {
     }
 }
 
+/// プリミティブ型 / socket 型の LSP hint (issue #29, #15)。
+/// ノードの引数 hint と同じ Markdown 形式で、Generate の input widget 対応を説明する。
+pub(crate) fn primitive_type_doc(name: &str) -> Option<String> {
+    let body = match name {
+        "int" => "Integer primitive for numeric widget inputs (`steps`, `width`, …).\n\n- Range refinement: `int<64..=2048>`\n- Generate widget: number input (or slider with `@ui(slider)` / node range)\n- Default: integer literal",
+        "float" => "Floating-point primitive for numeric widget inputs (`cfg`, `denoise`, …).\n\n- Range refinement: `float<0.0..=1.0>`\n- Generate widget: number input (or slider with `@ui(slider)` / node range)\n- Default: float literal",
+        "str" | "string" => "String primitive for text / file / combo widget inputs (`prompt`, `ckpt_name`, …).\n\n- Generate widget: text input, `@ui(textarea)`, `@ui(file)`, or enum/combo select\n- Default: string literal (e.g. `\"hello\"`)",
+        "bool" => "Boolean primitive for on/off inputs.\n\n- Generate widget: checkbox (`@ui(checkbox)`), or graph variant toggle (`@ui(toggle)`)\n- Default: `true` / `false`",
+        "color" => "Color primitive (uses ComfyUI color widgets).\n\n- Literals: `\"#rrggbb\"`, `\"#rrggbbaa\"`, `\"rgb(r, g, b)\"`, `\"hsv(h, s%, v%)\"`, …\n- Generate widget: color picker / color chart (`list<color>`)\n- Conversions: `.to_str(fmt = \"hex\")`, `.to_int(fmt = \"rgb24\")`",
+        "seed" => "Seed-only primitive for randomizable sampler seeds.\n\n- Values: `random`, `fixed(42)`, `increment(0)` (or an integer constant)\n- Generate widget: number input with randomize (dice) button; `random` is filled with a fresh integer at run time\n- Default: `random` or `fixed(n)`",
+        "list" => "List type (`list<T>`).\n\n- `list<str>` / `list<DynamicEnum>`: file list / string list widget\n- `list<color>`: color chart widget\n- Generate widget: editable list of items",
+        "image" | "Image" => "ComfyUI `IMAGE` socket type (batched image tensor). Connect from a node output; not a scalar input widget.",
+        "mask" | "Mask" => "ComfyUI `MASK` socket type. Connect from a node output; not a scalar input widget.",
+        "latent" | "Latent" => "ComfyUI `LATENT` socket type. Connect from a node output; not a scalar input widget.",
+        "MODEL" | "CLIP" | "VAE" | "CONDITIONING" | "AUDIO" | "GUIDER" | "SIGMAS" | "CONTROL_NET" => {
+            "ComfyUI socket type. Connect from a node output; not a scalar input widget."
+        }
+        _ => return None,
+    };
+    Some(format!("### `{name}`\n\n{body}"))
+}
+
+/// 型注釈位置でのプリミティブ型補完候補 (issue #29)。
+pub(crate) fn primitive_type_items(prefix: &str) -> Vec<CompletionItem> {
+    const TYPES: &[(&str, &str)] = &[
+        ("int", "integer widget (int<min..=max>)"),
+        ("float", "floating-point widget (float<min..=max>)"),
+        ("str", "text / file / combo widget"),
+        ("bool", "checkbox / graph toggle"),
+        ("color", "color picker widget"),
+        ("seed", "randomize / fixed(n) / increment(n)"),
+        ("list", "list<T> widget"),
+        ("Image", "IMAGE socket"),
+        ("Mask", "MASK socket"),
+        ("Latent", "LATENT socket"),
+    ];
+    TYPES
+        .iter()
+        .filter(|(name, _)| name.starts_with(prefix))
+        .map(|(name, detail)| CompletionItem {
+            label: (*name).to_owned(),
+            kind: Some(CompletionItemKind::TYPE_PARAMETER),
+            detail: Some((*detail).to_owned()),
+            documentation: primitive_type_doc(name).and_then(|s| markdown_doc(&s)),
+            ..Default::default()
+        })
+        .collect()
+}
+
 pub(crate) fn markdown_doc(text: &str) -> Option<Documentation> {
     if text.trim().is_empty() {
         None
