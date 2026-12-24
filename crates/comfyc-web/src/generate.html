@@ -16,6 +16,13 @@ __COMFYC_CSS__
     <nav><a href="/">← ComfyChanpuru Editor</a></nav>
   </div>
   <div class="serverBox">
+    <button id="topGenerateBtn" class="small" type="button" data-i18n-title="topGenerateTitle" title="Generate (Ctrl+Enter)" data-i18n="generateBtn">▶ Generate</button>
+    <button id="topHistoryToggle" class="secondary small" type="button" data-i18n="history">History</button>
+    <select id="viewModeSelect" class="langSelect" data-i18n-aria="viewMode" aria-label="View mode" title="View mode">
+      <option value="split" data-i18n="viewSplit">Split</option>
+      <option value="inputs" data-i18n="viewInputs">Inputs only</option>
+      <option value="outputs" data-i18n="viewOutputs">Outputs only</option>
+    </select>
     <button id="backendStatus" class="backendStatus" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings">Checking…</button>
     <select id="uiLangSelect" class="langSelect" data-i18n-aria="langSelectAria" aria-label="Interface language" title="Interface language"><option value="en">EN</option><option value="ja">JA</option></select>
     <button id="genSettingsBtn" class="secondary" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings" data-i18n="settings">Settings</button>
@@ -97,15 +104,11 @@ __COMFYC_CSS__
       <div class="bannerMain">
         <div id="bannerName">No recipe loaded</div>
         <div class="bannerSub"><span id="bannerSource" class="srcChip">no recipe</span></div>
-        <div id="meta"></div>
-        <div id="bannerNote" class="muted" data-i18n="bannerNote">Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.</div>
-      </div>
-      <div class="bannerSave">
-        <div>
-          <label for="saveName" data-i18n="saveAs">Save as</label>
-          <input type="text" id="saveName" data-i18n-placeholder="recipeNamePlaceholder" placeholder="(recipe name)" spellcheck="false">
-        </div>
-        <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save to library</button>
+        <details class="recipeInfoDetails">
+          <summary data-i18n="recipeInfoSummary">Recipe info</summary>
+          <div id="meta"></div>
+          <div id="bannerNote" class="muted" data-i18n="bannerNote">Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.</div>
+        </details>
       </div>
     </div>
   </div>
@@ -122,6 +125,14 @@ __COMFYC_CSS__
     <div class="sbSection" data-i18n="library">Library</div>
     <div id="savedList"></div>
     <button id="deleteRecipeBtn" class="secondary" type="button" disabled data-i18n="deleteSelected">Delete selected</button>
+    <div class="sbSection" data-i18n="saveAs">Save as</div>
+    <div class="bannerSave">
+      <div>
+        <label for="saveName" data-i18n="saveAs">Save as</label>
+        <input type="text" id="saveName" data-i18n-placeholder="recipeNamePlaceholder" placeholder="(recipe name)" spellcheck="false">
+      </div>
+      <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save to library</button>
+    </div>
     <div class="sbSection" data-i18n="openPaste">Open / paste</div>
     <div class="recipeTopField">
       <label for="recipeFile" data-i18n="recipeFile">Recipe file (.recipe.json)</label>
@@ -146,7 +157,9 @@ __COMFYC_CSS__
           <button id="resetParamsBtn" class="secondary" disabled data-i18n="resetToDefaults">Reset to defaults</button>
         </div>
         <div id="progressWrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="generationProgress" aria-label="generation progress"><div id="progressBar"></div></div>
-        <div class="progressRow"><span id="progressPct"></span><div id="status"></div></div>
+        <div class="progressRow"><span id="progressPct"></span><div id="status"></div>
+          <button id="genQueueToggle" class="secondary small hidden" type="button" aria-expanded="false" aria-controls="genQueuePanel" data-i18n-title="genQueueToggleTitle" title="Show / hide queued generations"><span data-i18n="genQueueToggle">Queue</span> (<span id="genQueueToggleCount">0</span>)</button>
+        </div>
         <div id="genQueuePanel" class="hidden">
           <div class="genQueueHead"><span data-i18n="genQueueTitle">Queued generations (waiting)</span> <span id="genQueueCount">0</span></div>
           <div id="genQueueList"></div>

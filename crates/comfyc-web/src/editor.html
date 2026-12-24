@@ -112,6 +112,10 @@ __COMFYC_CSS__
         <div class="sideHead" data-i18n="widgetHintsTitle">Input widgets / hints</div>
         <div id="widgetHintList"><span class="muted" data-i18n="selectNodeHintWidget">Select a node to list its input widgets.</span></div>
       </section>
+      <section id="graphParamHints">
+        <div class="sideHead" data-i18n="graphParamHintsTitle">Graph input widgets (recipe params)</div>
+        <div id="graphParamHintList"><span class="muted" data-i18n="graphParamHintsEmpty">Build to list the input widgets of this graph's parameters.</span></div>
+      </section>
     </section>
   </aside>
   <div id="sidebarResizer" data-i18n-title="resizeSidebar" title="Drag to resize the sidebar"></div>
@@ -285,6 +289,17 @@ __COMFYC_CSS__
       <span class="muted" data-i18n="hlVimHint">Toggle Highlight / Vim from the toggles at the top of the editor.</span>
       <button id="settingsDone" class="primaryBtn" data-i18n="done">Done</button>
     </div>
+  </div>
+</div>
+
+<div id="resultLightbox" class="hidden" role="dialog" aria-modal="true" data-i18n-aria="resultViewer" aria-label="Result viewer">
+  <div id="resultLightboxStage"><img id="resultLightboxImg" alt=""></div>
+  <div id="resultLightboxCaption"></div>
+  <div class="resultLightboxTools">
+    <button id="resultLbPrev" class="ghostBtn" type="button" data-i18n="prev">← Prev</button>
+    <button id="resultLbDownload" class="ghostBtn" type="button" data-i18n="download">Download</button>
+    <button id="resultLbNext" class="ghostBtn" type="button" data-i18n="next">Next →</button>
+    <button id="resultLbClose" class="ghostBtn" type="button" data-i18n="closeEsc">Close (Esc)</button>
   </div>
 </div>
 

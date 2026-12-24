@@ -397,6 +397,7 @@ pub(crate) fn run_job(
                             .unwrap_or("")
                             .to_owned(),
                         values: meta.get("values").cloned().unwrap_or(json!({})),
+                        recipe: meta.get("recipe").cloned().unwrap_or(Value::Null),
                         prompt: prompt.clone(),
                         images: images_from_entry(&entry),
                         primary_node: meta

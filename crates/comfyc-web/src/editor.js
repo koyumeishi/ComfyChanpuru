@@ -22,6 +22,7 @@ const COMFYC_I18N = {
     runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
     runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed',
     runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
+    resultViewer: 'Result detail viewer', prev: '← Prev', next: 'Next →', closeEsc: 'Close (Esc)',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
     buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
@@ -38,6 +39,10 @@ const COMFYC_I18N = {
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
     widgetHintsTitle: 'Input widgets / hints', selectNodeHintWidget: 'Select a node to list its input widgets.',
+    graphParamHintsTitle: 'Graph input widgets (recipe params)',
+    graphParamHintsEmpty: 'Build to list the input widgets of this graph\'s parameters.',
+    graphParamNoParams: '(this graph has no parameters)',
+    nodeDescription: 'Description',
     hintDefault: 'default', hintOptions: 'options', hintRange: 'range', hintRequired: 'required',
     hintSocket: 'socket', hintHidden: 'hidden',
     hintNoWidgets: 'No widget inputs — all inputs are sockets.',
@@ -102,6 +107,7 @@ const COMFYC_I18N = {
     runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
     runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗',
     runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
+    resultViewer: '結果の詳細表示', prev: '← 前へ', next: '次へ →', closeEsc: '閉じる (Esc)',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
     buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
@@ -118,6 +124,10 @@ const COMFYC_I18N = {
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
     widgetHintsTitle: '入力 widget / hint', selectNodeHintWidget: 'ノードを選ぶと入力 widget の一覧を表示します。',
+    graphParamHintsTitle: 'Graph の引数 widget (recipe params)',
+    graphParamHintsEmpty: 'ビルドするとこの graph の引数 widget 一覧を表示します。',
+    graphParamNoParams: '(この graph に引数はありません)',
+    nodeDescription: '説明',
     hintDefault: '既定値', hintOptions: '選択肢', hintRange: '範囲', hintRequired: '必須',
     hintSocket: 'socket', hintHidden: '非表示',
     hintNoWidgets: 'widget 入力はありません (すべて socket です)。',
@@ -236,6 +246,9 @@ const runHistory = [];
 const RUN_HISTORY_MAX = 50;
 let selectedRunId = null;
 let currentFileName = 'workflow.chanpuru';
+// 結果の詳細 (拡大) 表示用 (issue #30)
+let resultLightboxItems = [];
+let resultLightboxIdx = 0;
 
 // ---------- status bar / debug console / file name ----------
 function setLspStatus(state) {
@@ -1145,6 +1158,7 @@ async function compile(showOutput, sourceOverride) {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
+  renderGraphParamHints(data.recipe);
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
   // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
   const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
@@ -1268,6 +1282,7 @@ function selectRunHistory(id) {
   const entry = runHistory.find(e => e.id === id);
   if (!entry) return;
   selectedRunId = id;
+  closeResultLightbox();
   renderRunHistory();
   renderResultGallery(entry);
   const detail = $('runHistorySelected');
@@ -1281,7 +1296,11 @@ function renderResultGallery(entry) {
   const gallery = $('gallery');
   if (!gallery) return;
   gallery.innerHTML = '';
-  for (const img of entry.images || []) {
+  // 拡大表示できるのは画像 / 動画のみ (順序はギャラリーと同じ)
+  resultLightboxItems = (entry.images || []).map((img, idx) => ({ img, idx }))
+    .filter(x => x.img.kind === 'image' || x.img.kind === 'video' || !x.img.kind);
+  const lbIndexFor = (origIdx) => resultLightboxItems.findIndex(x => x.idx === origIdx);
+  (entry.images || []).forEach((img, origIdx) => {
     let el;
     if (img.kind === 'video') {
       el = document.createElement('video');
@@ -1298,6 +1317,11 @@ function renderResultGallery(entry) {
       el.src = img.url; el.alt = img.filename;
     }
     el.title = img.filename;
+    const lbIdx = lbIndexFor(origIdx);
+    if (lbIdx >= 0) {
+      el.title = img.filename + ' — click to enlarge';
+      el.addEventListener('click', () => openResultLightbox(lbIdx));
+    }
     const item = document.createElement('div');
     item.className = 'resultItem';
     item.appendChild(el);
@@ -1332,12 +1356,82 @@ function renderResultGallery(entry) {
     });
     item.appendChild(saveBtn);
     gallery.prepend(item);
-  }
+  });
 }
+
+// ---------- result detail / enlargement (issue #30) ----------
+function closeResultLightbox() {
+  const box = $('resultLightbox');
+  if (box) box.classList.add('hidden');
+}
+function openResultLightbox(idx) {
+  if (!resultLightboxItems.length) return;
+  const box = $('resultLightbox');
+  if (box) box.classList.remove('hidden');
+  showResultLightbox(idx);
+}
+function showResultLightbox(idx) {
+  const n = resultLightboxItems.length;
+  if (!n) return;
+  resultLightboxIdx = ((idx % n) + n) % n;
+  const entry = resultLightboxItems[resultLightboxIdx];
+  const img = entry.img;
+  const el = $('resultLightboxImg');
+  if (img.kind === 'video') {
+    // 動画は拡大ビューでも再生できるよう video 要素に差し替える
+    const video = document.createElement('video');
+    video.id = 'resultLightboxImg';
+    video.src = img.url; video.controls = true; video.autoplay = true;
+    video.className = 'zoomed';
+    el.replaceWith(video);
+  } else {
+    if (el.tagName !== 'IMG') {
+      const image = document.createElement('img');
+      image.id = 'resultLightboxImg';
+      image.alt = '';
+      el.replaceWith(image);
+    }
+    const image = $('resultLightboxImg');
+    image.src = img.url;
+    image.alt = img.filename;
+    image.classList.remove('zoomed');
+  }
+  $('resultLightboxCaption').textContent = img.filename + '  (' + (resultLightboxIdx + 1) + '/' + n + ')';
+  $('resultLbDownload').href = img.url;
+  $('resultLbDownload').download = img.filename;
+}
+$('resultLbClose').addEventListener('click', closeResultLightbox);
+$('resultLightbox').addEventListener('click', (e) => {
+  if (e.target === $('resultLightbox') || e.target === $('resultLightboxStage')) closeResultLightbox();
+});
+$('resultLbPrev').addEventListener('click', () => showResultLightbox(resultLightboxIdx - 1));
+$('resultLbNext').addEventListener('click', () => showResultLightbox(resultLightboxIdx + 1));
+$('resultLbDownload').addEventListener('click', (e) => {
+  // 既定のダウンロード動作 (.download が効かない場合もあるため明示的にリンクを生成)
+  const item = resultLightboxItems[resultLightboxIdx];
+  if (!item) return;
+  e.preventDefault();
+  const a = document.createElement('a');
+  a.href = item.img.url;
+  a.download = item.img.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+$('resultLightboxImg').addEventListener('click', (e) => {
+  e.currentTarget.classList.toggle('zoomed');
+});
+document.addEventListener('keydown', (e) => {
+  if ($('resultLightbox').classList.contains('hidden')) return;
+  if (e.key === 'Escape') { closeResultLightbox(); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft') { showResultLightbox(resultLightboxIdx - 1); e.preventDefault(); }
+  else if (e.key === 'ArrowRight') { showResultLightbox(resultLightboxIdx + 1); e.preventDefault(); }
+});
 
 $('runHistoryClearBtn').addEventListener('click', () => {
   runHistory.length = 0;
   selectedRunId = null;
+  closeResultLightbox();
   $('gallery').innerHTML = '';
   const detail = $('runHistorySelected');
   if (detail) { detail.textContent = ''; detail.classList.remove('logErr'); }
@@ -1743,11 +1837,15 @@ async function selectNode(name, force) {
     sub.className = 'muted';
     sub.textContent = [d.displayName, d.category, d.provider].filter(x => x && x !== d.name).join(' · ');
     detail.appendChild(sub);
+    // description は折りたたんで表示し、入力 widget 一覧と重複させない (issue #15)
     if (d.description) {
+      const det = document.createElement('details');
+      const sum = document.createElement('summary');
+      sum.textContent = t('nodeDescription');
       const p = document.createElement('div');
-      p.style.marginTop = '.3rem';
       p.textContent = d.description;
-      detail.appendChild(p);
+      det.append(sum, p);
+      detail.appendChild(det);
     }
     const btn = document.createElement('button');
     btn.textContent = 'Insert call';
@@ -1810,7 +1908,8 @@ function renderWidgetHints(d) {
     return;
   }
   host.className = '';
-  for (const inp of sorted.slice(0, 40)) {
+  // socket / hidden は widget ではないため一覧から除外する (issue #15)
+  for (const inp of widgets.slice(0, 40)) {
     const row = document.createElement('div');
     row.className = 'widgetHintRow';
     const head = document.createElement('div');
@@ -1820,12 +1919,10 @@ function renderWidgetHints(d) {
     head.appendChild(name);
     const kind = document.createElement('span');
     kind.className = 'widgetHintKind';
-    const kindText = inp.kind === 'widget' ? (inp.type || 'widget')
-      : (inp.kind === 'socket' ? t('hintSocket') : t('hintHidden'));
-    kind.textContent = '[' + kindText + ']';
+    kind.textContent = '[' + (inp.type || 'widget') + ']';
     head.appendChild(kind);
     row.appendChild(head);
-    if (inp.kind === 'widget') {
+    {
       const bits = [];
       if (inp.default !== null && inp.default !== undefined) {
         bits.push(t('hintDefault') + ': ' + JSON.stringify(inp.default));
@@ -1872,12 +1969,61 @@ function renderWidgetHints(d) {
     }
     host.appendChild(row);
   }
-  if (sorted.length > 40 || sorted.length > widgets.length) {
+  if (widgets.length > 40) {
     const note = document.createElement('div');
     note.className = 'muted';
-    note.textContent = (sorted.length - Math.min(sorted.length, 40)) + ' more… · '
-      + (sorted.length - widgets.length) + ' socket / hidden inputs';
+    note.textContent = (widgets.length - 40) + ' more widgets…';
     host.appendChild(note);
+  }
+}
+
+// API Reference サイドバー: 現在の graph の引数 = Generate input widget の一覧と機能表示 (issue #15, #29)。
+// /api/compile の recipe.params を元に、型・widget・既定値・範囲・選択肢・control を表示する。
+function renderGraphParamHints(recipe) {
+  const host = $('graphParamHintList');
+  if (!host) return;
+  host.innerHTML = '';
+  const params = (recipe && Array.isArray(recipe.params)) ? recipe.params : [];
+  if (!params.length) {
+    host.className = 'muted';
+    host.textContent = t('graphParamNoParams');
+    return;
+  }
+  host.className = '';
+  for (const p of params) {
+    const row = document.createElement('div');
+    row.className = 'widgetHintRow';
+    const head = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'widgetHintName';
+    name.textContent = p.name;
+    head.appendChild(name);
+    const ty = p.type || {};
+    const kind = document.createElement('span');
+    kind.className = 'widgetHintKind';
+    kind.textContent = '[' + (ty.widget || ty.kind || 'widget') + ']';
+    head.appendChild(kind);
+    row.appendChild(head);
+    const bits = [];
+    if (ty.kind) bits.push('type: ' + ty.kind + (ty.element_kind ? '<' + ty.element_kind + '>' : ''));
+    if (p.default !== null && p.default !== undefined) bits.push(t('hintDefault') + ': ' + JSON.stringify(p.default));
+    if (ty.min !== undefined || ty.max !== undefined || ty.step !== undefined) {
+      bits.push(t('hintRange') + ': ' + ['min', 'max', 'step']
+        .filter(k => ty[k] !== undefined).map(k => k + '=' + JSON.stringify(ty[k])).join(', '));
+    }
+    if ((ty.options || []).length) {
+      bits.push(t('hintOptions') + ': ' + ty.options.slice(0, 12).map(x => JSON.stringify(x)).join(' | '));
+    }
+    if (p.control) bits.push('control: ' + p.control);
+    if (p.toggle) bits.push('graph toggle');
+    if (p.json_paths && p.json_paths.length) bits.push('paths: ' + p.json_paths.length);
+    if (bits.length) {
+      const det = document.createElement('div');
+      det.className = 'widgetHintDetail';
+      det.textContent = bits.join(' · ');
+      row.appendChild(det);
+    }
+    host.appendChild(row);
   }
 }
 

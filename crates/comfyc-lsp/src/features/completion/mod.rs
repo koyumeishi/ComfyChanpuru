@@ -27,7 +27,7 @@ use crate::features::cst::{
     ancestor_of_kind, arg_name, callee_class, callee_field_parts, fmt_call_method, is_callee_token,
     last_arg_before, node_range, sig_children, token_at,
 };
-use crate::features::display::string_param_detail;
+use crate::features::display::{primitive_type_items, string_param_detail};
 use crate::features::position::snap_offset;
 use crate::features::schema_info::{spec_of, spec_of_dotted};
 use crate::features::text::current_word;
@@ -301,6 +301,11 @@ pub fn completion_items(
         }
     }
 
+    // 4b. 型注釈位置 (graph/fn 引数、戻り値、let): プリミティブ型 / socket 型の一覧 (issue #29)
+    if in_type_annotation(source, offset) {
+        return primitive_type_items(&prefix);
+    }
+
     // 5. 汎用: 変数名 + キーワード
     let mut items = variable_items(source, offset, &prefix);
     for kw in ["pub", "graph", "fn", "let", "for", "if", "else", "use"] {
@@ -313,6 +318,38 @@ pub fn completion_items(
         }
     }
     items
+}
+
+/// カーソルが型注釈 (`: <type>` / `-> <type>`) の中かどうかを判定する。
+fn in_type_annotation(source: &str, offset: usize) -> bool {
+    let (file, _) = comfyc_syntax::parse_source(source);
+    for item in &file.items {
+        let Item::Decl(d) = item else { continue };
+        for p in &d.params {
+            if p.ty.span.start <= offset && offset <= p.ty.span.end {
+                return true;
+            }
+        }
+        if let Some(ret) = &d.ret_ty {
+            if ret.span.start <= offset && offset <= ret.span.end {
+                return true;
+            }
+        }
+    }
+    // 入力途中で parse が型を確定できていない場合のフォールバック
+    let line_start = source[..offset].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let before = &source[line_start..offset];
+    let trimmed = before.trim_end();
+    if trimmed.ends_with(':') || trimmed.ends_with("->") {
+        return true;
+    }
+    before
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .last()
+        .is_some_and(|word| {
+            let idx = offset - word.len();
+            idx > 0 && source[..idx].trim_end().ends_with(':')
+        })
 }
 
 fn file_aliases(source: &str) -> HashSet<String> {
