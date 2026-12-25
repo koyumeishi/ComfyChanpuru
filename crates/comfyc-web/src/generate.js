@@ -61,6 +61,7 @@ const COMFYC_I18N = {
     genQueueCancel: '✕ Cancel',
     genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
     genQueueCancelled: 'Queued generation #{id} cancelled',
+    genDiagnostics: 'Diagnostics', genDiagnosticsLog: 'Log', genDiagnosticsClear: 'Clear', genDiagnosticsAria: 'Diagnostics log',
     viewMode: 'View mode', viewSplit: 'Split', viewInputs: 'Inputs only', viewOutputs: 'Outputs only',
     topGenerateTitle: 'Generate (Ctrl+Enter)', recipeInfoSummary: 'Recipe info',
     commentLineActive: 'Active — click to deactivate (removed from the generated value)',
@@ -149,6 +150,7 @@ const COMFYC_I18N = {
     genQueueCancel: '✕ キャンセル',
     genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
     genQueueCancelled: '生成待ち #{id} をキャンセルしました',
+    genDiagnostics: '診断 / ログ', genDiagnosticsLog: 'ログ', genDiagnosticsClear: 'クリア', genDiagnosticsAria: '診断ログ',
     viewMode: '表示モード', viewSplit: '分割', viewInputs: '入力のみ', viewOutputs: '出力のみ',
     topGenerateTitle: '生成 (Ctrl+Enter)', recipeInfoSummary: 'レシピ情報',
     commentLineActive: '有効 — クリックで無効化 (生成時の値から除去)',
@@ -516,13 +518,75 @@ function setColorSwatch(el, hex) {
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- 下部 diagnostics bar (折りたたみ式ログ) ----------
+// 大きな常時 status ボックスを廃し、底面の細い bar に最新メッセージを
+// 1 行だけ見せ、必要なときに展開して全ログ (長いエラーを含む) を読む。
+const DIAG_KEY = 'comfyc-generate-diag-open';
+const genDiagLines = [];
+function setGenDiagOpen(open) {
+  const bar = $('genDiagBar');
+  const body = $('genDiagBody');
+  const toggle = $('genDiagToggle');
+  if (!bar || !body || !toggle) return;
+  bar.classList.toggle('open', !!open);
+  body.classList.toggle('hidden', !open);
+  toggle.setAttribute('aria-expanded', String(!!open));
+  $('genDiagChevron').textContent = open ? '▾' : '▴';
+  try { localStorage.setItem(DIAG_KEY, open ? '1' : '0'); } catch (e) {}
+  if (open) renderGenDiagLog();
+}
+function renderGenDiagLog() {
+  const log = $('genDiagLog');
+  if (!log) return;
+  log.innerHTML = '';
+  for (const line of genDiagLines) {
+    const div = document.createElement('div');
+    div.className = 'genDiagLine' + (line.error ? ' error' : '');
+    div.textContent = line.text;
+    div.title = line.text;
+    log.appendChild(div);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function initGenDiag() {
+  let pref = '0';
+  try { pref = localStorage.getItem(DIAG_KEY) || '0'; } catch (e) {}
+  setGenDiagOpen(pref === '1');
+  $('genDiagToggle').addEventListener('click', () => setGenDiagOpen(!$('genDiagBar').classList.contains('open')));
+  $('genDiagClose').addEventListener('click', () => setGenDiagOpen(false));
+  $('genDiagClear').addEventListener('click', () => {
+    genDiagLines.length = 0;
+    const peek = $('genDiagPeek');
+    if (peek) peek.textContent = '';
+    const badge = $('genDiagErrorBadge');
+    if (badge) badge.classList.add('hidden');
+    $('genDiagBar').classList.remove('hasError');
+    renderGenDiagLog();
+  });
+}
 const status = (msg) => {
-  const el = $('status');
-  if (!el) return;
-  el.textContent = msg || '';
-  // 長いエラーは固定高さのボックス内でスクロールできるようにする (issue #7)
-  el.classList.toggle('statusError', /^error:/i.test(el.textContent));
-  el.title = el.textContent.length > 120 ? el.textContent : '';
+  const text = msg || '';
+  const isError = /^error:/i.test(text);
+  const bar = $('genDiagBar');
+  if (!bar) return;
+  genDiagLines.push({ text, error: isError });
+  if (genDiagLines.length > 200) genDiagLines.shift();
+  const peek = $('genDiagPeek');
+  if (peek) {
+    peek.textContent = text.length > 160 ? text.slice(0, 159) + '…' : text;
+    peek.title = text;
+    peek.classList.toggle('error', isError);
+  }
+  const badge = $('genDiagErrorBadge');
+  if (isError && badge) {
+    const n = genDiagLines.filter(l => l.error).length;
+    badge.textContent = n + ' error' + (n === 1 ? '' : 's');
+    badge.classList.remove('hidden');
+    bar.classList.add('hasError');
+  }
+  renderGenDiagLog();
+  if (isError) setGenDiagOpen(true);
 };
 const fmtDate = (unixSecs) => {
   if (!unixSecs) return '';
@@ -3977,6 +4041,7 @@ document.addEventListener('keydown', (e) => {
   initSidebar();
   initSplitHandle();
   initViewMode();
+  initGenDiag();
   setHistoryPaneOpen(historyPaneOpen());
   setHistoryCompact(historyCompact);
   const bg = [
@@ -3997,7 +4062,6 @@ document.addEventListener('keydown', (e) => {
       }
       loadRecipeObject(data.recipe, 'editor', null);
       if (data.name) { currentRecipeLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
-      status('recipe received from the editor — Save to library to keep it');
     } catch (e) {
       status('error: failed to receive recipe from the editor: ' + e.message);
     }

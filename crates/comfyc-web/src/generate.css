@@ -138,15 +138,6 @@
   button.secondary:hover { background: var(--hover); border-color: var(--border); }
   button.small { font-size: .78rem; padding: .25rem .6rem; margin-top: 0; }
   button.danger { color: var(--err); }
-  /* status / error は常に同じ高さのスクロール領域に収める (issue #7, #27)。
-     長いエラーでヘッダが肥大化して input widget が押し出されたり、
-     状態変化で下のフォームが上下にズレたりしないようにする。 */
-  #status {
-    margin-top: .4rem; color: var(--muted); white-space: pre-wrap;
-    height: 4.2em; overflow-y: auto; overflow-wrap: anywhere; word-break: break-word;
-    padding-right: .35rem; scrollbar-width: thin;
-  }
-  #status.statusError { color: var(--err); }
   .muted { color: var(--muted); font-size: .85rem; }
   .row { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 180px; }
@@ -164,7 +155,6 @@
   .progressRow { display: flex; align-items: flex-start; gap: .6rem; flex-wrap: wrap; }
   #progressPct { font-family: var(--font-mono); font-size: .85rem; font-weight: 600; color: var(--accent-hover); min-width: 3.6rem; flex: none; }
   #progressPct:empty { visibility: hidden; }
-  .progressRow #status { flex: 1; min-width: 180px; margin-top: 0; }
   /* キューは必要なときだけ展開して確認する (issue #27):
      非表示のままでは先頭 widget を隠さず、トグルがあるので高さも変わらない。 */
   .progressRow #genQueueToggle { flex: none; margin-left: auto; white-space: nowrap; }
@@ -405,7 +395,51 @@
     .colOutput { min-height: 0; display: flex; flex-direction: column; }
     #lastOutputCard { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
     #lastOutput { overflow-y: auto; min-height: 0; }
+    body { padding-bottom: 2.5rem; }
   }
+
+  /* ---------- 下部 diagnostics bar (折りたたみ式ログ) ---------- */
+  /* 常時大きな status 領域を置かず、底面の 1 行バーに最新メッセージだけを
+     見せ、クリックでスクロール可能なログを展開する (長いエラーも読める)。 */
+  .genDiagBar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+    background: var(--panel-deep); border-top: 1px solid var(--border);
+    box-shadow: 0 -6px 20px rgba(0,0,0,.35);
+    font-size: .8rem;
+  }
+  .genDiagBar.hasError { border-top-color: var(--err); }
+  .genDiagToggle {
+    display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left;
+    margin: 0; padding: .28rem .7rem; background: transparent; border: 0; border-radius: 0;
+    color: var(--accent-hover); font-size: .76rem; font-weight: 600; white-space: nowrap;
+  }
+  .genDiagToggle:hover { background: var(--hover); }
+  .genDiagPeek {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-weight: 400; font-family: var(--font-mono); font-size: .75rem; color: var(--muted);
+  }
+  .genDiagPeek.error { color: var(--err); }
+  .genDiagBadge {
+    flex: none; background: var(--err); color: #fff; border-radius: 8px;
+    padding: .04rem .45rem; font-size: .7rem;
+  }
+  .genDiagChevron { flex: none; color: var(--muted); font-size: .8rem; }
+  .genDiagBody { border-top: 1px solid var(--border-soft); }
+  .genDiagBody.hidden { display: none; }
+  .genDiagHead {
+    display: flex; align-items: center; gap: .45rem; padding: .3rem .7rem;
+    font-size: .76rem; color: var(--muted);
+  }
+  .genDiagHead button { margin: 0 0 0 auto; }
+  .genDiagHead button + button { margin-left: 0; }
+  .genDiagLog {
+    max-height: min(30vh, 280px); overflow-y: auto; padding: .2rem .7rem .6rem;
+    font-family: var(--font-mono); font-size: .76rem; line-height: 1.5;
+    white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+    scrollbar-width: thin;
+  }
+  .genDiagLine { color: var(--text); border-bottom: 1px solid var(--border-soft); padding: .12rem 0; }
+  .genDiagLine.error { color: var(--err); }
 
 /* UI language selector (en/ja) */
 .langSelect { background: transparent; color: inherit; border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 12px; cursor: pointer; }

@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate diagnostics bar**: replaced the large always-visible `#status` box in Parameters with a slim collapsible bottom diagnostics bar (latest message in one line; click to expand a scrollable log with Clear/Close). Errors auto-expand the bar and show an error badge. Removed the redundant "recipe received from the editor" status message.
+
 - **UI cleanup**: removed the Editor's `Input widgets / hints` and `Graph input widgets (recipe params)` sidebar sections (the `Widgets` reference mode in API Reference remains), and removed the duplicate `▶ Generate` button from Generate's Parameters header (the top-bar button is now the only Generate control).
 
 - **Editor widget reference (#15)**: the API Reference sidebar now has a `Widgets`

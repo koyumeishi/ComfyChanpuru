@@ -732,17 +732,32 @@ fn app_generate_status_scrollable_and_header_stable() {
     let generate = app.get("/generate");
     assert_eq!(status_code(&generate), Some(200));
 
-    // issue #7: 長いエラーがヘッダを押しつぶさず、ボックス内でスクロールできる。
+    // 大きな常時 status ボックスを廃し、下部 diagnostics bar に折りたたみ式ログを置く。
     for needle in [
-        "height: 4.2em; overflow-y: auto",
-        "overflow-wrap: anywhere",
-        "#status.statusError",
-        "el.classList.toggle('statusError'",
-        "el.title = el.textContent.length > 120 ? el.textContent : ''",
+        "id=\"genDiagBar\"",
+        "id=\"genDiagToggle\"",
+        "id=\"genDiagPeek\"",
+        "id=\"genDiagLog\"",
+        "function setGenDiagOpen(open)",
+        "function renderGenDiagLog()",
+        "function initGenDiag()",
+        "max-height: min(30vh, 280px); overflow-y: auto",
+        "overflow-wrap: anywhere; word-break: break-word;",
+        "if (isError) setGenDiagOpen(true);",
     ] {
         assert!(
             generate.contains(needle),
-            "generate must keep long errors scrollable ({needle})"
+            "generate diagnostics bar must be present ({needle})"
+        );
+    }
+    for absent in [
+        "id=\"status\"",
+        "#status.statusError",
+        "recipe received from the editor — Save to library to keep it",
+    ] {
+        assert!(
+            !generate.contains(absent),
+            "obsolete large status area must be removed ({absent})"
         );
     }
     // issue #27: enqueue / progress / status の変化で下の input widget が上下しない。
