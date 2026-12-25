@@ -31,6 +31,12 @@ pub fn to_workflow_json_with_source(
     source: Option<SourceEmbed<'_>>,
 ) -> Result<Value, EmitError> {
     let order = topological_order(graph)?;
+    // `@subgraph` 宣言の名前 (境界 subgraph 定義の name 用)。同梱が無ければ汎用名。
+    let decl_name = source
+        .as_ref()
+        .map(|s| s.graph)
+        .unwrap_or("subgraph")
+        .to_owned();
 
     // 整数 id (トポロジカル順 1..) と深さ (レイアウト x 用)
     let mut int_id: HashMap<&str, i64> = HashMap::new();
@@ -61,6 +67,9 @@ pub fn to_workflow_json_with_source(
     let mut out_links: HashMap<(String, u32), Vec<i64>> = HashMap::new();
     let mut nodes_json: Vec<Value> = Vec::with_capacity(order.len());
     let mut y_counter: HashMap<usize, usize> = HashMap::new();
+    // subgraph 化時の widget プロキシ: param index → (内部ノード int id, 入力名, 型)。
+    // 最初に param を受けた widget 入力を 1 つ選ぶ (ComfyUI の proxyWidgets と同じ形)。
+    let mut param_widget: Vec<Option<(i64, String, String)>> = vec![None; graph.params.len()];
 
     for &idx in &order {
         let node = &graph.nodes[idx];
@@ -202,6 +211,26 @@ pub fn to_workflow_json_with_source(
             v
         };
 
+        // subgraph 化に備えて param → widget 入力の対応を記録する。
+        for (name, value) in &node.inputs {
+            let InputValue::Param { index, .. } = value else {
+                continue;
+            };
+            let idx = *index as usize;
+            if idx >= param_widget.len() || param_widget[idx].is_some() {
+                continue;
+            }
+            if let Some(spec) = spec_for_expanded(&specs, name) {
+                if let InputKind::Widget { ty, .. } = &spec.kind {
+                    param_widget[idx] = Some((
+                        int_id[node.id.as_str()],
+                        name.clone(),
+                        widget_socket_type(ty),
+                    ));
+                }
+            }
+        }
+
         nodes_json.push(json!({
             "id": int_id[node.id.as_str()],
             "type": node.class,
@@ -275,15 +304,162 @@ pub fn to_workflow_json_with_source(
         None => json!({}),
     };
 
-    Ok(json!({
-        "last_node_id": last_node_id,
-        "last_link_id": links.len(),
-        "nodes": nodes_json,
-        "links": links_json,
-        "groups": [],
+    if graph.return_outputs.is_empty() {
+        return Ok(json!({
+            "last_node_id": last_node_id,
+            "last_link_id": links.len(),
+            "nodes": nodes_json,
+            "links": links_json,
+            "groups": [],
+            "config": {},
+            "extra": extra,
+            "version": 0.4,
+        }));
+    }
+
+    // `@subgraph` 宣言 (issue #33): Run 完結形でない graph を UI 形式の
+    // subgraph 定義 (`definitions.subgraphs`) として出力する。境界
+    // outputNode (-20) に戻り値のノード出力を接続し、graph param は
+    // proxyWidgets で外側のノードに入力として露出する。
+    // ComfyUI の GUI ではこの 1 ノードが subgraph として扱われ、他の
+    // workflow へコピーして出力を配線できる。
+    let sg_id = deterministic_uuid(&decl_name);
+    let max_depth = depth.values().copied().max().unwrap_or(0);
+
+    // 境界 outputNode へのリンク (id は内部リンクの続きから)。
+    let mut boundary_links: Vec<Value> = Vec::new();
+    let mut boundary_outputs: Vec<Value> = Vec::new();
+    let mut outer_outputs: Vec<Value> = Vec::new();
+    for (i, (node, slot)) in graph.return_outputs.iter().enumerate() {
+        let src_class = graph
+            .node(node)
+            .map(|n| n.class.clone())
+            .ok_or_else(|| EmitError::UnknownClass(node.clone()))?;
+        let Some(src_schema) = schema.get(&src_class) else {
+            return Err(EmitError::UnknownClass(src_class));
+        };
+        let ty = src_schema
+            .outputs
+            .get(*slot as usize)
+            .cloned()
+            .unwrap_or_else(|| "*".to_owned());
+        let out_name = src_schema
+            .output_names
+            .get(*slot as usize)
+            .cloned()
+            .unwrap_or_else(|| ty.clone());
+        let link_id = (links.len() + i + 1) as i64;
+        boundary_links.push(json!({
+            "id": link_id,
+            "origin_id": int_id[node.as_str()],
+            "origin_slot": slot,
+            "target_id": -20,
+            "target_slot": i,
+            "type": ty,
+        }));
+        boundary_outputs.push(json!({
+            "id": format!("{sg_id}-out{i}"),
+            "name": format!("{ty}{i}"),
+            "type": ty,
+            "linkIds": [link_id],
+            "localized_name": format!("{ty}{i}"),
+            "label": node,
+            "pos": [(max_depth as i64 + 1) * 360 + 40, i as i64 * 100],
+        }));
+        outer_outputs.push(json!({
+            "name": out_name,
+            "localized_name": out_name,
+            "type": ty,
+            "links": [],
+        }));
+    }
+
+    // param → widget プロキシ (ComfyUI の proxyWidgets 形式:
+    // ["<内部ノード id>", "<widget 入力名>"])。
+    let mut proxy_widgets: Vec<Value> = Vec::new();
+    let mut outer_inputs: Vec<Value> = Vec::new();
+    for (i, p) in graph.params.iter().enumerate() {
+        let Some((inner_id, input_name, ty)) = &param_widget[i] else {
+            continue;
+        };
+        proxy_widgets.push(json!([inner_id.to_string(), input_name]));
+        outer_inputs.push(json!({
+            "label": p.name,
+            "localized_name": input_name,
+            "name": input_name,
+            "type": ty,
+            "widget": { "name": input_name },
+            "link": null,
+        }));
+    }
+
+    // subgraph 定義内の links はオブジェクト形式 (新フロントエンドの
+    // `definitions.subgraphs` 形式)。内部リンクを変換してから境界を追加する。
+    let mut inner_links: Vec<Value> = links
+        .iter()
+        .map(|l| {
+            json!({
+                "id": l.id,
+                "origin_id": int_id[l.src.as_str()],
+                "origin_slot": l.src_slot,
+                "target_id": int_id[l.dst.as_str()],
+                "target_slot": l.dst_slot,
+                "type": l.ty,
+            })
+        })
+        .collect();
+    inner_links.extend(boundary_links);
+    let inner_link_count = links.len() + graph.return_outputs.len();
+    let subgraph = json!({
+        "id": sg_id,
+        "version": 1,
+        "state": {
+            "lastGroupId": 0,
+            "lastNodeId": last_node_id,
+            "lastLinkId": inner_link_count,
+            "lastRerouteId": 0,
+        },
+        "revision": 0,
         "config": {},
-        "extra": extra,
+        "name": decl_name,
+        "inputNode": { "id": -10, "bounding": [0, 0, 120, 60] },
+        "outputNode": {
+            "id": -20,
+            "bounding": [(max_depth as i64 + 1) * 360 + 40, 0, 120, 60],
+        },
+        "inputs": [],
+        "outputs": boundary_outputs,
+        "widgets": [],
+        "nodes": nodes_json,
+        "groups": [],
+        "links": inner_links,
+        "extra": {},
+        "category": "ComfyChanpuru",
+        "description": "",
+    });
+    let instance = json!({
+        "id": 1,
+        "type": sg_id,
+        "title": decl_name,
+        "pos": [0, 0],
+        "size": [350, 200],
+        "flags": {},
+        "order": 0,
+        "mode": 0,
+        "inputs": outer_inputs,
+        "outputs": outer_outputs,
+        "properties": { "proxyWidgets": proxy_widgets },
+        "widgets_values": [],
+    });
+    Ok(json!({
+        "revision": 0,
+        "last_node_id": 1,
+        "last_link_id": 0,
+        "nodes": [instance],
+        "links": [],
         "version": 0.4,
+        "definitions": { "subgraphs": [subgraph] },
+        "extra": extra,
     }))
 }
 
@@ -516,4 +692,41 @@ fn link_type(
         }
     }
     "*".to_owned()
+}
+
+/// widget の型を subgraph 境界入力のソケット型名 (ComfyUI 表記) へ変換する。
+fn widget_socket_type(ty: &TypeRef) -> String {
+    match ty {
+        TypeRef::Int => "INT",
+        TypeRef::Float => "FLOAT",
+        TypeRef::Str => "STRING",
+        TypeRef::Bool => "BOOLEAN",
+        TypeRef::Enum { .. } | TypeRef::RemoteCombo => "COMBO",
+        TypeRef::Any => "*",
+    }
+    .to_owned()
+}
+
+/// 宣言名から決定的な subgraph id (UUID 形式の文字列) を作る。
+/// 実行には影響せず GUI の参照のみに使うため、ランダムではなく
+/// コンパイル結果が決定的・差分可能なようにハッシュから導く。
+fn deterministic_uuid(name: &str) -> String {
+    fn fnv1a(seed: u64, bytes: &[u8]) -> u64 {
+        let mut h = seed;
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x00000100000001b3);
+        }
+        h
+    }
+    let a = fnv1a(0xcbf2_9ce4_8422_2325, name.as_bytes());
+    let b = fnv1a(0x9e37_79b9_7f4a_7c15, name.as_bytes());
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (a >> 32) as u32,
+        (a >> 16) as u16,
+        a as u16,
+        (b >> 48) as u16,
+        b & 0xffff_ffff_ffff
+    )
 }

@@ -554,6 +554,7 @@ pub graph g(
 | `@no_cse` | Statement | None | Exclude from CSE merge targets |
 | `@limit(unroll = integer)` | `for` statement | `unroll` (non-negative integer required. The upper bound is clamped to 256) | Expansion limit for that `for` |
 | `@ui(...)` | `graph` parameter | §7.4 | UI hint |
+| `@subgraph` | `graph` declaration | None | Build a non-Run-shaped graph as a ComfyUI subgraph workflow: expose the return value's node output(s) on the workflow boundary instead of requiring a sink call (issue #33) |
 | `@allow(CCPxxxx, ...)` | Statement / declaration | Diagnostic codes as positional arguments | Suppress type-checking diagnostics (below) |
 
 An attribute name not in the registry, and an attribute at a wrong target
@@ -635,7 +636,11 @@ missing required sub-input with no default value, attach `@allow(CCP0508)`
   an `fn` also counts as a root of the caller after inline expansion. A branch
   not taken under a constant condition, and an empty `for` body, are not counted.
 - If a `graph` has no root at all, it is CCP0401. A trailing expression alone
-  is not sufficient.
+  is not sufficient, unless the declaration is marked `@subgraph` (§8) and the
+  trailing expression is a node output (or a list / tuple / record of them):
+  such a graph is emitted as a UI-format `definitions.subgraphs` workflow whose
+  boundary output carries the return value, so it can be inserted into another
+  ComfyUI workflow as a subgraph or debugged as a function.
 - A node id is deterministically created from the declaration name and lexical
   path (`txt2img/KSampler#1`, etc.).
 - CSE: nodes whose resolved inputs are equal, including constants and link

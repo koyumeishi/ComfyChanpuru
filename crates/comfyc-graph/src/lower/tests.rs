@@ -607,6 +607,60 @@ pub graph g() -> Image {
 }
 
 #[test]
+fn subgraph_return_exposes_outputs_without_preview_sink() {
+    // `@subgraph` 宣言 (issue #33): Preview シンクを合成せず、戻り値の
+    // ノード出力を return_outputs / outputs として露出する。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g(width: int = 512) -> Latent {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let empty = node(&graph, "EmptyLatentImage");
+    assert!(
+        graph.outputs.contains(&empty.id),
+        "outputs: {:?}",
+        graph.outputs
+    );
+    assert_eq!(
+        graph.return_outputs,
+        vec![(empty.id.clone(), 0)],
+        "return_outputs: {:?}",
+        graph.return_outputs
+    );
+    assert!(nodes_of(&graph, "PreviewImage").is_empty());
+}
+
+#[test]
+fn subgraph_record_return_exposes_all_handles() {
+    // 戻り値が record の場合は各フィールドのノード出力がすべて露出される。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> {model: Model, clip: Clip} {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    {model: ckpt.model, clip: ckpt.clip}
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    assert_eq!(graph.return_outputs.len(), 2, "{:?}", graph.return_outputs);
+    let ckpt = node(&graph, "CheckpointLoaderSimple");
+    assert!(graph.return_outputs.contains(&(ckpt.id.clone(), 0)));
+    assert!(graph.return_outputs.contains(&(ckpt.id.clone(), 1)));
+}
+
+#[test]
 fn return_list_image_without_sink_gets_auto_preview_per_element() {
     // `list<Image>` の戻り値は要素ごとに PreviewImage が合成され、複数画像の出力になる。
     let src = r#"use comfy.nodes as n;

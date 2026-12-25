@@ -335,6 +335,62 @@ pub graph g() -> Latent {
 }
 
 #[test]
+fn subgraph_graph_returning_latent_is_not_ccp0401() {
+    // `@subgraph` 宣言は Run 完結形を要求しない (issue #33)。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> Latent {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    let diags = check(src);
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0401"),
+        "unexpected CCP0401: {diags:?}"
+    );
+}
+
+#[test]
+fn subgraph_graph_without_socket_return_is_ccp0401() {
+    // `@subgraph` でも戻り値がノード出力でなければ露出するものが無く CCP0401。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> int {
+    42
+}
+"#;
+    assert_has(src, "CCP0401");
+}
+
+#[test]
+fn subgraph_attr_on_fn_is_ccp0209() {
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub fn helper() -> int {
+    42
+}
+"#;
+    assert_has(src, "CCP0209");
+}
+
+#[test]
+fn subgraph_attr_with_args_is_ccp0209() {
+    let src = r#"use comfy.nodes as n;
+
+@subgraph(name = "x")
+pub graph g() -> Latent {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    assert_has(src, "CCP0209");
+}
+
+#[test]
 fn valid_txt2img_is_clean() {
     assert_clean(VALID);
 }

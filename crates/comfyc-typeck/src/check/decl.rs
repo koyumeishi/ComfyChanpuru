@@ -118,16 +118,34 @@ impl<'a> Checker<'a> {
                     _ => false,
                 }
             }
+            /// 戻り値がノード出力 (ソケット型) を含むか (`@subgraph` の露出判定用)。
+            fn socketish_ty(ty: &Ty) -> bool {
+                match ty.unraw() {
+                    Ty::Socket(_) => true,
+                    Ty::List(inner) => socketish_ty(inner),
+                    Ty::Tuple(elems) => elems.iter().any(socketish_ty),
+                    Ty::Record(fields) => fields.iter().any(|(_, t)| socketish_ty(t)),
+                    _ => false,
+                }
+            }
             let auto_sink = match &trailing {
                 Some((typed, _)) => sinkable_ty(&typed.ty, self.schema),
                 None => false,
             };
-            if !auto_sink {
+            // `@subgraph` 宣言 (issue #33): Run 完結形を要求せず、戻り値が
+            // ノード出力 (ソケット型) なら workflow の出力として露出するため
+            // 診断しない。定数のみの戻り値では露出するものが無いため対象外。
+            let subgraph = d.attrs.iter().any(|a| a.name == "subgraph");
+            let exposes_return =
+                subgraph && matches!(&trailing, Some((typed, _)) if socketish_ty(&typed.ty));
+            if !auto_sink && !exposes_return {
                 self.diag(
                     "CCP0401",
                     d.name_span,
                     format!(
-                        "graph `{}` has no output node call (e.g. SaveImage) — call a sink node, or return an IMAGE/AUDIO value (auto-previewed)",
+                        "graph `{}` has no output node call (e.g. SaveImage) — call a sink node, \
+                         return an IMAGE/AUDIO value (auto-previewed), or mark it `@subgraph` to \
+                         expose the return value as a workflow output",
                         d.name
                     ),
                 );
@@ -155,7 +173,13 @@ impl<'a> Checker<'a> {
     pub(super) fn check_attrs(&mut self, attrs: &[Attr], target: &str) {
         for a in attrs {
             let ok = match target {
-                "decl" | "const" => a.name == "allow",
+                // `@subgraph` は graph 宣言のみ (fn / const は CCP0209)。
+                "decl" => match a.name.as_str() {
+                    "allow" => true,
+                    "subgraph" => self.current_kind == DeclKind::Graph,
+                    _ => false,
+                },
+                "const" => a.name == "allow",
                 "stmt" => {
                     matches!(
                         a.name.as_str(),
@@ -196,6 +220,15 @@ impl<'a> Checker<'a> {
                         "CCP0209",
                         a.name_span,
                         "`@no_cse` takes no arguments".to_owned(),
+                    );
+                }
+            }
+            "subgraph" => {
+                if !a.args.is_empty() {
+                    self.diag(
+                        "CCP0209",
+                        a.name_span,
+                        "`@subgraph` takes no arguments".to_owned(),
                     );
                 }
             }

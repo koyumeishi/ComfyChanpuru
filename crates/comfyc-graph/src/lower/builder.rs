@@ -31,6 +31,8 @@ pub(super) struct Builder<'a> {
     pub(super) expand_work: usize,
     /// 予算超過の診断を出したか (一度だけ出す)。
     pub(super) budget_reported: bool,
+    /// `@subgraph` 宣言の戻り値露出 (node id, slot) (issue #33)。
+    pub(super) return_outputs: Vec<(String, u32)>,
 }
 
 impl<'a> Builder<'a> {
@@ -76,6 +78,7 @@ impl<'a> Builder<'a> {
             consts: Vec::new(),
             expand_work: 0,
             budget_reported: false,
+            return_outputs: Vec::new(),
         };
         builder.init_consts();
         builder
@@ -306,7 +309,14 @@ impl<'a> Builder<'a> {
             Some(e) => Some(self.eval_expr(e, &mut env, None)),
             None => None,
         };
-        self.auto_sink_return(trailing_value);
+        // `@subgraph` 宣言 (issue #33): Run 完結形を要求せず、戻り値のノード出力を
+        // グラフの出力として露出する (Preview シンクは合成しない)。
+        let is_subgraph = decl.attrs.iter().any(|a| a.name == "subgraph");
+        if is_subgraph {
+            self.expose_subgraph_return(trailing_value);
+        } else {
+            self.auto_sink_return(trailing_value);
+        }
 
         let outputs_dedup = {
             let mut seen = HashSet::new();
@@ -318,6 +328,7 @@ impl<'a> Builder<'a> {
             params: std::mem::take(&mut self.params),
             outputs: outputs_dedup,
             variants: Vec::new(),
+            return_outputs: std::mem::take(&mut self.return_outputs),
         };
         let graph = cse(&graph, &self.no_cse);
         let (graph, removed) = prune_unreachable(&graph);
@@ -330,6 +341,50 @@ impl<'a> Builder<'a> {
             );
         }
         (graph, std::mem::take(&mut self.diags))
+    }
+
+    /// `@subgraph` 宣言の戻り値露出 (issue #33)。
+    ///
+    /// 出力ノード呼び出しが無くても Preview シンクを合成せず、戻り値を産む
+    /// ノード出力スロットをそのままグラフの出力として登録する。
+    /// 登録したノードは到達不能剪定 (CCP0402) から守られ、workflow 出力
+    /// (subgraph 化・他 workflow への差し込み) に使える。
+    fn expose_subgraph_return(&mut self, value: Option<Value>) {
+        if !self.outputs.is_empty() {
+            return;
+        }
+        let mut handles: Vec<(String, u32)> = Vec::new();
+        fn collect_handles(value: &Value, out: &mut Vec<(String, u32)>) {
+            match value {
+                Value::Handle { node, slot } => out.push((node.clone(), *slot)),
+                Value::Handles(items) => {
+                    for item in items {
+                        collect_handles(item, out);
+                    }
+                }
+                Value::Record(fields) => {
+                    for (_, v) in fields {
+                        collect_handles(v, out);
+                    }
+                }
+                Value::Tuple(items) => {
+                    for item in items {
+                        collect_handles(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = &value {
+            collect_handles(v, &mut handles);
+        }
+        let mut seen: HashSet<(String, u32)> = HashSet::new();
+        for (node, slot) in handles {
+            if seen.insert((node.clone(), slot)) {
+                self.return_outputs.push((node.clone(), slot));
+                self.outputs.push(node);
+            }
+        }
     }
 
     /// 出力ノード呼び出しが一切無く、戻り値が IMAGE/AUDIO のノード出力

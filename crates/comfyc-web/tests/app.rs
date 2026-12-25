@@ -790,6 +790,32 @@ pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
 }
 
 #[test]
+fn app_compile_subgraph_graph_emits_workflow_definitions() {
+    // issue #33: `@subgraph` 宣言 (Run 完結形でない graph) も workflow として
+    // ビルドでき、UI 形式の subgraph 定義 (definitions.subgraphs) になる。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+@subgraph
+pub graph g() -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "workflow": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let wf = &body["workflow"];
+    let sg = &wf["definitions"]["subgraphs"][0];
+    assert_eq!(sg["name"], "g", "workflow: {wf}");
+    assert_eq!(sg["outputs"][0]["type"], "IMAGE");
+    assert_eq!(wf["nodes"][0]["type"], sg["id"]);
+    app.stop();
+}
+
+#[test]
 fn app_generate_view_modes_and_docked_history() {
     let mut app = App::spawn();
     let generate = app.get("/generate");

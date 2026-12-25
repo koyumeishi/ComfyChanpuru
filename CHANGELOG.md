@@ -11,6 +11,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Subgraph workflow output (#33)**: `@subgraph` on a `pub graph` allows building
+  a non-Run-shaped (function-like) graph as a workflow. The return value's node
+  output(s) are exposed on the boundary of a UI-format `definitions.subgraphs`
+  definition (with graph parameters as `proxyWidgets`), so the result can be
+  inserted into another ComfyUI workflow as a subgraph or used to debug a function.
+- **Commentable textarea widget (#32)**: `@ui(commentable_textarea)` renders a
+  line editor in Generate where each line can be toggled active/inactive;
+  inactive lines are excluded from the value used at run time.
+
 - **Fully qualified builtin node calls (#12)**: `comfy.nodes.<Class>(...)` now works in
   addition to `use comfy.nodes as n; n.<Class>(...)` — in type checking, lowering,
   diagnostics, completion, hover and syntax highlighting. `use` still provides the

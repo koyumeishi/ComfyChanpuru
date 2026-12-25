@@ -131,7 +131,25 @@ The purpose is **being able to open it in the GUI and inspect it visually**. Ful
 | Socket inputs | Appear only in `inputs` |
 | `_meta.title` | `properties["Node name for S&R"]` |
 
-### 3.2 Pitfalls
+### 3.2 Subgraph Workflow Output (`@subgraph`, issue #33)
+
+A `graph` declared with `@subgraph` does not have to be Run-shaped (no sink node
+call / auto-preview). Its trailing expression must be a node output (or a
+list/tuple/record of them); those output handles are kept in `Graph.return_outputs`
+and emitted as a ComfyUI **subgraph definition** rather than a flat graph:
+
+- Top level has a single instance node whose `type` is the deterministic subgraph
+  id (UUID string), plus `definitions.subgraphs[0]` holding the actual nodes.
+- The subgraph's boundary output (id `-20`, `outputs[].linkIds`) is wired from
+  `return_outputs` with object-form links (`origin_id`, `origin_slot`,
+  `target_id`, `target_slot`, `type`), matching the format used by ComfyUI's
+  `definitions.subgraphs` fixtures.
+- Graph parameters become `proxyWidgets` (`["<inner node id>", "<widget name>"]`)
+  on the instance node, so the subgraph exposes them as regular widget inputs.
+- Embedded source (`Note` + `extra.comfyc.source`) lives inside the subgraph
+  definition so `comfyc extract` continues to work unchanged.
+
+### 3.3 Pitfalls
 
 - **`widgets_values` order is the `INPUT_TYPES` required-to-optional declaration order**.
   This depends on the `/object_info` JSON order. Read it with an `IndexMap` equivalent to guarantee order
@@ -148,7 +166,7 @@ The purpose is **being able to open it in the GUI and inspect it visually**. Ful
   The `.jsonc` extension is also outside the drop detection for JSON files (`\.json$`).
   Embedding is done with the structured fields in §3.3, not comments.
 
-### 3.3 Embedding the Pre-Compilation Source (`comfyc-source/1`)
+### 3.4 Embedding the Pre-Compilation Source (`comfyc-source/1`)
 
 `comfyc compile --workflow` by default embeds the full `.chanpuru` compilation source
 **twice, in places that do not affect execution** (omit with `--no-embed-source`).
