@@ -5,6 +5,7 @@
 //! - `/api/run` はモック ComfyUI (HTTP) に対してジョブ実行まで確認する
 //!   (WebSocket ハンドシェイクには応答せず切断 → ポーリングへフォールバック)
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
@@ -248,6 +249,55 @@ fn app_editor_guard_rejects_bad_host_and_cross_origin() {
         Some(400),
         "non-JSON Content-Type must be 400: {resp}"
     );
+    app.stop();
+}
+
+#[test]
+fn app_js_dollar_id_references_all_exist_in_html() {
+    // JS から $('id') で参照する要素が HTML に存在することを検証する。
+    // 要素削除時の取り残しは、editor からの handoff 等で
+    // `Cannot set properties of null (setting 'textContent')` になる。
+    fn check(js: &str, html: &str, label: &str) {
+        let html_ids: HashSet<&str> = html
+            .split("id=\"")
+            .skip(1)
+            .filter_map(|s| s.split_once('"').map(|(id, _)| id))
+            .collect();
+        let mut missing = Vec::new();
+        for needle in ["$('", "$(\""] {
+            let mut rest = js;
+            while let Some(pos) = rest.find(needle) {
+                let after = &rest[pos + needle.len()..];
+                let quote = *needle.as_bytes().last().unwrap() as char;
+                if let Some(end) = after.find(quote) {
+                    let id = &after[..end];
+                    let tail = &after[end + 1..];
+                    // 動的 id (`$('param-' + name)`) は対象外。
+                    if !tail.trim_start().starts_with('+')
+                        && !id.is_empty()
+                        && !html_ids.contains(id)
+                        && !missing.contains(&id)
+                    {
+                        missing.push(id);
+                    }
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{label}: missing element ids {missing:?}"
+        );
+    }
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    let editor = app.get("/");
+    assert_eq!(status_code(&generate), Some(200));
+    assert_eq!(status_code(&editor), Some(200));
+    check(&generate, &generate, "generate");
+    check(&editor, &editor, "editor");
     app.stop();
 }
 
@@ -889,6 +939,12 @@ fn app_generate_view_modes_and_docked_history() {
     // Generate ボタンは top bar のみ (Parameters 内の重複ボタンは削除)。
     assert!(generate.contains("id=\"topGenerateBtn\""));
     assert!(!generate.contains("id=\"generate\""));
+    // 削除した要素を参照する $+('...') が残っていないこと
+    // (editor からの handoff で null.textContent エラーになる回帰防止)。
+    let page = generate;
+    assert!(!page.contains("$('meta')"));
+    assert!(!page.contains("setRecipePanelOpen"));
+    assert!(!page.contains("id=\"recipeBanner\""));
     app.stop();
 }
 

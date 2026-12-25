@@ -801,16 +801,6 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   $('saveRecipeBtn').disabled = false;
   if (!currentRecipeLabel) currentRecipeLabel = sourceLabel;
   $('saveName').value = currentRecipeLabel;
-  const nUnused = (recipe.params || []).filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
-  const nVariants = Array.isArray(recipe.variants) ? recipe.variants.length : 0;
-  const metaDesc = (recipe.meta && recipe.meta.description) || '';
-  $('meta').textContent =
-    'recipe: ' + (recipe.meta?.name || '(unnamed)') +
-    ' / params: ' + (recipe.params || []).length +
-    (nUnused ? ' (' + nUnused + ' unused — no effect)' : '') +
-    (nVariants ? ' / graph toggles: ' + nVariants + ' variant' + (nVariants === 1 ? '' : 's') : '') +
-    ' / source: ' + sourceLabel +
-    (metaDesc ? '\n' + metaDesc : '');
   // 生成例は Recipe 由来のときだけ残す (renderRecipeExamples が後から埋める)。
   if (!String(sourceLabel).startsWith('recipe:')) clearRecipeExamples();
   if (libraryId) {
@@ -818,8 +808,6 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   }
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
-  // 読み込み直後は recipe パネルを畳んで、widget 領域を広く使う。
-  setRecipePanelOpen(false);
   status('recipe loaded (' + sourceLabel + ')');
   // フォームの描画を先に終えてからファイル候補の取得 (サーバ往復) を始める。
   setTimeout(() => { if (recipe) populateFileSelects(); }, 0);
@@ -954,11 +942,18 @@ function updateBanner(sourceLabel) {
   if (saveBtn) saveBtn.textContent = currentLibraryId ? 'Update in library' : 'Save to library';
   document.title = displayName + ' — Generate';
   const sumName = $('recipeSummaryName');
-  if (sumName) sumName.textContent = '✓ ' + displayName;
+  if (sumName) {
+    sumName.textContent = '✓ ' + displayName;
+    const desc = (recipe && recipe.meta && recipe.meta.description) || '';
+    sumName.title = desc || displayName;
+  }
   const sumMeta = $('recipeSummaryMeta');
   if (sumMeta) {
+    const params = (recipe && recipe.params) || [];
+    const nUnused = params.filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
     const nVariants = Array.isArray(recipe.variants) ? recipe.variants.length : 0;
-    sumMeta.textContent = sourceLabel + ((recipe.params || []).length ? ' · ' + recipe.params.length + ' params' : '')
+    sumMeta.textContent = sourceLabel + (params.length ? ' · ' + params.length + ' params' : '')
+      + (nUnused ? ' · ' + nUnused + ' unused' : '')
       + (nVariants ? ' · ' + nVariants + ' variants' : '');
   }
 }
