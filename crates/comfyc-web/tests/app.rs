@@ -466,10 +466,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/combo-options",
         "refreshComboOptions",
         "presetSelect",
-        // recipe 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
+        // sidebar の recipe 一覧 / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
-        "id=\"recipeBanner\"",
-        "recipeTopCard",
+        "id=\"recipeSidebar\"",
+        "class=\"sbGroup\"",
         "genMain",
         "id=\"historyToggle\"",
         "id=\"historyPane\"",
@@ -512,11 +512,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "hasAnyPaths",
         "graph toggle",
         "recipe.variants",
-        // recipe パネルの折りたたみ (読み込み後は畳んで widget 領域を空ける)
-        "id=\"recipePanel\"",
+        // sidebar に recipe 名と整理されたセクションを表示 (上部バナーは廃止: #36)
         "id=\"recipeSummaryName\"",
-        "setRecipePanelOpen",
-        "initRecipePanel",
+        "class=\"sbGroup\"",
         // 入力/出力ペインの境界ドラッグ (localStorage に幅を保存)
         "id=\"splitHandle\"",
         "initSplitHandle",
@@ -857,17 +855,29 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"topHistoryToggle\"",
         "id=\"viewModeSelect\"",
         "function setViewMode(mode)",
-        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr; }",
+        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr !important; }",
+        "document.body.classList.contains('viewInputs') || document.body.classList.contains('viewOutputs')",
         ".histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical;",
         "for (const id of ['historyToggle', 'topHistoryToggle'])",
-        // 保存 UI は sidebar へ、recipe 詳細は折りたたみ
-        "#recipeSidebar .bannerSave",
-        "class=\"recipeInfoDetails\"",
-        "recipeInfoSummary",
+        // 上部 recipe バナーを廃し、sidebar を折りたたみセクションで整頓 (issue #36 コメント)
+        "class=\"sbGroup\"",
+        "id=\"recipeSummaryName\"",
+        ".topbar { display: flex; justify-content: space-between; align-items: center; gap: .3rem .6rem; flex-wrap: nowrap;",
     ] {
         assert!(
             generate.contains(needle),
             "generate UI improvement must be present ({needle})"
+        );
+    }
+    for removed in [
+        "id=\"recipePanel\"",
+        "id=\"recipeBanner\"",
+        "id=\"bannerSource\"",
+        "initRecipePanel",
+    ] {
+        assert!(
+            !generate.contains(removed),
+            "obsolete banner bar must be removed ({removed})"
         );
     }
     app.stop();

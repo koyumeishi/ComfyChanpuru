@@ -825,26 +825,6 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   setTimeout(() => { if (recipe) populateFileSelects(); }, 0);
 }
 
-// recipe パネルの折りたたみ (上部領域を widget のために空ける)。
-// 折りたたみ時はサマリ行だけが見え、recipe 名と meta がそこに表示される。
-const RECIPE_PANEL_KEY = 'comfyc-generate-recipe-panel';
-function setRecipePanelOpen(open) {
-  const panel = $('recipePanel');
-  if (!panel) return;
-  panel.open = !!open;
-  try { localStorage.setItem(RECIPE_PANEL_KEY, open ? 'open' : 'closed'); } catch (e) {}
-}
-function initRecipePanel() {
-  const panel = $('recipePanel');
-  if (!panel) return;
-  panel.addEventListener('toggle', () => {
-    try { localStorage.setItem(RECIPE_PANEL_KEY, panel.open ? 'open' : 'closed'); } catch (e) {}
-  });
-  let pref = null;
-  try { pref = localStorage.getItem(RECIPE_PANEL_KEY); } catch (e) {}
-  if (pref === 'closed') panel.open = false;
-}
-
 // ---------- recipe sidebar (foldable) ----------
 const SIDEBAR_KEY = 'comfyc-generate-sidebar';
 const ICON_PANEL_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m14 9 3 3-3 3"/></svg><span>Recipes</span>';
@@ -880,8 +860,12 @@ function applySplit(px) {
   const main = $('genMain');
   const handle = $('splitHandle');
   if (!main) return;
-  // モバイル幅では1カラムに戻す (inline style がメディアクエリを上書きしないように)。
-  if (window.innerWidth <= 980) { main.style.gridTemplateColumns = ''; return; }
+  // モバイル幅 / 入力のみ・出力のみモードでは1カラムに戻す
+  // (inline style が CSS の表示モード指定を上書きしないように: issue #36)。
+  if (window.innerWidth <= 980 || document.body.classList.contains('viewInputs') || document.body.classList.contains('viewOutputs')) {
+    main.style.gridTemplateColumns = '';
+    return;
+  }
   if (px === null || px === undefined) {
     main.style.gridTemplateColumns = '';
     if (handle) handle.removeAttribute('aria-valuenow');
@@ -962,34 +946,12 @@ function initViewMode() {
   $('viewModeSelect').addEventListener('change', (e) => setViewMode(e.target.value));
 }
 
-// 現在の recipe をバナーに大きく表示する (どの recipe が入っているか一目で分かるように)
+// 現在の recipe 名を sidebar 上部とタブタイトルにだけ表示する
+// (editor 転送用の上部バナーは不要 — issue #36 コメント)。
 function updateBanner(sourceLabel) {
-  const banner = $('recipeBanner');
-  const displayName = currentRecipeLabel || (recipe.meta && recipe.meta.name) || '(unnamed recipe)';
-  banner.classList.remove('empty');
-  banner.classList.add('loaded');
-  $('bannerName').textContent = '✓ ' + displayName;
-  const chip = $('bannerSource');
-  chip.textContent = sourceLabel;
-  chip.className = 'srcChip';
-  const note = $('bannerNote');
-  if (sourceLabel === 'editor') {
-    chip.classList.add('src-editor');
-    banner.classList.add('fresh');
-    note.textContent = 'Received from the Editor.';
-  } else if (sourceLabel.startsWith('library')) {
-    chip.classList.add('src-library');
-    banner.classList.remove('fresh');
-    note.textContent = 'Library recipe. Values are remembered.';
-  } else if (sourceLabel.startsWith('recipe:')) {
-    chip.classList.add('src-recipe');
-    banner.classList.remove('fresh');
-    note.textContent = 'Recipe tree. Click an example below to apply its values.';
-  } else {
-    banner.classList.remove('fresh');
-    note.textContent = 'Loaded from ' + sourceLabel + '.';
-  }
-  $('saveRecipeBtn').textContent = currentLibraryId ? 'Update in library' : 'Save to library';
+  const displayName = currentRecipeLabel || (recipe && recipe.meta && recipe.meta.name) || '(unnamed recipe)';
+  const saveBtn = $('saveRecipeBtn');
+  if (saveBtn) saveBtn.textContent = currentLibraryId ? 'Update in library' : 'Save to library';
   document.title = displayName + ' — Generate';
   const sumName = $('recipeSummaryName');
   if (sumName) sumName.textContent = '✓ ' + displayName;
@@ -1177,12 +1139,7 @@ $('saveRecipeBtn').addEventListener('click', async () => {
     currentRecipeLabel = data.name || currentRecipeLabel;
     await loadLibrary(data.id);
     $('saveRecipeBtn').textContent = 'Update in library';
-    $('bannerName').textContent = '✓ ' + currentRecipeLabel;
-    const chip = $('bannerSource');
-    chip.textContent = 'library: ' + currentRecipeLabel;
-    chip.className = 'srcChip src-library';
-    $('recipeBanner').classList.remove('fresh');
-    $('bannerNote').textContent = 'Saved to the sidebar library.';
+    updateBanner('library: ' + currentRecipeLabel);
     $('deleteRecipeBtn').disabled = false;
     storeValues(collectRawValues());
     status('saved to library: ' + (data.name || data.id));
@@ -4031,7 +3988,6 @@ document.addEventListener('keydown', (e) => {
   applyUiLang();
   const langSel = document.getElementById('uiLangSelect');
   if (langSel) langSel.addEventListener('change', () => applyUiLang(langSel.value));
-  initRecipePanel();
   initSidebar();
   initSplitHandle();
   initViewMode();
