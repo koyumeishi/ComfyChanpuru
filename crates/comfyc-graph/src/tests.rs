@@ -16,6 +16,7 @@ fn topological_order_puts_dependencies_first() {
         params: Vec::new(),
         outputs: vec!["pos".into()],
         variants: Vec::new(),
+        return_outputs: Vec::new(),
     };
     let order = topological_order(&graph).expect("acyclic");
     assert_eq!(order, vec![1, 0]);
@@ -367,6 +368,7 @@ fn detects_cycle() {
         params: Vec::new(),
         outputs: vec!["a".into()],
         variants: Vec::new(),
+        return_outputs: Vec::new(),
     };
     assert!(topological_order(&graph).is_err());
 }

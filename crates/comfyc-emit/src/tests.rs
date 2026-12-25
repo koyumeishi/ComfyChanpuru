@@ -48,9 +48,11 @@ fn txt2img_graph() -> Graph {
             widget: None,
             format: None,
             custom_widget: None,
+            step: None,
         }],
         outputs: vec!["txt2img/ksampler#0".into()],
         variants: vec![],
+        return_outputs: vec![],
     }
 }
 
@@ -87,6 +89,7 @@ fn wraps_list_const_with_value_key() {
         params: Vec::new(),
         outputs: vec!["n".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let prompt = to_prompt_json(&graph).expect("emit");
     assert_eq!(
@@ -117,9 +120,11 @@ fn param_uses_declared_default() {
             widget: None,
             format: None,
             custom_widget: None,
+            step: None,
         }],
         outputs: vec!["n".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let prompt = to_prompt_json(&graph).expect("emit");
     assert_eq!(prompt["n"]["inputs"]["text"], "hello");
@@ -219,6 +224,7 @@ fn workflow_graph() -> Graph {
         params: Vec::new(),
         outputs: vec!["txt2img/save#0".into()],
         variants: vec![],
+        return_outputs: vec![],
     }
 }
 
@@ -283,6 +289,116 @@ fn workflow_links_and_outputs_are_consistent() {
 }
 
 #[test]
+fn workflow_subgraph_return_outputs_wrap_in_definitions() {
+    // `@subgraph` 宣言 (issue #33): return_outputs を持つ graph は UI 形式の
+    // subgraph 定義 (definitions.subgraphs) として出力され、境界 outputNode
+    // (-20) に戻り値が接続される。param は proxyWidgets として露出する。
+    let schema = workflow_fixture_schema();
+    let link = |node: &str, slot: u32| InputValue::Link {
+        node: node.into(),
+        slot,
+    };
+    let graph = Graph {
+        nodes: vec![
+            Node::new("g/ckpt#0", "CheckpointLoaderSimple").with_input(
+                "ckpt_name",
+                InputValue::Const(C::Str("v1-5-pruned-emaonly.safetensors".into())),
+            ),
+            Node::new("g/ksampler#0", "KSampler")
+                .with_input(
+                    "seed",
+                    InputValue::Param {
+                        index: 0,
+                        format: None,
+                    },
+                )
+                .with_input("steps", InputValue::Const(C::Int(20)))
+                .with_input("model", link("g/ckpt#0", 0)),
+        ],
+        params: vec![Param {
+            index: 0,
+            name: "seed".into(),
+            ty: "seed".into(),
+            default: Some(C::Int(42)),
+            min: None,
+            max: None,
+            max_exclusive: false,
+            element_ty: None,
+            widget: None,
+            format: None,
+            custom_widget: None,
+            step: None,
+        }],
+        outputs: vec!["g/ksampler#0".into()],
+        variants: vec![],
+        return_outputs: vec![("g/ksampler#0".into(), 0)],
+    };
+    let embed = SourceEmbed {
+        text: "pub graph g() {}",
+        filename: "g.chanpuru",
+        graph: "g",
+        modules: &[],
+    };
+    let workflow = to_workflow_json_with_source(&graph, &schema, Some(embed)).expect("emit");
+
+    // 外側は subgraph instance 1 ノードだけ。
+    assert_eq!(workflow["last_node_id"], 1);
+    assert_eq!(
+        workflow["nodes"].as_array().expect("nodes").len(),
+        1,
+        "nodes: {}",
+        workflow["nodes"]
+    );
+    let instance = &workflow["nodes"][0];
+    let sg = &workflow["definitions"]["subgraphs"][0];
+    assert_eq!(instance["type"], sg["id"], "instance type is subgraph id");
+    assert_eq!(sg["name"], "g");
+    assert_eq!(instance["title"], "g");
+
+    // 境界出力: KSampler の LATENT (slot 0) が outputNode (-20) に接続される。
+    assert_eq!(sg["outputs"][0]["type"], "LATENT");
+    assert_eq!(sg["outputs"][0]["label"], "g/ksampler#0");
+    let boundary = sg["links"]
+        .as_array()
+        .expect("links")
+        .iter()
+        .find(|l| l["target_id"] == json!(-20))
+        .expect("boundary link to outputNode");
+    assert_eq!(boundary["origin_id"], 2, "ksampler int id");
+    assert_eq!(boundary["origin_slot"], 0);
+    assert_eq!(boundary["type"], "LATENT");
+    assert_eq!(instance["outputs"][0]["type"], "LATENT");
+
+    // 内部リンクはオブジェクト形式。
+    let inner = sg["links"]
+        .as_array()
+        .expect("links")
+        .iter()
+        .find(|l| l["target_id"] == json!(2) && l["origin_id"] == json!(1))
+        .expect("model link");
+    assert_eq!(inner["type"], "MODEL");
+
+    // param (seed) は proxyWidgets として外側に入力露出される。
+    assert_eq!(
+        instance["properties"]["proxyWidgets"],
+        json!([["2", "seed"]])
+    );
+    assert_eq!(instance["inputs"][0]["type"], "INT");
+    assert_eq!(instance["inputs"][0]["label"], "seed");
+
+    // 同梱ソース (Note) は subgraph 内ノードに入る。
+    assert_eq!(sg["state"]["lastNodeId"], 3, "ckpt+ksampler+Note");
+    assert!(
+        sg["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .any(|n| n["type"] == "Note"),
+        "source Note node must be inside the subgraph"
+    );
+}
+
+#[test]
 fn workflow_autogrow_expanded_link_does_not_panic() {
     // autogrow 展開名 (`images.image0`) へのリンクで panic せず emit できること。
     let schema = workflow_fixture_schema();
@@ -309,6 +425,7 @@ fn workflow_autogrow_expanded_link_does_not_panic() {
         params: Vec::new(),
         outputs: vec!["g/save#0".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let workflow = to_workflow_json(&graph, &schema).expect("emit autogrow workflow");
     let glsl = find_node(&workflow, "GLSLShader");
@@ -329,6 +446,7 @@ fn workflow_rejects_unknown_class_and_input() {
         params: Vec::new(),
         outputs: vec!["n".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     assert!(matches!(
         to_workflow_json(&bad_class, &schema),
@@ -342,6 +460,7 @@ fn workflow_rejects_unknown_class_and_input() {
         params: Vec::new(),
         outputs: vec!["n".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     assert!(matches!(
         to_workflow_json(&bad_input, &schema),
@@ -366,6 +485,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -392,6 +512,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     ksampler.inputs.insert(
         "sampler_name".into(),
@@ -478,6 +599,7 @@ fn recipe_emits_toggle_variants_and_marks_param() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let mut variant_graph = graph.clone();
     {
@@ -555,6 +677,7 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -628,6 +751,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 widget: None,
                 format: None,
                 custom_widget: None,
+                step: None,
             },
             Param {
                 index: 1,
@@ -641,10 +765,12 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 widget: None,
                 format: None,
                 custom_widget: None,
+                step: None,
             },
         ],
         outputs: vec!["g/shader#0".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
     let params = recipe["params"].as_array().expect("params");
@@ -680,6 +806,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
     graph.params.push(Param {
@@ -694,6 +821,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -733,6 +861,47 @@ fn recipe_merges_widget_and_declared_ranges() {
     assert_eq!(cfg["type"]["max"], json!(20.0));
     assert_eq!(cfg["type"]["max_exclusive"], json!(true));
     assert_eq!(cfg["type"]["step"], json!(0.1));
+}
+
+#[test]
+fn recipe_param_step_hint_overrides_widget_step() {
+    // issue #38: `@ui(step = ...)` が widget 側の step より優先される。
+    let schema = workflow_fixture_schema();
+    let mut graph = txt2img_graph();
+    graph.params.push(Param {
+        index: 0,
+        name: "cfg".into(),
+        ty: "float".into(),
+        default: Some(C::Float(8.0)),
+        min: None,
+        max: None,
+        max_exclusive: false,
+        element_ty: None,
+        widget: None,
+        format: None,
+        custom_widget: None,
+        step: Some(0.5),
+    });
+    let ksampler = graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.class == "KSampler")
+        .expect("KSampler node");
+    ksampler.inputs.insert(
+        "cfg".into(),
+        InputValue::Param {
+            index: 0,
+            format: None,
+        },
+    );
+    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+    let cfg = recipe["params"]
+        .as_array()
+        .expect("params")
+        .iter()
+        .find(|p| p["name"] == "cfg")
+        .expect("cfg");
+    assert_eq!(cfg["type"]["step"], json!(0.5), "param: {cfg}");
 }
 
 const SAMPLE_SOURCE: &str = r#"use comfy.nodes as n;
@@ -997,6 +1166,7 @@ fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     }
 }
 
@@ -1081,6 +1251,7 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
         ],
         outputs: vec!["g/enum".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
     let by_name = |n: &str| {
@@ -1144,6 +1315,7 @@ fn prompt_with_schema_converts_bool_param_to_on_off_string() {
         params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
         outputs: vec!["g/enum".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let with = to_prompt_json_with_schema(&graph, Some(&schema)).expect("prompt");
     assert_eq!(with["g/enum"]["inputs"]["enable_preview"], "enable");
@@ -1178,6 +1350,7 @@ fn workflow_widgets_values_keep_bool_enum_and_color_forms() {
         ],
         outputs: vec!["g/enum".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let workflow = to_workflow_json(&graph, &schema).expect("workflow");
     let enum_node = find_node(&workflow, "BoolEnumNode");
@@ -1227,6 +1400,7 @@ fn explicit_widget_kind_overrides_inference() {
         params: vec![bg, count, pal],
         outputs: vec!["g/list".into()],
         variants: vec![],
+        return_outputs: vec![],
     };
     let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
     let by_name = |n: &str| {
@@ -1254,13 +1428,15 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     let schema = widget_fixture_schema();
     let mut note = widget_param(0, "note", "str", Some(C::Str("hi".into())));
     note.widget = Some("textarea".into());
-    let mut sel = widget_param(1, "sel", "DynamicEnum", Some(C::Str("euler".into())));
+    let mut lines = widget_param(1, "lines", "str", Some(C::Str("a\nb".into())));
+    lines.widget = Some("commentable_textarea".into());
+    let mut sel = widget_param(2, "sel", "DynamicEnum", Some(C::Str("euler".into())));
     sel.widget = Some("radio".into());
-    let mut tags = widget_param(2, "tags", "list", Some(C::List(vec![C::Str("a".into())])));
+    let mut tags = widget_param(3, "tags", "list", Some(C::List(vec![C::Str("a".into())])));
     tags.element_ty = Some("str".into());
     tags.widget = Some("tags".into());
     let mut curve = widget_param(
-        3,
+        4,
         "curve",
         "list",
         Some(C::List(vec![C::Float(0.0), C::Float(1.0)])),
@@ -1273,9 +1449,10 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     });
     let graph = Graph {
         nodes: vec![],
-        params: vec![note, sel, tags, curve],
+        params: vec![note, lines, sel, tags, curve],
         outputs: vec![],
         variants: vec![],
+        return_outputs: vec![],
     };
     let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
     let by_name = |n: &str| {
@@ -1289,6 +1466,9 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     };
     assert_eq!(by_name("note")["type"]["widget"], "textarea");
     assert_eq!(by_name("note")["type"]["multiline"], true);
+    assert_eq!(by_name("lines")["type"]["widget"], "commentable_textarea");
+    assert_eq!(by_name("lines")["type"]["multiline"], true);
+    assert_eq!(by_name("lines")["type"]["kind"], "str");
     assert_eq!(by_name("sel")["type"]["widget"], "radio");
     assert_eq!(by_name("tags")["type"]["widget"], "tags");
     assert_eq!(by_name("tags")["type"]["kind"], "list");

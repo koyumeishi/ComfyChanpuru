@@ -5,6 +5,7 @@
 //! - `/api/run` はモック ComfyUI (HTTP) に対してジョブ実行まで確認する
 //!   (WebSocket ハンドシェイクには応答せず切断 → ポーリングへフォールバック)
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
@@ -252,6 +253,55 @@ fn app_editor_guard_rejects_bad_host_and_cross_origin() {
 }
 
 #[test]
+fn app_js_dollar_id_references_all_exist_in_html() {
+    // JS から $('id') で参照する要素が HTML に存在することを検証する。
+    // 要素削除時の取り残しは、editor からの handoff 等で
+    // `Cannot set properties of null (setting 'textContent')` になる。
+    fn check(js: &str, html: &str, label: &str) {
+        let html_ids: HashSet<&str> = html
+            .split("id=\"")
+            .skip(1)
+            .filter_map(|s| s.split_once('"').map(|(id, _)| id))
+            .collect();
+        let mut missing = Vec::new();
+        for needle in ["$('", "$(\""] {
+            let mut rest = js;
+            while let Some(pos) = rest.find(needle) {
+                let after = &rest[pos + needle.len()..];
+                let quote = *needle.as_bytes().last().unwrap() as char;
+                if let Some(end) = after.find(quote) {
+                    let id = &after[..end];
+                    let tail = &after[end + 1..];
+                    // 動的 id (`$('param-' + name)`) は対象外。
+                    if !tail.trim_start().starts_with('+')
+                        && !id.is_empty()
+                        && !html_ids.contains(id)
+                        && !missing.contains(&id)
+                    {
+                        missing.push(id);
+                    }
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{label}: missing element ids {missing:?}"
+        );
+    }
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    let editor = app.get("/");
+    assert_eq!(status_code(&generate), Some(200));
+    assert_eq!(status_code(&editor), Some(200));
+    check(&generate, &generate, "generate");
+    check(&editor, &editor, "editor");
+    app.stop();
+}
+
+#[test]
 fn app_serves_editor_generate_and_patch_endpoint() {
     let mut app = App::spawn();
 
@@ -329,20 +379,25 @@ fn app_serves_editor_generate_and_patch_endpoint() {
             "editor node detail must be closable ({needle}): {editor}"
         );
     }
-    // issue #15: 選択中ノードの input widget / hint をサイドバーに一覧表示する。
-    for needle in [
+    // widget 一覧セクションは不要になったため削除 (ユーザー要望)。
+    for absent in [
         "id=\"widgetHints\"",
         "id=\"widgetHintList\"",
         "function renderWidgetHints",
-        "widgetHintsTitle",
-        "control_after_generate",
-        "inp.boolMap",
+        "id=\"graphParamHints\"",
+        "id=\"graphParamHintList\"",
+        "function renderGraphParamHints",
     ] {
         assert!(
-            editor.contains(needle),
-            "editor sidebar must list input widget hints ({needle}): {editor}"
+            !editor.contains(absent),
+            "obsolete editor hint section must be removed ({absent})"
         );
     }
+    // ノード詳細には widget の型・既定値・選択肢が残る。
+    assert!(
+        editor.contains("if (inp.kind === 'widget')"),
+        "node details must still describe widget inputs"
+    );
     // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・主導線は
     // Build & Open in Generate・Run は Secondary・Bottom Panel・Backend は
     // Settings。接続死活は定期ポーリングで Status Bar に反映する。
@@ -466,10 +521,10 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/combo-options",
         "refreshComboOptions",
         "presetSelect",
-        // recipe 一括り (上段フル幅) / 履歴オーバーレイ / Last output / 複数画像入力 /
+        // sidebar の recipe 一覧 / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
-        "id=\"recipeBanner\"",
-        "recipeTopCard",
+        "id=\"recipeSidebar\"",
+        "class=\"sbGroup\"",
         "genMain",
         "id=\"historyToggle\"",
         "id=\"historyPane\"",
@@ -512,11 +567,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "hasAnyPaths",
         "graph toggle",
         "recipe.variants",
-        // recipe パネルの折りたたみ (読み込み後は畳んで widget 領域を空ける)
-        "id=\"recipePanel\"",
+        // sidebar に recipe 名と整理されたセクションを表示 (上部バナーは廃止: #36)
         "id=\"recipeSummaryName\"",
-        "setRecipePanelOpen",
-        "initRecipePanel",
+        "class=\"sbGroup\"",
         // 入力/出力ペインの境界ドラッグ (localStorage に幅を保存)
         "id=\"splitHandle\"",
         "initSplitHandle",
@@ -661,8 +714,9 @@ fn app_generate_enqueues_while_running_fifo() {
         "genEnqueueCount",
         "genQueued",
         "genQueueCancel",
-        "btn.disabled = !recipe || batchRunning", // 実行中でもクリックして enqueue できる
-        "&& e.key === 'Enter' && !batchRunning",  // 実行中でも Ctrl+Enter で enqueue できる
+        "top.disabled = !recipe || batchRunning", // 実行中でもクリックして enqueue できる
+        "$('topGenerateBtn').addEventListener('click', generate);",
+        "&& e.key === 'Enter' && !batchRunning", // 実行中でも Ctrl+Enter で enqueue できる
     ] {
         assert!(
             generate.contains(needle),
@@ -678,17 +732,32 @@ fn app_generate_status_scrollable_and_header_stable() {
     let generate = app.get("/generate");
     assert_eq!(status_code(&generate), Some(200));
 
-    // issue #7: 長いエラーがヘッダを押しつぶさず、ボックス内でスクロールできる。
+    // 大きな常時 status ボックスを廃し、下部 diagnostics bar に折りたたみ式ログを置く。
     for needle in [
-        "height: 4.2em; overflow-y: auto",
-        "overflow-wrap: anywhere",
-        "#status.statusError",
-        "el.classList.toggle('statusError'",
-        "el.title = el.textContent.length > 120 ? el.textContent : ''",
+        "id=\"genDiagBar\"",
+        "id=\"genDiagToggle\"",
+        "id=\"genDiagPeek\"",
+        "id=\"genDiagLog\"",
+        "function setGenDiagOpen(open)",
+        "function renderGenDiagLog()",
+        "function initGenDiag()",
+        "max-height: min(30vh, 280px); overflow-y: auto",
+        "overflow-wrap: anywhere; word-break: break-word;",
+        "if (isError) setGenDiagOpen(true);",
     ] {
         assert!(
             generate.contains(needle),
-            "generate must keep long errors scrollable ({needle})"
+            "generate diagnostics bar must be present ({needle})"
+        );
+    }
+    for absent in [
+        "id=\"status\"",
+        "#status.statusError",
+        "recipe received from the editor — Save to library to keep it",
+    ] {
+        assert!(
+            !generate.contains(absent),
+            "obsolete large status area must be removed ({absent})"
         );
     }
     // issue #27: enqueue / progress / status の変化で下の input widget が上下しない。
@@ -696,7 +765,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "wrap.classList.toggle('active', !!show)",
         "#progressWrap.active { visibility: visible; }",
         "#progressPct:empty { visibility: hidden; }",
-        ".paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem",
+        ".paramHead #resetParamsBtn { min-width: 10rem; flex: none; }",
         "position: absolute; top: 100%; right: .7rem; z-index: 20",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
@@ -734,6 +803,119 @@ fn app_generate_status_scrollable_and_header_stable() {
 }
 
 #[test]
+fn app_generate_commentable_textarea_widget() {
+    // issue #32: @ui(commentable_textarea) — 行単位で active / inactive を切替できる
+    // text editor widget。inactive 行は run の値から除去される。
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    for needle in [
+        "function buildCommentableTextarea(p, hiddenEl)",
+        "buildCommentableTextarea(p, input)",
+        "ty.widget === 'commentable_textarea'",
+        ".commentableTextarea { margin-top: .35rem; }",
+        ".commentLine.inactive .commentLineText",
+        "lines.filter(l => l.active).map(l => l.text).join('\\n')",
+        "commentLineAdd",
+        "host._syncCommentable",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate commentable textarea widget must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_compile_emits_commentable_textarea_widget_kind() {
+    // issue #32: recipe descriptor は widget: "commentable_textarea" を通す。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    n.SaveImage(images = img.image, filename_prefix = "c");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let params = body["recipe"]["params"].as_array().expect("params");
+    let prompt = params
+        .iter()
+        .find(|p| p["name"] == "prompt")
+        .expect("prompt param");
+    assert_eq!(
+        prompt["type"]["widget"], "commentable_textarea",
+        "descriptor widget kind: {prompt}"
+    );
+    assert_eq!(prompt["type"]["multiline"], true, "multiline: {prompt}");
+    assert_eq!(prompt["type"]["kind"], "str", "kind: {prompt}");
+    app.stop();
+}
+
+#[test]
+fn app_compile_emits_ui_step_hint_and_generate_uses_it() {
+    // issue #38: `@ui(step = ...)` が recipe descriptor に出て generate が使う。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g(@ui(slider, step = 8) count: int<1..=100> = 20) -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    n.SaveImage(images = img.image, filename_prefix = "c");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let params = body["recipe"]["params"].as_array().expect("params");
+    let count = params
+        .iter()
+        .find(|p| p["name"] == "count")
+        .expect("count param");
+    assert_eq!(count["type"]["step"], 8.0, "descriptor step: {count}");
+    assert_eq!(count["type"]["min"], 1);
+    assert_eq!(count["type"]["max"], 100);
+    let generate = app.get("/generate");
+    let js = generate.contains("input.step = (typeof ty.step === 'number' && ty.step > 0)");
+    assert!(js, "generate must prefer descriptor step for number inputs");
+    app.stop();
+}
+
+#[test]
+fn app_compile_subgraph_graph_emits_workflow_definitions() {
+    // issue #33: `@subgraph` 宣言 (Run 完結形でない graph) も workflow として
+    // ビルドでき、UI 形式の subgraph 定義 (definitions.subgraphs) になる。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+@subgraph
+pub graph g() -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "workflow": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let wf = &body["workflow"];
+    let sg = &wf["definitions"]["subgraphs"][0];
+    assert_eq!(sg["name"], "g", "workflow: {wf}");
+    assert_eq!(sg["outputs"][0]["type"], "IMAGE");
+    assert_eq!(wf["nodes"][0]["type"], sg["id"]);
+    app.stop();
+}
+
+#[test]
 fn app_generate_view_modes_and_docked_history() {
     let mut app = App::spawn();
     let generate = app.get("/generate");
@@ -744,19 +926,40 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"topHistoryToggle\"",
         "id=\"viewModeSelect\"",
         "function setViewMode(mode)",
-        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr; }",
+        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr !important; }",
+        "document.body.classList.contains('viewInputs') || document.body.classList.contains('viewOutputs')",
         ".histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical;",
         "for (const id of ['historyToggle', 'topHistoryToggle'])",
-        // 保存 UI は sidebar へ、recipe 詳細は折りたたみ
-        "#recipeSidebar .bannerSave",
-        "class=\"recipeInfoDetails\"",
-        "recipeInfoSummary",
+        // 上部 recipe バナーを廃し、sidebar を折りたたみセクションで整頓 (issue #36 コメント)
+        "class=\"sbGroup\"",
+        "id=\"recipeSummaryName\"",
+        ".topbar { display: flex; justify-content: space-between; align-items: center; gap: .3rem .6rem; flex-wrap: nowrap;",
     ] {
         assert!(
             generate.contains(needle),
             "generate UI improvement must be present ({needle})"
         );
     }
+    for removed in [
+        "id=\"recipePanel\"",
+        "id=\"recipeBanner\"",
+        "id=\"bannerSource\"",
+        "initRecipePanel",
+    ] {
+        assert!(
+            !generate.contains(removed),
+            "obsolete banner bar must be removed ({removed})"
+        );
+    }
+    // Generate ボタンは top bar のみ (Parameters 内の重複ボタンは削除)。
+    assert!(generate.contains("id=\"topGenerateBtn\""));
+    assert!(!generate.contains("id=\"generate\""));
+    // 削除した要素を参照する $+('...') が残っていないこと
+    // (editor からの handoff で null.textContent エラーになる回帰防止)。
+    let page = generate;
+    assert!(!page.contains("$('meta')"));
+    assert!(!page.contains("setRecipePanelOpen"));
+    assert!(!page.contains("id=\"recipeBanner\""));
     app.stop();
 }
 
@@ -832,14 +1035,17 @@ fn app_editor_run_session_history() {
             "editor result enlargement must be present ({needle})"
         );
     }
-    // issue #15, #29: graph 引数の input widget 一覧 / node description 折りたたみ / socket 除外
+    // node description 折りたたみ + issue #15: primitive / @ui / custom widget リファレンス
     for needle in [
-        "id=\"graphParamHints\"",
-        "id=\"graphParamHintList\"",
-        "function renderGraphParamHints(recipe)",
-        "renderGraphParamHints(data.recipe);",
         "sum.textContent = t('nodeDescription')",
-        "for (const inp of widgets.slice(0, 40))",
+        "data-libmode=\"widgets\"",
+        "libModeWidgets: 'Widgets'",
+        "const WIDGET_REFERENCE = [",
+        "function renderWidgetReference(query)",
+        "function selectWidgetRef(name)",
+        "@ui(commentable_textarea)",
+        "@ui(custom, plugin = \"<id>\", ...)",
+        "widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters'",
     ] {
         assert!(
             editor.contains(needle),

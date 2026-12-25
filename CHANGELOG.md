@@ -11,6 +11,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate diagnostics bar**: replaced the large always-visible `#status` box in Parameters with a slim collapsible bottom diagnostics bar (latest message in one line; click to expand a scrollable log with Clear/Close). Errors auto-expand the bar and show an error badge. Removed the redundant "recipe received from the editor" status message.
+
+- **UI cleanup**: removed the Editor's `Input widgets / hints` and `Graph input widgets (recipe params)` sidebar sections (the `Widgets` reference mode in API Reference remains), and removed the duplicate `▶ Generate` button from Generate's Parameters header (the top-bar button is now the only Generate control).
+
+- **Editor widget reference (#15)**: the API Reference sidebar now has a `Widgets`
+  mode listing primitive parameter types, `@ui(...)` widget kinds (including custom
+  widget plugins and `@subgraph`) with signatures and descriptions before any graph
+  argument uses them. Search filters the list, click shows details, double-click
+  inserts the syntax at the cursor.
+
+- **Subgraph workflow output (#33)**: `@subgraph` on a `pub graph` allows building
+  a non-Run-shaped (function-like) graph as a workflow. The return value's node
+  output(s) are exposed on the boundary of a UI-format `definitions.subgraphs`
+  definition (with graph parameters as `proxyWidgets`), so the result can be
+  inserted into another ComfyUI workflow as a subgraph or used to debug a function.
+- **Explicit parameter `step` (#38)**: `@ui(<kind>, step = 0.1)` (or `step = 8`)
+  lets `int` / `float` graph parameters specify the number field / slider step,
+  overriding the schema step of the connected widget.
+- **Commentable textarea widget (#32)**: `@ui(commentable_textarea)` renders a
+  line editor in Generate where each line can be toggled active/inactive;
+  inactive lines are excluded from the value used at run time.
+
 - **Fully qualified builtin node calls (#12)**: `comfy.nodes.<Class>(...)` now works in
   addition to `use comfy.nodes as n; n.<Class>(...)` — in type checking, lowering,
   diagnostics, completion, hover and syntax highlighting. `use` still provides the

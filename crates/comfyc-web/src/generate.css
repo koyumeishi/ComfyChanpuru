@@ -27,18 +27,31 @@
   button, input, select, textarea { font-family: inherit; }
   h1 { font-size: 1.25rem; margin: .2rem 0 0; }
   h2 { font-size: 1rem; margin: 0 0 .5rem; }
-  /* 上部は一行: [☰ Recipes] ブランド タイトル Editorリンク ... ComfyUI URL (幅が足りない時だけ折れる) */
-  .topbar { display: flex; justify-content: space-between; align-items: center; gap: .35rem 1rem; flex-wrap: wrap; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 6px; padding: .45rem .7rem; }
-  .brandMark { width: 11px; height: 11px; flex: none; transform: rotate(45deg); background: var(--accent); border-radius: 2px; }
-  .topbarLeft { display: flex; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; min-width: 0; }
-  .topbarLeft h1 { margin: 0; font-size: 1.05rem; font-weight: 600; letter-spacing: .01em; }
-  .topbarLeft nav { font-size: .85rem; margin-top: 0; white-space: nowrap; }
+  /* 上部は常に1行のコンパクトなバー (issue #36 コメント: 縦に間延びしないように) */
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: .3rem .6rem; flex-wrap: nowrap; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 6px; padding: .28rem .55rem; min-height: 38px; overflow-x: auto; }
+  .brandMark { width: 10px; height: 10px; flex: none; transform: rotate(45deg); background: var(--accent); border-radius: 2px; }
+  .topbarLeft { display: flex; align-items: center; gap: .3rem .5rem; flex-wrap: nowrap; flex: none; }
+  .topbarLeft h1 { margin: 0; font-size: .92rem; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
+  .topbarLeft nav { font-size: .8rem; margin-top: 0; white-space: nowrap; }
   .topbarLeft nav a { color: var(--muted); text-decoration: none; }
   .topbarLeft nav a:hover { color: var(--text); }
-  .topbarLeft #sidebarToggle { margin-top: 0; flex: none; white-space: nowrap; }
-  .serverBox { display: flex; align-items: center; gap: .5rem; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+  .topbarLeft #sidebarToggle { margin-top: 0; flex: none; white-space: nowrap; padding: .25rem .6rem; }
+  .serverBox { display: flex; align-items: center; gap: .35rem; flex: none; flex-wrap: nowrap; justify-content: flex-end; }
   .serverBox label { margin: 0; flex: none; white-space: nowrap; }
   .serverBox input { width: 250px; max-width: 60vw; flex: none; }
+  .serverBox button, .serverBox select { margin-top: 0; white-space: nowrap; }
+  /* 狭い画面では重複するタイトル/リンクを隠し、操作ボタンだけを1行に収める (issue #36) */
+  .topbarLeft h1, .topbarLeft nav, .topbarLeft .brandMark { display: none; }
+  .topbar { overflow: visible; }
+  @media (max-width: 760px) {
+    .serverBox #backendStatus, .serverBox #uiLangSelect { display: none; }
+    .serverBox { gap: .25rem; }
+    .serverBox button { padding: .25rem .45rem; font-size: .76rem; }
+  }
+  @media (min-width: 1100px) {
+    .topbarLeft h1, .topbarLeft nav, .topbarLeft .brandMark { display: initial; }
+    .topbarLeft .brandMark { display: block; }
+  }
   .backendStatus { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; color: var(--faint); white-space: nowrap; flex: none; }
   .backendStatus::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
   .backendStatus.ok { color: var(--success); }
@@ -83,26 +96,24 @@
   .banner.fresh { border-left-color: var(--success); animation: bannerPulse 1.2s ease-in-out 2; }
   @keyframes bannerPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(66,201,154,0); } 50% { box-shadow: 0 0 0 4px rgba(66,201,154,.45); } }
   .bannerMain { flex: 1; min-width: 240px; }
-  #bannerName { font-size: 1rem; font-weight: 700; word-break: break-all; }
-  .banner:not(.loaded) #bannerName { color: var(--muted); font-weight: 600; }
-  .bannerSub { margin-top: .3rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-  .srcChip { font-size: .72rem; font-weight: 700; border-radius: 6px; padding: .08rem .55rem; background: var(--hover); color: var(--muted); }
-  .srcChip.src-editor { background: var(--success); color: var(--panel-deep); }
-  .srcChip.src-library { background: var(--accent); color: #fff; }
-  .srcChip.src-recipe { background: var(--warn); color: var(--panel-deep); }
   #recipeExamples:empty { display: none; }
   .recipeExamplesRow { display: flex; gap: .6rem; flex-wrap: wrap; margin: .2rem 0 .8rem; }
   .recipeExample { text-align: center; max-width: 160px; }
   .recipeExample img { height: 96px; max-width: 160px; border-radius: 6px; border: 1px solid var(--border); display: block; }
   .recipeExample .recipeExampleName { font-size: .75rem; color: var(--muted); word-break: break-all; }
   #recipeInfo { white-space: pre-wrap; }
-  .recipeTree { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-deep); padding: .35rem .5rem; font-size: .88rem; }
+  /* sidebar を折りたたみセクションで整頓 (issue #36 コメント) */
+  .sbCurrent { font-size: .94rem; font-weight: 650; word-break: break-all; padding: .15rem 0 .05rem; }
+  .sbCurrentMeta { font-size: .72rem; margin-bottom: .3rem; }
+  .sbGroup { border-top: 1px solid var(--border-soft); padding: .35rem 0 .45rem; margin-top: .2rem; }
+  .sbGroup > summary { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent-hover); padding: .15rem 0; }
+  .sbGroup details { margin-top: .3rem; }
+  .recipeTree { max-height: 32vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-deep); padding: .35rem .5rem; font-size: .88rem; }
   .recipeTree details { margin-left: .9rem; }
   .recipeTree > details { margin-left: 0; }
   .recipeTree summary { cursor: pointer; padding: .12rem 0; color: var(--text); }
   .recipeTreeLeaf { display: block; width: 100%; text-align: left; margin: .12rem 0 .12rem .9rem; padding: .22rem .5rem; }
   .recipeTreeLeaf:disabled { opacity: .45; cursor: not-allowed; }
-  #bannerNote { margin-top: .25rem; }
   .bannerSave { display: flex; gap: .5rem; align-items: end; flex: none; flex-wrap: wrap; }
   .bannerSave label { margin: 0 0 .15rem; }
   .bannerSave input { width: 150px; max-width: 55vw; }
@@ -111,10 +122,6 @@
   #recipeSidebar .bannerSave { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; margin-bottom: .4rem; }
   #recipeSidebar .bannerSave input { width: 100%; max-width: none; margin: 0; }
   #recipeSidebar .bannerSave button { width: 100%; margin-top: 0; }
-  /* recipe バナーは名前 + ソースチップのみに簡略化、詳細は折りたたみ (issue #36) */
-  .recipeInfoDetails { margin-top: .25rem; font-size: .8rem; }
-  .recipeInfoDetails summary { color: var(--accent-hover); cursor: pointer; }
-  .recipeInfoDetails #meta { font-size: .8rem; white-space: pre-wrap; }
   label { display: block; margin: .45rem 0 .15rem; font-size: .85rem; color: var(--muted); }
   input[type=text], textarea, select, input[type=number], input[type=file] { width: 100%; box-sizing: border-box; padding: .38rem .45rem; background: var(--panel-deep); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-size: .9rem; }
   input[type=text]:focus, textarea:focus, select:focus, input[type=number]:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
@@ -131,15 +138,6 @@
   button.secondary:hover { background: var(--hover); border-color: var(--border); }
   button.small { font-size: .78rem; padding: .25rem .6rem; margin-top: 0; }
   button.danger { color: var(--err); }
-  /* status / error は常に同じ高さのスクロール領域に収める (issue #7, #27)。
-     長いエラーでヘッダが肥大化して input widget が押し出されたり、
-     状態変化で下のフォームが上下にズレたりしないようにする。 */
-  #status {
-    margin-top: .4rem; color: var(--muted); white-space: pre-wrap;
-    height: 4.2em; overflow-y: auto; overflow-wrap: anywhere; word-break: break-word;
-    padding-right: .35rem; scrollbar-width: thin;
-  }
-  #status.statusError { color: var(--err); }
   .muted { color: var(--muted); font-size: .85rem; }
   .row { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 180px; }
@@ -157,7 +155,6 @@
   .progressRow { display: flex; align-items: flex-start; gap: .6rem; flex-wrap: wrap; }
   #progressPct { font-family: var(--font-mono); font-size: .85rem; font-weight: 600; color: var(--accent-hover); min-width: 3.6rem; flex: none; }
   #progressPct:empty { visibility: hidden; }
-  .progressRow #status { flex: 1; min-width: 180px; margin-top: 0; }
   /* キューは必要なときだけ展開して確認する (issue #27):
      非表示のままでは先頭 widget を隠さず、トグルがあるので高さも変わらない。 */
   .progressRow #genQueueToggle { flex: none; margin-left: auto; white-space: nowrap; }
@@ -290,18 +287,9 @@
   .listItemRow input { flex: 1; }
   .listItemRow button { flex: none; margin-top: 0; }
   /* ---------- recipe 一括り / 履歴折りたたみ / Last output ---------- */
-  .recipeBanner { margin-top: 0; margin-bottom: .7rem; }
-  /* ---------- 上段 recipe / 右 output + 履歴オーバーレイ ---------- */
-  .recipeTopCard { margin-top: .6rem; padding: .45rem .7rem; }
-  .recipeTopRow { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; }
-  .recipeTopRow #recipeBanner { flex: 1 1 400px; margin: 0; }
-  .recipeTopControls { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; flex: 2 1 460px; }
   .recipeTopField { flex: 1; min-width: 170px; }
   .recipeTopField label { margin-top: 0; font-size: .78rem; }
-  .recipeTopCard #meta { font-size: .78rem; }
-  .recipeTopCard #bannerNote { font-size: .78rem; }
-  .recipeTopControls button { margin-top: 0; }
-  .recipePasteDetails { flex: 1; min-width: 220px; margin-top: 0; }
+  .recipePasteDetails { margin-top: .25rem; }
   /* 左右ペインは残り幅を均等に使い、広い画面でも右端まで使い切る (issue #34)。
      境界ドラッグで任意の比率に変更できる。 */
   .genMain { display: grid; grid-template-columns: minmax(370px, 1fr) 10px minmax(330px, 1fr); gap: .45rem; align-items: start; margin-top: .8rem; }
@@ -318,12 +306,6 @@
   .splitHandle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: var(--border); border-radius: 1px; }
   .splitHandle:hover::after, .splitHandle.dragging::after { background: var(--accent); }
   .splitHandle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .recipeSummary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; list-style: none; font-weight: 600; font-size: .92rem; padding: .1rem 0; }
-  .recipeSummary::-webkit-details-marker { display: none; }
-  .recipeSummary::before { content: '▾'; color: var(--accent-hover); font-size: .8rem; }
-  details.recipeTopCard:not([open]) .recipeSummary::before { content: '▸'; }
-  details.recipeTopCard:not([open]) { padding-top: .4rem; padding-bottom: .4rem; }
-  .recipeTopRow { margin-top: .5rem; }
   .colOutput { position: relative; }
   #lastOutputCard { margin-top: 0; }
   .cardHeadRow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
@@ -335,9 +317,12 @@
   /* issue #36: input のみ / output のみの表示モード */
   body.viewInputs #splitHandle, body.viewInputs .colOutput,
   body.viewOutputs #recipeSidebar, body.viewOutputs .colMain,
-  body.viewOutputs #splitHandle, body.viewOutputs .recipeTopCard { display: none; }
-  body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr; }
+  body.viewOutputs #splitHandle { display: none; }
+  /* !important でドラッグ保存済みの inline grid-template-columns にも勝つ
+     (非表示側の領域が空白のまま残る不具合の修正: issue #36 コメント) */
+  body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr !important; }
   body.viewOutputs .colOutput { width: 100%; }
+  body.viewInputs .genLayout .genMain { max-width: none; }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
   /* Last output: 代表出力をペインいっぱいに大きく表示する (issue #16) */
   .lastThumbs { margin-top: .5rem; }
@@ -368,13 +353,24 @@
   .paramHead .progressRow { flex-basis: 100%; }
   /* ボタンのラベルが変わっても横幅が変わらないようにする (issue #27) */
   .paramHead .genBar button { white-space: nowrap; }
-  .paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
+  .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
   .batchHelp { font-size: .82rem; color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .6rem; margin: .45rem 0 .2rem; line-height: 1.5; }
   .batchHelpList { font-size: .8rem; line-height: 1.55; margin-top: .45rem; }
   .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
   .batchHelpList p { margin: .3rem 0; }
   .toggleHint { font-size: .72rem; color: var(--accent-hover); margin-top: .12rem; }
   /* ---------- radio / tags / custom widget (10-custom-widgets.md) ---------- */
+  /* 行ごとに active / inactive を切替できる text area (@ui(commentable_textarea), issue #32) */
+  .commentableTextarea { margin-top: .35rem; }
+  .commentLineList { display: flex; flex-direction: column; gap: .25rem; }
+  .commentLine { display: flex; gap: .35rem; align-items: center; }
+  .commentLineToggle { margin: 0; padding: 0 .3rem; flex: none; background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 4px; cursor: pointer; font-size: .85rem; }
+  .commentLineToggle:hover { background: var(--hover); }
+  .commentLineText { flex: 1; min-width: 0; margin: 0; }
+  .commentLine.inactive .commentLineText { opacity: .45; text-decoration: line-through; }
+  .commentLine.inactive .commentLineToggle { color: var(--faint); }
+  .commentLineRemove { flex: none; margin: 0; padding: 0 .35rem; font-size: .75rem; }
+  .commentLineAdd { margin-top: .3rem; }
   .radioGroup { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .radioOpt { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .55rem; border: 1px solid var(--border-soft); border-radius: 999px; cursor: pointer; font-size: .85rem; margin-top: 0; }
   .radioOpt input { margin: 0; }
@@ -391,7 +387,6 @@
     html, body { height: 100%; }
     body { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; overflow: hidden; margin: 0 auto; padding: .6rem .8rem .7rem; }
     header.topbar { flex: none; }
-    .recipeTopCard { flex: none; }
     .genLayout { flex: 1; min-height: 0; align-items: stretch; margin-top: .6rem; }
     #recipeSidebar { overflow-y: auto; min-height: 0; }
     .genMain { flex: 1; min-height: 0; align-items: stretch; margin-top: 0; }
@@ -400,7 +395,51 @@
     .colOutput { min-height: 0; display: flex; flex-direction: column; }
     #lastOutputCard { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
     #lastOutput { overflow-y: auto; min-height: 0; }
+    body { padding-bottom: 2.5rem; }
   }
+
+  /* ---------- 下部 diagnostics bar (折りたたみ式ログ) ---------- */
+  /* 常時大きな status 領域を置かず、底面の 1 行バーに最新メッセージだけを
+     見せ、クリックでスクロール可能なログを展開する (長いエラーも読める)。 */
+  .genDiagBar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+    background: var(--panel-deep); border-top: 1px solid var(--border);
+    box-shadow: 0 -6px 20px rgba(0,0,0,.35);
+    font-size: .8rem;
+  }
+  .genDiagBar.hasError { border-top-color: var(--err); }
+  .genDiagToggle {
+    display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left;
+    margin: 0; padding: .28rem .7rem; background: transparent; border: 0; border-radius: 0;
+    color: var(--accent-hover); font-size: .76rem; font-weight: 600; white-space: nowrap;
+  }
+  .genDiagToggle:hover { background: var(--hover); }
+  .genDiagPeek {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-weight: 400; font-family: var(--font-mono); font-size: .75rem; color: var(--muted);
+  }
+  .genDiagPeek.error { color: var(--err); }
+  .genDiagBadge {
+    flex: none; background: var(--err); color: #fff; border-radius: 8px;
+    padding: .04rem .45rem; font-size: .7rem;
+  }
+  .genDiagChevron { flex: none; color: var(--muted); font-size: .8rem; }
+  .genDiagBody { border-top: 1px solid var(--border-soft); }
+  .genDiagBody.hidden { display: none; }
+  .genDiagHead {
+    display: flex; align-items: center; gap: .45rem; padding: .3rem .7rem;
+    font-size: .76rem; color: var(--muted);
+  }
+  .genDiagHead button { margin: 0 0 0 auto; }
+  .genDiagHead button + button { margin-left: 0; }
+  .genDiagLog {
+    max-height: min(30vh, 280px); overflow-y: auto; padding: .2rem .7rem .6rem;
+    font-family: var(--font-mono); font-size: .76rem; line-height: 1.5;
+    white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+    scrollbar-width: thin;
+  }
+  .genDiagLine { color: var(--text); border-bottom: 1px solid var(--border-soft); padding: .12rem 0; }
+  .genDiagLine.error { color: var(--err); }
 
 /* UI language selector (en/ja) */
 .langSelect { background: transparent; color: inherit; border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 12px; cursor: pointer; }

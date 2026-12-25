@@ -1269,6 +1269,10 @@ pub struct Param {
     /// 値は宣言型のまま (§3.1) なので型・既定値には影響しない。
     #[serde(default)]
     pub custom_widget: Option<CustomWidget>,
+    /// `@ui(step = ...)` で明示した数値ステップ (issue #38)。
+    /// widget 側の `step` より優先して recipe descriptor に載せる。
+    #[serde(default)]
+    pub step: Option<f64>,
 }
 
 /// ユーザー定義ウィジェット (JS plugin) の参照。id は
@@ -1319,6 +1323,11 @@ pub struct Graph {
     /// 空 = バリアントなし (従来形式)。
     #[serde(default)]
     pub variants: Vec<GraphVariant>,
+    /// `@subgraph` 宣言の戻り値露出 (node id, slot) (issue #33)。
+    /// Run 完結形 (シンク呼び出し) を取らない function 的 graph の戻り値を
+    /// workflow の出力として公開する。通常グラフでは空。
+    #[serde(default)]
+    pub return_outputs: Vec<(NodeId, u32)>,
 }
 
 impl Graph {

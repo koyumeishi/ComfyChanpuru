@@ -657,6 +657,73 @@ fn compile_without_graph_decl_is_ccp0401() {
 }
 
 #[test]
+fn compile_subgraph_graph_emits_workflow_with_definitions() {
+    // issue #33: `@subgraph` 宣言 (Run 完結形でない graph) を --workflow で
+    // ビルドできる。workflow.json は definitions.subgraphs 形式になる。
+    let dir = test_dir("subgraph");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    let source = write(
+        &dir,
+        "sub.chanpuru",
+        r#"use comfy.nodes as n;
+
+@subgraph
+pub graph sub(steps: int = 20) -> Latent {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "a cat", clip = ckpt.clip);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = pos,
+        latent_image = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1),
+        seed = 42,
+        steps = steps,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    latent
+}
+"#,
+    );
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
+    assert_eq!(code, 0, "stderr={stderr}");
+    let workflow_path = out_dir.join("sub.workflow.json");
+    assert!(workflow_path.exists(), "workflow.json must be written");
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&workflow_path).unwrap()).unwrap();
+    let sg = &workflow["definitions"]["subgraphs"][0];
+    assert_eq!(sg["name"], "sub", "workflow: {workflow}");
+    assert_eq!(sg["outputs"][0]["type"], "LATENT");
+    assert_eq!(
+        sg["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["target_id"] == serde_json::json!(-20))
+            .count(),
+        1,
+        "boundary link to outputNode must exist"
+    );
+    // 外側は subgraph instance ノード 1 つ。param `steps` は proxyWidgets 経由で露出。
+    let instance = &workflow["nodes"][0];
+    assert_eq!(instance["type"], sg["id"]);
+    assert!(
+        instance["properties"]["proxyWidgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p[1] == "steps"),
+        "proxyWidgets: {}",
+        instance["properties"]["proxyWidgets"]
+    );
+}
+
+#[test]
 fn compile_recipe_writes_params() {
     let dir = test_dir("recipe");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);

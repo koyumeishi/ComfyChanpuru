@@ -505,7 +505,9 @@ value's type remains the declared type.
 | `@ui(select)` | `DynamicEnum` | Same as the default in §7.2 |
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | File selection (the default media is `file`. Extensions are limited to the union of image, audio, and video extensions) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | List of files |
+| `@ui(kind, step = positive literal)` | `int` / `float` | Explicit step for the number field / slider (issue #38). Overrides the widget's schema `step`; e.g. `@ui(slider, step = 8)` or `@ui(number, step = 0.1)` |
 | `@ui(textarea)` | `str` | Multiple-line text |
+| `@ui(commentable_textarea)` | `str` | Line editor: click a line to toggle active/inactive; inactive lines are removed from the value at run time (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | Segmented radio-button group |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | Chip input (add/remove) |
 | `@ui(custom, plugin = "<id>", ...)` | Any graph parameter type | User-defined widget (generate-side JS plugin) |
@@ -513,7 +515,8 @@ value's type remains the declared type.
 A kind/type mismatch, an unknown kind or argument, an invalid `media` value,
 or a duplicate `@ui` is CCP0317. `@ui` can be attached only to `graph`
 parameters (on an `fn` parameter it is CCP0317, and in a `let` statement it is
-CCP0209). Note that `@ui(slider)` requires both-end ranges (such as
+CCP0209). `@ui(step = ...)` accepts only a positive numeric literal and is valid
+only for `int` / `float` parameters. Note that `@ui(slider)` requires both-end ranges (such as
 `int<1..=50>`). A file default value must match the media's extensions (CCP0317).
 
 `@ui(custom, ...)` is a user-defined widget, and its design is in
@@ -553,6 +556,7 @@ pub graph g(
 | `@no_cse` | Statement | None | Exclude from CSE merge targets |
 | `@limit(unroll = integer)` | `for` statement | `unroll` (non-negative integer required. The upper bound is clamped to 256) | Expansion limit for that `for` |
 | `@ui(...)` | `graph` parameter | §7.4 | UI hint |
+| `@subgraph` | `graph` declaration | None | Build a non-Run-shaped graph as a ComfyUI subgraph workflow: expose the return value's node output(s) on the workflow boundary instead of requiring a sink call (issue #33) |
 | `@allow(CCPxxxx, ...)` | Statement / declaration | Diagnostic codes as positional arguments | Suppress type-checking diagnostics (below) |
 
 An attribute name not in the registry, and an attribute at a wrong target
@@ -634,7 +638,11 @@ missing required sub-input with no default value, attach `@allow(CCP0508)`
   an `fn` also counts as a root of the caller after inline expansion. A branch
   not taken under a constant condition, and an empty `for` body, are not counted.
 - If a `graph` has no root at all, it is CCP0401. A trailing expression alone
-  is not sufficient.
+  is not sufficient, unless the declaration is marked `@subgraph` (§8) and the
+  trailing expression is a node output (or a list / tuple / record of them):
+  such a graph is emitted as a UI-format `definitions.subgraphs` workflow whose
+  boundary output carries the return value, so it can be inserted into another
+  ComfyUI workflow as a subgraph or debugged as a function.
 - A node id is deterministically created from the declaration name and lexical
   path (`txt2img/KSampler#1`, etc.).
 - CSE: nodes whose resolved inputs are equal, including constants and link

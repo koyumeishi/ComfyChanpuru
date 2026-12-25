@@ -421,7 +421,10 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, InputSpec)]) -> Value {
         if param.max_exclusive && declared_max.is_some() && declared_max == eff_max {
             desc["max_exclusive"] = json!(true);
         }
-        if let Some(step) = widgets
+        // `@ui(step = ...)` が宣言されていればそれが最優先 (issue #38)。
+        if let Some(step) = param.step {
+            desc["step"] = json!(step);
+        } else if let Some(step) = widgets
             .iter()
             .filter_map(|w| w.range.as_ref())
             .filter_map(|r| r.step.as_ref())
@@ -539,6 +542,11 @@ fn apply_explicit_widget(
         }
         "textarea" => {
             desc["widget"] = json!("textarea");
+            desc["multiline"] = json!(true);
+            remove_media(desc);
+        }
+        "commentable_textarea" => {
+            desc["widget"] = json!("commentable_textarea");
             desc["multiline"] = json!(true);
             remove_media(desc);
         }

@@ -425,14 +425,17 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 | `@ui(select)` | `DynamicEnum` | §7.2 の既定と同じ |
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | ファイル選択 (既定の媒体は `file`。拡張子は画像・音声・動画の和集合に限る) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
+| `@ui(種別, step = 正の数値リテラル)` | `int` / `float` | 数値欄 / slider の step を明示 (issue #38)。使用先 widget のスキーマ step より優先。`@ui(slider, step = 8)` / `@ui(number, step = 0.1)` 等 |
 | `@ui(textarea)` | `str` | 複数行テキスト |
+| `@ui(commentable_textarea)` | `str` | 行ごとにクリックで有効/無効を切替できる行エディタ。無効行は実行時の値から除去される (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | チップ入力 (追加・削除) |
 | `@ui(custom, plugin = "<id>", ...)` | 任意の graph パラメータ型 | ユーザー定義ウィジェット (generate 側の JS plugin) |
 
 種別と型の不一致、未知の種別・引数、`media` の不正値、`@ui` の重複は CCP0317。
 `@ui` は `graph` パラメータにしか付けられない (`fn` パラメータでは CCP0317、
-`let` 文では CCP0209)。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
+`let` 文では CCP0209)。`@ui(step = ...)` は正の数値リテラルのみで `int` / `float`
+パラメータに限る。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
 ファイル系の既定値は媒体の拡張子に合う必要がある (CCP0317)。
 
 `@ui(custom, ...)` はユーザー定義ウィジェットで、設計は
@@ -466,6 +469,7 @@ pub graph g(
 | `@no_cse` | 文 | なし | CSE 併合の対象から外す |
 | `@limit(unroll = 整数)` | `for` 文 | `unroll` (非負整数必須。上限は 256 に丸める) | その `for` の展開上限 |
 | `@ui(...)` | `graph` パラメータ | §7.4 | UI ヒント |
+| `@subgraph` | `graph` 宣言 | なし | Run で完結しない graph を ComfyUI の subgraph workflow としてビルドする。シンク呼び出しの代わりに戻り値のノード出力を workflow 境界へ露出する (issue #33) |
 | `@allow(CCPxxxx, ...)` | 文 / 宣言 | 位置引数の診断コード | 型検査の診断を抑制する (下記) |
 
 レジストリにない属性名、および対象位置が誤りの属性は CCP0209。
@@ -542,6 +546,10 @@ pub graph g(
 - 出力ノードの呼び出しがグラフの根になる。`fn` 内の出力ノードも、インライン展開後は
   呼び出し側の根として数える。定数条件で採られない枝と、空の `for` 本体は数えない。
 - `graph` に根が 1 つも無い場合は CCP0401。末尾式だけでは不十分である。
+  ただし宣言に `@subgraph` (§8) を付け、末尾式がノード出力 (またはその list /
+  tuple / record) である場合は例外で、UI 形式の `definitions.subgraphs` workflow
+  として出力され、境界出力に戻り値が接続される。他の ComfyUI workflow へ
+  subgraph として差し込んだり、function のデバッグに使える (issue #33)。
 - ノード id は宣言名と字句パスから決定的に作られる (`txt2img/KSampler#1` 等)。
 - CSE: 定数・リンク先まで含めた解決済み入力が等しいノードは 1 つに併合される
   (既定で有効、`@no_cse` で無効化)。パラメータを含むノードは併合しない。

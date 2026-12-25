@@ -607,6 +607,60 @@ pub graph g() -> Image {
 }
 
 #[test]
+fn subgraph_return_exposes_outputs_without_preview_sink() {
+    // `@subgraph` 宣言 (issue #33): Preview シンクを合成せず、戻り値の
+    // ノード出力を return_outputs / outputs として露出する。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g(width: int = 512) -> Latent {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    let empty = node(&graph, "EmptyLatentImage");
+    assert!(
+        graph.outputs.contains(&empty.id),
+        "outputs: {:?}",
+        graph.outputs
+    );
+    assert_eq!(
+        graph.return_outputs,
+        vec![(empty.id.clone(), 0)],
+        "return_outputs: {:?}",
+        graph.return_outputs
+    );
+    assert!(nodes_of(&graph, "PreviewImage").is_empty());
+}
+
+#[test]
+fn subgraph_record_return_exposes_all_handles() {
+    // 戻り値が record の場合は各フィールドのノード出力がすべて露出される。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> {model: Model, clip: Clip} {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    {model: ckpt.model, clip: ckpt.clip}
+}
+"#;
+    let (graph, diags) = lower(src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "diags: {diags:?}"
+    );
+    assert_eq!(graph.return_outputs.len(), 2, "{:?}", graph.return_outputs);
+    let ckpt = node(&graph, "CheckpointLoaderSimple");
+    assert!(graph.return_outputs.contains(&(ckpt.id.clone(), 0)));
+    assert!(graph.return_outputs.contains(&(ckpt.id.clone(), 1)));
+}
+
+#[test]
 fn return_list_image_without_sink_gets_auto_preview_per_element() {
     // `list<Image>` の戻り値は要素ごとに PreviewImage が合成され、複数画像の出力になる。
     let src = r#"use comfy.nodes as n;
@@ -1420,7 +1474,7 @@ fn ui_custom_hint_records_plugin_and_options() {
     // 宣言型・既定値はそのまま記録される (values のドメインは宣言型のまま)。
     let src = TXT2IMG.replace(
         "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-        "pub graph txt2img(prompt: str, seed: seed = random, @ui(textarea) _note: str = \"hi\", @ui(radio) _sel: DynamicEnum = \"euler\", @ui(tags) _tags: list<str> = [\"a\"], @ui(custom, plugin = \"xy-curve\", width = 220, label = \"curve\", bounds = {min: 0.0, max: 1.0}, points = [-1, 0.5]) _curve: list<float> = [0.0, 0.0, 1.0, 1.0]) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(textarea) _note: str = \"hi\", @ui(commentable_textarea) _lines: str = \"a\\nb\", @ui(radio) _sel: DynamicEnum = \"euler\", @ui(tags) _tags: list<str> = [\"a\"], @ui(custom, plugin = \"xy-curve\", width = 220, label = \"curve\", bounds = {min: 0.0, max: 1.0}, points = [-1, 0.5]) _curve: list<float> = [0.0, 0.0, 1.0, 1.0]) -> Image {",
     );
     let (graph, _diags) = lower(&src);
     let by_name = |n: &str| {
@@ -1431,6 +1485,10 @@ fn ui_custom_hint_records_plugin_and_options() {
             .unwrap_or_else(|| panic!("param {n}"))
     };
     assert_eq!(by_name("_note").widget.as_deref(), Some("textarea"));
+    assert_eq!(
+        by_name("_lines").widget.as_deref(),
+        Some("commentable_textarea")
+    );
     assert_eq!(by_name("_sel").widget.as_deref(), Some("radio"));
     assert_eq!(by_name("_tags").widget.as_deref(), Some("tags"));
     let curve = by_name("_curve");
@@ -1458,6 +1516,26 @@ fn ui_custom_hint_records_plugin_and_options() {
     );
     // ヒント無しのパラメータには custom_widget が付かない。
     assert!(by_name("prompt").custom_widget.is_none());
+}
+
+#[test]
+fn ui_step_hint_records_param_step() {
+    // issue #38: `@ui(step = ...)` は Param.step に記録される。
+    let src = TXT2IMG.replace(
+        "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, step = 8) _a: int<1..=100> = 20, @ui(number, step = 0.1) _b: float = 0.5) -> Image {",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "{diags:?}"
+    );
+    let by_name = |n: &str| graph.params.iter().find(|p| p.name == n).expect(n);
+    assert_eq!(by_name("_a").step, Some(8.0));
+    assert_eq!(by_name("_a").min, Some(ConstValue::Int(1)));
+    assert_eq!(by_name("_a").max, Some(ConstValue::Int(100)));
+    assert_eq!(by_name("_b").step, Some(0.1));
+    assert_eq!(by_name("prompt").step, None);
 }
 
 #[test]

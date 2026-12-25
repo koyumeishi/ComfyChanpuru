@@ -335,6 +335,62 @@ pub graph g() -> Latent {
 }
 
 #[test]
+fn subgraph_graph_returning_latent_is_not_ccp0401() {
+    // `@subgraph` 宣言は Run 完結形を要求しない (issue #33)。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> Latent {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    let diags = check(src);
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0401"),
+        "unexpected CCP0401: {diags:?}"
+    );
+}
+
+#[test]
+fn subgraph_graph_without_socket_return_is_ccp0401() {
+    // `@subgraph` でも戻り値がノード出力でなければ露出するものが無く CCP0401。
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub graph g() -> int {
+    42
+}
+"#;
+    assert_has(src, "CCP0401");
+}
+
+#[test]
+fn subgraph_attr_on_fn_is_ccp0209() {
+    let src = r#"use comfy.nodes as n;
+
+@subgraph
+pub fn helper() -> int {
+    42
+}
+"#;
+    assert_has(src, "CCP0209");
+}
+
+#[test]
+fn subgraph_attr_with_args_is_ccp0209() {
+    let src = r#"use comfy.nodes as n;
+
+@subgraph(name = "x")
+pub graph g() -> Latent {
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    latent
+}
+"#;
+    assert_has(src, "CCP0209");
+}
+
+#[test]
 fn valid_txt2img_is_clean() {
     assert_clean(VALID);
 }
@@ -2003,6 +2059,18 @@ fn ui_hint_mismatches_are_ccp0317() {
     assert_has(&with_param("@ui(toggle) bad: str = \"x\""), "CCP0317");
     // `@ui(toggle)` の肯定形 (bool のスイッチ表示)。
     assert_clean(&with_param("@ui(toggle) _tg: bool = true"));
+    // `@ui(step = ...)` は int / float にだけ付けられる (issue #38)。
+    assert_clean(&with_param("@ui(slider, step = 8) _st: int<1..=100> = 20"));
+    assert_clean(&with_param("@ui(number, step = 0.1) _step: float = 0.5"));
+    assert_has(
+        &with_param("@ui(text, step = 1) bad: str = \"x\""),
+        "CCP0317",
+    );
+    assert_has(&with_param("@ui(number, step = 0) bad: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(number, step = -2) bad: int = 1"),
+        "CCP0317",
+    );
     assert_has(&with_param("@ui(slider) bad: str = \"x\""), "CCP0317");
     // slider には範囲が要る
     assert_has(&with_param("@ui(slider) lv: float = 0.5"), "CCP0317");
@@ -2053,6 +2121,13 @@ fn ui_textarea_radio_tags_and_custom_hints() {
         )
     };
     assert_clean(&with_param("@ui(textarea) _note: str = \"hi\""));
+    assert_clean(&with_param(
+        "@ui(commentable_textarea) _lines: str = \"a\\nb\"",
+    ));
+    assert_has(
+        &with_param("@ui(commentable_textarea) bad: int = 1"),
+        "CCP0317",
+    );
     assert_clean(&with_param("@ui(radio) _sel: DynamicEnum = \"euler\""));
     assert_clean(&with_param("@ui(tags) _tags: list<str> = [\"a\", \"b\"]"));
     assert_clean(&with_param(

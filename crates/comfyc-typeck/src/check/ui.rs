@@ -97,7 +97,7 @@ impl<'a> Checker<'a> {
             return;
         }
         // 1 番目の引数は位置付きの種別名でなければならない。
-        let (kind, media, named) = self.ui_kind_and_media(p, attr);
+        let (kind, media, step, named) = self.ui_kind_and_media(p, attr);
         let Some(kind) = kind else { return };
         // `@ui(custom, plugin = "<id>", ...)` (10-custom-widgets.md §6):
         // 宣言型への制限は無く (graph パラメータに宣言できる型なら可)、
@@ -145,7 +145,7 @@ impl<'a> Checker<'a> {
             "checkbox" | "toggle" => "bool",
             "slider" => "ranged int or float",
             "number" => "int or float",
-            "text" | "textarea" => "str",
+            "text" | "textarea" | "commentable_textarea" => "str",
             "color" => "color",
             "color_chart" => "list<color>",
             "select" | "radio" => "DynamicEnum",
@@ -179,7 +179,9 @@ impl<'a> Checker<'a> {
                 inner,
                 Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
             ),
-            "text" | "textarea" => matches!(inner, Ty::Str | Ty::RefinedStr { .. }),
+            "text" | "textarea" | "commentable_textarea" => {
+                matches!(inner, Ty::Str | Ty::RefinedStr { .. })
+            }
             "color" => matches!(inner, Ty::Color),
             "color_chart" => {
                 matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Color))
@@ -206,6 +208,20 @@ impl<'a> Checker<'a> {
             );
             return;
         }
+        // `step` は int / float のときだけ意味を持つ (issue #38)。
+        if step.is_some()
+            && !matches!(
+                inner,
+                Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
+            )
+        {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                format!("`step` is only allowed on int/float parameters, not `@ui({kind})`"),
+            );
+            return;
+        }
         if !ok {
             self.diag(
                 "CCP0317",
@@ -223,7 +239,12 @@ impl<'a> Checker<'a> {
         &mut self,
         p: &Param,
         attr: &Attr,
-    ) -> (Option<String>, Option<String>, Vec<(String, Expr)>) {
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<f64>,
+        Vec<(String, Expr)>,
+    ) {
         let mut kind: Option<String> = None;
         for (i, a) in attr.args.iter().enumerate() {
             if a.name.is_some() {
@@ -251,6 +272,7 @@ impl<'a> Checker<'a> {
         }
         let is_custom = kind.as_deref() == Some("custom");
         let mut media: Option<String> = None;
+        let mut step: Option<f64> = None;
         let mut named: Vec<(String, Expr)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for a in &attr.args {
@@ -283,10 +305,20 @@ impl<'a> Checker<'a> {
                             .to_owned(),
                     ),
                 },
+                "step" => match &a.value.kind {
+                    ExprKind::Int(n) if *n > 0 => step = Some(*n as f64),
+                    ExprKind::Float(f) if f.is_finite() && *f > 0.0 => step = Some(*f),
+                    _ => self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        "`step` must be a positive integer or float literal (e.g. `step = 0.1`)"
+                            .to_owned(),
+                    ),
+                },
                 other => self.diag(
                     "CCP0317",
                     a.value.span,
-                    format!("`@ui` has no argument `{other}` (only `media`)"),
+                    format!("`@ui` has no argument `{other}` (only `media` / `step`)"),
                 ),
             }
         }
@@ -297,7 +329,7 @@ impl<'a> Checker<'a> {
                 "`@ui` requires a kind (e.g. `@ui(slider)`)".to_owned(),
             );
         }
-        (kind, media, named)
+        (kind, media, step, named)
     }
 
     /// `@ui(custom)` の option として書ける定数リテラルか
