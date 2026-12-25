@@ -2908,26 +2908,18 @@ function captureGenRequest() {
 }
 
 function updateGenerateButton() {
-  const btn = $('generate');
-  if (!btn) return;
+  // Generate ボタンは top bar の 1 つだけ (Parameters 内の重複ボタンは削除)。
+  const top = $('topGenerateBtn');
+  if (!top) return;
   const pending = genQueue.length;
   const text = generating
     ? (pending ? t('genEnqueueCount', { count: pending }) : t('genRunning'))
     : t('generateBtn');
-  const label = btn.querySelector('[data-i18n="generateBtn"]');
-  if (label) label.textContent = text;
-  else if (btn.dataset.i18n === 'generateBtn') btn.textContent = text;
   const title = generating ? t('genEnqueueTitle') : '';
-  btn.title = title;
-  btn.setAttribute('aria-label', title || t('generateBtn'));
-  btn.disabled = !recipe || batchRunning;
-  // issue #36: 上部にも Generate ボタンを置き、出力のみモードでも生成できるようにする。
-  const top = $('topGenerateBtn');
-  if (top) {
-    top.disabled = btn.disabled;
-    top.textContent = text;
-    top.title = title || t('topGenerateTitle');
-  }
+  top.disabled = !recipe || batchRunning;
+  top.textContent = text;
+  top.title = title || t('topGenerateTitle');
+  top.setAttribute('aria-label', title || t('generateBtn'));
 }
 
 // 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
@@ -3027,7 +3019,6 @@ function generate() {
   }
   generateNext(req);
 }
-$('generate').addEventListener('click', generate);
 $('topGenerateBtn').addEventListener('click', generate);
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning) {

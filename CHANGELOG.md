@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **UI cleanup**: removed the Editor's `Input widgets / hints` and `Graph input widgets (recipe params)` sidebar sections (the `Widgets` reference mode in API Reference remains), and removed the duplicate `▶ Generate` button from Generate's Parameters header (the top-bar button is now the only Generate control).
+
 - **Editor widget reference (#15)**: the API Reference sidebar now has a `Widgets`
   mode listing primitive parameter types, `@ui(...)` widget kinds (including custom
   widget plugins and `@subgraph`) with signatures and descriptions before any graph

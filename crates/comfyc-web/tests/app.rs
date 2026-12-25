@@ -329,20 +329,25 @@ fn app_serves_editor_generate_and_patch_endpoint() {
             "editor node detail must be closable ({needle}): {editor}"
         );
     }
-    // issue #15: 選択中ノードの input widget / hint をサイドバーに一覧表示する。
-    for needle in [
+    // widget 一覧セクションは不要になったため削除 (ユーザー要望)。
+    for absent in [
         "id=\"widgetHints\"",
         "id=\"widgetHintList\"",
         "function renderWidgetHints",
-        "widgetHintsTitle",
-        "control_after_generate",
-        "inp.boolMap",
+        "id=\"graphParamHints\"",
+        "id=\"graphParamHintList\"",
+        "function renderGraphParamHints",
     ] {
         assert!(
-            editor.contains(needle),
-            "editor sidebar must list input widget hints ({needle}): {editor}"
+            !editor.contains(absent),
+            "obsolete editor hint section must be removed ({absent})"
         );
     }
+    // ノード詳細には widget の型・既定値・選択肢が残る。
+    assert!(
+        editor.contains("if (inp.kind === 'widget')"),
+        "node details must still describe widget inputs"
+    );
     // Editor Mode レイアウト (09-editor-mode-ui.md): DSL 中央・主導線は
     // Build & Open in Generate・Run は Secondary・Bottom Panel・Backend は
     // Settings。接続死活は定期ポーリングで Status Bar に反映する。
@@ -659,8 +664,9 @@ fn app_generate_enqueues_while_running_fifo() {
         "genEnqueueCount",
         "genQueued",
         "genQueueCancel",
-        "btn.disabled = !recipe || batchRunning", // 実行中でもクリックして enqueue できる
-        "&& e.key === 'Enter' && !batchRunning",  // 実行中でも Ctrl+Enter で enqueue できる
+        "top.disabled = !recipe || batchRunning", // 実行中でもクリックして enqueue できる
+        "$('topGenerateBtn').addEventListener('click', generate);",
+        "&& e.key === 'Enter' && !batchRunning", // 実行中でも Ctrl+Enter で enqueue できる
     ] {
         assert!(
             generate.contains(needle),
@@ -694,7 +700,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "wrap.classList.toggle('active', !!show)",
         "#progressWrap.active { visibility: visible; }",
         "#progressPct:empty { visibility: hidden; }",
-        ".paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem",
+        ".paramHead #resetParamsBtn { min-width: 10rem; flex: none; }",
         "position: absolute; top: 100%; right: .7rem; z-index: 20",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
@@ -880,6 +886,9 @@ fn app_generate_view_modes_and_docked_history() {
             "obsolete banner bar must be removed ({removed})"
         );
     }
+    // Generate ボタンは top bar のみ (Parameters 内の重複ボタンは削除)。
+    assert!(generate.contains("id=\"topGenerateBtn\""));
+    assert!(!generate.contains("id=\"generate\""));
     app.stop();
 }
 
@@ -955,15 +964,9 @@ fn app_editor_run_session_history() {
             "editor result enlargement must be present ({needle})"
         );
     }
-    // issue #15, #29: graph 引数の input widget 一覧 / node description 折りたたみ / socket 除外
+    // node description 折りたたみ + issue #15: primitive / @ui / custom widget リファレンス
     for needle in [
-        "id=\"graphParamHints\"",
-        "id=\"graphParamHintList\"",
-        "function renderGraphParamHints(recipe)",
-        "renderGraphParamHints(data.recipe);",
         "sum.textContent = t('nodeDescription')",
-        "for (const inp of widgets.slice(0, 40))",
-        // issue #15 clarification: primitive / @ui / custom widget リファレンス
         "data-libmode=\"widgets\"",
         "libModeWidgets: 'Widgets'",
         "const WIDGET_REFERENCE = [",

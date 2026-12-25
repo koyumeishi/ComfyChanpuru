@@ -39,14 +39,7 @@ const COMFYC_I18N = {
     widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters',
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
-    widgetHintsTitle: 'Input widgets / hints', selectNodeHintWidget: 'Select a node to list its input widgets.',
-    graphParamHintsTitle: 'Graph input widgets (recipe params)',
-    graphParamHintsEmpty: 'Build to list the input widgets of this graph\'s parameters.',
-    graphParamNoParams: '(this graph has no parameters)',
     nodeDescription: 'Description',
-    hintDefault: 'default', hintOptions: 'options', hintRange: 'range', hintRequired: 'required',
-    hintSocket: 'socket', hintHidden: 'hidden',
-    hintNoWidgets: 'No widget inputs — all inputs are sockets.',
     showNodeDetails: 'Show node details', showNodeDetailsText: '▸ Node details',
     resizeSidebar: 'Drag to resize the sidebar', newTab: '+ New', newTabTitle: 'New tab (untitled .chanpuru)',
     highlight: 'Highlight', hlToggleTitle: 'Syntax highlighting + diagnostic underlines (hover shows type/definition info; Ctrl+click jumps to definition)',
@@ -125,14 +118,7 @@ const COMFYC_I18N = {
     widgetRefIntro: 'graph 引数に使える primitive / @ui / custom widget のリファレンス',
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
-    widgetHintsTitle: '入力 widget / hint', selectNodeHintWidget: 'ノードを選ぶと入力 widget の一覧を表示します。',
-    graphParamHintsTitle: 'Graph の引数 widget (recipe params)',
-    graphParamHintsEmpty: 'ビルドするとこの graph の引数 widget 一覧を表示します。',
-    graphParamNoParams: '(この graph に引数はありません)',
     nodeDescription: '説明',
-    hintDefault: '既定値', hintOptions: '選択肢', hintRange: '範囲', hintRequired: '必須',
-    hintSocket: 'socket', hintHidden: '非表示',
-    hintNoWidgets: 'widget 入力はありません (すべて socket です)。',
     showNodeDetails: 'ノード詳細を表示', showNodeDetailsText: '▸ ノード詳細',
     resizeSidebar: 'ドラッグしてサイドバーをリサイズ', newTab: '+ 新規', newTabTitle: '新しいタブ (無題の .chanpuru)',
     highlight: 'ハイライト', hlToggleTitle: '構文ハイライト + 診断の下線 (ホバーで型・定義情報を表示、Ctrl+クリックで定義へジャンプ)',
@@ -1160,7 +1146,6 @@ async function compile(showOutput, sourceOverride) {
     return null;
   }
   outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
-  renderGraphParamHints(data.recipe);
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
   // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
   const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
@@ -1956,7 +1941,6 @@ async function selectNode(name, force) {
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const d = await resp.json();
     detail.innerHTML = '';
-    renderWidgetHints(d);
     $('libDetailTitle').textContent = d.name;
     const sub = document.createElement('div');
     sub.className = 'muted';
@@ -2011,144 +1995,6 @@ async function selectNode(name, force) {
     }
   } catch (e) {
     detail.innerHTML = '<span class="muted">failed to load: ' + escapeHtml(e.message) + '</span>';
-  }
-}
-
-// API Reference サイドバー: 選択中ノードの input widget とその機能 (hint) を一覧表示する。
-// /api/node が返す inputOrder / default / options / range / tooltip / flags を使う。
-function renderWidgetHints(d) {
-  const host = $('widgetHintList');
-  if (!host) return;
-  host.innerHTML = '';
-  const inputs = d.inputs || [];
-  const order = d.inputOrder || [];
-  const sorted = inputs.slice().sort((a, b) => {
-    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
-    return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
-  });
-  const widgets = sorted.filter(i => i.kind === 'widget');
-  if (!widgets.length) {
-    host.className = 'muted';
-    host.textContent = t('hintNoWidgets');
-    return;
-  }
-  host.className = '';
-  // socket / hidden は widget ではないため一覧から除外する (issue #15)
-  for (const inp of widgets.slice(0, 40)) {
-    const row = document.createElement('div');
-    row.className = 'widgetHintRow';
-    const head = document.createElement('div');
-    const name = document.createElement('span');
-    name.className = 'widgetHintName';
-    name.textContent = inp.name + (inp.required ? ' *' : '');
-    head.appendChild(name);
-    const kind = document.createElement('span');
-    kind.className = 'widgetHintKind';
-    kind.textContent = '[' + (inp.type || 'widget') + ']';
-    head.appendChild(kind);
-    row.appendChild(head);
-    {
-      const bits = [];
-      if (inp.default !== null && inp.default !== undefined) {
-        bits.push(t('hintDefault') + ': ' + JSON.stringify(inp.default));
-      }
-      if (inp.range) {
-        const parts = [];
-        for (const k of ['min', 'max', 'step']) {
-          if (inp.range[k] !== null && inp.range[k] !== undefined) parts.push(k + '=' + JSON.stringify(inp.range[k]));
-        }
-        if (inp.range.round !== null && inp.range.round !== undefined) parts.push('round=' + inp.range.round);
-        if (parts.length) bits.push(t('hintRange') + ': ' + parts.join(', '));
-      }
-      if ((inp.options || []).length) {
-        bits.push(t('hintOptions') + ': ' + inp.options.slice(0, 12).map(x => JSON.stringify(x)).join(' | ')
-          + (inp.options.length > 12 ? ' …' : ''));
-      }
-      if (inp.boolMap) bits.push('bool: ' + inp.boolMap.on + ' / ' + inp.boolMap.off);
-      if (bits.length) {
-        const det = document.createElement('div');
-        det.className = 'widgetHintDetail';
-        det.textContent = bits.join(' · ');
-        row.appendChild(det);
-      }
-      const flags = [];
-      if (inp.required) flags.push(t('hintRequired'));
-      if (inp.control_after_generate) flags.push('control_after_generate');
-      if (inp.multiline) flags.push('multiline');
-      if (inp.upload) flags.push('image_upload');
-      if (inp.socketless) flags.push('socketless');
-      if (inp.dynamic) flags.push('dynamic');
-      if (inp.remote) flags.push('remote');
-      for (const f of flags) {
-        const chip = document.createElement('span');
-        chip.className = 'widgetHintFlag';
-        chip.textContent = f;
-        row.appendChild(chip);
-      }
-      if (inp.tooltip) {
-        const tip = document.createElement('div');
-        tip.className = 'widgetHintTip';
-        tip.textContent = inp.tooltip;
-        row.appendChild(tip);
-      }
-    }
-    host.appendChild(row);
-  }
-  if (widgets.length > 40) {
-    const note = document.createElement('div');
-    note.className = 'muted';
-    note.textContent = (widgets.length - 40) + ' more widgets…';
-    host.appendChild(note);
-  }
-}
-
-// API Reference サイドバー: 現在の graph の引数 = Generate input widget の一覧と機能表示 (issue #15, #29)。
-// /api/compile の recipe.params を元に、型・widget・既定値・範囲・選択肢・control を表示する。
-function renderGraphParamHints(recipe) {
-  const host = $('graphParamHintList');
-  if (!host) return;
-  host.innerHTML = '';
-  const params = (recipe && Array.isArray(recipe.params)) ? recipe.params : [];
-  if (!params.length) {
-    host.className = 'muted';
-    host.textContent = t('graphParamNoParams');
-    return;
-  }
-  host.className = '';
-  for (const p of params) {
-    const row = document.createElement('div');
-    row.className = 'widgetHintRow';
-    const head = document.createElement('div');
-    const name = document.createElement('span');
-    name.className = 'widgetHintName';
-    name.textContent = p.name;
-    head.appendChild(name);
-    const ty = p.type || {};
-    const kind = document.createElement('span');
-    kind.className = 'widgetHintKind';
-    kind.textContent = '[' + (ty.widget || ty.kind || 'widget') + ']';
-    head.appendChild(kind);
-    row.appendChild(head);
-    const bits = [];
-    if (ty.kind) bits.push('type: ' + ty.kind + (ty.element_kind ? '<' + ty.element_kind + '>' : ''));
-    if (p.default !== null && p.default !== undefined) bits.push(t('hintDefault') + ': ' + JSON.stringify(p.default));
-    if (ty.min !== undefined || ty.max !== undefined || ty.step !== undefined) {
-      bits.push(t('hintRange') + ': ' + ['min', 'max', 'step']
-        .filter(k => ty[k] !== undefined).map(k => k + '=' + JSON.stringify(ty[k])).join(', '));
-    }
-    if ((ty.options || []).length) {
-      bits.push(t('hintOptions') + ': ' + ty.options.slice(0, 12).map(x => JSON.stringify(x)).join(' | '));
-    }
-    if (p.control) bits.push('control: ' + p.control);
-    if (p.toggle) bits.push('graph toggle');
-    if (p.json_paths && p.json_paths.length) bits.push('paths: ' + p.json_paths.length);
-    if (bits.length) {
-      const det = document.createElement('div');
-      det.className = 'widgetHintDetail';
-      det.textContent = bits.join(' · ');
-      row.appendChild(det);
-    }
-    host.appendChild(row);
   }
 }
 

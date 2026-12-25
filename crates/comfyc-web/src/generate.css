@@ -363,7 +363,7 @@
   .paramHead .progressRow { flex-basis: 100%; }
   /* ボタンのラベルが変わっても横幅が変わらないようにする (issue #27) */
   .paramHead .genBar button { white-space: nowrap; }
-  .paramHead #generate, .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
+  .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
   .batchHelp { font-size: .82rem; color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .6rem; margin: .45rem 0 .2rem; line-height: 1.5; }
   .batchHelpList { font-size: .8rem; line-height: 1.55; margin-top: .45rem; }
   .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
