@@ -1703,7 +1703,8 @@ function buildForm(restoreValues) {
     } else if (ty.kind === 'int' || ty.kind === 'float' || ty.kind === 'seed') {
       input = document.createElement('input');
       input.type = 'number';
-      input.step = range ? String(range.step) : (ty.kind === 'float' ? 'any' : '1');
+      input.step = (typeof ty.step === 'number' && ty.step > 0)
+        ? String(ty.step) : (range ? String(range.step) : (ty.kind === 'float' ? 'any' : '1'));
       if (typeof ty.min === 'number' && ty.kind !== 'seed') input.min = String(ty.min);
       if (typeof ty.max === 'number' && ty.kind !== 'seed' && Math.abs(ty.max) < 1e15) input.max = String(ty.max);
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
@@ -1744,12 +1745,14 @@ function buildForm(restoreValues) {
         row.appendChild(dice);
       }
       wrap.appendChild(row);
-      if (range) {
+      if (range || typeof ty.step === 'number') {
         const hint = document.createElement('div');
         hint.className = 'rangeHint';
-        hint.textContent = fmtRangeNum(range.min) + ' … ' + fmtRangeNum(range.max)
-          + (typeof ty.step === 'number' ? ' · step ' + ty.step : '')
-          + (ty.max_exclusive ? ' · max exclusive' : '');
+        const parts = [];
+        if (range) parts.push(fmtRangeNum(range.min) + ' … ' + fmtRangeNum(range.max));
+        if (typeof ty.step === 'number') parts.push('step ' + ty.step);
+        if (ty.max_exclusive) parts.push('max exclusive');
+        hint.textContent = parts.join(' · ');
         wrap.appendChild(hint);
       }
     } else {

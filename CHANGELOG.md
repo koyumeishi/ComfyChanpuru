@@ -16,6 +16,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   output(s) are exposed on the boundary of a UI-format `definitions.subgraphs`
   definition (with graph parameters as `proxyWidgets`), so the result can be
   inserted into another ComfyUI workflow as a subgraph or used to debug a function.
+- **Explicit parameter `step` (#38)**: `@ui(<kind>, step = 0.1)` (or `step = 8`)
+  lets `int` / `float` graph parameters specify the number field / slider step,
+  overriding the schema step of the connected widget.
 - **Commentable textarea widget (#32)**: `@ui(commentable_textarea)` renders a
   line editor in Generate where each line can be toggled active/inactive;
   inactive lines are excluded from the value used at run time.

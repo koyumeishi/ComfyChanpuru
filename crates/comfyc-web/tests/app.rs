@@ -790,6 +790,37 @@ pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
 }
 
 #[test]
+fn app_compile_emits_ui_step_hint_and_generate_uses_it() {
+    // issue #38: `@ui(step = ...)` が recipe descriptor に出て generate が使う。
+    let mut app = App::spawn();
+    let src = r#"use comfy.nodes as n;
+pub graph g(@ui(slider, step = 8) count: int<1..=100> = 20) -> Image {
+    let img = n.LoadImage(image = "cfl_test.png");
+    n.SaveImage(images = img.image, filename_prefix = "c");
+    img.image
+}
+"#;
+    let resp = app.post_json(
+        "/api/compile",
+        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+    );
+    assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
+    let params = body["recipe"]["params"].as_array().expect("params");
+    let count = params
+        .iter()
+        .find(|p| p["name"] == "count")
+        .expect("count param");
+    assert_eq!(count["type"]["step"], 8.0, "descriptor step: {count}");
+    assert_eq!(count["type"]["min"], 1);
+    assert_eq!(count["type"]["max"], 100);
+    let generate = app.get("/generate");
+    let js = generate.contains("input.step = (typeof ty.step === 'number' && ty.step > 0)");
+    assert!(js, "generate must prefer descriptor step for number inputs");
+    app.stop();
+}
+
+#[test]
 fn app_compile_subgraph_graph_emits_workflow_definitions() {
     // issue #33: `@subgraph` 宣言 (Run 完結形でない graph) も workflow として
     // ビルドでき、UI 形式の subgraph 定義 (definitions.subgraphs) になる。

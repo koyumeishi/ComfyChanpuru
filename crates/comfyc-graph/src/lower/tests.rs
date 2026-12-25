@@ -1519,6 +1519,26 @@ fn ui_custom_hint_records_plugin_and_options() {
 }
 
 #[test]
+fn ui_step_hint_records_param_step() {
+    // issue #38: `@ui(step = ...)` は Param.step に記録される。
+    let src = TXT2IMG.replace(
+        "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, step = 8) _a: int<1..=100> = 20, @ui(number, step = 0.1) _b: float = 0.5) -> Image {",
+    );
+    let (graph, diags) = lower(&src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "{diags:?}"
+    );
+    let by_name = |n: &str| graph.params.iter().find(|p| p.name == n).expect(n);
+    assert_eq!(by_name("_a").step, Some(8.0));
+    assert_eq!(by_name("_a").min, Some(ConstValue::Int(1)));
+    assert_eq!(by_name("_a").max, Some(ConstValue::Int(100)));
+    assert_eq!(by_name("_b").step, Some(0.1));
+    assert_eq!(by_name("prompt").step, None);
+}
+
+#[test]
 fn color_to_int_records_int_format_and_folds_const() {
     // `.to_int(fmt = "rgba32")` は使用箇所と Param の両方に `int:rgba32` が残る。
     let src = TXT2IMG

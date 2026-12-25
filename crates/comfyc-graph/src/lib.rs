@@ -1269,6 +1269,10 @@ pub struct Param {
     /// 値は宣言型のまま (§3.1) なので型・既定値には影響しない。
     #[serde(default)]
     pub custom_widget: Option<CustomWidget>,
+    /// `@ui(step = ...)` で明示した数値ステップ (issue #38)。
+    /// widget 側の `step` より優先して recipe descriptor に載せる。
+    #[serde(default)]
+    pub step: Option<f64>,
 }
 
 /// ユーザー定義ウィジェット (JS plugin) の参照。id は

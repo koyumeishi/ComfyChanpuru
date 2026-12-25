@@ -68,6 +68,23 @@ pub(super) fn ui_widget_kind(attrs: &[Attr]) -> Option<String> {
     }
 }
 
+/// `@ui(step = <正の数値リテラル>)` から明示ステップを取り出す (issue #38)。
+/// 型検査で CCP0317 済みのため不正値は無視する。
+pub(super) fn ui_step(attrs: &[Attr]) -> Option<f64> {
+    let attr = attrs.iter().find(|a| a.name == "ui")?;
+    for a in &attr.args {
+        if a.name.as_deref() != Some("step") {
+            continue;
+        }
+        return match &a.value.kind {
+            ExprKind::Int(n) if *n > 0 => Some(*n as f64),
+            ExprKind::Float(f) if f.is_finite() && *f > 0.0 => Some(*f),
+            _ => None,
+        };
+    }
+    None
+}
+
 /// `@ui(custom, plugin = "<id>", <option> = <定数>, ...)` を
 /// [`CustomWidget`] へ合成する (10-custom-widgets.md §6)。
 /// 不正なヒント (plugin 欠落・id 形式違反・非定数 option) は型検査で

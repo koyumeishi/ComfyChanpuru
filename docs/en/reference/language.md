@@ -505,6 +505,7 @@ value's type remains the declared type.
 | `@ui(select)` | `DynamicEnum` | Same as the default in §7.2 |
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | File selection (the default media is `file`. Extensions are limited to the union of image, audio, and video extensions) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | List of files |
+| `@ui(kind, step = positive literal)` | `int` / `float` | Explicit step for the number field / slider (issue #38). Overrides the widget's schema `step`; e.g. `@ui(slider, step = 8)` or `@ui(number, step = 0.1)` |
 | `@ui(textarea)` | `str` | Multiple-line text |
 | `@ui(commentable_textarea)` | `str` | Line editor: click a line to toggle active/inactive; inactive lines are removed from the value at run time (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | Segmented radio-button group |
@@ -514,7 +515,8 @@ value's type remains the declared type.
 A kind/type mismatch, an unknown kind or argument, an invalid `media` value,
 or a duplicate `@ui` is CCP0317. `@ui` can be attached only to `graph`
 parameters (on an `fn` parameter it is CCP0317, and in a `let` statement it is
-CCP0209). Note that `@ui(slider)` requires both-end ranges (such as
+CCP0209). `@ui(step = ...)` accepts only a positive numeric literal and is valid
+only for `int` / `float` parameters. Note that `@ui(slider)` requires both-end ranges (such as
 `int<1..=50>`). A file default value must match the media's extensions (CCP0317).
 
 `@ui(custom, ...)` is a user-defined widget, and its design is in

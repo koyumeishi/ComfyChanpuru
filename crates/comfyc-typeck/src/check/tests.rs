@@ -2059,6 +2059,18 @@ fn ui_hint_mismatches_are_ccp0317() {
     assert_has(&with_param("@ui(toggle) bad: str = \"x\""), "CCP0317");
     // `@ui(toggle)` の肯定形 (bool のスイッチ表示)。
     assert_clean(&with_param("@ui(toggle) _tg: bool = true"));
+    // `@ui(step = ...)` は int / float にだけ付けられる (issue #38)。
+    assert_clean(&with_param("@ui(slider, step = 8) _st: int<1..=100> = 20"));
+    assert_clean(&with_param("@ui(number, step = 0.1) _step: float = 0.5"));
+    assert_has(
+        &with_param("@ui(text, step = 1) bad: str = \"x\""),
+        "CCP0317",
+    );
+    assert_has(&with_param("@ui(number, step = 0) bad: int = 1"), "CCP0317");
+    assert_has(
+        &with_param("@ui(number, step = -2) bad: int = 1"),
+        "CCP0317",
+    );
     assert_has(&with_param("@ui(slider) bad: str = \"x\""), "CCP0317");
     // slider には範囲が要る
     assert_has(&with_param("@ui(slider) lv: float = 0.5"), "CCP0317");

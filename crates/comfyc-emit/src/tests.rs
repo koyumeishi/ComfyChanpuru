@@ -48,6 +48,7 @@ fn txt2img_graph() -> Graph {
             widget: None,
             format: None,
             custom_widget: None,
+            step: None,
         }],
         outputs: vec!["txt2img/ksampler#0".into()],
         variants: vec![],
@@ -119,6 +120,7 @@ fn param_uses_declared_default() {
             widget: None,
             format: None,
             custom_widget: None,
+            step: None,
         }],
         outputs: vec!["n".into()],
         variants: vec![],
@@ -325,6 +327,7 @@ fn workflow_subgraph_return_outputs_wrap_in_definitions() {
             widget: None,
             format: None,
             custom_widget: None,
+            step: None,
         }],
         outputs: vec!["g/ksampler#0".into()],
         variants: vec![],
@@ -482,6 +485,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -508,6 +512,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     ksampler.inputs.insert(
         "sampler_name".into(),
@@ -594,6 +599,7 @@ fn recipe_emits_toggle_variants_and_marks_param() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let mut variant_graph = graph.clone();
     {
@@ -671,6 +677,7 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -744,6 +751,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 widget: None,
                 format: None,
                 custom_widget: None,
+                step: None,
             },
             Param {
                 index: 1,
@@ -757,6 +765,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
                 widget: None,
                 format: None,
                 custom_widget: None,
+                step: None,
             },
         ],
         outputs: vec!["g/shader#0".into()],
@@ -797,6 +806,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
     graph.params.push(Param {
@@ -811,6 +821,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     });
     let ksampler = graph
         .nodes
@@ -850,6 +861,47 @@ fn recipe_merges_widget_and_declared_ranges() {
     assert_eq!(cfg["type"]["max"], json!(20.0));
     assert_eq!(cfg["type"]["max_exclusive"], json!(true));
     assert_eq!(cfg["type"]["step"], json!(0.1));
+}
+
+#[test]
+fn recipe_param_step_hint_overrides_widget_step() {
+    // issue #38: `@ui(step = ...)` が widget 側の step より優先される。
+    let schema = workflow_fixture_schema();
+    let mut graph = txt2img_graph();
+    graph.params.push(Param {
+        index: 0,
+        name: "cfg".into(),
+        ty: "float".into(),
+        default: Some(C::Float(8.0)),
+        min: None,
+        max: None,
+        max_exclusive: false,
+        element_ty: None,
+        widget: None,
+        format: None,
+        custom_widget: None,
+        step: Some(0.5),
+    });
+    let ksampler = graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.class == "KSampler")
+        .expect("KSampler node");
+    ksampler.inputs.insert(
+        "cfg".into(),
+        InputValue::Param {
+            index: 0,
+            format: None,
+        },
+    );
+    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+    let cfg = recipe["params"]
+        .as_array()
+        .expect("params")
+        .iter()
+        .find(|p| p["name"] == "cfg")
+        .expect("cfg");
+    assert_eq!(cfg["type"]["step"], json!(0.5), "param: {cfg}");
 }
 
 const SAMPLE_SOURCE: &str = r#"use comfy.nodes as n;
@@ -1114,6 +1166,7 @@ fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
         widget: None,
         format: None,
         custom_widget: None,
+        step: None,
     }
 }
 

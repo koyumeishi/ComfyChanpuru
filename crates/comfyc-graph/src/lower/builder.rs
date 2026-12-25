@@ -281,6 +281,7 @@ impl<'a> Builder<'a> {
                 widget: widget_kind.clone(),
                 format: None,
                 custom_widget: ui_custom_widget(&p.attrs),
+                step: ui_step(&p.attrs),
             });
             env.bind_current(
                 &p.name,

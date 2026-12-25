@@ -425,6 +425,7 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 | `@ui(select)` | `DynamicEnum` | §7.2 の既定と同じ |
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | ファイル選択 (既定の媒体は `file`。拡張子は画像・音声・動画の和集合に限る) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
+| `@ui(種別, step = 正の数値リテラル)` | `int` / `float` | 数値欄 / slider の step を明示 (issue #38)。使用先 widget のスキーマ step より優先。`@ui(slider, step = 8)` / `@ui(number, step = 0.1)` 等 |
 | `@ui(textarea)` | `str` | 複数行テキスト |
 | `@ui(commentable_textarea)` | `str` | 行ごとにクリックで有効/無効を切替できる行エディタ。無効行は実行時の値から除去される (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
@@ -433,7 +434,8 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 
 種別と型の不一致、未知の種別・引数、`media` の不正値、`@ui` の重複は CCP0317。
 `@ui` は `graph` パラメータにしか付けられない (`fn` パラメータでは CCP0317、
-`let` 文では CCP0209)。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
+`let` 文では CCP0209)。`@ui(step = ...)` は正の数値リテラルのみで `int` / `float`
+パラメータに限る。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
 ファイル系の既定値は媒体の拡張子に合う必要がある (CCP0317)。
 
 `@ui(custom, ...)` はユーザー定義ウィジェットで、設計は
