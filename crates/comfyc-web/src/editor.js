@@ -35,7 +35,8 @@ const COMFYC_I18N = {
     samples: 'Samples', samplesPlaceholder: 'Samples…', sampleSelectTitle: 'Load a sample file (replaces the editor content)',
     artifacts: 'Artifacts', sideHintBefore: 'Project directory and backend settings live in ', sideHintAfter: '.',
     apiReference: 'API Reference', libSearchPlaceholder: 'Search nodes… (e.g. KSampler)',
-    libModeCategory: 'Category', libModeProvider: 'Provider', libModeFlat: 'Flat',
+    libModeCategory: 'Category', libModeProvider: 'Provider', libModeFlat: 'Flat', libModeWidgets: 'Widgets',
+    widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters',
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
     widgetHintsTitle: 'Input widgets / hints', selectNodeHintWidget: 'Select a node to list its input widgets.',
@@ -120,7 +121,8 @@ const COMFYC_I18N = {
     samples: 'サンプル', samplesPlaceholder: 'サンプル…', sampleSelectTitle: 'サンプルファイルを開く (エディタの内容を置き換えます)',
     artifacts: '成果物', sideHintBefore: 'プロジェクト directory とバックエンドの設定は ', sideHintAfter: ' にあります。',
     apiReference: 'API リファレンス', libSearchPlaceholder: 'ノードを検索… (例: KSampler)',
-    libModeCategory: 'カテゴリー', libModeProvider: 'プロバイダー', libModeFlat: '一覧',
+    libModeCategory: 'カテゴリー', libModeProvider: 'プロバイダー', libModeFlat: '一覧', libModeWidgets: 'Widget',
+    widgetRefIntro: 'graph 引数に使える primitive / @ui / custom widget のリファレンス',
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
     widgetHintsTitle: '入力 widget / hint', selectNodeHintWidget: 'ノードを選ぶと入力 widget の一覧を表示します。',
@@ -1743,11 +1745,126 @@ function renderFlat(query) {
   }
 }
 
+// ---------- Widget / primitive リファレンス (issue #15) ----------
+// graph 引数に使える primitive 型・@ui ヒント種別・custom widget を
+// node reference と同じ sidebar で一覧し、使用前から調べられるようにする。
+const WIDGET_REFERENCE = [
+  { group: 'primitive', name: 'int', sig: 'int / int<min..=max>',
+    desc: '整数。絞り込み範囲付き int<64..=2048> は slider の min/max になる。step は @ui(<kind>, step = 8) で指定。' },
+  { group: 'primitive', name: 'float', sig: 'float / float<0.0..=1.0>',
+    desc: '浮動小数。範囲付きは slider、範囲なしは数値欄。step は @ui(<kind>, step = 0.1)。' },
+  { group: 'primitive', name: 'seed', sig: 'seed = random | fixed(42)',
+    desc: '乱数シード。既定は random、fixed(N) で固定値。Generate で 🎲 ボタンが付く。' },
+  { group: 'primitive', name: 'str', sig: 'str / str<len>=1>',
+    desc: '文字列 (複数行は textarea / commentable_textarea、ファイルは @ui(file))。' },
+  { group: 'primitive', name: 'bool', sig: 'bool = true',
+    desc: '真偽値 (checkbox / toggle)。bool-enum widget へは on/off 文字列に変換される。' },
+  { group: 'primitive', name: 'color', sig: 'color = "#ff0000"',
+    desc: '色 (hex / rgb / int 形式)。Generate でカラーピッカーになる。' },
+  { group: 'primitive', name: 'list', sig: 'list<T> (T = str / float / color / DynamicEnum …)',
+    desc: 'リスト。@ui(tags) / @ui(file_list) / @ui(color_chart) で専用エディタになる。' },
+  { group: 'primitive', name: 'DynamicEnum', sig: 'DynamicEnum = "euler"',
+    desc: '実行時に解決される選択肢 (checkpoint / sampler 等)。@ui(select / radio / file)。' },
+  { group: 'primitive', name: 'Unchecked<T>', sig: 'Unchecked<T>',
+    desc: '内側 T と同じ型として扱い、範囲・enum 検査だけをスキップする。' },
+  { group: '@ui', name: 'checkbox / toggle', sig: '@ui(checkbox) | @ui(toggle)',
+    desc: 'bool 用。toggle はスイッチ表示。' },
+  { group: '@ui', name: 'slider', sig: '@ui(slider, step = 0.1)',
+    desc: '両端範囲付き int / float 用のスライダー。範囲が無いと CCP0317。step は任意の正の数値リテラル。' },
+  { group: '@ui', name: 'number', sig: '@ui(number, step = 8)',
+    desc: 'int / float 用の数値入力欄 (範囲があっても slider にしない)。' },
+  { group: '@ui', name: 'text / textarea', sig: '@ui(text) | @ui(textarea)',
+    desc: 'str 用の1行 / 複数行入力。' },
+  { group: '@ui', name: 'commentable_textarea', sig: '@ui(commentable_textarea)',
+    desc: 'str 用。行ごとに有効 / 無効を切り替えられ、無効行は実行時の値から除去される。' },
+  { group: '@ui', name: 'color / color_chart', sig: '@ui(color) | @ui(color_chart)',
+    desc: 'color / list<color> 用のカラーピッカー / 色見本リスト。' },
+  { group: '@ui', name: 'select / radio', sig: '@ui(select) | @ui(radio)',
+    desc: 'DynamicEnum 用のドロップダウン / セグメント化ラジオボタン。' },
+  { group: '@ui', name: 'tags', sig: '@ui(tags)',
+    desc: 'list<str> / list<DynamicEnum> 用のチップ入力 (追加・削除)。' },
+  { group: '@ui', name: 'file / file_list', sig: '@ui(file, media = "image") | @ui(file_list, media = ...)',
+    desc: 'DynamicEnum / str 用のファイル選択。media は image / audio / video / file (既定 file)。' },
+  { group: '@ui', name: 'custom', sig: '@ui(custom, plugin = "<id>", ...)',
+    desc: 'ユーザー定義ウィジェット (JS plugin)。plugin は [a-z0-9][a-z0-9_-]{0,63} の id、他の名前付き引数は定数 option として plugin へ渡る。' },
+  { group: '@subgraph', name: '@subgraph', sig: '@subgraph pub graph g(...) -> T',
+    desc: 'Run 完結形でない graph を ComfyUI の subgraph workflow としてビルドする。戻り値のノード出力が境界出力になる。' },
+];
+
+function renderWidgetReference(query) {
+  const list = $('libList');
+  const q = (query || '').toLowerCase();
+  list.innerHTML = '';
+  const intro = document.createElement('div');
+  intro.className = 'libMore';
+  intro.textContent = t('widgetRefIntro');
+  list.appendChild(intro);
+  let count = 0;
+  for (const group of ['primitive', '@ui', '@subgraph']) {
+    const items = WIDGET_REFERENCE.filter(w => w.group === group &&
+      (!q || (w.name + ' ' + w.sig + ' ' + w.desc).toLowerCase().includes(q)));
+    if (!items.length) continue;
+    const head = document.createElement('div');
+    head.className = 'libGroup';
+    head.innerHTML = '<span class="chev">▾</span><span class="glabel"></span><span class="cnt"></span>';
+    head.querySelector('.glabel').textContent = group;
+    head.querySelector('.cnt').textContent = String(items.length);
+    list.appendChild(head);
+    for (const w of items) {
+      const div = document.createElement('div');
+      div.className = 'libItem' + (widgetRefSelected === w.name ? ' sel' : '');
+      div.textContent = w.sig;
+      div.title = w.sig;
+      div.dataset.widgetRef = w.name;
+      list.appendChild(div);
+      count++;
+    }
+  }
+  if (!count) {
+    const div = document.createElement('div');
+    div.className = 'libMore';
+    div.textContent = 'no widget type matches “' + query + '”';
+    list.appendChild(div);
+  }
+}
+
+let widgetRefSelected = null;
+function selectWidgetRef(name) {
+  const w = WIDGET_REFERENCE.find(x => x.name === name);
+  if (!w) return;
+  widgetRefSelected = name;
+  renderLib();
+  $('libDetailTitle').textContent = w.name;
+  const body = $('libDetailBody');
+  body.innerHTML = '';
+  const sig = document.createElement('div');
+  sig.className = 'mono';
+  sig.textContent = w.sig;
+  body.appendChild(sig);
+  const desc = document.createElement('p');
+  desc.className = 'muted';
+  desc.textContent = w.desc;
+  body.appendChild(desc);
+  const hint = document.createElement('div');
+  hint.className = 'muted';
+  hint.textContent = 'Double-click an entry to insert its syntax at the cursor.';
+  body.appendChild(hint);
+  setLibDetailOpen(true);
+}
+
 function renderLib() {
   document.querySelectorAll('.libModes button').forEach(b => {
     b.classList.toggle('active', b.dataset.libmode === libMode);
   });
   const query = $('libSearch').value || '';
+  const search = $('libSearch');
+  if (search) search.placeholder = libMode === 'widgets'
+    ? 'Search widget types / @ui hints…'
+    : 'Search nodes… (e.g. KSampler)';
+  if (libMode === 'widgets') {
+    renderWidgetReference(query);
+    return;
+  }
   if (libMode === 'flat') {
     renderFlat(query);
     return;
@@ -1782,11 +1899,19 @@ $('libList').addEventListener('click', (e) => {
     return;
   }
   const item = e.target.closest('.libItem');
-  if (item) selectNode(item.dataset.name);
+  if (!item) return;
+  if (item.dataset.widgetRef) selectWidgetRef(item.dataset.widgetRef);
+  else selectNode(item.dataset.name);
 });
 $('libList').addEventListener('dblclick', (e) => {
   const item = e.target.closest('.libItem');
-  if (item) insertCall(item.dataset.name);
+  if (!item) return;
+  if (item.dataset.widgetRef) {
+    const w = WIDGET_REFERENCE.find(x => x.name === item.dataset.widgetRef);
+    if (w) insertAtCursor(w.sig.split(' | ')[0]);
+  } else {
+    insertCall(item.dataset.name);
+  }
 });
 
 document.querySelectorAll('.libModes button').forEach(b => {

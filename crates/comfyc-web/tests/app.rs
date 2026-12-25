@@ -963,6 +963,15 @@ fn app_editor_run_session_history() {
         "renderGraphParamHints(data.recipe);",
         "sum.textContent = t('nodeDescription')",
         "for (const inp of widgets.slice(0, 40))",
+        // issue #15 clarification: primitive / @ui / custom widget リファレンス
+        "data-libmode=\"widgets\"",
+        "libModeWidgets: 'Widgets'",
+        "const WIDGET_REFERENCE = [",
+        "function renderWidgetReference(query)",
+        "function selectWidgetRef(name)",
+        "@ui(commentable_textarea)",
+        "@ui(custom, plugin = \"<id>\", ...)",
+        "widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters'",
     ] {
         assert!(
             editor.contains(needle),

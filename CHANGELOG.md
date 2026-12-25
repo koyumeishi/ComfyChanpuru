@@ -11,6 +11,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Editor widget reference (#15)**: the API Reference sidebar now has a `Widgets`
+  mode listing primitive parameter types, `@ui(...)` widget kinds (including custom
+  widget plugins and `@subgraph`) with signatures and descriptions before any graph
+  argument uses them. Search filters the list, click shows details, double-click
+  inserts the syntax at the cursor.
+
 - **Subgraph workflow output (#33)**: `@subgraph` on a `pub graph` allows building
   a non-Run-shaped (function-like) graph as a workflow. The return value's node
   output(s) are exposed on the boundary of a UI-format `definitions.subgraphs`
