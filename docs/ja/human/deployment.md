@@ -216,7 +216,10 @@ docker run --rm -p 127.0.0.1:8765:8765 \
 イメージをスモークテスト (healthz + ページ取得) してから
 `ghcr.io/koyumeishi/comfy-chanpuru-web` へ semver タグと
 ビルドプロビナンス attestation 付きでプッシュする (`latest` は最新の安定
-リリースを追い、beta には正確な semver タグのみ)。ソース版
+リリースを追い、beta には正確な semver タグのみ)。`container.yml` を手動実行
+(`workflow_dispatch`) して `tag` を空にすると、選択したブランチ/コミットを
+ビルドして `pre` タグで GHCR へプッシュする (`push=false` でローカル
+ビルドとスモークテストのみ)。ソース版
 `Dockerfile` も container.yml の実行ごとにビルドとスモークテストを行う。
 Distroless イメージには `comfyc`、`comfyc-lsp`、recipe ツリー、
 ライセンス全文集/SBOM、フィクスチャスキーマが同梱される。
