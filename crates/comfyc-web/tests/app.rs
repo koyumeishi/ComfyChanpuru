@@ -948,7 +948,7 @@ fn app_generate_view_modes_and_docked_history() {
         "class=\"modeBadge\"",
         "id=\"navEditor\"",
         "id=\"genSettingsBtn\"",
-        ".histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical;",
+        ".histOverlay { flex: none; height: var(--hist-height, 45vh); min-height: 120px; max-height: 95vh;",
         "for (const id of ['historyToggle', 'topHistoryToggle'])",
         "class=\"sbGroup\"",
         "id=\"recipeSummaryName\"",
@@ -1068,7 +1068,8 @@ fn app_editor_run_session_history() {
         "function selectWidgetRef(name)",
         "@ui(commentable_textarea)",
         "@ui(custom, plugin = \"<id>\", ...)",
-        "widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters'",
+        "widgetRefIntro: 'Primitive / @ui / const / custom widget reference for graph parameters'",
+        "HL_KEYWORDS = new Set(['pub', 'use', 'as', 'graph', 'fn', 'let', 'const', 'mut',",
     ] {
         assert!(
             editor.contains(needle),
@@ -3258,5 +3259,199 @@ fn app_comfy_internal_public_url_split() {
         "public URL must be routed to the internal ComfyUI: {resp}"
     );
 
+    app.stop();
+}
+
+#[test]
+fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+
+    // issue #41: 入力/出力と出力/履歴の境界をドラッグして比率を変更できる
+    for needle in [
+        "id=\"outputHistorySplit\"",
+        "function applySplitRatio",
+        "function applyHistoryRatio",
+        "function initOutputHistorySplit",
+        "comfyc-generate-output-history-ratio",
+        "function splitWidthToRatio",
+        "--hist-height",
+        ".outputHistorySplit { flex: none; height: 9px; cursor: ns-resize;",
+        "outputHistorySplit:hover::after, .outputHistorySplit.dragging::after",
+        "split.classList.toggle('hidden', !open)",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "output/history ratio resize must be present ({needle})"
+        );
+    }
+
+    // issue #42: 出力結果を output 領域の描画範囲に収めて縮小表示する
+    for needle in [
+        "#lastOutput { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }",
+        ".lastThumbs { flex: 1 1 0; min-height: 0;",
+        ".lastThumbs img, .lastThumbs video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain;",
+        "#lastOutput { overflow: hidden; min-height: 0; }",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "last output must fit inside output pane ({needle})"
+        );
+    }
+
+    // issue #43: 収まるサイズで scroll bar が出ない lightbox
+    for needle in [
+        "#lightbox { position: fixed; inset: 0;",
+        "overflow: hidden; }\n  #lightbox.hidden",
+        "#lightboxStage { flex: 1 1 auto; width: 100%; min-height: 0; max-width: 100%; overflow: hidden;",
+        "#lightboxStage.pannable { overflow: auto; display: block; }",
+        "#lightboxImg { max-width: 100%; max-height: 100%;",
+        "stage.classList.remove('pannable')",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "lightbox must not show spurious scrollbars ({needle})"
+        );
+    }
+    assert!(
+        !generate.contains("max-height: calc(100vh - 170px)"),
+        "fixed vh max-height must be replaced by flex sizing"
+    );
+
+    // issue #44: 画面の左端 / 右端クリックでページ移動、mouse wheel で zoom
+    for needle in [
+        "id=\"lbEdgePrev\"",
+        "id=\"lbEdgeNext\"",
+        ".lbEdgePrev { left: 0; }",
+        ".lbEdgeNext { right: 0; }",
+        "$('lbEdgePrev').addEventListener('click'",
+        "$('lbEdgeNext').addEventListener('click'",
+        "function setLightboxZoom(z)",
+        "function applyLightboxZoom()",
+        "$('lightbox').addEventListener('wheel'",
+        "setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))",
+        "{passive: false}",
+        "LIGHTBOX_ZOOM_MIN",
+        "LIGHTBOX_ZOOM_MAX",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "lightbox page navigation / wheel zoom must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_history_limit_100_and_pagination() {
+    let data_dir = unique_data_dir();
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    // 120 件をストアに書いて起動: 直近 100 件だけがメモリへ残る (issue #45)
+    let entries: Vec<serde_json::Value> = (0..120)
+        .map(|i| {
+            serde_json::json!({
+                "id": format!("h-{i}"),
+                "createdAt": 1_700_000_000u64 + i,
+                "recipeName": format!("recipe-{i}"),
+                "values": {"i": i},
+                "images": [],
+            })
+        })
+        .collect();
+    std::fs::write(
+        data_dir.join("generate-store.json"),
+        serde_json::json!({"version": 1, "recipes": [], "history": entries}).to_string(),
+    )
+    .expect("write store");
+
+    let mut app = App::spawn_with_data_dir(&data_dir);
+
+    // クエリ無しは従来どおり全件 (上限 100)
+    let resp = app.get("/api/generate/history");
+    assert_eq!(status_code(&resp), Some(200), "history list: {resp}");
+    let all: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("history json");
+    assert_eq!(all["entries"].as_array().unwrap().len(), 100);
+
+    // page / perPage で新しい順に分割取得
+    let resp = app.get("/api/generate/history?page=1&perPage=20");
+    assert_eq!(status_code(&resp), Some(200), "page 1: {resp}");
+    let p1: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("page 1 json");
+    assert_eq!(p1["page"], 1);
+    assert_eq!(p1["perPage"], 20);
+    assert_eq!(p1["total"], 100);
+    assert_eq!(p1["totalPages"], 5);
+    let e1 = p1["entries"].as_array().unwrap();
+    assert_eq!(e1.len(), 20);
+    assert_eq!(e1[0]["recipeName"], "recipe-119");
+    assert_eq!(e1[19]["recipeName"], "recipe-100");
+
+    let resp = app.get("/api/generate/history?page=5&perPage=20");
+    let p5: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("page 5 json");
+    let e5 = p5["entries"].as_array().unwrap();
+    assert_eq!(e5.len(), 20);
+    assert_eq!(e5[0]["recipeName"], "recipe-39");
+    assert_eq!(e5[19]["recipeName"], "recipe-20");
+
+    // 範囲外のページは最終ページへ、不正値・過大 perPage は安全に丸める
+    let resp = app.get("/api/generate/history?page=99&perPage=20");
+    let clamped: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("clamped json");
+    assert_eq!(clamped["page"], 5);
+    let resp = app.get("/api/generate/history?page=abc&perPage=999");
+    let bad: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("bad json");
+    assert_eq!(bad["page"], 1);
+    assert_eq!(bad["perPage"], 100);
+    assert_eq!(bad["entries"].as_array().unwrap().len(), 100);
+
+    // 新規 1 件を追加しても上限 100 を超えず、最古が破棄される
+    let comfy = spawn_mock_comfyui();
+    let body = serde_json::json!({
+        "prompt": {"1": {"class_type": "SaveImage", "inputs": {}}},
+        "server": comfy,
+        "timeoutSecs": 30,
+        "meta": {"recipeName": "newest"},
+    })
+    .to_string();
+    let resp = app.post_json("/api/submit", &body);
+    assert_eq!(status_code(&resp), Some(202), "submit: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "job did not finish");
+        let last = app.get(&format!("/api/jobs/{job_id}"));
+        if last.contains("\"status\":\"succeeded\"") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let resp = app.get("/api/generate/history?page=1&perPage=1");
+    let top: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("top json");
+    assert_eq!(top["total"], 100, "history cap must stay at 100");
+    assert_eq!(top["entries"][0]["recipeName"], "newest");
+    let resp = app.get("/api/generate/history?page=5&perPage=20");
+    let p5: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("page 5 json");
+    assert_eq!(
+        p5["entries"].as_array().unwrap().last().unwrap()["recipeName"],
+        "recipe-21",
+        "oldest entry must be dropped from memory"
+    );
+
+    // UI にページ操作と上限 100 の説明がある
+    let generate = app.get("/generate");
+    for needle in [
+        "id=\"historyPager\"",
+        "id=\"historyPrevPage\"",
+        "id=\"historyNextPage\"",
+        "id=\"historyPageInfo\"",
+        "function renderHistoryPager",
+        "const HISTORY_PER_PAGE = 20",
+        "historyPage = data.page || historyPage",
+        "History holds at most 100 entries",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "history pagination UI must be present ({needle})"
+        );
+    }
     app.stop();
 }

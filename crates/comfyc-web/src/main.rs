@@ -1097,7 +1097,9 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/api/generate/input-files") => {
             generate_api::handle_input_files(request, &query, state)
         }
-        (Method::Get, "/api/generate/history") => generate_api::handle_history_list(request, state),
+        (Method::Get, "/api/generate/history") => {
+            generate_api::handle_history_list(request, &query, state)
+        }
         (Method::Post, "/api/generate/history/clear") => {
             generate_api::handle_history_clear(request, state)
         }

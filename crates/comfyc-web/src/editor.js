@@ -37,7 +37,7 @@ const COMFYC_I18N = {
     editorMode: 'Editor',
     apiReference: 'API Reference', libSearchPlaceholder: 'Search nodes… (e.g. KSampler)',
     libModeCategory: 'Category', libModeProvider: 'Provider', libModeFlat: 'Flat', libModeWidgets: 'Widgets',
-    widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters',
+    widgetRefIntro: 'Primitive / @ui / const / custom widget reference for graph parameters',
     nodeDetails: 'Node details', closeDetails: 'Close details',
     selectNodeHint: 'Select a node to see its inputs and outputs.',
     nodeDescription: 'Description',
@@ -117,7 +117,7 @@ const COMFYC_I18N = {
     editorMode: 'Editor',
     apiReference: 'API リファレンス', libSearchPlaceholder: 'ノードを検索… (例: KSampler)',
     libModeCategory: 'カテゴリー', libModeProvider: 'プロバイダー', libModeFlat: '一覧', libModeWidgets: 'Widget',
-    widgetRefIntro: 'graph 引数に使える primitive / @ui / custom widget のリファレンス',
+    widgetRefIntro: 'graph 引数に使える primitive / @ui / const / custom widget のリファレンス',
     nodeDetails: 'ノード詳細', closeDetails: '詳細を閉じる',
     selectNodeHint: 'ノードを選ぶと入力・出力が表示されます。',
     nodeDescription: '説明',
@@ -725,7 +725,7 @@ function byteToUtf16(src, boff) {
   return u;
 }
 
-const HL_KEYWORDS = new Set(['pub', 'use', 'as', 'graph', 'fn', 'let', 'for', 'in', 'if', 'else']);
+const HL_KEYWORDS = new Set(['pub', 'use', 'as', 'graph', 'fn', 'let', 'const', 'mut', 'for', 'in', 'if', 'else']);
 const HL_BOOLS = new Set(['true', 'false', 'True', 'False']);
 const HL_PUNCT3 = ['..=', '->'];
 const HL_PUNCT2 = ['..', '==', '!=', '<=', '>=', '&&', '||', '|>'];
@@ -1776,6 +1776,10 @@ const WIDGET_REFERENCE = [
     desc: 'ユーザー定義ウィジェット (JS plugin)。plugin は [a-z0-9][a-z0-9_-]{0,63} の id、他の名前付き引数は定数 option として plugin へ渡る。' },
   { group: '@subgraph', name: '@subgraph', sig: '@subgraph pub graph g(...) -> T',
     desc: 'Run 完結形でない graph を ComfyUI の subgraph workflow としてビルドする。戻り値のノード出力が境界出力になる。' },
+  { group: 'const', name: 'const', sig: 'const NAME: str = r#"..."#;',
+    desc: 'ファイルスコープの不変定数 (初期化式はコンパイル時定数)。長いプロンプト等を宣言しておき、graph 引数の既定値に `prompt: str = NAME` と指定できる。' },
+  { group: 'const', name: 'pub const', sig: 'pub const BASE_PROMPT: str = "...";',
+    desc: '他ファイルから参照できる定数。`use my_libs.prompts as p;` のあと `p.BASE_PROMPT` として int / str 定数を import できる。' },
 ];
 
 function renderWidgetReference(query) {
@@ -1787,7 +1791,7 @@ function renderWidgetReference(query) {
   intro.textContent = t('widgetRefIntro');
   list.appendChild(intro);
   let count = 0;
-  for (const group of ['primitive', '@ui', '@subgraph']) {
+  for (const group of ['primitive', '@ui', '@subgraph', 'const']) {
     const items = WIDGET_REFERENCE.filter(w => w.group === group &&
       (!q || (w.name + ' ' + w.sig + ' ' + w.desc).toLowerCase().includes(q)));
     if (!items.length) continue;
