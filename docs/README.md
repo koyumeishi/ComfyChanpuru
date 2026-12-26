@@ -40,7 +40,7 @@ The Japanese tree mirrors this exactly under [`ja/`](ja/)
 |---|---|---|
 | [Workflow conversion guide (for LLM agents)](en/agent/convert-workflow.md) | [変換ガイド](ja/agent/convert-workflow.md) | Single-file contract for converting a ComfyUI workflow JSON into `.chanpuru` |
 | [Progress log](en/agent/progress.md) | [進捗まとめ](ja/agent/progress.md) | Development status, verified milestones, known limitations |
-| [Design documents](en/agent/design/00-overview.md) | [設計ドキュメント](ja/agent/design/00-overview.md) | Overview (00), language design (01), architecture (02), JSON formats (03), diagnostics (04), stack choice (05), stdlib policy (06), roadmap (07), generate widgets (08), Editor UI (09), custom widgets (10), external REST API (11), fixed directories/access policy/containers/WASM (12) |
+| [Design documents](en/agent/design/00-overview.md) | [設計ドキュメント](ja/agent/design/00-overview.md) | Overview (00), language design (01), architecture (02), JSON formats (03), diagnostics (04), stack choice (05), stdlib policy (06), roadmap (07), generate widgets (08), Editor UI (09), custom widgets (10), external REST API (11), fixed directories/access policy/containers/WASM (12), compile-per-run/recipe retirement/presets (13) |
 | [Research memos](en/agent/research/object-info-schema.md) | [調査メモ](ja/agent/research/object-info-schema.md) | ComfyUI `/object_info` schema verification, prior art (ComfyScript), Rust stack versions, `COMFY_DYNAMICCOMBO_V3` handling, official-stdlib candidates |
 
 ### Reference (normative specification)

@@ -56,6 +56,7 @@ the construction side can be given a complete static type system — this is the
 | [06-stdlib.md](06-stdlib.md) | Standard library (helper functions) policy |
 | [07-roadmap.md](07-roadmap.md) | Milestones |
 | [11-external-rest-api.md](11-external-rest-api.md) | Design proposal for an external REST API (recipe generation POST → result buffer) |
+| [13-compile-per-run.md](13-compile-per-run.md) | Compile-per-run, recipe.json retirement, preset management (Issue #40; record of unimplemented decisions) |
 | `../research/` | Research notes (prior art, API realities, type rules) |
 
 ---

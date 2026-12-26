@@ -38,7 +38,7 @@
 |---|---|---|
 | [変換ガイド (LLM agent 用)](ja/agent/convert-workflow.md) | [Workflow conversion guide](en/agent/convert-workflow.md) | ComfyUI workflow JSON を `.chanpuru` へ変換するための単一ファイル契約 |
 | [進捗まとめ](ja/agent/progress.md) | [Progress log](en/agent/progress.md) | 開発の現在地・検証済みの到達点・既知の制限 |
-| [設計ドキュメント](ja/agent/design/00-overview.md) | [Design documents](en/agent/design/00-overview.md) | 概要 (00)・言語設計 (01)・アーキテクチャ (02)・JSON 形式 (03)・診断 (04)・スタック選定 (05)・stdlib 方針 (06)・ロードマップ (07)・generate widget (08)・Editor UI (09)・custom widget (10)・外部 REST API (11)・固定ディレクトリ/アクセスポリシー/コンテナ/WASM (12) |
+| [設計ドキュメント](ja/agent/design/00-overview.md) | [Design documents](en/agent/design/00-overview.md) | 概要 (00)・言語設計 (01)・アーキテクチャ (02)・JSON 形式 (03)・診断 (04)・スタック選定 (05)・stdlib 方針 (06)・ロードマップ (07)・generate widget (08)・Editor UI (09)・custom widget (10)・外部 REST API (11)・固定ディレクトリ/アクセスポリシー/コンテナ/WASM (12)・値つき再 compile/recipe 廃止/preset 管理 (13) |
 | [調査メモ](ja/agent/research/object-info-schema.md) | [Research memos](en/agent/research/object-info-schema.md) | ComfyUI `/object_info` スキーマの実体検証・先行事例 (ComfyScript)・Rust スタックのバージョン・`COMFY_DYNAMICCOMBO_V3` 対応・公式 stdlib 候補 |
 
 ### リファレンス (規範仕様)
