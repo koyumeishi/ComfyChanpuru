@@ -184,15 +184,47 @@ const STEPS: int<1..=50> = 28;
 
 - `const 名前 [: 型] = 式;` で宣言し、同一ファイルのすべての宣言から参照できる。
   宣言順に評価されるため、参照できるのは **自分より前に宣言された `const`** だけである。
+  モジュール間では依存先モジュールの定数が先に評価されるため、取り込み側の
+  別の `const` 初期化式からも修飾参照で `pub const` を使える。
 - 初期化式はコンパイル時定数でなければならない (CCP0314)。定数への演算や
   定数引数で呼んだ `fn` の純粋な戻り値も使える。ノード出力や `param` は使えない。
 - 型注釈は任意 (代入可能性を CCP0301 で検査する)。注釈が無ければ初期化式から推論する。
 - ローカルの `let` やパラメータが同名ならそちらが優先される (シャドーイング)。
   `const` 名と宣言名・`use` エイリアス・別の `const` の重複は CCP0206。
 - `pub const` は他モジュールから修飾参照 `mod.NAME` で使える (§11.3)。
-  `pub` でない `const` の修飾参照は CCP0205。
+  `pub` でない `const` の修飾参照は CCP0205、モジュールに存在しない定数の
+  参照は CCP0202。
 - `const` はバリアント (recipe トグル) をまたいで不変であり、宣言ごとに
   パラメータへの引き回しを不要にする。
+
+長い既定値 (プロンプト等) はファイルスコープの `const` に置き、graph 引数の
+既定値から参照できる。既定値式はパラメータ束縛より先に const を見るため、
+パラメータと const が同名でもよい:
+
+```chanpuru
+const prompt: str = r#"
+masterpiece, best quality, very long text ...
+"#;
+
+pub graph txt2img(prompt: str = prompt, seed: seed = random) -> Image { ... }
+```
+
+`pub const` で公開した定数は `int` / `str` / `float` の値として import でき、
+既定値や別の `const` の初期化式に使える:
+
+```chanpuru
+// my_libs/prompts.chanpuru
+pub const BASE_PROMPT: str = "masterpiece, best quality";
+pub const BASE_SEED: int = 42;
+```
+
+```chanpuru
+use my_libs.prompts as p;
+
+const FULL_PROMPT: str = p.BASE_PROMPT + ", sharp focus";
+
+pub graph txt2img(prompt: str = p.BASE_PROMPT, seed: int = p.BASE_SEED) -> Image { ... }
+```
 
 ## 5. 定数評価
 
@@ -604,7 +636,7 @@ pub graph g(
   `pub const` は修飾参照 (`lib.CKPT`) で値として使える (§4.1)。
 - 同一ファイル内からの呼び出しは `pub` の有無を問わない (裸呼び出し)。
 - `pub` でない宣言を他モジュールから呼ぶと CCP0205。モジュールに存在しない
-  名前を呼ぶと CCP0202 (利用可能な `pub` 宣言の一覧つき)。
+  名前を呼ぶ / 参照すると CCP0202 (利用可能な `pub` 宣言・定数の一覧つき)。
 - 別モジュールの `pub graph` を呼ぶこともできる。その場合はヘルパとして
   インライン展開される (§10)。逆にライブラリファイルを直接コンパイルして
   その `pub graph` をエントリにすることもできる (`--graph` 参照)。

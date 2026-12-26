@@ -309,6 +309,83 @@ fn private_const_qualified_ref_is_ccp0205() {
 }
 
 #[test]
+fn const_initializer_can_reference_imported_pub_const() {
+    // エントリ / 中間のモジュールの const 初期化式から、他モジュールの
+    // `pub const` を参照できる (依存モジュールの const が先に評価される)。
+    let dir = test_dir("const-import-init");
+    write(
+        &dir,
+        "base.chanpuru",
+        "pub const BASE_PROMPT: str = \"masterpiece\";\npub const BASE_SEED: int = 42;\n",
+    );
+    // `pipeline` が `base` より先に発見される順序でも解決できること。
+    write(
+        &dir,
+        "pipeline.chanpuru",
+        "use base as b;\npub const FULL_PROMPT: str = b.BASE_PROMPT + \", sharp\";\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use pipeline as pipe;\nuse base as b;\nconst MY_PROMPT: str = pipe.FULL_PROMPT + \"!\";\nconst MY_SEED: int = b.BASE_SEED + 1;\npub graph g(prompt: str = MY_PROMPT, seed: int = MY_SEED) -> int {\n    prompt.len() + seed\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    let const_order: Vec<String> = project
+        .merged
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Const(c) => Some(c.name.clone()),
+            _ => None,
+        })
+        .collect();
+    let pos = |suffix: &str| {
+        const_order
+            .iter()
+            .position(|n| n.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing const ending with {suffix}: {const_order:?}"))
+    };
+    assert!(pos("BASE_PROMPT") < pos("FULL_PROMPT"), "{const_order:?}");
+    assert!(pos("FULL_PROMPT") < pos("MY_PROMPT"), "{const_order:?}");
+    assert!(pos("BASE_SEED") < pos("MY_SEED"), "{const_order:?}");
+}
+
+#[test]
+fn missing_qualified_const_is_ccp0202_with_suggestion() {
+    let dir = test_dir("const-missing");
+    write(
+        &dir,
+        "lib.chanpuru",
+        "pub const BASE_PROMPT: str = \"x\";\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use lib as lib;\npub fn f() -> str {\n    lib.NOPE\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        codes(&project).contains(&"CCP0202".to_string()),
+        "{:?}",
+        project.diagnostics
+    );
+    let msg = project
+        .diagnostics
+        .iter()
+        .find(|d| d.diag.code == "CCP0202")
+        .expect("CCP0202")
+        .diag
+        .message
+        .clone();
+    assert!(msg.contains("BASE_PROMPT"), "{msg}");
+}
+
+#[test]
 fn locate_maps_shifted_spans_back() {
     let dir = test_dir("locate");
     write(&dir, "lib.chanpuru", IMAGE_OPS);

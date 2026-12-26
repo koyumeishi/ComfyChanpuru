@@ -468,6 +468,45 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
         })
         .collect();
 
+    // ---- モジュール依存順 (依存先が先、エントリが最後) ----
+    // 宣言・fn は前方参照できるが `const` は宣言順に評価されるため、
+    // 他モジュールの `pub const` を初期化式に使えるよう順序を決める。
+    let module_order = {
+        fn visit(
+            i: usize,
+            alias_maps: &[HashMap<String, AliasKind>],
+            state: &mut [u8],
+            order: &mut Vec<usize>,
+        ) {
+            if state[i] != 0 {
+                return;
+            }
+            state[i] = 1;
+            for kind in alias_maps[i].values() {
+                if let AliasKind::Module(target) = *kind {
+                    visit(target, alias_maps, state, order);
+                }
+            }
+            state[i] = 2;
+            order.push(i);
+        }
+        let mut order = Vec::with_capacity(files.len());
+        let mut state = vec![0u8; files.len()];
+        for i in 0..files.len() {
+            visit(i, &alias_maps, &mut state, &mut order);
+        }
+        order
+    };
+    let mut module_rank = vec![0usize; files.len()];
+    for (rank, &i) in module_order.iter().enumerate() {
+        module_rank[i] = rank;
+    }
+    let const_owner: HashMap<&str, usize> = const_exports
+        .iter()
+        .enumerate()
+        .flat_map(|(i, m)| m.values().map(move |(_, mangled)| (mangled.as_str(), i)))
+        .collect();
+
     // ---- Span 基底 (ファイル順にテキスト長 + 区切りで積む) ----
     let mut base = 0usize;
     for f in files.iter_mut() {
@@ -576,6 +615,26 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                 }
             }
         }
+    }
+
+    // `const` 宣言だけモジュール依存順へ差し替える (各ファイル内の宣言順は維持)。
+    // これでエントリの `const X = lib.BASE;` やチェーンしたモジュール間の
+    // `pub const` 参照も、宣言順評価のまま解決できる。
+    let const_slots: Vec<usize> = merged_items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| matches!(item, Item::Const(_)).then_some(i))
+        .collect();
+    let mut const_items: Vec<Item> = const_slots
+        .iter()
+        .map(|&i| merged_items[i].clone())
+        .collect();
+    const_items.sort_by_key(|item| match item {
+        Item::Const(c) => module_rank[const_owner.get(c.name.as_str()).copied().unwrap_or(0)],
+        _ => 0,
+    });
+    for (slot, item) in const_slots.into_iter().zip(const_items) {
+        merged_items[slot] = item;
     }
 
     Project {
@@ -713,7 +772,7 @@ impl<'a> RewriteCtx<'a> {
 
     fn rewrite_expr(&mut self, e: &mut Expr) {
         // 修飾 const 参照 `mod.NAME` → 合成名の裸参照へ (match の借用前に判定する)。
-        let qualified: Option<(usize, bool, String, Span, String)> = match &e.kind {
+        let qualified: Option<(usize, Option<(bool, String)>, Span, String)> = match &e.kind {
             ExprKind::Field {
                 base,
                 name,
@@ -721,11 +780,14 @@ impl<'a> RewriteCtx<'a> {
             } => match &base.kind {
                 ExprKind::Ident(alias) if !self.shadowed(alias) => {
                     match self.alias_map.get(alias).cloned() {
-                        Some(AliasKind::Module(target)) => self.const_exports[target]
-                            .get(name.as_str())
-                            .map(|(public, renamed)| {
-                                (target, *public, renamed.clone(), *name_span, name.clone())
-                            }),
+                        Some(AliasKind::Module(target)) => Some((
+                            target,
+                            self.const_exports[target]
+                                .get(name.as_str())
+                                .map(|(public, renamed)| (*public, renamed.clone())),
+                            *name_span,
+                            name.clone(),
+                        )),
                         _ => None,
                     }
                 }
@@ -733,21 +795,51 @@ impl<'a> RewriteCtx<'a> {
             },
             _ => None,
         };
-        if let Some((target, public, renamed, name_span, name)) = qualified {
-            if public || target == self.file_index {
-                e.kind = ExprKind::Ident(renamed);
-                return;
+        if let Some((target, found, name_span, name)) = qualified {
+            match found {
+                Some((public, renamed)) => {
+                    if public || target == self.file_index {
+                        e.kind = ExprKind::Ident(renamed);
+                        return;
+                    }
+                    let key = self.module_keys.get(target).cloned().unwrap_or_default();
+                    self.diag(
+                        "CCP0205",
+                        name_span,
+                        format!(
+                            "`{name}` is not public in module `{key}`: \
+                             add `pub` to export it for reuse from other files"
+                        ),
+                    );
+                    return;
+                }
+                None => {
+                    // 関数名など定数以外の宣言なら型検査に任せる。
+                    if self.exports[target].contains_key(&name) {
+                        return;
+                    }
+                    let key = self.module_keys.get(target).cloned().unwrap_or_default();
+                    let mut available: Vec<String> = self.const_exports[target]
+                        .iter()
+                        .filter(|(_, (p, _))| *p)
+                        .map(|(n, _)| n.clone())
+                        .collect();
+                    available.sort();
+                    self.diag(
+                        "CCP0202",
+                        name_span,
+                        format!(
+                            "module `{key}` has no constant `{name}`{}",
+                            if available.is_empty() {
+                                " (no pub const)".to_string()
+                            } else {
+                                format!(" (available pub const: {})", available.join(", "))
+                            }
+                        ),
+                    );
+                    return;
+                }
             }
-            let key = self.module_keys.get(target).cloned().unwrap_or_default();
-            self.diag(
-                "CCP0205",
-                name_span,
-                format!(
-                    "`{name}` is not public in module `{key}`: \
-                     add `pub` to export it for reuse from other files"
-                ),
-            );
-            return;
         }
         match &mut e.kind {
             ExprKind::Call { callee, args } => {

@@ -366,6 +366,116 @@ fn compile_library_pub_graph_directly_with_graph_flag() {
 }
 
 #[test]
+fn global_const_defaults_and_imported_consts_compile() {
+    // issue #48: 長いプロンプトをファイルスコープの const に置き、graph 引数の
+    // 既定値として参照する。さらに別ファイルの `pub const` を int / float / str
+    // として import し、既定値や別の const の初期化式に使う。
+    let dir = test_dir("global-const");
+    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
+    write(
+        &dir,
+        "my_libs/prompts.chanpuru",
+        "pub const BASE_PROMPT: str = \"masterpiece, best quality\";\npub const BASE_FACTOR: float = 1.5;\npub const BASE_SEED: int = 1234;\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        r##"use comfy.nodes as n;
+use my_libs.prompts as p;
+
+const prompt: str = r#"
+very long text
+over multiple lines
+"#;
+const derived_prompt: str = p.BASE_PROMPT + ", sharp focus";
+const derived_factor: float = p.BASE_FACTOR + 0.5;
+
+pub graph local_const(prompt: str = prompt) -> Image {
+    let img = n.LoadImage(image = "test.png");
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = 2.0);
+    n.SaveImage(images = up, filename_prefix = prompt);
+    up
+}
+
+pub graph imported_const(prompt: str = p.BASE_PROMPT, factor: float = p.BASE_FACTOR, seed: int = p.BASE_SEED) -> Image {
+    let img = n.LoadImage(image = "test.png");
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = factor);
+    n.SaveImage(images = up, filename_prefix = prompt);
+    up
+}
+
+pub graph derived_const(prompt: str = derived_prompt, factor: float = derived_factor) -> Image {
+    let img = n.LoadImage(image = "test.png");
+    let up = n.ImageScaleBy(image = img.image, upscale_method = "nearest-exact", scale_by = factor);
+    n.SaveImage(images = up, filename_prefix = prompt);
+    up
+}
+"##,
+    );
+    let out_dir = dir.join("out");
+
+    let compile_graph = |graph: &str| {
+        let (code, _stdout, stderr) = run_comfyc(&args_of(&[
+            "compile",
+            entry.to_str().unwrap(),
+            "--graph",
+            graph,
+            "--schema",
+            schema.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--recipe",
+        ]));
+        assert_eq!(code, 0, "graph={graph} stderr={stderr}");
+        let recipe: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(out_dir.join("app.recipe.json")).unwrap(),
+        )
+        .unwrap();
+        recipe["params"].clone()
+    };
+
+    let local = compile_graph("local_const");
+    let local_defaults: Vec<&str> = local
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["default"].as_str().unwrap())
+        .collect();
+    assert_eq!(local_defaults, ["\nvery long text\nover multiple lines\n"]);
+
+    let imported = compile_graph("imported_const");
+    let imported_defaults: Vec<serde_json::Value> = imported
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["default"].clone())
+        .collect();
+    assert_eq!(
+        imported_defaults,
+        [
+            serde_json::json!("masterpiece, best quality"),
+            serde_json::json!(1.5),
+            serde_json::json!(1234)
+        ]
+    );
+
+    let derived = compile_graph("derived_const");
+    let derived_defaults: Vec<serde_json::Value> = derived
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["default"].clone())
+        .collect();
+    assert_eq!(
+        derived_defaults,
+        [
+            serde_json::json!("masterpiece, best quality, sharp focus"),
+            serde_json::json!(2.0)
+        ]
+    );
+}
+
+#[test]
 fn committed_multifile_samples_compile() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let schema = manifest_dir.join("../../docs/fixtures/object_info.json");

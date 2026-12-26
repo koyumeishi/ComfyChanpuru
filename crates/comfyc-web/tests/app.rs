@@ -1068,7 +1068,8 @@ fn app_editor_run_session_history() {
         "function selectWidgetRef(name)",
         "@ui(commentable_textarea)",
         "@ui(custom, plugin = \"<id>\", ...)",
-        "widgetRefIntro: 'Primitive / @ui / custom widget reference for graph parameters'",
+        "widgetRefIntro: 'Primitive / @ui / const / custom widget reference for graph parameters'",
+        "HL_KEYWORDS = new Set(['pub', 'use', 'as', 'graph', 'fn', 'let', 'const', 'mut',",
     ] {
         assert!(
             editor.contains(needle),

@@ -219,7 +219,10 @@ const STEPS: int<1..=50> = 28;
 
 - Declared with `const name [: type] = expr;`, and can be referenced from all
   declarations in the same file. Because they are evaluated in declaration
-  order, only a **`const` declared before it** can be referenced.
+  order, only a **`const` declared before it** can be referenced. Across
+  modules, constants of dependency modules are evaluated before the importing
+  module's constants, so `pub const` can also be used in other `const`
+  initializers via a qualified reference.
 - The initializer expression must be a compile-time constant (CCP0314).
   Operations on constants and pure return values of an `fn` called with constant
   arguments can also be used. Node outputs and `param` cannot be used.
@@ -230,8 +233,39 @@ const STEPS: int<1..=50> = 28;
   another `const` is CCP0206.
 - `pub const` can be used from other modules by qualified reference
   `mod.NAME` (§11.3). A qualified reference to a non-`pub` `const` is CCP0205.
+  A reference to a constant that does not exist in the module is CCP0202.
 - A `const` is invariant across variants (recipe toggles), and eliminates the
   need to plumb it through parameters for each declaration.
+
+Long default values (e.g. prompts) can be kept in a file-scope `const` and
+referenced from graph parameter defaults; the parameter may have the same name
+as the constant (the default expression sees the constant before the parameter
+is bound):
+
+```chanpuru
+const prompt: str = r#"
+masterpiece, best quality, very long text ...
+"#;
+
+pub graph txt2img(prompt: str = prompt, seed: seed = random) -> Image { ... }
+```
+
+Constants exported with `pub const` can be imported as `int` / `str` / `float`
+values and used in defaults or in other `const` initializers:
+
+```chanpuru
+// my_libs/prompts.chanpuru
+pub const BASE_PROMPT: str = "masterpiece, best quality";
+pub const BASE_SEED: int = 42;
+```
+
+```chanpuru
+use my_libs.prompts as p;
+
+const FULL_PROMPT: str = p.BASE_PROMPT + ", sharp focus";
+
+pub graph txt2img(prompt: str = p.BASE_PROMPT, seed: int = p.BASE_SEED) -> Image { ... }
+```
 
 ## 5. Constant Evaluation
 
@@ -706,9 +740,9 @@ following order (for each search root, `<root>/a/b/c.chanpuru` and
   (`lib.CKPT`) (§4.1).
 - A call from within the same file does not depend on the presence of `pub`
   (bare call).
-- Calling a non-`pub` declaration from another module is CCP0205. Calling a
-  name that does not exist in the module is CCP0202 (with a list of available
-  `pub` declarations).
+- Calling a non-`pub` declaration from another module is CCP0205. Calling or
+  referencing a name that does not exist in the module is CCP0202 (with a list
+  of available `pub` declarations / constants).
 - Another module's `pub graph` can also be called. In that case it is
   inline-expanded as a helper (§10). Conversely, a library file can be compiled
   directly and its `pub graph` used as the entry (`--graph`, see below).
