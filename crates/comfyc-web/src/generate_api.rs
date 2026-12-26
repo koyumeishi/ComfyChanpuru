@@ -7,6 +7,7 @@ use crate::http::{
 use crate::recipes::upload_extension_ok;
 use crate::store::{
     recipe_display_name, save_store_locked, validate_recipe, GenerateStore, MAX_HANDOFFS,
+    MAX_HISTORY,
 };
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
@@ -179,14 +180,60 @@ pub(crate) fn handle_saved_recipe_delete(request: Request, state: &State, id: &s
     respond_json(request, 200, json!({"deleted": true, "id": id}));
 }
 
-pub(crate) fn handle_history_list(request: Request, state: &State) {
+/// 1ページあたりの既定件数 (issue #45: 直近 100 件をページ分割して表示する)。
+pub(crate) const HISTORY_PAGE_SIZE: usize = 20;
+
+/// `GET /api/generate/history` — 履歴一覧。
+/// `?page=N&perPage=M` でページ分割する (page は 1 始まり、新しい順)。
+/// クエリが無い場合は従来どおり全件 (上限 MAX_HISTORY) を返す。
+pub(crate) fn handle_history_list(request: Request, query: &str, state: &State) {
+    let q = query_params(query);
     let store = state.store.lock().unwrap();
+    let total = store.history.len();
+    let Some(page_raw) = q.get("page") else {
+        let entries: Vec<Value> = store
+            .history
+            .iter()
+            .map(|h| GenerateStore::history_to_json(h, false))
+            .collect();
+        respond_json(
+            request,
+            200,
+            json!({"entries": entries, "page": 1, "perPage": MAX_HISTORY, "total": total, "totalPages": 1}),
+        );
+        return;
+    };
+    let per_page = q
+        .get("perPage")
+        .or_else(|| q.get("per_page"))
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(HISTORY_PAGE_SIZE)
+        .clamp(1, MAX_HISTORY);
+    let total_pages = total.div_ceil(per_page).max(1);
+    let page = page_raw
+        .parse::<usize>()
+        .ok()
+        .unwrap_or(1)
+        .clamp(1, total_pages);
+    let start = (page - 1) * per_page;
     let entries: Vec<Value> = store
         .history
         .iter()
+        .skip(start)
+        .take(per_page)
         .map(|h| GenerateStore::history_to_json(h, false))
         .collect();
-    respond_json(request, 200, json!({"entries": entries}));
+    respond_json(
+        request,
+        200,
+        json!({
+            "entries": entries,
+            "page": page,
+            "perPage": per_page,
+            "total": total,
+            "totalPages": total_pages,
+        }),
+    );
 }
 
 pub(crate) fn handle_history_get(request: Request, state: &State, id: &str) {

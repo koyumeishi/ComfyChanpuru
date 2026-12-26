@@ -264,7 +264,7 @@ __COMFYC_CSS__
               <li><b>Sweep bool</b><span data-i18n="batchHelpSweepBool"> — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.</span></li>
               <li><b>Auto-generate</b><span data-i18n="batchHelpAuto"> — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.</span></li>
             </ul>
-            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 200 entries and drops the oldest, so an N-run batch uses N slots.</p>
+            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.</p>
           </div>
         </div>
       </details>
@@ -300,6 +300,7 @@ __COMFYC_CSS__
       </div>
       <div id="lastOutput" class="muted" data-i18n="noOutputYet">No output yet — generated images will appear here (they also land in History).</div>
     </section>
+    <div id="outputHistorySplit" class="outputHistorySplit hidden" role="separator" aria-orientation="horizontal" tabindex="0" data-i18n-aria="resizeOutputHistory" aria-label="Resize output / history panes" data-i18n-title="resizeOutputHistoryTitle" title="Drag to resize output / history (double-click to reset)"></div>
     <div id="historyPane" class="histOverlay hidden" data-i18n-aria="history" aria-label="history">
       <div class="cardHeadRow">
         <h2 data-i18n="history">History</h2>
@@ -315,6 +316,11 @@ __COMFYC_CSS__
         <button id="clearHistoryBtn" class="secondary danger" data-i18n="clearAll">Clear all</button>
       </div>
       <div id="historyEmpty" class="muted" style="margin-top:.6rem"></div>
+      <div id="historyPager" class="histPager hidden">
+        <button id="historyPrevPage" class="secondary small" type="button" data-i18n="historyPrevPage">← Prev page</button>
+        <span id="historyPageInfo" class="muted"></span>
+        <button id="historyNextPage" class="secondary small" type="button" data-i18n="historyNextPage">Next page →</button>
+      </div>
       <div id="gallery"></div>
     </div>
   </div>
@@ -347,6 +353,8 @@ __COMFYC_CSS__
 </div>
 
 <div id="lightbox" class="hidden" role="dialog" data-i18n-aria="imageViewer" aria-label="image viewer">
+  <button id="lbEdgePrev" class="lbEdge lbEdgePrev" type="button" data-i18n-aria="lbEdgePrev" aria-label="Previous output"><span aria-hidden="true">‹</span></button>
+  <button id="lbEdgeNext" class="lbEdge lbEdgeNext" type="button" data-i18n-aria="lbEdgeNext" aria-label="Next output"><span aria-hidden="true">›</span></button>
   <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
   <div id="lightboxCaption"></div>
   <div id="lightboxMeta"></div>

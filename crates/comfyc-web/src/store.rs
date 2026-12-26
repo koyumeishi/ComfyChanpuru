@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 
 /// 保存できる recipe の上限件数 (超過時は更新の古いものから間引く)。
 pub(crate) const MAX_RECIPES: usize = 100;
-/// 保持する生成履歴の上限件数 (超過時は古いものから間引く)。
-pub(crate) const MAX_HISTORY: usize = 200;
+/// 保持する生成履歴の上限件数 (超過時は古いものから間引き、メモリから破棄する: issue #45)。
+pub(crate) const MAX_HISTORY: usize = 100;
 /// 1 recipe あたりの JSON サイズ上限 (およその上限として文字列長で測る)。
 pub(crate) const MAX_RECIPE_BYTES: usize = 2_000_000;
 /// 同時に保持する handoff (editor → generate の受け渡し) の上限。
@@ -294,6 +294,10 @@ pub(crate) fn load_store(path: &std::path::Path) -> GenerateStore {
             }
         }
     }
+    // 新しい順に揃えてから上限で切り、古いものをメモリから破棄する (issue #45)。
+    store
+        .history
+        .sort_by(|a, b| b.created_at.cmp(&a.created_at));
     store.history.truncate(MAX_HISTORY);
     store
 }

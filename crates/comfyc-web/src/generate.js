@@ -7,11 +7,18 @@ let recipeSearchQuery = '';
 let currentEntryId = null;
 let selectedSavedId = null;
 let historyEntries = [];
+let historyPage = 1;
+let historyTotalPages = 1;
+let historyTotal = 0;
+let latestOutputEntry = null;
+const HISTORY_PER_PAGE = 20;
 let historyCompact = false;
 try { historyCompact = localStorage.getItem('comfyc-generate-history-compact') === '1'; } catch (e) {}
 let detailCache = {};
 let flatImages = [];
 let lightboxIdx = 0;
+let lightboxZoom = 1;
+let lightboxMetaBase = '';
 let persistTimer = null;
 let lastFileParamName = null;
 let generating = false;
@@ -93,7 +100,7 @@ const COMFYC_I18N = {
     batchHelpSweepList: ' — replaces the selected string/file param with each listed value (one per line) and runs once per value (e.g. enumerating image file names).',
     batchHelpSweepBool: ' — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.',
     batchHelpAuto: ' — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.',
-    batchHelpOutro: 'All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 200 entries and drops the oldest, so an N-run batch uses N slots.',
+    batchHelpOutro: 'All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.',
     presetsLabel: 'Presets (per recipe)', noPreset: '— no preset —', presetName: 'Preset name',
     presetNamePlaceholder: 'portrait preset…', savePreset: 'Save preset', delete: 'Delete',
     copyValues: 'Copy values', pasteValues: 'Paste values', previewSummary: 'Preview the patched prompt',
@@ -109,6 +116,11 @@ const COMFYC_I18N = {
     chooseParam: 'choose target parameter', sendToWhichParam: 'Send to which parameter?', cancel: 'Cancel',
     imageViewer: 'image viewer', prev: '← Prev',
     download: 'Download', next: 'Next →',
+    lbEdgePrev: 'Previous output', lbEdgeNext: 'Next output',
+    historyPrevPage: '← Prev page', historyNextPage: 'Next page →',
+    historyPageInfo: 'Page {page} / {totalPages} ({total} entries)',
+    resizeOutputHistory: 'Resize output / history panes',
+    resizeOutputHistoryTitle: 'Drag to resize output / history panes (double-click to reset)',
     colorPickerNoOpenPicker: 'The color-picker plugin does not provide openPicker — edit the color as text',
     colorPickerMissing: 'The color-picker plugin is missing (check widgets/color-picker.js in the plugin directory) — edit the color as text',
     toggleHint: 'graph toggle — ON/OFF switches the graph itself (compile-time default: {def})',
@@ -187,7 +199,7 @@ const COMFYC_I18N = {
     batchHelpSweepList: ' — 選んだ文字列・ファイル系 param を、1行1値ずつ差し替えて実行します (画像ファイル名の列挙など)。',
     batchHelpSweepBool: ' — 選んだ bool param を ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、ON/OFF でグラフ自体が切り替わります。',
     batchHelpAuto: ' — 「Stop after current」を押すまで現在の入力で繰り返し生成します。Interval は1回の完了から次まで空ける秒数 (0 = 連続)、Max runs は暴走防止の上限です。「Stop on error」が ON ならエラー時に自動で止まります。',
-    batchHelpOutro: '他の param (画像・文字列・seed・bool トグルなど) はバッチ中も現在のフォームの値を全回共通で使います (bool トグルも Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大200件で古いものから間引かれるため、N回のバッチは N枠を使います。',
+    batchHelpOutro: '他の param (画像・文字列・seed・bool トグルなど) はバッチ中も現在のフォームの値を全回共通で使います (bool トグルも Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大100件で古いものから間引かれるため、N回のバッチは N枠を使います。',
     presetsLabel: 'プリセット (レシピごと)', noPreset: '— プリセットなし —', presetName: 'プリセット名',
     presetNamePlaceholder: 'ポートレートプリセット…', savePreset: 'プリセットを保存', delete: '削除',
     copyValues: '値をコピー', pasteValues: '値を貼り付け', previewSummary: '変更後の prompt をプレビュー',
@@ -203,6 +215,11 @@ const COMFYC_I18N = {
     chooseParam: '投入先パラメータの選択', sendToWhichParam: 'どのパラメータに送りますか？', cancel: 'キャンセル',
     imageViewer: '画像ビューアー', prev: '← 前へ',
     download: 'ダウンロード', next: '次へ →',
+    lbEdgePrev: '前の出力', lbEdgeNext: '次の出力',
+    historyPrevPage: '← 前のページ', historyNextPage: '次のページ →',
+    historyPageInfo: 'ページ {page} / {totalPages} ({total} 件)',
+    resizeOutputHistory: '出力 / 履歴ペインのリサイズ',
+    resizeOutputHistoryTitle: 'ドラッグで出力 / 履歴の比率を変更 (ダブルクリックでリセット)',
     colorPickerNoOpenPicker: 'color-picker プラグインが openPicker を提供していません — テキストで色を編集してください',
     colorPickerMissing: 'color-picker プラグインがありません (plugin directory の widgets/color-picker.js を確認してください) — テキストで色を編集してください',
     toggleHint: 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: {def})',
@@ -955,15 +972,26 @@ function initSidebar() {
   $('sidebarFold').addEventListener('click', () => setSidebarFolded(true));
 }
 
-// ---------- 入力 / 出力ペインの境界ドラッグで幅調整 ----------
+// ---------- 入力 / 出力ペインの境界ドラッグで比率調整 (issue #41) ----------
+// 幅 (px) ではなく比率で保存し、ウィンドウサイズが変わっても比率が保たれる。
 const SPLIT_KEY = 'comfyc-generate-split';
-let storedSplit = null;
+let storedSplit = null; // 0..1 の比率
 function clampSplit(px) {
   const main = $('genMain');
   const total = main ? main.clientWidth : window.innerWidth;
   const min = 280;
   const max = Math.max(min, total - 10 - 280);
   return Math.round(Math.max(min, Math.min(max, px)));
+}
+function splitWidthToRatio(px) {
+  const main = $('genMain');
+  const total = main ? main.clientWidth : window.innerWidth;
+  return total > 0 ? Math.max(0.1, Math.min(0.9, px / total)) : 0.5;
+}
+function splitRatioToPx(ratio) {
+  const main = $('genMain');
+  const total = main ? main.clientWidth : window.innerWidth;
+  return clampSplit(Math.round(total * ratio));
 }
 function applySplit(px) {
   const main = $('genMain');
@@ -984,11 +1012,16 @@ function applySplit(px) {
   main.style.gridTemplateColumns = w + 'px 10px minmax(280px, 1fr)';
   if (handle) handle.setAttribute('aria-valuenow', String(w));
 }
-function saveSplit(px) {
-  storedSplit = px;
+function applySplitRatio(ratio) {
+  if (ratio === null || ratio === undefined) { applySplit(null); return; }
+  storedSplit = Math.max(0.1, Math.min(0.9, ratio));
+  applySplit(splitRatioToPx(storedSplit));
+}
+function saveSplit(ratio) {
+  storedSplit = ratio;
   try {
-    if (px === null) localStorage.removeItem(SPLIT_KEY);
-    else localStorage.setItem(SPLIT_KEY, String(px));
+    if (ratio === null || ratio === undefined) localStorage.removeItem(SPLIT_KEY);
+    else localStorage.setItem(SPLIT_KEY, String(ratio));
   } catch (e) {}
 }
 function initSplitHandle() {
@@ -996,11 +1029,16 @@ function initSplitHandle() {
   const main = document.querySelector('.colMain');
   if (!handle || !main) return;
   try {
-    const saved = parseInt(localStorage.getItem(SPLIT_KEY) || '', 10);
-    if (Number.isFinite(saved)) { storedSplit = saved; applySplit(saved); }
+    const saved = parseFloat(localStorage.getItem(SPLIT_KEY) || '');
+    if (Number.isFinite(saved)) {
+      // 旧バージョンが px で保存した値も比率へ変換して引き継ぐ
+      const ratio = saved > 1 ? splitWidthToRatio(saved) : Math.max(0.1, Math.min(0.9, saved));
+      saveSplit(ratio);
+      applySplitRatio(ratio);
+    }
   } catch (e) {}
   window.addEventListener('resize', () => {
-    if (storedSplit !== null) applySplit(storedSplit);
+    if (storedSplit !== null) applySplitRatio(storedSplit);
   });
   let dragStartX = 0;
   let dragStartW = 0;
@@ -1015,7 +1053,8 @@ function initSplitHandle() {
   handle.addEventListener('pointermove', (e) => {
     if (!handle.classList.contains('dragging')) return;
     const w = clampSplit(dragStartW + (e.clientX - dragStartX));
-    storedSplit = w;
+    const ratio = splitWidthToRatio(w);
+    storedSplit = ratio;
     applySplit(w);
   });
   const endDrag = () => {
@@ -1030,10 +1069,79 @@ function initSplitHandle() {
     applySplit(null);
   });
   handle.addEventListener('keydown', (e) => {
-    const cur = storedSplit !== null ? storedSplit : main.getBoundingClientRect().width;
+    const cur = splitRatioToPx(storedSplit !== null ? storedSplit : 0.5);
     const step = e.shiftKey ? 64 : 16;
-    if (e.key === 'ArrowLeft') { saveSplit(clampSplit(cur - step)); applySplit(storedSplit); e.preventDefault(); }
-    else if (e.key === 'ArrowRight') { saveSplit(clampSplit(cur + step)); applySplit(storedSplit); e.preventDefault(); }
+    if (e.key === 'ArrowLeft') { saveSplit(splitWidthToRatio(clampSplit(cur - step))); applySplitRatio(storedSplit); e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { saveSplit(splitWidthToRatio(clampSplit(cur + step))); applySplitRatio(storedSplit); e.preventDefault(); }
+  });
+}
+
+// ---------- Last output / History の境界ドラッグで比率調整 (issue #41) ----------
+const OUTPUT_HISTORY_RATIO_KEY = 'comfyc-generate-output-history-ratio';
+const DEFAULT_HISTORY_RATIO = 0.45;
+let historyRatio = DEFAULT_HISTORY_RATIO;
+function clampHistoryRatio(r) { return Math.max(0.12, Math.min(0.85, r)); }
+function applyHistoryRatio(ratio, persist) {
+  historyRatio = clampHistoryRatio(ratio);
+  const pane = $('historyPane');
+  const col = document.querySelector('.colOutput');
+  const split = $('outputHistorySplit');
+  if (pane && col) {
+    if (window.innerWidth <= 980) {
+      pane.style.removeProperty('--hist-height');
+    } else {
+      const avail = Math.max(1, col.getBoundingClientRect().height - (split ? split.offsetHeight : 0));
+      const h = Math.max(120, Math.round(avail * historyRatio));
+      pane.style.setProperty('--hist-height', h + 'px');
+    }
+  }
+  if (split) split.setAttribute('aria-valuenow', String(Math.round(historyRatio * 100)));
+  if (persist) {
+    try { localStorage.setItem(OUTPUT_HISTORY_RATIO_KEY, String(historyRatio)); } catch (e) {}
+  }
+}
+function initOutputHistorySplit() {
+  const handle = $('outputHistorySplit');
+  const pane = $('historyPane');
+  const col = document.querySelector('.colOutput');
+  if (!handle || !pane || !col) return;
+  try {
+    const saved = parseFloat(localStorage.getItem(OUTPUT_HISTORY_RATIO_KEY) || '');
+    if (Number.isFinite(saved)) historyRatio = clampHistoryRatio(saved);
+  } catch (e) {}
+  window.addEventListener('resize', () => {
+    if (!pane.classList.contains('hidden')) applyHistoryRatio(historyRatio, false);
+  });
+  let startY = 0, startH = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth <= 980) return;
+    startY = e.clientY;
+    startH = pane.getBoundingClientRect().height;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('dragging');
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.classList.contains('dragging')) return;
+    const colH = col.getBoundingClientRect().height;
+    const splitH = handle.offsetHeight;
+    const minH = 120;
+    const maxH = Math.max(minH, colH - splitH - minH);
+    const h = Math.max(minH, Math.min(maxH, startH - (e.clientY - startY)));
+    applyHistoryRatio(h / Math.max(1, colH - splitH), false);
+  });
+  const endDrag = () => {
+    if (!handle.classList.contains('dragging')) return;
+    handle.classList.remove('dragging');
+    applyHistoryRatio(historyRatio, true);
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('dblclick', () => applyHistoryRatio(DEFAULT_HISTORY_RATIO, true));
+  handle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 0.1 : 0.04;
+    if (e.key === 'ArrowUp') { applyHistoryRatio(historyRatio + step, true); e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { applyHistoryRatio(historyRatio - step, true); e.preventDefault(); }
   });
 }
 
@@ -1052,7 +1160,10 @@ function setOutState(state) {
   if (expand) expand.setAttribute('aria-pressed', String(outState !== 'collapsed'));
   if (max) max.setAttribute('aria-pressed', String(outState === 'max'));
   try { localStorage.setItem(OUT_STATE_KEY, outState); } catch (e) {}
-  if (typeof applySplit === 'function') applySplit(storedSplit);
+  if (typeof applySplitRatio === 'function') applySplitRatio(storedSplit);
+  if (!$('historyPane').classList.contains('hidden') && typeof applyHistoryRatio === 'function') {
+    applyHistoryRatio(historyRatio, false);
+  }
 }
 function initViewMode() {
   let pref = 'dock';
@@ -2904,7 +3015,7 @@ $('params').addEventListener('click', (e) => {
     const p = paramByName(ds.comboRefresh);
     if (p) refreshComboOptions(p);
   } else if (ds.useLatest) {
-    const entry = historyEntries.find(x => (x.images || []).length);
+    const entry = latestOutputEntry;
     if (!entry) {
       status('error: no generated image yet — generate once, then “Use latest output” can chain it');
       return;
@@ -3041,6 +3152,10 @@ async function runOne(overrides, metaExtra, runLabel, snapshot) {
       batch: (metaExtra && metaExtra.batch) || null,
       images: (job.images || []).map(img => ({...img})),
     });
+    latestOutputEntry = historyEntries[0];
+    historyTotal = historyEntries.length;
+    historyPage = 1;
+    historyTotalPages = 1;
     renderHistory();
   }
   return job;
@@ -3750,7 +3865,7 @@ async function deleteEntry(entry) {
     if (!resp.ok) throw new Error(text);
     delete detailCache[entry.id];
     closeHistoryDetail();
-    await refreshHistory();
+    await refreshHistory(historyPage);
   } catch (e) {
     status('error: failed to delete history entry: ' + e.message);
   }
@@ -3811,13 +3926,14 @@ function renderHistory() {
     return tokens.every(t => hay.includes(t));
   });
   const empty = $('historyEmpty');
-  if (!historyEntries.length) {
+  if (!historyTotal) {
     empty.textContent = 'No generations yet — generated images and their inputs will appear here.';
   } else if (!filtered.length) {
     empty.textContent = 'No history entries match the filter.';
   } else {
     empty.textContent = '';
   }
+  renderHistoryPager();
 
   for (const entry of filtered) {
     const card = document.createElement('div');
@@ -3942,7 +4058,8 @@ function renderHistory() {
 function renderLastOutput() {
   const host = $('lastOutput');
   if (!host) return;
-  const entry = (historyEntries || []).find(e => (e.images || []).length) || null;
+  // ページ移動しても Last output は直近の生成結果を表示し続ける (issue #45)。
+  const entry = latestOutputEntry;
   if (!entry) {
     host.className = 'muted';
     host.textContent = 'No output yet — generated images will appear here (they also land in History).';
@@ -3992,12 +4109,32 @@ function renderLastOutput() {
   host.appendChild(row);
 }
 
-async function refreshHistory() {
+function renderHistoryPager() {
+  const pager = $('historyPager');
+  if (!pager) return;
+  pager.classList.toggle('hidden', historyTotalPages <= 1);
+  $('historyPageInfo').textContent = t('historyPageInfo', {
+    page: historyPage, totalPages: historyTotalPages, total: historyTotal,
+  });
+  $('historyPrevPage').disabled = historyPage <= 1;
+  $('historyNextPage').disabled = historyPage >= historyTotalPages;
+}
+
+// issue #45: 直近 100 件を上限とし、page / perPage で分割取得する。
+async function refreshHistory(page) {
+  historyPage = Math.max(1, Number(page) || 1);
   try {
-    const resp = await fetch('/api/generate/history');
+    const resp = await fetch('/api/generate/history?page=' + historyPage
+      + '&perPage=' + HISTORY_PER_PAGE);
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const data = await resp.json();
     historyEntries = data.entries || [];
+    historyPage = data.page || historyPage;
+    historyTotal = data.total !== undefined ? data.total : historyEntries.length;
+    historyTotalPages = data.totalPages || 1;
+    if (historyPage === 1) {
+      latestOutputEntry = (historyEntries || []).find(e => (e.images || []).length) || null;
+    }
     detailCache = {};
     renderHistory();
     return true;
@@ -4011,6 +4148,9 @@ async function refreshHistory() {
 function setHistoryPaneOpen(open) {
   const pane = $('historyPane');
   if (pane) pane.classList.toggle('hidden', !open);
+  const split = $('outputHistorySplit');
+  if (split) split.classList.toggle('hidden', !open);
+  if (open && typeof applyHistoryRatio === 'function') applyHistoryRatio(historyRatio, false);
   const label = open ? 'Hide history' : 'History';
   for (const id of ['historyToggle', 'topHistoryToggle']) {
     const btn = $(id);
@@ -4044,21 +4184,61 @@ document.addEventListener('keydown', (e) => {
 });
 
 $('historySearch').addEventListener('input', renderHistory);
-$('refreshHistoryBtn').addEventListener('click', refreshHistory);
+$('historyPrevPage').addEventListener('click', () => refreshHistory(historyPage - 1));
+$('historyNextPage').addEventListener('click', () => refreshHistory(historyPage + 1));
+$('refreshHistoryBtn').addEventListener('click', () => refreshHistory(historyPage));
 $('clearHistoryBtn').addEventListener('click', async () => {
   if (!confirm('Clear all generation history? (image files on the ComfyUI server are not touched)')) return;
   try {
     const resp = await fetch('/api/generate/history/clear', {method: 'POST'});
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
-    await refreshHistory();
+    await refreshHistory(1);
     status('history cleared');
   } catch (e) {
     status('error: failed to clear history: ' + e.message);
   }
 });
 
-// ---------- lightbox ----------
+// ---------- lightbox (出力の詳細表示: 端クリックでページ移動 / wheel で zoom) ----------
+const LIGHTBOX_ZOOM_MIN = 0.25;
+const LIGHTBOX_ZOOM_MAX = 8;
+function clampLightboxZoom(z) { return Math.max(LIGHTBOX_ZOOM_MIN, Math.min(LIGHTBOX_ZOOM_MAX, z)); }
+function renderLightboxMeta() {
+  const suffix = lightboxZoom !== 1 ? ' · ' + Math.round(lightboxZoom * 100) + '%' : '';
+  $('lightboxMeta').textContent = lightboxMetaBase + suffix;
+}
+// 既定 (zoom=1) は stage の残り領域へぴったり収め、scroll bar を出さない (issue #43)。
+// zoom>1 のときだけ実寸を超えるサイズを与えて stage をスクロール可能にする (issue #44)。
+function applyLightboxZoom() {
+  const stage = $('lightboxStage');
+  const img = $('lightboxImg');
+  if (!stage || !img || $('lightbox').classList.contains('hidden')) return;
+  const sw = stage.clientWidth;
+  const sh = stage.clientHeight;
+  if (!sw || !sh) return;
+  if (lightboxZoom === 1 || !img.naturalWidth || !img.naturalHeight) {
+    img.style.width = '';
+    img.style.height = '';
+    img.classList.remove('zoomed');
+    stage.classList.remove('pannable');
+    stage.scrollTop = 0;
+    stage.scrollLeft = 0;
+  } else {
+    const fit = Math.min(sw / img.naturalWidth, sh / img.naturalHeight);
+    const w = Math.max(1, Math.round(img.naturalWidth * fit * lightboxZoom));
+    const h = Math.max(1, Math.round(img.naturalHeight * fit * lightboxZoom));
+    img.style.width = w + 'px';
+    img.style.height = h + 'px';
+    img.classList.add('zoomed');
+    stage.classList.toggle('pannable', w > sw + 1 || h > sh + 1);
+  }
+  renderLightboxMeta();
+}
+function setLightboxZoom(z) {
+  lightboxZoom = clampLightboxZoom(z);
+  applyLightboxZoom();
+}
 function openLightbox(entryId, imgIdx) {
   flatImages = [];
   let start = -1;
@@ -4077,6 +4257,7 @@ function showLightbox(idx) {
   lightboxIdx = ((idx % flatImages.length) + flatImages.length) % flatImages.length;
   const {img, entry} = flatImages[lightboxIdx];
   const imageEl = $('lightboxImg');
+  lightboxZoom = 1;
   imageEl.src = img.url;
   imageEl.alt = img.filename;
   imageEl.classList.remove('zoomed');
@@ -4087,20 +4268,34 @@ function showLightbox(idx) {
   const vs = Object.entries(entry.values || {}).slice(0, 5)
     .map(([k, v]) => k + '=' + trunc(typeof v === 'string' ? v : JSON.stringify(v), 36))
     .join(' · ');
-  $('lightboxMeta').textContent = [vs, fmtDuration(entry.durationMs), entry.promptId ? 'prompt ' + entry.promptId : '']
+  lightboxMetaBase = [vs, fmtDuration(entry.durationMs), entry.promptId ? 'prompt ' + entry.promptId : '']
     .filter(Boolean).join(' · ');
+  renderLightboxMeta();
   $('lbDownload').disabled = false;
   $('lightbox').classList.remove('hidden');
+  applyLightboxZoom();
 }
 
 function closeLightbox() {
   $('lightbox').classList.add('hidden');
   $('lightboxImg').src = '';
+  lightboxZoom = 1;
 }
 
 $('lbClose').addEventListener('click', closeLightbox);
 $('lbPrev').addEventListener('click', () => showLightbox(lightboxIdx - 1));
 $('lbNext').addEventListener('click', () => showLightbox(lightboxIdx + 1));
+$('lbEdgePrev').addEventListener('click', (e) => { e.stopPropagation(); showLightbox(lightboxIdx - 1); });
+$('lbEdgeNext').addEventListener('click', (e) => { e.stopPropagation(); showLightbox(lightboxIdx + 1); });
+$('lightboxImg').addEventListener('load', applyLightboxZoom);
+$('lightbox').addEventListener('wheel', (e) => {
+  if ($('lightbox').classList.contains('hidden')) return;
+  e.preventDefault();
+  setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
+}, {passive: false});
+window.addEventListener('resize', () => {
+  if (!$('lightbox').classList.contains('hidden')) applyLightboxZoom();
+});
 $('lbDownload').addEventListener('click', () => {
   const cur = flatImages[lightboxIdx];
   if (!cur) return;
@@ -4112,7 +4307,8 @@ $('lbDownload').addEventListener('click', () => {
   a.remove();
 });
 $('lightboxImg').addEventListener('click', (e) => {
-  e.currentTarget.classList.toggle('zoomed');
+  e.stopPropagation();
+  setLightboxZoom(lightboxZoom > 1 ? 1 : 2);
 });
 $('lightbox').addEventListener('click', (e) => {
   if (e.target === $('lightbox')) closeLightbox();
@@ -4122,6 +4318,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeLightbox();
   else if (e.key === 'ArrowLeft') showLightbox(lightboxIdx - 1);
   else if (e.key === 'ArrowRight') showLightbox(lightboxIdx + 1);
+  else if (e.key === '+' || e.key === '=') setLightboxZoom(lightboxZoom * 1.2);
+  else if (e.key === '-') setLightboxZoom(lightboxZoom / 1.2);
+  else if (e.key === '0') setLightboxZoom(1);
 });
 
 // ---------- init: handoff (?handoff=) / direct (?recipe=) / last library recipe ----------
@@ -4134,6 +4333,7 @@ document.addEventListener('keydown', (e) => {
   if (langSel) langSel.addEventListener('change', () => applyUiLang(langSel.value));
   initSidebar();
   initSplitHandle();
+  initOutputHistorySplit();
   initViewMode();
   initGenDiag();
   setHistoryPaneOpen(historyPaneOpen());

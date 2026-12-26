@@ -214,18 +214,26 @@
   .histInputValueDiv { white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; }
   #histDetailStatus { min-height: 1.2em; margin-top: .4rem; color: var(--muted); font-size: .85rem; }
   /* ---------- lightbox ---------- */
-  #lightbox { position: fixed; inset: 0; background: rgba(8,9,12,.92); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
+  /* issue #43: 収まるサイズなのに scroll bar が出ないよう、残り領域を flex で
+     正確に割り当てる。ズーム時だけ stage をスクロール可能にする (issue #44)。 */
+  #lightbox { position: fixed; inset: 0; background: rgba(8,9,12,.92); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; overflow: hidden; }
   #lightbox.hidden { display: none; }
   #paramChooser { position: fixed; inset: 0; background: rgba(8,9,12,.72); z-index: 120; display: flex; align-items: center; justify-content: center; padding: 1rem; }
   #paramChooser.hidden { display: none; }
   .paramChooserCard { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; max-width: 520px; width: 100%; }
   .paramChooserBtn { display: block; width: 100%; text-align: left; margin: .45rem 0; }
-  #lightboxStage { max-width: 100%; max-height: calc(100vh - 170px); overflow: auto; text-align: center; }
-  #lightboxImg { max-width: 100%; max-height: calc(100vh - 170px); border-radius: 6px; cursor: zoom-in; }
+  /* issue #44: 画面の左端 / 右端をクリックしてページ移動 */
+  .lbEdge { position: absolute; top: 0; bottom: 0; width: clamp(44px, 9vw, 120px); z-index: 2; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; background: transparent; border: 0; color: rgba(220, 227, 237, .3); font-size: 2.6rem; line-height: 1; cursor: pointer; }
+  .lbEdge:hover { color: var(--text); background: rgba(76, 141, 255, .1); }
+  .lbEdgePrev { left: 0; }
+  .lbEdgeNext { right: 0; }
+  #lightboxStage { flex: 1 1 auto; width: 100%; min-height: 0; max-width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; }
+  #lightboxStage.pannable { overflow: auto; display: block; }
+  #lightboxImg { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; }
   #lightboxImg.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
-  #lightboxCaption { margin-top: .7rem; font-size: .95rem; word-break: break-all; text-align: center; }
-  #lightboxMeta { margin-top: .3rem; color: var(--muted); font-size: .82rem; font-family: var(--font-mono); word-break: break-all; text-align: center; }
-  .lbTools { display: flex; gap: .5rem; margin-top: .8rem; flex-wrap: wrap; justify-content: center; }
+  #lightboxCaption { position: relative; z-index: 3; flex: none; max-width: 100%; margin-top: .7rem; font-size: .95rem; word-break: break-all; text-align: center; }
+  #lightboxMeta { position: relative; z-index: 3; flex: none; max-width: 100%; margin-top: .3rem; color: var(--muted); font-size: .82rem; font-family: var(--font-mono); word-break: break-all; text-align: center; }
+  .lbTools { position: relative; z-index: 3; flex: none; display: flex; gap: .5rem; margin-top: .8rem; flex-wrap: wrap; justify-content: center; }
   .lbTools button { margin-top: 0; }
   /* ---------- param controls: slider / color / file tools / list ---------- */
   .numRow { display: flex; gap: .45rem; align-items: center; margin-top: .15rem; }
@@ -316,9 +324,18 @@
   .cardHeadRow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
   .cardHeadRow h2 { margin: 0; }
   .cardHeadRow button { margin-top: 0; }
-  /* issue #36: 履歴は output と同じ右ペインに統合し、折りたたみ + ドラッグで高さ可変にする */
-  .histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .7rem .8rem; z-index: 6; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
+  /* issue #36 / #41: 履歴は output と同じ右ペインに統合し、境界ドラッグで
+     output / history の比率を変更できる (高さは --hist-height で比率保持)。 */
+  .histOverlay { flex: none; height: var(--hist-height, 45vh); min-height: 120px; max-height: 95vh; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .7rem .8rem; z-index: 6; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
   .histOverlay.hidden { display: none; }
+  .outputHistorySplit { flex: none; height: 9px; cursor: ns-resize; touch-action: none; position: relative; }
+  .outputHistorySplit::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 3px; background: var(--border); border-radius: 2px; }
+  .outputHistorySplit:hover::after, .outputHistorySplit.dragging::after { background: var(--accent); }
+  .outputHistorySplit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .histPager { display: flex; align-items: center; justify-content: center; gap: .5rem; margin-top: .6rem; }
+  .histPager button { margin-top: 0; }
+  .histPager button:disabled { opacity: .4; cursor: default; }
+  .histPager .muted { font-size: .78rem; }
   /* output pane の格納 / 最大化 (viewModeSelect の代わりに expand/maximize ボタン) */
   body.outCollapsed #splitHandle, body.outCollapsed .colOutput { display: none; }
   body.outCollapsed .genMain { grid-template-columns: 1fr !important; }
@@ -329,15 +346,24 @@
     background: var(--selected); border-color: var(--accent); color: var(--accent-hover);
   }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
-  /* Last output: 代表出力をペインいっぱいに大きく表示する (issue #16) */
-  .lastThumbs { margin-top: .5rem; }
-  .lastThumbs img, .lastThumbs video { width: 100%; max-height: min(70vh, 760px); object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
+  /* Last output: 代表出力を output 領域の描画範囲いっぱいに収めて表示する (issue #16, #42) */
+  #lastOutput { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+  .lastThumbs { flex: 1 1 0; min-height: 0; margin-top: .5rem; display: flex; align-items: center; justify-content: center; }
+  .lastThumbs img, .lastThumbs video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
+  .lastThumbs audio { width: 100%; max-height: 100%; }
   .lastThumbs img.broken { opacity: .35; cursor: default; }
-  .lastMoreLabel { font-size: .78rem; margin-top: .5rem; }
-  .lastMore { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; margin-top: .3rem; }
-  .lastMore img, .lastMore video { width: 100%; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
+  .lastMoreLabel { flex: none; font-size: .78rem; margin-top: .5rem; }
+  .lastMore { flex: none; max-height: 24%; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .4rem; margin-top: .3rem; }
+  .lastMore img, .lastMore video { width: 100%; max-height: 120px; object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
   .lastMore img.broken { opacity: .35; cursor: default; }
-  .lastMeta { color: var(--muted); font-size: .78rem; margin-top: .4rem; word-break: break-all; }
+  .lastMeta { flex: none; color: var(--muted); font-size: .78rem; margin-top: .4rem; word-break: break-all; }
+  #lastOutput .histActions { flex: none; }
+  /* 狭い画面では高さが固定されないため、自然な高さで縮小表示する */
+  @media (max-width: 980px) {
+    #lastOutput { display: block; overflow: visible; }
+    .lastThumbs { display: block; }
+    .lastThumbs img, .lastThumbs video { height: auto; max-height: min(70vh, 760px); }
+  }
   .listFileSelect { flex: 1; min-width: 110px; }
   .listFileThumb { width: 64px; height: 48px; flex: none; object-fit: cover; border-radius: 6px; display: block; background: var(--panel-deep); }
   .batchBody { padding-top: .4rem; }
@@ -411,7 +437,7 @@
     .colMain .card { margin-top: 0; }
     .colOutput { min-height: 0; display: flex; flex-direction: column; }
     #lastOutputCard { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
-    #lastOutput { overflow-y: auto; min-height: 0; }
+    #lastOutput { overflow: hidden; min-height: 0; }
     body { padding-bottom: 2.5rem; }
   }
 

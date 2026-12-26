@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate output / history UX (#41–#45)**: both the input/output and output/history boundaries are now drag-resizable by ratio (persisted, double-click to reset); Last output images/videos are scaled to fit inside the output pane; the enlarged output viewer (lightbox) no longer shows spurious scrollbars when the image fits, supports clicking the left/right screen edges to switch images and mouse-wheel zoom; history is capped at the 100 most recent entries (oldest discarded from memory) with paginated loading (`?page=&perPage=`) and Prev/Next page controls.
+
 - **Generate/Editor header & pane UX**: unified the common header (brand + mode badge + mode switch link + Settings gear icon) across Editor and Generate; replaced Generate's Split/Inputs/Outputs selector with output-pane collapse / dock / maximize buttons; made the expanded diagnostics log resizable by dragging its top edge (persisted); removed `position: sticky` from the Parameters header and shrank it so it scrolls with the widgets.
 
 - **Generate diagnostics bar**: replaced the large always-visible `#status` box in Parameters with a slim collapsible bottom diagnostics bar (latest message in one line; click to expand a scrollable log with Clear/Close). Errors auto-expand the bar and show an error badge. Removed the redundant "recipe received from the editor" status message.
