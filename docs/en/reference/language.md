@@ -507,7 +507,7 @@ value's type remains the declared type.
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | List of files |
 | `@ui(kind, step = positive literal)` | `int` / `float` | Explicit step for the number field / slider (issue #38). Overrides the widget's schema `step`; e.g. `@ui(slider, step = 8)` or `@ui(number, step = 0.1)` |
 | `@ui(textarea)` | `str` | Multiple-line text |
-| `@ui(commentable_textarea)` | `str` | Line editor: click a line to toggle active/inactive; inactive lines are removed from the value at run time (issue #32) |
+| `@ui(commentable_textarea)` | `str` | Multi-line text area with a breakpoint-like toggle gutter: click a line number to enable/disable that line; inactive lines are removed from the value at run time (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | Segmented radio-button group |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | Chip input (add/remove) |
 | `@ui(custom, plugin = "<id>", ...)` | Any graph parameter type | User-defined widget (generate-side JS plugin) |

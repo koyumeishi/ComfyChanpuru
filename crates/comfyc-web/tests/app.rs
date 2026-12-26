@@ -741,7 +741,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "function setGenDiagOpen(open)",
         "function renderGenDiagLog()",
         "function initGenDiag()",
-        "max-height: min(30vh, 280px); overflow-y: auto",
+        "height: var(--diag-log-height, 180px); min-height: 60px; max-height: 70vh;",
         "overflow-wrap: anywhere; word-break: break-word;",
         "if (isError) setGenDiagOpen(true);",
     ] {
@@ -765,7 +765,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "wrap.classList.toggle('active', !!show)",
         "#progressWrap.active { visibility: visible; }",
         "#progressPct:empty { visibility: hidden; }",
-        ".paramHead #resetParamsBtn { min-width: 10rem; flex: none; }",
+        ".paramHead #resetParamsBtn { min-width: 0; flex: none; padding: .25rem .6rem; font-size: .78rem; }",
         "position: absolute; top: 100%; right: .7rem; z-index: 20",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
@@ -804,8 +804,9 @@ fn app_generate_status_scrollable_and_header_stable() {
 
 #[test]
 fn app_generate_commentable_textarea_widget() {
-    // issue #32: @ui(commentable_textarea) — 行単位で active / inactive を切替できる
-    // text editor widget。inactive 行は run の値から除去される。
+    // issue #32: @ui(commentable_textarea) — text editor の breakpoint のように
+    // gutter (行番号) をクリックして行ごとに on/off を切替える textarea。
+    // inactive 行は run の値から除去され、複数行文字列も入力できる。
     let mut app = App::spawn();
     let generate = app.get("/generate");
     assert_eq!(status_code(&generate), Some(200));
@@ -813,10 +814,20 @@ fn app_generate_commentable_textarea_widget() {
         "function buildCommentableTextarea(p, hiddenEl)",
         "buildCommentableTextarea(p, input)",
         "ty.widget === 'commentable_textarea'",
-        ".commentableTextarea { margin-top: .35rem; }",
-        ".commentLine.inactive .commentLineText",
-        "lines.filter(l => l.active).map(l => l.text).join('\\n')",
-        "commentLineAdd",
+        "input.type = 'hidden';",
+        "ta.wrap = 'off';",
+        "row.dataset.commentLine = String(idx);",
+        "gutter.addEventListener('click', (e) => {",
+        "active[idx] = !active[idx];",
+        "hiddenEl.value = lines.filter((_, idx) => active[idx]).join('\\n');",
+        "line.className = 'commentBackdropLine'",
+        ".commentEditorRow { display: flex;",
+        ".commentGutter { flex: none;",
+        ".commentGutterDot { visibility: hidden;",
+        ".commentGutterLine.inactive .commentGutterDot { visibility: visible; }",
+        ".commentGutterLine.inactive .commentGutterNum { text-decoration: line-through; }",
+        ".commentBackdropLine.inactive { opacity: .45; text-decoration: line-through;",
+        "hint.textContent = t('commentLineHint');",
         "host._syncCommentable",
     ] {
         assert!(
@@ -920,20 +931,29 @@ fn app_generate_view_modes_and_docked_history() {
     let mut app = App::spawn();
     let generate = app.get("/generate");
     assert_eq!(status_code(&generate), Some(200));
-    // issue #36: 上部 Generate / 表示モード切替 / 履歴の統合と折りたたみ
+    // 共通ヘッダ (brand / mode badge / mode link / settings gear) +
+    // output の展開・格納・最大化 + diagnostics bar サイズ変更
     for needle in [
         "id=\"topGenerateBtn\"",
         "id=\"topHistoryToggle\"",
-        "id=\"viewModeSelect\"",
-        "function setViewMode(mode)",
-        "body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr !important; }",
-        "document.body.classList.contains('viewInputs') || document.body.classList.contains('viewOutputs')",
+        "id=\"outputExpandBtn\"",
+        "id=\"outputMaxBtn\"",
+        "function setOutState(state)",
+        "body.outCollapsed .genMain { grid-template-columns: 1fr !important; }",
+        "body.outMax .genMain { grid-template-columns: 1fr !important; }",
+        "id=\"genDiagResize\"",
+        "function initGenDiagResize()",
+        ".genDiagResize { height: 5px; cursor: ns-resize;",
+        "class=\"brandName\"",
+        "class=\"modeBadge\"",
+        "id=\"navEditor\"",
+        "id=\"genSettingsBtn\"",
         ".histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical;",
         "for (const id of ['historyToggle', 'topHistoryToggle'])",
-        // 上部 recipe バナーを廃し、sidebar を折りたたみセクションで整頓 (issue #36 コメント)
         "class=\"sbGroup\"",
         "id=\"recipeSummaryName\"",
-        ".topbar { display: flex; justify-content: space-between; align-items: center; gap: .3rem .6rem; flex-wrap: nowrap;",
+        // Parameters 見出しは sticky でなく widget と一緒にスクロール
+        ".paramHead { display: flex; justify-content: space-between;",
     ] {
         assert!(
             generate.contains(needle),
@@ -945,6 +965,9 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"recipeBanner\"",
         "id=\"bannerSource\"",
         "initRecipePanel",
+        "id=\"viewModeSelect\"",
+        "function setViewMode(mode)",
+        "position: sticky; top: 0; z-index: 5; background: var(--panel); display: flex; justify-content: space-between",
     ] {
         assert!(
             !generate.contains(removed),

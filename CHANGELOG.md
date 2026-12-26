@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate/Editor header & pane UX**: unified the common header (brand + mode badge + mode switch link + Settings gear icon) across Editor and Generate; replaced Generate's Split/Inputs/Outputs selector with output-pane collapse / dock / maximize buttons; made the expanded diagnostics log resizable by dragging its top edge (persisted); removed `position: sticky` from the Parameters header and shrank it so it scrolls with the widgets.
+
 - **Generate diagnostics bar**: replaced the large always-visible `#status` box in Parameters with a slim collapsible bottom diagnostics bar (latest message in one line; click to expand a scrollable log with Clear/Close). Errors auto-expand the bar and show an error badge. Removed the redundant "recipe received from the editor" status message.
 
 - **UI cleanup**: removed the Editor's `Input widgets / hints` and `Graph input widgets (recipe params)` sidebar sections (the `Widgets` reference mode in API Reference remains), and removed the duplicate `▶ Generate` button from Generate's Parameters header (the top-bar button is now the only Generate control).
@@ -30,8 +32,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets `int` / `float` graph parameters specify the number field / slider step,
   overriding the schema step of the connected widget.
 - **Commentable textarea widget (#32)**: `@ui(commentable_textarea)` renders a
-  line editor in Generate where each line can be toggled active/inactive;
-  inactive lines are excluded from the value used at run time.
+  multi-line text area in Generate with a breakpoint-like gutter; clicking a
+  line number toggles that line on/off, and inactive lines are excluded from the
+  value used at run time.
 
 - **Fully qualified builtin node calls (#12)**: `comfy.nodes.<Class>(...)` now works in
   addition to `use comfy.nodes as n; n.<Class>(...)` — in type checking, lowering,

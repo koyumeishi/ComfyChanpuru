@@ -46,6 +46,7 @@
     background: var(--accent); border-radius: 2px;
   }
   .brandName { font-weight: 600; font-size: .92rem; letter-spacing: .01em; }
+  .modeBadge { font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--accent-hover); background: var(--selected); border: 1px solid var(--border); border-radius: 4px; padding: .08rem .4rem; white-space: nowrap; }
   .crumb { display: flex; align-items: center; gap: .3rem; margin-left: .8rem; font-size: .82rem; min-width: 0; }
   .crumbSep { color: var(--faint); }
   .fileName { color: var(--text); font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; white-space: nowrap; }

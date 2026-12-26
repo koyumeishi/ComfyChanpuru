@@ -11,21 +11,23 @@ __COMFYC_CSS__
 <header class="topbar">
   <div class="topbarLeft">
     <span class="brandMark" aria-hidden="true"></span>
-    <button id="sidebarToggle" class="secondary" type="button" data-i18n-title="sidebarToggleTitle" title="Toggle recipe sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m14 9 3 3-3 3"/></svg><span data-i18n="recipes">Recipes</span></button>
-    <h1>ComfyChanpuru — Generate</h1>
-    <nav><a href="/">← ComfyChanpuru Editor</a></nav>
+    <span class="brandName">ComfyChanpuru</span>
+    <span class="modeBadge" data-i18n="generateMode">Generate</span>
+    <button id="sidebarToggle" class="secondary small" type="button" data-i18n-title="sidebarToggleTitle" title="Toggle recipe sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m14 9 3 3-3 3"/></svg><span data-i18n="recipes">Recipes</span></button>
+    <a id="navEditor" class="navLink" href="/" data-i18n-title="navEditorTitle" title="Open ComfyChanpuru Editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span data-i18n="navEditor">Editor</span></a>
   </div>
   <div class="serverBox">
     <button id="topGenerateBtn" class="small" type="button" data-i18n-title="topGenerateTitle" title="Generate (Ctrl+Enter)" data-i18n="generateBtn">▶ Generate</button>
     <button id="topHistoryToggle" class="secondary small" type="button" data-i18n="history">History</button>
-    <select id="viewModeSelect" class="langSelect" data-i18n-aria="viewMode" aria-label="View mode" title="View mode">
-      <option value="split" data-i18n="viewSplit">Split</option>
-      <option value="inputs" data-i18n="viewInputs">Inputs only</option>
-      <option value="outputs" data-i18n="viewOutputs">Outputs only</option>
-    </select>
+    <div id="outputControls" class="outputControls" role="group" data-i18n-aria="outputControls" aria-label="Output pane controls">
+      <button id="outputExpandBtn" class="secondary small iconBtn" type="button" aria-pressed="true" data-i18n-title="outputExpandTitle" title="Collapse / expand output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+      <button id="outputMaxBtn" class="secondary small iconBtn" type="button" aria-pressed="false" data-i18n-title="outputMaxTitle" title="Maximize / restore output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+    </div>
     <button id="backendStatus" class="backendStatus" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings">Checking…</button>
+    <button id="genSettingsBtn" class="iconBtn" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings" data-i18n-aria="settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
     <select id="uiLangSelect" class="langSelect" data-i18n-aria="langSelectAria" aria-label="Interface language" title="Interface language"><option value="en">EN</option><option value="ja">JA</option></select>
-    <button id="genSettingsBtn" class="secondary" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings" data-i18n="settings">Settings</button>
   </div>
 </header>
 
@@ -363,6 +365,7 @@ __COMFYC_CSS__
     <span id="genDiagErrorBadge" class="genDiagBadge hidden"></span>
     <span id="genDiagChevron" class="genDiagChevron">▴</span>
   </button>
+  <div id="genDiagResize" class="genDiagResize" role="separator" aria-orientation="horizontal" aria-label="Resize diagnostics log" tabindex="0" title="Drag to resize diagnostics log"></div>
   <div id="genDiagBody" class="genDiagBody hidden">
     <div class="genDiagHead">
       <span data-i18n="genDiagnosticsLog">Log</span>
