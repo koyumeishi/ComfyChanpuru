@@ -804,8 +804,9 @@ fn app_generate_status_scrollable_and_header_stable() {
 
 #[test]
 fn app_generate_commentable_textarea_widget() {
-    // issue #32: @ui(commentable_textarea) — 行単位で active / inactive を切替できる
-    // text editor widget。inactive 行は run の値から除去される。
+    // issue #32: @ui(commentable_textarea) — text editor の breakpoint のように
+    // gutter (行番号) をクリックして行ごとに on/off を切替える textarea。
+    // inactive 行は run の値から除去され、複数行文字列も入力できる。
     let mut app = App::spawn();
     let generate = app.get("/generate");
     assert_eq!(status_code(&generate), Some(200));
@@ -813,10 +814,20 @@ fn app_generate_commentable_textarea_widget() {
         "function buildCommentableTextarea(p, hiddenEl)",
         "buildCommentableTextarea(p, input)",
         "ty.widget === 'commentable_textarea'",
-        ".commentableTextarea { margin-top: .35rem; }",
-        ".commentLine.inactive .commentLineText",
-        "lines.filter(l => l.active).map(l => l.text).join('\\n')",
-        "commentLineAdd",
+        "input.type = 'hidden';",
+        "ta.wrap = 'off';",
+        "row.dataset.commentLine = String(idx);",
+        "gutter.addEventListener('click', (e) => {",
+        "active[idx] = !active[idx];",
+        "hiddenEl.value = lines.filter((_, idx) => active[idx]).join('\\n');",
+        "line.className = 'commentBackdropLine'",
+        ".commentEditorRow { display: flex;",
+        ".commentGutter { flex: none;",
+        ".commentGutterDot { visibility: hidden;",
+        ".commentGutterLine.inactive .commentGutterDot { visibility: visible; }",
+        ".commentGutterLine.inactive .commentGutterNum { text-decoration: line-through; }",
+        ".commentBackdropLine.inactive { opacity: .45; text-decoration: line-through;",
+        "hint.textContent = t('commentLineHint');",
         "host._syncCommentable",
     ] {
         assert!(

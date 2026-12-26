@@ -1763,7 +1763,7 @@ const WIDGET_REFERENCE = [
   { group: '@ui', name: 'text / textarea', sig: '@ui(text) | @ui(textarea)',
     desc: 'str 用の1行 / 複数行入力。' },
   { group: '@ui', name: 'commentable_textarea', sig: '@ui(commentable_textarea)',
-    desc: 'str 用。行ごとに有効 / 無効を切り替えられ、無効行は実行時の値から除去される。' },
+    desc: 'str 用。左の行番号など操作用 gutter をクリックして行ごとに有効 / 無効を切替えられ、無効行は実行時の値から除去される。複数行文字列も編集可能。' },
   { group: '@ui', name: 'color / color_chart', sig: '@ui(color) | @ui(color_chart)',
     desc: 'color / list<color> 用のカラーピッカー / 色見本リスト。' },
   { group: '@ui', name: 'select / radio', sig: '@ui(select) | @ui(radio)',

@@ -367,17 +367,27 @@
   .batchHelpList p { margin: .3rem 0; }
   .toggleHint { font-size: .72rem; color: var(--accent-hover); margin-top: .12rem; }
   /* ---------- radio / tags / custom widget (10-custom-widgets.md) ---------- */
-  /* 行ごとに active / inactive を切替できる text area (@ui(commentable_textarea), issue #32) */
+  /* gutter の行をクリックして on/off を切替える text area (@ui(commentable_textarea), issue #32) */
   .commentableTextarea { margin-top: .35rem; }
-  .commentLineList { display: flex; flex-direction: column; gap: .25rem; }
-  .commentLine { display: flex; gap: .35rem; align-items: center; }
-  .commentLineToggle { margin: 0; padding: 0 .3rem; flex: none; background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 4px; cursor: pointer; font-size: .85rem; }
-  .commentLineToggle:hover { background: var(--hover); }
-  .commentLineText { flex: 1; min-width: 0; margin: 0; }
-  .commentLine.inactive .commentLineText { opacity: .45; text-decoration: line-through; }
-  .commentLine.inactive .commentLineToggle { color: var(--faint); }
-  .commentLineRemove { flex: none; margin: 0; padding: 0 .35rem; font-size: .75rem; }
-  .commentLineAdd { margin-top: .3rem; }
+  .commentEditorRow { display: flex; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-deep); overflow: hidden; }
+  .commentEditorRow:focus-within { border-color: var(--accent); }
+  .commentGutter { flex: none; width: 3.1rem; overflow: hidden; background: var(--panel); border-right: 1px solid var(--border-soft); padding: .38rem 0; font-family: var(--font-mono); font-size: .82rem; line-height: 1.45; user-select: none; }
+  .commentGutterLine { display: flex; align-items: center; justify-content: flex-end; gap: .25rem; width: 100%; height: 1.45em; margin: 0; padding: 0 .35rem; background: transparent; border: 0; border-radius: 0; color: var(--muted); font: inherit; cursor: pointer; }
+  .commentGutterLine:hover { background: var(--hover); color: var(--text); }
+  /* 有効が標準なので、有効行には表示を付けず無効行だけを強調する (issue #32) */
+  .commentGutterDot { visibility: hidden; width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--warn); }
+  .commentGutterLine.inactive { color: var(--warn); background: rgba(227, 179, 65, .12); }
+  .commentGutterLine.inactive:hover { background: rgba(227, 179, 65, .2); color: var(--warn); }
+  .commentGutterLine.inactive .commentGutterNum { text-decoration: line-through; }
+  .commentGutterLine.inactive .commentGutterDot { visibility: visible; }
+  .commentEditorWrap { position: relative; flex: 1; min-width: 0; }
+  .commentBackdrop, .commentEditor { width: 100%; margin: 0; padding: .38rem .45rem; border: 0; border-radius: 0; font-family: var(--font-mono); font-size: .82rem; line-height: 1.45; white-space: pre; box-sizing: border-box; }
+  .commentBackdrop { position: absolute; inset: 0; overflow: hidden; color: var(--text); pointer-events: none; }
+  .commentBackdropLine.inactive { opacity: .45; text-decoration: line-through; background: rgba(227, 179, 65, .08); }
+  /* 文字は背面レイヤが描画する。textarea は caret と入力/選択だけを担う (二重描画を避ける)。 */
+  .commentEditor { position: relative; z-index: 1; display: block; background: transparent; color: transparent; caret-color: var(--text); overflow: auto; resize: vertical; }
+  .commentEditor::selection { background: rgba(76, 141, 255, .25); }
+  .commentEditor:focus { outline: none; }
   .radioGroup { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .radioOpt { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .55rem; border: 1px solid var(--border-soft); border-radius: 999px; cursor: pointer; font-size: .85rem; margin-top: 0; }
   .radioOpt input { margin: 0; }

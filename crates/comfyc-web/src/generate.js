@@ -67,9 +67,11 @@ const COMFYC_I18N = {
     outputExpandTitle: 'Collapse / expand the output pane (dock in the right column)',
     outputMaxTitle: 'Maximize / restore the output pane',
     topGenerateTitle: 'Generate (Ctrl+Enter)', recipeInfoSummary: 'Recipe info',
-    commentLineActive: 'Active — click to deactivate (removed from the generated value)',
-    commentLineInactive: 'Inactive — click to activate (kept in the generated value)',
-    commentLineToggle: 'Line active / inactive', commentLineAdd: '+ Add line', commentLineRemove: 'Remove line',
+    commentGutterLabel: 'Line toggle gutter (click a line to enable / disable it)',
+    commentLineActive: 'Active — click to disable (removed from the generated value)',
+    commentLineInactive: 'Inactive — click to enable (kept in the generated value)',
+    commentLineToggle: 'Toggle line active / inactive',
+    commentLineHint: 'Click a line number on the left to toggle that line, like a breakpoint. Inactive lines are removed when generating; every line stays editable.',
     generationProgress: 'generation progress', noRecipeForm: 'No recipe loaded yet — the parameter form will appear here.',
     batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
     batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
@@ -159,9 +161,11 @@ const COMFYC_I18N = {
     outputExpandTitle: '出力ペインの格納 / 展開 (右カラムにドック)',
     outputMaxTitle: '出力ペインの最大化 / 復元',
     topGenerateTitle: '生成 (Ctrl+Enter)', recipeInfoSummary: 'レシピ情報',
+    commentGutterLabel: '行の有効 / 無効を切替える gutter (行をクリック)',
     commentLineActive: '有効 — クリックで無効化 (生成時の値から除去)',
     commentLineInactive: '無効 — クリックで有効化 (生成時の値に含める)',
-    commentLineToggle: '行の有効 / 無効', commentLineAdd: '+ 行を追加', commentLineRemove: '行を削除',
+    commentLineToggle: '行の有効 / 無効を切替',
+    commentLineHint: '左の行番号をクリックするとブレークポイントのように行を有効 / 無効に切替えます。無効行は生成時の値から除去され、テキストは全行編集できます。',
     generationProgress: '生成の進捗', noRecipeForm: 'レシピがまだ読み込まれていません — パラメータフォームはここに表示されます。',
     batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
     batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
@@ -1765,11 +1769,12 @@ function buildForm(restoreValues) {
       input.checked = !!p.default;
     } else if (ty.kind === 'str') {
       if (ty.widget === 'commentable_textarea') {
-        // 行ごとに有効/無効を切り替えられる行エディタ (issue #32)。
-        // 値そのものは隠し入力に「有効行のみ」を改行連結で持つため、
+        // gutter で行ごとに有効/無効を切替えられる textarea (issue #32)。
+        // 隠し入力には「有効行のみ」を改行連結して持つため、
         // collectValues / apply_params は通常の str と同じ経路で動く。
+        // type=hidden は改行を除去しないため、複数行文字列も保持できる。
         input = document.createElement('input');
-        input.type = 'text'; input.hidden = true;
+        input.type = 'hidden';
         if (p.default !== null && p.default !== undefined) input.value = String(p.default);
       } else if (ty.multiline || ty.widget === 'textarea') {
         input = document.createElement('textarea'); input.rows = /prompt|text/.test(p.name) ? 6 : 4;
@@ -1936,95 +1941,120 @@ function buildForm(restoreValues) {
   loadPresets();
 }
 
-// ---------- 行ごとに有効/無効を切替える text area (@ui(commentable_textarea), issue #32) ----------
-// 値の保持は従来の隠し入力 (param-<name>) 経由。隠し入力には
-// _inactive 行を除いた「実行に使う値」だけを入れる (無効行は UI 側の
-// 状態のみに保持する)。そのため collectValues / presets / history は
-// 従来の str と全く同じ経路で動き、無効行は run のたびに除去される。
-function splitCommentableLines(value) {
-  // 保存形式: 有効行を "\n" で、無効行の先頭に "\x00" を付けて区別する。
-  // (隠し入力には常に有効行のみが入るため、通常の運用では \x00 は現れない)
-  return String(value === null || value === undefined ? '' : value).split('\n');
-}
+// ---------- gutter で行ごとに on/off を切替える text area (@ui(commentable_textarea), issue #32) ----------
+// 通常の複数行 <textarea> の左に、text editor の breakpoint のような操作領域
+// (gutter) を置く。行番号をクリックするとその行の有効/無効が切替わり、
+// 無効行は生成時の値から除去される。隠し入力 (param-<name>) には有効行だけを
+// 改行連結して保持するため、collectValues / presets / history は従来経路のまま。
+// テキスト自体は常に全行編集でき、複数行文字列もそのまま入力できる。
 function buildCommentableTextarea(p, hiddenEl) {
   const host = document.createElement('div');
   host.className = 'commentableTextarea';
   host.dataset.commentFor = p.name;
-  const lines = splitCommentableLines(hiddenEl.value).map((text, i) => ({ text, active: i < 2 }));
-  // 既定では全行有効。
-  lines.forEach(l => { l.active = true; });
 
-  const list = document.createElement('div');
-  list.className = 'commentLineList';
-  const render = () => {
-    list.innerHTML = '';
-    lines.forEach((line, idx) => {
-      const row = document.createElement('div');
-      row.className = 'commentLine' + (line.active ? ' active' : ' inactive');
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'commentLineToggle';
-      toggle.textContent = line.active ? '☑' : '☐';
-      toggle.title = t(line.active ? 'commentLineActive' : 'commentLineInactive');
-      toggle.setAttribute('aria-label', t('commentLineToggle') + ' #' + (idx + 1));
-      toggle.addEventListener('click', () => {
-        line.active = !line.active;
-        render();
-      });
-      const text = document.createElement('input');
-      text.type = 'text';
-      text.className = 'commentLineText';
-      text.value = line.text;
-      text.disabled = !line.active;
-      text.addEventListener('input', () => {
-        line.text = text.value;
-        syncHidden();
-      });
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'miniBtn commentLineRemove';
-      remove.textContent = '✕';
-      remove.title = t('commentLineRemove');
-      remove.addEventListener('click', () => {
-        lines.splice(idx, 1);
-        render();
-      });
-      row.append(toggle, text, remove);
-      list.appendChild(row);
+  const row = document.createElement('div');
+  row.className = 'commentEditorRow';
+  const gutter = document.createElement('div');
+  gutter.className = 'commentGutter';
+  gutter.setAttribute('aria-label', t('commentGutterLabel'));
+
+  const editorWrap = document.createElement('div');
+  editorWrap.className = 'commentEditorWrap';
+  // 無効行に打ち消し線を引くための背面レイヤ (textarea の下に重ねる)。
+  const backdrop = document.createElement('div');
+  backdrop.className = 'commentBackdrop';
+  backdrop.setAttribute('aria-hidden', 'true');
+  const ta = document.createElement('textarea');
+  ta.className = 'commentEditor';
+  ta.rows = /prompt|text/.test(p.name) ? 6 : 4;
+  ta.wrap = 'off'; // 論理行と表示行を 1:1 に保ち、gutter の行と揃える
+  ta.spellcheck = false;
+  ta.value = String(hiddenEl.value || '');
+  editorWrap.append(backdrop, ta);
+  row.append(gutter, editorWrap);
+  host.append(row);
+
+  let lines = ta.value.split('\n');
+  let active = lines.map(() => true); // 既定では全行有効
+
+  const syncScroll = () => {
+    gutter.scrollTop = ta.scrollTop;
+    backdrop.scrollTop = ta.scrollTop;
+    backdrop.scrollLeft = ta.scrollLeft;
+  };
+  const syncGutter = () => {
+    while (active.length < lines.length) active.push(true);
+    active.length = lines.length;
+    gutter.innerHTML = '';
+    backdrop.innerHTML = '';
+    lines.forEach((text, idx) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'commentGutterLine' + (active[idx] ? '' : ' inactive');
+      row.dataset.commentLine = String(idx);
+      row.title = t(active[idx] ? 'commentLineActive' : 'commentLineInactive');
+      row.setAttribute('aria-label', t('commentLineToggle') + ' #' + (idx + 1));
+      row.setAttribute('aria-pressed', active[idx] ? 'true' : 'false');
+      const num = document.createElement('span');
+      num.className = 'commentGutterNum';
+      num.textContent = String(idx + 1);
+      const dot = document.createElement('span');
+      dot.className = 'commentGutterDot';
+      row.append(num, dot);
+      gutter.appendChild(row);
+
+      const line = document.createElement('div');
+      line.className = 'commentBackdropLine' + (active[idx] ? '' : ' inactive');
+      line.textContent = text + '\u200b'; // 空行でも行の高さを確保
+      backdrop.appendChild(line);
     });
+    syncScroll();
   };
   const syncHidden = () => {
-    // 隠し入力には有効行だけを改行連結して書き戻す (無効行は run の値に入らない)。
-    hiddenEl.value = lines.filter(l => l.active).map(l => l.text).join('\n');
+    // 無効行を除いた値だけを隠し入力へ書き戻す (run のときに消去される形)。
+    hiddenEl.value = lines.filter((_, idx) => active[idx]).join('\n');
     hiddenEl.dispatchEvent(new Event('input', { bubbles: true }));
   };
-  host._syncCommentable = (fromHidden) => {
-    // applyValues などで隠し入力が外から書き換わったときは行を再構築する。
-    // 無効行は隠し入力に無い情報なので、ここでは全行有効として復元する
-    // (無効にしたい行はユーザーが再度切替える)。
-    if (!fromHidden) return;
-    const newText = String(hiddenEl.value || '');
-    if (newText === lines.filter(l => l.active).map(l => l.text).join('\n')) return;
-    lines.length = 0;
-    for (const text of newText.split('\n')) lines.push({ text, active: true });
-    render();
-  };
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'miniBtn commentLineAdd';
-  addBtn.textContent = t('commentLineAdd');
-  addBtn.addEventListener('click', () => {
-    lines.push({ text: '', active: true });
-    render();
-    const inputs = list.querySelectorAll('.commentLineText');
-    if (inputs.length) inputs[inputs.length - 1].focus();
+  ta.addEventListener('input', () => {
+    const next = ta.value.split('\n');
+    if (next.length !== lines.length) {
+      // 増減した行だけ有効として挿入し、それ以外の行の on/off はそのまま保つ。
+      let pref = 0;
+      while (pref < lines.length && pref < next.length && lines[pref] === next[pref]) pref++;
+      let suf = 0;
+      while (suf < lines.length - pref && suf < next.length - pref
+             && lines[lines.length - 1 - suf] === next[next.length - 1 - suf]) suf++;
+      active.splice(pref, lines.length - pref - suf, ...Array(next.length - pref - suf).fill(true));
+    }
+    lines = next;
+    syncGutter();
+    syncHidden();
   });
+  ta.addEventListener('scroll', syncScroll);
+  gutter.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-comment-line]');
+    if (!row || !gutter.contains(row)) return;
+    const idx = parseInt(row.dataset.commentLine, 10);
+    if (!(idx >= 0 && idx < active.length)) return;
+    active[idx] = !active[idx];
+    syncGutter();
+    syncHidden();
+    ta.focus(); // gutter 操作後もそのままテキスト入力を続けられるようにする
+  });
+  host._syncCommentable = () => {
+    // applyValues などで隠し入力が外から書き換わったら全行有効として復元する。
+    const next = String(hiddenEl.value || '');
+    if (next === ta.value && active.every(Boolean)) return;
+    ta.value = next;
+    lines = next.split('\n');
+    active = lines.map(() => true);
+    syncGutter();
+  };
   const hint = document.createElement('div');
   hint.className = 'paramHint';
-  hint.textContent = t('commentLineActive');
-  render();
-  list.addEventListener('change', syncHidden);
-  host.append(list, addBtn, hint);
+  hint.textContent = t('commentLineHint');
+  host.append(hint);
+  syncGutter();
   // 初期状態を隠し入力へ反映しておく。
   syncHidden();
   return host;

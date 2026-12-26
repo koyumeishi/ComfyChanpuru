@@ -32,8 +32,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets `int` / `float` graph parameters specify the number field / slider step,
   overriding the schema step of the connected widget.
 - **Commentable textarea widget (#32)**: `@ui(commentable_textarea)` renders a
-  line editor in Generate where each line can be toggled active/inactive;
-  inactive lines are excluded from the value used at run time.
+  multi-line text area in Generate with a breakpoint-like gutter; clicking a
+  line number toggles that line on/off, and inactive lines are excluded from the
+  value used at run time.
 
 - **Fully qualified builtin node calls (#12)**: `comfy.nodes.<Class>(...)` now works in
   addition to `use comfy.nodes as n; n.<Class>(...)` — in type checking, lowering,

@@ -427,7 +427,7 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
 | `@ui(種別, step = 正の数値リテラル)` | `int` / `float` | 数値欄 / slider の step を明示 (issue #38)。使用先 widget のスキーマ step より優先。`@ui(slider, step = 8)` / `@ui(number, step = 0.1)` 等 |
 | `@ui(textarea)` | `str` | 複数行テキスト |
-| `@ui(commentable_textarea)` | `str` | 行ごとにクリックで有効/無効を切替できる行エディタ。無効行は実行時の値から除去される (issue #32) |
+| `@ui(commentable_textarea)` | `str` | ブレークポイント風の操作用 gutter (行番号) をクリックして行ごとに有効/無効を切替えられる複数行テキストエリア。無効行は実行時の値から除去され、複数行文字列も入力できる (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
 | `@ui(tags)` | `list<str>` / `list<DynamicEnum>` | チップ入力 (追加・削除) |
 | `@ui(custom, plugin = "<id>", ...)` | 任意の graph パラメータ型 | ユーザー定義ウィジェット (generate 側の JS plugin) |
