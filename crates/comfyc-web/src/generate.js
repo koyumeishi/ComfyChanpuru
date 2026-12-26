@@ -62,7 +62,10 @@ const COMFYC_I18N = {
     genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
     genQueueCancelled: 'Queued generation #{id} cancelled',
     genDiagnostics: 'Diagnostics', genDiagnosticsLog: 'Log', genDiagnosticsClear: 'Clear', genDiagnosticsAria: 'Diagnostics log',
-    viewMode: 'View mode', viewSplit: 'Split', viewInputs: 'Inputs only', viewOutputs: 'Outputs only',
+    generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'Open ComfyChanpuru Editor',
+    outputControls: 'Output pane controls',
+    outputExpandTitle: 'Collapse / expand the output pane (dock in the right column)',
+    outputMaxTitle: 'Maximize / restore the output pane',
     topGenerateTitle: 'Generate (Ctrl+Enter)', recipeInfoSummary: 'Recipe info',
     commentLineActive: 'Active — click to deactivate (removed from the generated value)',
     commentLineInactive: 'Inactive — click to activate (kept in the generated value)',
@@ -151,7 +154,10 @@ const COMFYC_I18N = {
     genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
     genQueueCancelled: '生成待ち #{id} をキャンセルしました',
     genDiagnostics: '診断 / ログ', genDiagnosticsLog: 'ログ', genDiagnosticsClear: 'クリア', genDiagnosticsAria: '診断ログ',
-    viewMode: '表示モード', viewSplit: '分割', viewInputs: '入力のみ', viewOutputs: '出力のみ',
+    generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'ComfyChanpuru Editor を開く',
+    outputControls: '出力ペイン操作',
+    outputExpandTitle: '出力ペインの格納 / 展開 (右カラムにドック)',
+    outputMaxTitle: '出力ペインの最大化 / 復元',
     topGenerateTitle: '生成 (Ctrl+Enter)', recipeInfoSummary: 'レシピ情報',
     commentLineActive: '有効 — クリックで無効化 (生成時の値から除去)',
     commentLineInactive: '無効 — クリックで有効化 (生成時の値に含める)',
@@ -549,7 +555,54 @@ function renderGenDiagLog() {
   }
   log.scrollTop = log.scrollHeight;
 }
+const DIAG_HEIGHT_KEY = 'comfyc-generate-diag-height';
+function applyGenDiagHeight(px) {
+  const h = Math.round(Math.max(60, Math.min(window.innerHeight * 0.7, px)));
+  const bar = $('genDiagBar');
+  if (bar) bar.style.setProperty('--diag-log-height', h + 'px');
+  return h;
+}
+function initGenDiagResize() {
+  const handle = $('genDiagResize');
+  if (!handle) return;
+  let saved = null;
+  try { saved = parseInt(localStorage.getItem(DIAG_HEIGHT_KEY) || '', 10); } catch (e) {}
+  if (Number.isFinite(saved)) applyGenDiagHeight(saved);
+  let startY = 0, startH = 0, curH = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    const log = $('genDiagLog');
+    startY = e.clientY;
+    startH = log ? log.getBoundingClientRect().height : 180;
+    curH = startH;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('dragging');
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.classList.contains('dragging')) return;
+    // bar は下端固定なので、上へドラッグすると高くなる。
+    curH = applyGenDiagHeight(startH + (startY - e.clientY));
+  });
+  const end = () => {
+    if (!handle.classList.contains('dragging')) return;
+    handle.classList.remove('dragging');
+    try { localStorage.setItem(DIAG_HEIGHT_KEY, String(curH)); } catch (e) {}
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('keydown', (e) => {
+    const log = $('genDiagLog');
+    const cur = log ? log.getBoundingClientRect().height : 180;
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      curH = applyGenDiagHeight(cur + (e.key === 'ArrowUp' ? step : -step));
+      try { localStorage.setItem(DIAG_HEIGHT_KEY, String(curH)); } catch (err) {}
+      e.preventDefault();
+    }
+  });
+}
 function initGenDiag() {
+  initGenDiagResize();
   let pref = '0';
   try { pref = localStorage.getItem(DIAG_KEY) || '0'; } catch (e) {}
   setGenDiagOpen(pref === '1');
@@ -914,7 +967,7 @@ function applySplit(px) {
   if (!main) return;
   // モバイル幅 / 入力のみ・出力のみモードでは1カラムに戻す
   // (inline style が CSS の表示モード指定を上書きしないように: issue #36)。
-  if (window.innerWidth <= 980 || document.body.classList.contains('viewInputs') || document.body.classList.contains('viewOutputs')) {
+  if (window.innerWidth <= 980 || document.body.classList.contains('outCollapsed') || document.body.classList.contains('outMax')) {
     main.style.gridTemplateColumns = '';
     return;
   }
@@ -980,22 +1033,33 @@ function initSplitHandle() {
   });
 }
 
-// ---------- 表示モード (issue #36: 分割 / 入力のみ / 出力のみ) ----------
-const VIEW_MODE_KEY = 'comfyc-generate-view-mode';
-function setViewMode(mode) {
-  const m = ['split', 'inputs', 'outputs'].includes(mode) ? mode : 'split';
-  document.body.classList.toggle('viewInputs', m === 'inputs');
-  document.body.classList.toggle('viewOutputs', m === 'outputs');
-  const sel = $('viewModeSelect');
-  if (sel) sel.value = m;
-  try { localStorage.setItem(VIEW_MODE_KEY, m); } catch (e) {}
+// ---------- Output pane の展開 / 格納 / 最大化 ----------
+// Split / Parameters / Output の 3 モード選択に代え、Output を右カラムに
+// 格納したまま「格納 (collapse)」「展開 (dock/column)」「最大化 (maximize)」
+// を独立ボタンで切り替える。
+const OUT_STATE_KEY = 'comfyc-generate-out-state';
+let outState = 'dock'; // 'dock' | 'collapsed' | 'max'
+function setOutState(state) {
+  outState = ['dock', 'collapsed', 'max'].includes(state) ? state : 'dock';
+  document.body.classList.toggle('outCollapsed', outState === 'collapsed');
+  document.body.classList.toggle('outMax', outState === 'max');
+  const expand = $('outputExpandBtn');
+  const max = $('outputMaxBtn');
+  if (expand) expand.setAttribute('aria-pressed', String(outState !== 'collapsed'));
+  if (max) max.setAttribute('aria-pressed', String(outState === 'max'));
+  try { localStorage.setItem(OUT_STATE_KEY, outState); } catch (e) {}
   if (typeof applySplit === 'function') applySplit(storedSplit);
 }
 function initViewMode() {
-  let pref = 'split';
-  try { pref = localStorage.getItem(VIEW_MODE_KEY) || 'split'; } catch (e) {}
-  setViewMode(pref);
-  $('viewModeSelect').addEventListener('change', (e) => setViewMode(e.target.value));
+  let pref = 'dock';
+  try { pref = localStorage.getItem(OUT_STATE_KEY) || 'dock'; } catch (e) {}
+  setOutState(pref);
+  $('outputExpandBtn').addEventListener('click', () => {
+    setOutState(outState === 'collapsed' ? 'dock' : 'collapsed');
+  });
+  $('outputMaxBtn').addEventListener('click', () => {
+    setOutState(outState === 'max' ? 'dock' : 'max');
+  });
 }
 
 // 現在の recipe 名を sidebar 上部とタブタイトルにだけ表示する

@@ -30,6 +30,16 @@
   /* 上部は常に1行のコンパクトなバー (issue #36 コメント: 縦に間延びしないように) */
   .topbar { display: flex; justify-content: space-between; align-items: center; gap: .3rem .6rem; flex-wrap: nowrap; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 6px; padding: .28rem .55rem; min-height: 38px; overflow-x: auto; }
   .brandMark { width: 10px; height: 10px; flex: none; transform: rotate(45deg); background: var(--accent); border-radius: 2px; }
+  /* Editor と共通のヘッダ部品 (brand / mode badge / mode link / settings gear) */
+  .brandName { font-size: .92rem; font-weight: 650; white-space: nowrap; }
+  .modeBadge { font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--accent-hover); background: var(--selected); border: 1px solid var(--border); border-radius: 4px; padding: .08rem .4rem; white-space: nowrap; }
+  .navLink { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); text-decoration: none; font-size: .78rem; white-space: nowrap; }
+  .navLink:hover { color: var(--text); }
+  .navLink svg { width: 14px; height: 14px; flex: none; }
+  .iconBtn { display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); padding: .22rem .45rem; margin-top: 0; cursor: pointer; }
+  .iconBtn:hover { background: var(--hover); color: var(--text); }
+  .iconBtn svg { width: 15px; height: 15px; flex: none; }
+  .outputControls { display: inline-flex; align-items: center; gap: .2rem; }
   .topbarLeft { display: flex; align-items: center; gap: .3rem .5rem; flex-wrap: nowrap; flex: none; }
   .topbarLeft h1 { margin: 0; font-size: .92rem; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
   .topbarLeft nav { font-size: .8rem; margin-top: 0; white-space: nowrap; }
@@ -40,17 +50,12 @@
   .serverBox label { margin: 0; flex: none; white-space: nowrap; }
   .serverBox input { width: 250px; max-width: 60vw; flex: none; }
   .serverBox button, .serverBox select { margin-top: 0; white-space: nowrap; }
-  /* 狭い画面では重複するタイトル/リンクを隠し、操作ボタンだけを1行に収める (issue #36) */
-  .topbarLeft h1, .topbarLeft nav, .topbarLeft .brandMark { display: none; }
+  /* 狭い画面ではブランド名を隠し、操作ボタンだけを1行に収める */
   .topbar { overflow: visible; }
   @media (max-width: 760px) {
-    .serverBox #backendStatus, .serverBox #uiLangSelect { display: none; }
+    .topbarLeft .brandName, .serverBox #backendStatus, .serverBox #uiLangSelect { display: none; }
     .serverBox { gap: .25rem; }
     .serverBox button { padding: .25rem .45rem; font-size: .76rem; }
-  }
-  @media (min-width: 1100px) {
-    .topbarLeft h1, .topbarLeft nav, .topbarLeft .brandMark { display: initial; }
-    .topbarLeft .brandMark { display: block; }
   }
   .backendStatus { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; color: var(--faint); white-space: nowrap; flex: none; }
   .backendStatus::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
@@ -314,15 +319,15 @@
   /* issue #36: 履歴は output と同じ右ペインに統合し、折りたたみ + ドラッグで高さ可変にする */
   .histOverlay { flex: none; height: 45vh; min-height: 180px; max-height: 82vh; resize: vertical; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: .7rem .8rem; z-index: 6; box-shadow: 0 14px 36px rgba(0,0,0,.55); }
   .histOverlay.hidden { display: none; }
-  /* issue #36: input のみ / output のみの表示モード */
-  body.viewInputs #splitHandle, body.viewInputs .colOutput,
-  body.viewOutputs #recipeSidebar, body.viewOutputs .colMain,
-  body.viewOutputs #splitHandle { display: none; }
-  /* !important でドラッグ保存済みの inline grid-template-columns にも勝つ
-     (非表示側の領域が空白のまま残る不具合の修正: issue #36 コメント) */
-  body.viewInputs .genMain, body.viewOutputs .genMain { grid-template-columns: 1fr !important; }
-  body.viewOutputs .colOutput { width: 100%; }
-  body.viewInputs .genLayout .genMain { max-width: none; }
+  /* output pane の格納 / 最大化 (viewModeSelect の代わりに expand/maximize ボタン) */
+  body.outCollapsed #splitHandle, body.outCollapsed .colOutput { display: none; }
+  body.outCollapsed .genMain { grid-template-columns: 1fr !important; }
+  body.outMax #recipeSidebar, body.outMax .colMain, body.outMax #splitHandle { display: none; }
+  body.outMax .genMain { grid-template-columns: 1fr !important; }
+  body.outMax .colOutput { width: 100%; }
+  #outputExpandBtn[aria-pressed="false"], #outputMaxBtn[aria-pressed="true"] {
+    background: var(--selected); border-color: var(--accent); color: var(--accent-hover);
+  }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
   /* Last output: 代表出力をペインいっぱいに大きく表示する (issue #16) */
   .lastThumbs { margin-top: .5rem; }
@@ -346,14 +351,16 @@
   .presetRow button { margin-top: 0; }
   #batchPanel { margin-top: .9rem; border-top: 1px solid var(--border-soft); padding-top: .55rem; }
   /* ---------- 独立スクロール pane (左 input / 右 output) ---------- */
-  .paramHead { position: sticky; top: 0; z-index: 5; background: var(--panel); display: flex; justify-content: space-between; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; margin: -.55rem -.7rem .3rem; padding: .5rem .7rem .4rem; border-bottom: 1px solid var(--border-soft); border-radius: 6px 6px 0 0; }
-  .paramHead h2 { margin: 0; }
+  /* Parameters 見出しは sticky にせず、widget と一緒にスクロールさせる。
+     高さも 1 行分だけに抑える (ヘッダが邪魔にならないように)。 */
+  .paramHead { display: flex; justify-content: space-between; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; margin: -.3rem -.4rem .35rem; padding: .15rem .3rem .3rem; border-bottom: 1px solid var(--border-soft); }
+  .paramHead h2 { margin: 0; font-size: .95rem; }
   .paramHead .genBar { margin-top: 0; }
   .paramHead #progressWrap { flex-basis: 100%; margin-top: .2rem; }
   .paramHead .progressRow { flex-basis: 100%; }
   /* ボタンのラベルが変わっても横幅が変わらないようにする (issue #27) */
   .paramHead .genBar button { white-space: nowrap; }
-  .paramHead #resetParamsBtn { min-width: 10rem; flex: none; }
+  .paramHead #resetParamsBtn { min-width: 0; flex: none; padding: .25rem .6rem; font-size: .78rem; }
   .batchHelp { font-size: .82rem; color: var(--text); background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .6rem; margin: .45rem 0 .2rem; line-height: 1.5; }
   .batchHelpList { font-size: .8rem; line-height: 1.55; margin-top: .45rem; }
   .batchHelpList ul { margin: .3rem 0 .3rem 1.1rem; padding: 0; }
@@ -424,7 +431,10 @@
     padding: .04rem .45rem; font-size: .7rem;
   }
   .genDiagChevron { flex: none; color: var(--muted); font-size: .8rem; }
-  .genDiagBody { border-top: 1px solid var(--border-soft); }
+  .genDiagResize { height: 5px; cursor: ns-resize; touch-action: none; background: var(--border-soft); }
+  .genDiagResize:hover, .genDiagResize.dragging { background: var(--accent); }
+  .genDiagBar:not(.open) .genDiagResize { display: none; }
+  .genDiagBody { border-top: 0; }
   .genDiagBody.hidden { display: none; }
   .genDiagHead {
     display: flex; align-items: center; gap: .45rem; padding: .3rem .7rem;
@@ -433,7 +443,8 @@
   .genDiagHead button { margin: 0 0 0 auto; }
   .genDiagHead button + button { margin-left: 0; }
   .genDiagLog {
-    max-height: min(30vh, 280px); overflow-y: auto; padding: .2rem .7rem .6rem;
+    height: var(--diag-log-height, 180px); min-height: 60px; max-height: 70vh;
+    overflow-y: auto; padding: .2rem .7rem .6rem;
     font-family: var(--font-mono); font-size: .76rem; line-height: 1.5;
     white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
     scrollbar-width: thin;
