@@ -24,7 +24,7 @@ impl<'a> Checker<'a> {
         let mut pre_missing: Vec<String> = Vec::new();
         let is_toggle_pre = self.in_graph() && self.toggle_formula(cond, env, &mut pre_missing);
         let diag_mark = self.diags.len();
-        let ct = self.check_expr(cond, env);
+        let ct = self.check_in_const_context(|c| c.check_expr(cond, env));
         if is_toggle_pre {
             self.diags.truncate(diag_mark);
         }
@@ -258,7 +258,7 @@ impl<'a> Checker<'a> {
                 body,
             } => {
                 let limit = self.for_limit(&stmt.attrs);
-                let iter_typed = self.check_expr(iter, env);
+                let iter_typed = self.check_in_const_context(|c| c.check_expr(iter, env));
                 match &iter_typed.konst {
                     Some(ConstValue::List(items)) => {
                         if items.len() > limit {

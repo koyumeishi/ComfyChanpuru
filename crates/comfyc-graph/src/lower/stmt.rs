@@ -102,7 +102,7 @@ impl Builder<'_> {
             StmtKind::For {
                 var, iter, body, ..
             } => {
-                let iv = self.eval_expr(iter, env, None);
+                let iv = self.eval_in_const_context(|b| b.eval_expr(iter, env, None));
                 let items = match iv {
                     Value::Const(ConstValue::List(items)) => items,
                     _ => {
@@ -148,7 +148,7 @@ impl Builder<'_> {
                 let (take_then, take_else) = match self.bool_formula_branch(cond, env) {
                     Some(branch) => branch,
                     None => {
-                        let cv = self.eval_expr(cond, env, None);
+                        let cv = self.eval_in_const_context(|b| b.eval_expr(cond, env, None));
                         match &cv {
                             Value::Const(ConstValue::Bool(true)) => (true, false),
                             Value::Const(ConstValue::Bool(false)) => (false, true),

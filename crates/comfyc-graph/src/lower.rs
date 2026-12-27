@@ -55,6 +55,17 @@ use params::*;
 use util::*;
 use value::*;
 
+/// param 名 → 実行時の入力値 (JSON 値)。compile-per-run の単一入力形式 (issue #40)。
+pub type ParamValues = HashMap<String, serde_json::Value>;
+
+/// JSON object を [`ParamValues`] へ変換する。object 以外はエラー。
+pub fn parse_param_values(v: &serde_json::Value) -> Result<ParamValues, String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "values must be a JSON object of `<paramName>: <value>`".to_owned())?;
+    Ok(obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 const DEFAULT_UNROLL_LIMIT: usize = 256;
 const MAX_CALL_DEPTH: usize = 64;
 /// コンパイル時展開の総仕事量と生成ノード数の上限。
@@ -73,6 +84,18 @@ pub fn lower_file(
     schema: &SchemaSet,
     graph_name: Option<&str>,
 ) -> (Option<Graph>, Vec<Diagnostic>) {
+    lower_file_with_values(file, schema, graph_name, &ParamValues::new())
+}
+
+/// [`lower_file`] に実行時の input values を与えて低下する (issue #40)。
+/// param 表の既定値を `values` で置き換えて compile するため、構造分岐
+/// (`if` / `for` / 定数演算 / f-string / `.len`) も実値に従って展開される。
+pub fn lower_file_with_values(
+    file: &File,
+    schema: &SchemaSet,
+    graph_name: Option<&str>,
+    values: &ParamValues,
+) -> (Option<Graph>, Vec<Diagnostic>) {
     let decls: Vec<&Decl> = file
         .items
         .iter()
@@ -87,7 +110,7 @@ pub fn lower_file(
     };
     match chosen {
         Some(decl) => {
-            let (graph, diags) = lower_decl(file, decl, schema);
+            let (graph, diags) = lower_decl_with_values(file, decl, schema, values);
             (Some(graph), diags)
         }
         None => {
@@ -110,7 +133,17 @@ pub fn lower_file(
 
 /// 1つの graph 宣言を低下する (CSE + 到達不能剪定込み)。
 pub fn lower_decl(file: &File, decl: &Decl, schema: &SchemaSet) -> (Graph, Vec<Diagnostic>) {
-    let mut builder = Builder::new(file, schema);
+    lower_decl_with_values(file, decl, schema, &ParamValues::new())
+}
+
+/// [`lower_decl`] に実行時の input values を与えて低下する (issue #40)。
+pub fn lower_decl_with_values(
+    file: &File,
+    decl: &Decl,
+    schema: &SchemaSet,
+    values: &ParamValues,
+) -> (Graph, Vec<Diagnostic>) {
+    let mut builder = Builder::new(file, schema, values);
     builder.run(decl)
 }
 

@@ -118,10 +118,15 @@ impl Env {
     }
 
     pub(super) fn lookup(&mut self, name: &str) -> Option<Typed> {
+        self.lookup_binding(name).map(|b| b.typed.clone())
+    }
+
+    /// 束縛そのものを参照する (使用として数える)。param 既定値の参照判定用。
+    pub(super) fn lookup_binding(&mut self, name: &str) -> Option<&Binding> {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(b) = scope.get_mut(name) {
                 b.used = true;
-                return Some(b.typed.clone());
+                return Some(b);
             }
         }
         None
@@ -221,6 +226,11 @@ pub(super) struct Checker<'a> {
     pub(super) output_count: usize,
     /// 宣言ごとに出力ノードを含むか (呼び出し側の CCP0401 判定用、宣言順に依存しない)。
     pub(super) decl_has_output: HashMap<String, bool>,
+    /// 現在の `graph` 宣言の param のうち既定値 (定数) を持つもの (issue #40)。
+    /// const context 内で `Ident` を既定値として評価するために使う。
+    pub(super) param_defaults: HashMap<String, ConstValue>,
+    /// const context の評価中は true (param を既定値として定数伝播する)。
+    pub(super) const_param_mode: bool,
     /// 現在の `graph` 宣言の bool param のうち既定値 (bool 定数) を持つもの。
     /// `if` 条件のトグル判定用 (param 自体は定数として扱わない)。
     pub(super) bool_toggle_defaults: HashMap<String, bool>,

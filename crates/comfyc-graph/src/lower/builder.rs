@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Builder<'a> {
     pub(super) file: &'a File,
     pub(super) schema: &'a SchemaSet,
+    /// 実行時の input values (param 名 → JSON 値)。param 表の既定値を置換する。
+    pub(super) values: &'a ParamValues,
     pub(super) decls: HashMap<String, &'a Decl>,
     /// `use` エイリアス → パス (`math` 判定用)。
     pub(super) aliases: HashMap<String, String>,
@@ -25,6 +27,8 @@ pub(super) struct Builder<'a> {
     pub(super) generate_variants: bool,
     /// 発見したトグル param index (発見順、重複なし)。
     pub(super) toggle_params: Vec<u32>,
+    /// const context の評価中は true (param 表の既定値を定数として読む)。
+    pub(super) const_param_mode: bool,
     /// ファイルスコープの `const` の評価値 (宣言順)。
     pub(super) consts: Vec<(String, Value)>,
     /// コンパイル時展開の総仕事量 (eval_expr 呼び出し回数)。
@@ -36,7 +40,11 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(file: &'a File, schema: &'a SchemaSet) -> Self {
+    pub(super) fn new(
+        file: &'a File,
+        schema: &'a SchemaSet,
+        values: &'a ParamValues,
+    ) -> Self {
         let mut decls = HashMap::new();
         let mut aliases = HashMap::new();
         for item in &file.items {
@@ -60,6 +68,7 @@ impl<'a> Builder<'a> {
         let mut builder = Builder {
             file,
             schema,
+            values,
             decls,
             aliases,
             nodes: Vec::new(),
@@ -75,6 +84,7 @@ impl<'a> Builder<'a> {
             overrides: HashMap::new(),
             generate_variants: true,
             toggle_params: Vec::new(),
+            const_param_mode: false,
             consts: Vec::new(),
             expand_work: 0,
             budget_reported: false,
@@ -130,6 +140,41 @@ impl<'a> Builder<'a> {
             env.bind_current(n, v.clone());
         }
         env
+    }
+
+    /// 式を const context として評価する (issue #40)。
+    /// この間は param 表の既定値 (= 実行値で置換済み) を定数として読む。
+    pub(super) fn eval_in_const_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.const_param_mode;
+        self.const_param_mode = true;
+        let out = f(self);
+        self.const_param_mode = saved;
+        out
+    }
+
+    /// 実行中値を const context 用の定数へ解決する (param 表の既定値を参照)。
+    pub(super) fn const_of(&self, v: &Value) -> Option<ConstValue> {
+        match v {
+            Value::Const(c) => Some(c.clone()),
+            Value::Param(i) | Value::SeedParam(i) => {
+                self.params.get(*i as usize).and_then(|p| p.default.clone())
+            }
+            Value::ColorParam { index, .. } => {
+                self.params.get(*index as usize).and_then(|p| p.default.clone())
+            }
+            Value::Handles(items) | Value::Tuple(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.const_of(item)?);
+                }
+                Some(ConstValue::List(out))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_const_value(&self, v: Value) -> Value {
+        self.const_of(&v).map(Value::Const).unwrap_or(v)
     }
 
     pub(super) fn diag(&mut self, code: &str, span: Span, message: String) {
@@ -211,7 +256,7 @@ impl<'a> Builder<'a> {
             if when == defaults {
                 continue;
             }
-            let mut builder = Builder::new(self.file, self.schema);
+            let mut builder = Builder::new(self.file, self.schema, self.values);
             builder.generate_variants = false;
             builder.overrides = when.iter().copied().collect();
             let (variant_graph, variant_diags) = builder.run_inner(decl);
@@ -260,13 +305,41 @@ impl<'a> Builder<'a> {
                 }
                 None => Value::Unit,
             };
-            let default_const = match &default_value {
+            let mut default_const = match &default_value {
                 Value::Const(v) => Some(v.clone()),
                 Value::Seed(SeedKind::Fixed(n)) => Some(ConstValue::Int(*n)),
                 Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
                 _ => None,
             };
             let (declared_min, declared_max, max_exclusive) = param_declared_range(&p.ty);
+            // issue #40: 実行値で param 表の既定値を置き換える (Value::Param の
+            // identity は保つため color / autogrow / seed の配管がそのまま動く)。
+            if let Some(raw) = self.values.get(&p.name) {
+                match const_value_from_json(raw) {
+                    Some(cv) => match validate_param_value(
+                        &p.ty,
+                        &cv,
+                        declared_min.as_ref(),
+                        declared_max.as_ref(),
+                        max_exclusive,
+                    ) {
+                        Ok(()) => default_const = Some(cv),
+                        Err(msg) => self.diag(
+                            "CCP0302",
+                            p.name_span,
+                            format!("invalid value for parameter `{}`: {msg}", p.name),
+                        ),
+                    },
+                    None => self.diag(
+                        "CCP0302",
+                        p.name_span,
+                        format!(
+                            "invalid value for parameter `{}`: expected bool, number, string or list",
+                            p.name
+                        ),
+                    ),
+                }
+            }
             let widget_kind = ui_widget_kind(&p.attrs);
             let is_color = matches!(&p.ty.kind, TypeKind::Name(n) if n == "color");
             self.params.push(Param {
@@ -300,6 +373,17 @@ impl<'a> Builder<'a> {
                     Value::Param(index)
                 },
             );
+        }
+
+        let declared_names: HashSet<&str> = decl.params.iter().map(|p| p.name.as_str()).collect();
+        for name in self.values.keys() {
+            if !declared_names.contains(name.as_str()) {
+                self.diag(
+                    "CCP0302",
+                    decl.name_span,
+                    format!("unknown parameter `{name}` in input values"),
+                );
+            }
         }
 
         // 本体を実行し、末尾式の値を捕捉する (自動シンク判定用)。

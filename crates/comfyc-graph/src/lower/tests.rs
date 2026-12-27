@@ -1044,11 +1044,14 @@ fn runtime_operator_emits_math_node() {
 
 #[test]
 fn runtime_compare_in_lowering_is_ccp0314() {
-    // 比較演算子は定数専用のまま (const 文脈でなくても CCP0314)。
-    let src = MATH_RUNTIME_SRC.replace(
-        "let wide = math.add(a = width, b = 768)",
-        "let wide = width;\n    let flag = width > 0",
-    );
+    // 既定値の無い param / ノード出力との比較は定数専用のまま (CCP0314)。
+    // 既定値つき param は issue #40 で const context に限り許可される。
+    let src = MATH_RUNTIME_SRC
+        .replace("width: int = 512", "width: int")
+        .replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = width;\n    let flag = width > 0",
+        );
     let (_graph, diags) = lower(&src);
     assert!(
         diags.iter().any(|d| d.code == "CCP0314"),
@@ -1925,4 +1928,90 @@ pub graph g() {
         Some(InputValue::Const(ConstValue::Bool(false)))
     ));
     assert!(node.inputs.contains_key("model"));
+}
+
+#[test]
+fn compile_per_run_substitutes_values_and_changes_structure() {
+    // issue #40: 実行値で param 表を置換し、if / for / f-string / .len を再展開する。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(width: int<16..=2048> = 512, count: int = 1, tag: str = "a", sizes: list<int> = [64]) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = sizes.len);
+    if count > 2 {
+        for i in 0 .. count {
+            latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.25);
+        }
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"out_{tag}_{width}");
+    image
+}
+"#;
+    let (file, parse_diags) = comfyc_syntax::parse_source(src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let schema = test_schema();
+
+    // 既定値: count=1 → if 枝なし / upscale 0 件
+    let (g0, diags0) = lower_file(&file, &schema, None);
+    assert!(diags0.is_empty(), "{diags0:?}");
+    let g0 = g0.expect("graph");
+    assert_eq!(nodes_of(&g0, "LatentUpscaleBy").len(), 0);
+    assert_eq!(g0.param_default(0), Some(&ConstValue::Int(512)));
+    match &node(&g0, "EmptyLatentImage").inputs["width"] {
+        InputValue::Param { index, .. } => assert_eq!(*index, 0),
+        other => panic!("param identity must be preserved: {other:?}"),
+    }
+
+    // 実値: count=3, width=1024, tag="hi", sizes=[64,128] → upscale 3 件
+    let values = parse_param_values(&json!({
+        "width": 1024,
+        "count": 3,
+        "tag": "hi",
+        "sizes": [64, 128]
+    }))
+    .expect("values");
+    let (g1, diags1) = lower_file_with_values(&file, &schema, None, &values);
+    assert!(diags1.is_empty(), "{diags1:?}");
+    let g1 = g1.expect("graph");
+    assert_eq!(nodes_of(&g1, "LatentUpscaleBy").len(), 3);
+    assert_eq!(g1.param_default(0), Some(&ConstValue::Int(1024)));
+    assert_eq!(g1.param_default(3), Some(&ConstValue::List(vec![ConstValue::Int(64), ConstValue::Int(128)])));
+    // param identity は変わらず、emit が置換後の既定値を埋める
+    assert_eq!(
+        node(&g1, "EmptyLatentImage").inputs["width"],
+        InputValue::Param { index: 0, format: None }
+    );
+    assert_eq!(
+        node(&g1, "EmptyLatentImage").inputs["batch_size"],
+        InputValue::Const(ConstValue::Int(2))
+    );
+    assert_eq!(
+        node(&g1, "SaveImage").inputs["filename_prefix"],
+        InputValue::Const(ConstValue::Str("out_hi_1024".into()))
+    );
+}
+
+#[test]
+fn compile_per_run_rejects_invalid_values_with_param_name() {
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(width: int<64..=2048> = 512, flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors").vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    let (file, parse_diags) = comfyc_syntax::parse_source(src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let schema = test_schema();
+
+    let values = parse_param_values(&json!({ "width": 4096, "flag": "yes", "extra": 1 })).unwrap();
+    let (_, diags) = lower_file_with_values(&file, &schema, None, &values);
+    let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert!(diags.iter().all(|d| d.code == "CCP0302"), "{diags:?}");
+    assert!(msgs.iter().any(|m| m.contains("`width`")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("`flag`")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("`extra`")), "{msgs:?}");
 }

@@ -2,6 +2,18 @@
 
 use super::*;
 
+impl<'a> Checker<'a> {
+    /// 式を const context として検査する (issue #40)。
+    /// この間は graph param の `Ident` を宣言既定値の定数として伝播する。
+    pub(super) fn check_in_const_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.const_param_mode;
+        self.const_param_mode = true;
+        let out = f(self);
+        self.const_param_mode = saved;
+        out
+    }
+}
+
 /// RefinedFloat の否定 (符号反転で境界が入れ替わる。排他下限は型に保持できず包括側へ丸める)。
 pub(super) fn negated_refined_float(ty: &Ty) -> Ty {
     match ty {

@@ -69,6 +69,8 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         current_kind: DeclKind::Graph,
         output_count: 0,
         decl_has_output: HashMap::new(),
+        param_defaults: HashMap::new(),
+        const_param_mode: false,
         bool_toggle_defaults: HashMap::new(),
         bool_toggle_missing: HashSet::new(),
         toggle_aliases: HashMap::new(),
