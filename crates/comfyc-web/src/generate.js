@@ -79,6 +79,7 @@ const COMFYC_I18N = {
     commentLineInactive: 'Inactive — click to enable (kept in the generated value)',
     commentLineToggle: 'Toggle line active / inactive',
     commentLineHint: 'Click a line number on the left to toggle that line, like a breakpoint. Inactive lines are removed when generating; every line stays editable.',
+    commentWrapLabel: 'Word wrap',
     generationProgress: 'generation progress', noRecipeForm: 'No recipe loaded yet — the parameter form will appear here.',
     batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
     batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
@@ -178,6 +179,7 @@ const COMFYC_I18N = {
     commentLineInactive: '無効 — クリックで有効化 (生成時の値に含める)',
     commentLineToggle: '行の有効 / 無効を切替',
     commentLineHint: '左の行番号をクリックするとブレークポイントのように行を有効 / 無効に切替えます。無効行は生成時の値から除去され、テキストは全行編集できます。',
+    commentWrapLabel: '折り返して表示',
     generationProgress: '生成の進捗', noRecipeForm: 'レシピがまだ読み込まれていません — パラメータフォームはここに表示されます。',
     batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
     batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
@@ -2068,36 +2070,121 @@ function buildCommentableTextarea(p, hiddenEl) {
   const gutter = document.createElement('div');
   gutter.className = 'commentGutter';
   gutter.setAttribute('aria-label', t('commentGutterLabel'));
+  const gutterInner = document.createElement('div');
+  gutterInner.className = 'commentGutterInner';
+  gutter.append(gutterInner);
 
   const editorWrap = document.createElement('div');
   editorWrap.className = 'commentEditorWrap';
-  // 無効行に打ち消し線を引くための背面レイヤ (textarea の下に重ねる)。
-  const backdrop = document.createElement('div');
-  backdrop.className = 'commentBackdrop';
-  backdrop.setAttribute('aria-hidden', 'true');
+  // 無効行の背景と打ち消し線だけを描く背面レイヤ。文字は textarea 自身が
+  // 描画するので、フォント計量やスクロールで表示と入力がずれない。
+  const marks = document.createElement('div');
+  marks.className = 'commentLineMarks';
+  marks.setAttribute('aria-hidden', 'true');
+  const marksInner = document.createElement('div');
+  marksInner.className = 'commentLineMarksInner';
+  marks.append(marksInner);
+  // word wrap 時に論理行ごとの折り返し後の高さを測るミラー (非表示)。
+  const measure = document.createElement('div');
+  measure.className = 'commentMeasure';
+  measure.setAttribute('aria-hidden', 'true');
   const ta = document.createElement('textarea');
   ta.className = 'commentEditor';
   ta.rows = /prompt|text/.test(p.name) ? 6 : 4;
-  ta.wrap = 'off'; // 論理行と表示行を 1:1 に保ち、gutter の行と揃える
+  ta.wrap = 'off'; // 既定は折り返さず gutter の論理行と 1:1 を保つ
   ta.spellcheck = false;
   ta.value = String(hiddenEl.value || '');
-  editorWrap.append(backdrop, ta);
+  editorWrap.append(marks, measure, ta);
   row.append(gutter, editorWrap);
-  host.append(row);
+  const wrapLabel = document.createElement('label');
+  wrapLabel.className = 'commentWrapToggle';
+  const wrapCb = document.createElement('input');
+  wrapCb.type = 'checkbox';
+  wrapLabel.append(wrapCb, document.createTextNode(' ' + t('commentWrapLabel')));
+  host.append(row, wrapLabel);
 
   let lines = ta.value.split('\n');
   let active = lines.map(() => true); // 既定では全行有効
+  let wrap = false;
+  let manualHeight = null; // ユーザーが resize handle で決めた高さ (px)。null なら自動伸縮
+  let lastAutoHeight = 0;
 
   const syncScroll = () => {
-    gutter.scrollTop = ta.scrollTop;
-    backdrop.scrollTop = ta.scrollTop;
-    backdrop.scrollLeft = ta.scrollLeft;
+    const shift = 'translateY(' + (-ta.scrollTop) + 'px)';
+    gutterInner.style.transform = shift;
+    marksInner.style.transform = shift;
+  };
+  const measureLineHeights = (cs, lh) => {
+    if (!wrap) return lines.map(() => lh);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const width = Math.max(20, ta.clientWidth - padX);
+    measure.style.width = width + 'px';
+    measure.style.fontFamily = cs.fontFamily;
+    measure.style.fontSize = cs.fontSize;
+    measure.style.fontWeight = cs.fontWeight;
+    measure.style.fontStyle = cs.fontStyle;
+    measure.style.letterSpacing = cs.letterSpacing;
+    measure.style.lineHeight = cs.lineHeight;
+    measure.style.tabSize = cs.tabSize;
+    measure.replaceChildren();
+    for (const text of lines) {
+      const d = document.createElement('div');
+      d.textContent = text.length ? text : '\u200b';
+      measure.appendChild(d);
+    }
+    return Array.from(measure.children, (d) => d.getBoundingClientRect().height || lh);
+  };
+  const layoutLines = () => {
+    if (!ta.isConnected) return;
+    const cs = getComputedStyle(ta);
+    const lh = parseFloat(cs.lineHeight) || 16;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const heights = measureLineHeights(cs, lh);
+    const tops = [];
+    let y = padTop;
+    for (let i = 0; i < lines.length; i++) {
+      tops.push(y);
+      y += heights[i] || lh;
+    }
+    const gutterRows = gutterInner.children;
+    for (let i = 0; i < lines.length; i++) {
+      if (gutterRows[i]) gutterRows[i].style.height = (heights[i] || lh) + 'px';
+    }
+    marksInner.querySelectorAll('.commentLineMark').forEach((mark) => {
+      const idx = Number(mark.dataset.commentMark);
+      if (!(idx >= 0 && idx < lines.length)) return;
+      mark.style.top = tops[idx] + 'px';
+      mark.style.height = (heights[idx] || lh) + 'px';
+    });
+    syncScroll();
+  };
+  const autoSize = () => {
+    // 手動で高さを決めていないときは行数 (word wrap 時は折り返し後) に
+    // 合わせて伸縮させる。手動サイズ時はその高さを維持してスクロールさせる。
+    if (!ta.isConnected) return;
+    if (manualHeight !== null) {
+      ta.style.height = manualHeight + 'px';
+      layoutLines();
+      return;
+    }
+    const cs = getComputedStyle(ta);
+    const lh = parseFloat(cs.lineHeight) || 16;
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const minH = Math.max(1, ta.rows) * lh + padY;
+    ta.style.height = 'auto';
+    const contentH = Math.max(minH, ta.scrollHeight);
+    ta.style.height = contentH + 'px';
+    // 横スクロールバーが出るときはその分も高さに含める (最終行の欠け防止)。
+    const extra = ta.offsetHeight - ta.clientHeight;
+    if (extra > 0) ta.style.height = (contentH + extra) + 'px';
+    lastAutoHeight = ta.offsetHeight;
+    layoutLines();
   };
   const syncGutter = () => {
     while (active.length < lines.length) active.push(true);
     active.length = lines.length;
-    gutter.innerHTML = '';
-    backdrop.innerHTML = '';
+    gutterInner.innerHTML = '';
+    marksInner.innerHTML = '';
     lines.forEach((text, idx) => {
       const row = document.createElement('button');
       row.type = 'button';
@@ -2112,14 +2199,16 @@ function buildCommentableTextarea(p, hiddenEl) {
       const dot = document.createElement('span');
       dot.className = 'commentGutterDot';
       row.append(num, dot);
-      gutter.appendChild(row);
+      gutterInner.appendChild(row);
 
-      const line = document.createElement('div');
-      line.className = 'commentBackdropLine' + (active[idx] ? '' : ' inactive');
-      line.textContent = text + '\u200b'; // 空行でも行の高さを確保
-      backdrop.appendChild(line);
+      if (!active[idx]) {
+        const mark = document.createElement('div');
+        mark.className = 'commentLineMark inactive';
+        mark.dataset.commentMark = String(idx);
+        marksInner.appendChild(mark);
+      }
     });
-    syncScroll();
+    layoutLines();
   };
   const syncHidden = () => {
     // 無効行を除いた値だけを隠し入力へ書き戻す (run のときに消去される形)。
@@ -2139,9 +2228,17 @@ function buildCommentableTextarea(p, hiddenEl) {
     }
     lines = next;
     syncGutter();
+    autoSize();
     syncHidden();
   });
   ta.addEventListener('scroll', syncScroll);
+  wrapCb.addEventListener('change', () => {
+    wrap = wrapCb.checked;
+    ta.wrap = wrap ? 'soft' : 'off';
+    ta.classList.toggle('wrapOn', wrap);
+    if (wrap) ta.scrollLeft = 0;
+    autoSize();
+  });
   gutter.addEventListener('click', (e) => {
     const row = e.target.closest('[data-comment-line]');
     if (!row || !gutter.contains(row)) return;
@@ -2160,6 +2257,7 @@ function buildCommentableTextarea(p, hiddenEl) {
     lines = next.split('\n');
     active = lines.map(() => true);
     syncGutter();
+    autoSize();
   };
   const hint = document.createElement('div');
   hint.className = 'paramHint';
@@ -2168,6 +2266,37 @@ function buildCommentableTextarea(p, hiddenEl) {
   syncGutter();
   // 初期状態を隠し入力へ反映しておく。
   syncHidden();
+  // DOM に挿入されてから行の高さを測る。textarea の幅・高さが変わったら
+  // gutter / マーカーを追従させ、ユーザーによる resize handle 操作を検出する。
+  requestAnimationFrame(() => {
+    if (!ta.isConnected) return;
+    autoSize();
+    if (typeof ResizeObserver === 'function') {
+      let lastW = ta.clientWidth;
+      let lastH = ta.offsetHeight;
+      const ro = new ResizeObserver(() => {
+        if (!ta.isConnected) return;
+        const w = ta.clientWidth;
+        const h = ta.offsetHeight;
+        if (w === lastW && h === lastH) return;
+        const widthChanged = w !== lastW;
+        lastW = w;
+        lastH = h;
+        if (manualHeight === null && lastAutoHeight > 0 && Math.abs(h - lastAutoHeight) > 1) {
+          // resize handle のドラッグで高さが変わった → 手動サイズとして固定。
+          manualHeight = h;
+          ta.style.height = manualHeight + 'px';
+        } else if (manualHeight !== null && Math.abs(h - manualHeight) > 1) {
+          // ドラッグ中の連続的な高さ変更を追従。
+          manualHeight = h;
+          ta.style.height = manualHeight + 'px';
+        }
+        layoutLines();
+        if (widthChanged && manualHeight === null) autoSize();
+      });
+      ro.observe(ta);
+    }
+  });
   return host;
 }
 
