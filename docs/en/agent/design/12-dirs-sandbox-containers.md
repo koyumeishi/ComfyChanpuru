@@ -94,9 +94,11 @@ exposing `mxc::wrap_self_with_mxc(policy, argv)`:
   `host.docker.internal` for a host-side ComfyUI, data volume, read-only
   `./recipes` overlay. ComfyUI itself is deliberately not containerized
   (GPU/models stay on the host).
-- `.github/workflows/container.yml`: reusable, release-only workflow
+- `.github/workflows/container.yml`: reusable, release-triggered workflow
   (called by `release.yml` after the test gate) — musl build → Distroless
   push to GHCR with attestations; `latest` follows stable releases only.
+  A manual run (`workflow_dispatch`) with no `tag` input builds the selected
+  branch/commit and pushes it as `pre` (push is on by default there).
   The source Dockerfile is built and smoke-tested on every run of this
   workflow (healthz + pages). Main pushes and PRs never build images.
 - Both images bind `0.0.0.0`, so the existing non-loopback token

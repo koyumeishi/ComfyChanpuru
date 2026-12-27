@@ -219,7 +219,10 @@ into `dist/docker/`, builds `Dockerfile.distroless`, smoke-tests the loaded
 image (health check + page fetch) and only then pushes
 `ghcr.io/koyumeishi/comfy-chanpuru-web` with semver tags and build-provenance
 attestations (`latest` tracks the newest stable release; beta releases get
-only their exact semver tag). The source `Dockerfile` is also built and
+only their exact semver tag). Manually running `container.yml`
+(`workflow_dispatch`) with an empty `tag` builds the selected branch/commit
+and pushes it with the `pre` tag (`push=false` for a local build and
+smoke test only). The source `Dockerfile` is also built and
 smoke-tested on every container workflow run. The distroless image bundles
 `comfyc`, `comfyc-lsp`, the recipe tree, license texts/SBOM, and the fixture schema.
 

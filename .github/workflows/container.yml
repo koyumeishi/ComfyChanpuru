@@ -1,13 +1,15 @@
 name: Container (Distroless on GHCR + source image smoke test)
 
-# Release-only container pipeline. It is called by release.yml *after* the
+# Release-triggered container pipeline. It is called by release.yml *after* the
 # tag/version check and the full test gate have passed, so main pushes and PRs
 # never build or publish container images. It can also be run manually
-# (workflow_dispatch) for smoke testing; pushing to GHCR is opt-in there.
+# (workflow_dispatch): with no `tag` input it builds the selected branch/commit
+# and pushes it with the `pre` tag (pass `tag` to build an existing release
+# tag instead, or `push=false` for a local build + smoke test only).
 #
 # Two image tracks:
 # 1. Distribution: musl static binaries built here → Dockerfile.distroless
-#    → ghcr.io/<owner>/comfy-chanpuru-web (published for release tags only).
+#    → ghcr.io/<owner>/comfy-chanpuru-web (release tags, or pre on manual runs).
 # 2. Source: Dockerfile (multi-stage rust build) is built and smoke-tested
 #    on every run of this workflow so the local `docker build` path stays
 #    verified.
@@ -27,14 +29,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to build (e.g. v0.1.0-beta.2)"
-        required: true
+        description: "Existing release tag to build (leave empty to build the selected branch/commit as pre)"
+        required: false
         type: string
+        default: ""
       push:
         description: "Push to GHCR (false = local build + smoke test only)"
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -56,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -110,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
@@ -136,10 +139,12 @@ jobs:
           images: ghcr.io/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: |
-            type=semver,pattern={{version}},value=${{ env.TAG }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
+            type=semver,pattern={{version}},value=${{ env.TAG }},enable=${{ env.TAG != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }},enable=${{ env.TAG != '' }}
             # `latest` follows the newest stable release, never a beta.
-            type=raw,value=latest,enable=${{ env.SHOULD_PUSH == 'true' && !contains(env.TAG, '-') }}
+            type=raw,value=latest,enable=${{ env.SHOULD_PUSH == 'true' && env.TAG != '' && !contains(env.TAG, '-') }}
+            # A manual run without `tag` builds the selected branch/commit as `pre`.
+            type=raw,value=pre,enable=${{ env.SHOULD_PUSH == 'true' && env.TAG == '' }}
             type=sha,prefix=sha-,format=short
       # Build + smoke-test locally first; only a passing image is pushed
       # (the second build-push is a cache hit re-tagging the same layers).
@@ -195,7 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: docker/setup-buildx-action@v3
       - name: Build Dockerfile (source, multi-stage)
         uses: docker/build-push-action@v6
