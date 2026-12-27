@@ -3294,7 +3294,7 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
 
     // issue #42: 出力結果を output 領域の描画範囲に収めて縮小表示する
     for needle in [
-        "#lastOutput { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }",
+        "#lastOutput { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }",
         ".lastThumbs { flex: 1 1 0; min-height: 0;",
         ".lastThumbs img, .lastThumbs video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain;",
         "#lastOutput { overflow: hidden; min-height: 0; }",

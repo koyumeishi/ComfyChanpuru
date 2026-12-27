@@ -347,7 +347,9 @@
   }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
   /* Last output: 代表出力を output 領域の描画範囲いっぱいに収めて表示する (issue #16, #42) */
-  #lastOutput { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+  /* flex: 1 で #lastOutputCard の残り高さを占有させる。無いと auto 高さになり
+     .lastThumbs の flex-basis: 0 が 0px のまま解釈されて画像が潰れる。 */
+  #lastOutput { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
   .lastThumbs { flex: 1 1 0; min-height: 0; margin-top: .5rem; display: flex; align-items: center; justify-content: center; }
   .lastThumbs img, .lastThumbs video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; background: var(--panel-deep); }
   .lastThumbs audio { width: 100%; max-height: 100%; }
