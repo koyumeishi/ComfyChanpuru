@@ -646,6 +646,98 @@ pub(crate) fn compile_source_single(
     })
 }
 
+/// `.chanpuru` ソースを values で既定値置換して compile する (issue #40)。
+/// prompt と descriptor を返す。エラー時は診断 JSON の配列を返す。
+pub(crate) fn compile_source_with_values(
+    source: &str,
+    schema: &comfyc_schema::SchemaSet,
+    graph_name: Option<&str>,
+    ctx: &ProjectContext,
+    values: &comfyc_graph::lower::ParamValues,
+) -> Result<(Value, Value), Vec<Value>> {
+    let mut values = values.clone();
+    let (ast, parse_diags) = comfyc_syntax::parse_source(source);
+    let parse_diags = prepare_diags(parse_diags);
+    if has_errors(&parse_diags) {
+        return Err(parse_diags.iter().map(|d| diag_json(d, source)).collect());
+    }
+    let merged = if has_user_modules(&ast) {
+        let dir = ctx.dir.clone().ok_or_else(|| {
+            vec![json!({"code": "CCP0204", "message": "module imports require a project directory"})]
+        })?;
+        let entry = virtual_entry_path(&dir, ctx, &ast);
+        let project =
+            comfyc_project::load_project_from_source(entry, source.to_owned(), &ctx.lib_paths);
+        if project.has_errors() {
+            return Err(project
+                .diagnostics
+                .iter()
+                .map(|d| {
+                    let text = project
+                        .files
+                        .get(d.file_index)
+                        .map(|f| f.text.as_str())
+                        .unwrap_or("");
+                    diag_json(&d.diag, text)
+                })
+                .collect());
+        }
+        project.merged.clone()
+    } else {
+        ast
+    };
+    let chosen = merged.items.iter().find_map(|i| match i {
+        comfyc_syntax::ast::Item::Decl(d)
+            if d.kind == comfyc_syntax::ast::DeclKind::Graph
+                && graph_name.map(|n| n == d.name).unwrap_or(true) =>
+        {
+            Some(d.name.clone())
+        }
+        _ => None,
+    });
+    let type_diags = prepare_diags(comfyc_typeck::check_file(&merged, schema));
+    if type_diags
+        .iter()
+        .any(|d| d.severity == comfyc_syntax::Severity::Error)
+    {
+        return Err(type_diags.iter().map(|d| diag_json(d, source)).collect());
+    }
+    for item in &merged.items {
+        let comfyc_syntax::ast::Item::Decl(decl) = item else {
+            continue;
+        };
+        if decl.kind != comfyc_syntax::ast::DeclKind::Graph {
+            continue;
+        }
+        for p in &decl.params {
+            if !values.contains_key(&p.name)
+                && p.default.is_none()
+                && matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
+            {
+                values.insert(p.name.clone(), json!(crate::jobs::random_seed()));
+            }
+        }
+    }
+    let (graph, lower_diags) =
+        comfyc_graph::lower::lower_file_with_values(&merged, schema, graph_name, &values);
+    let lower_diags = prepare_diags(lower_diags);
+    if lower_diags
+        .iter()
+        .any(|d| d.severity == comfyc_syntax::Severity::Error)
+    {
+        return Err(lower_diags.iter().map(|d| diag_json(d, source)).collect());
+    }
+    let Some(graph) = graph else {
+        return Err(lower_diags.iter().map(|d| diag_json(d, source)).collect());
+    };
+    let name = chosen.unwrap_or_else(|| "workflow".to_owned());
+    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
+        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
+    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &name)
+        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})])?;
+    Ok((prompt, descriptor))
+}
+
 pub(crate) fn current_schema(state: &State) -> Option<Arc<comfyc_schema::SchemaSet>> {
     state.schema.lock().unwrap().clone()
 }

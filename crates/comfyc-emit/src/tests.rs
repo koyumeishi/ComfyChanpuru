@@ -1483,3 +1483,26 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
     // 既定値は従来通り (10 §7 の不変条件)。
     assert_eq!(cw["default"], json!([0.0, 1.0]));
 }
+
+#[test]
+fn descriptor_contains_only_form_projection() {
+    // issue #40: descriptor は graph / variants / json_path を含まない。
+    let schema = workflow_fixture_schema();
+    let graph = txt2img_graph();
+    let d = to_descriptor_with_source(&graph, &schema, "txt2img", Some(sample_embed()))
+        .expect("descriptor");
+    assert!(d.get("graph").is_none());
+    assert!(d.get("variants").is_none());
+    assert!(d.get("source").is_none());
+    assert_eq!(d["schema_fingerprint"], json!(schema.fingerprint()));
+    assert_eq!(d["meta"]["source_filename"], json!("txt2img.chanpuru"));
+    let params = d["params"].as_array().expect("params");
+    assert!(!params.is_empty());
+    for p in params {
+        assert!(p.get("json_path").is_none());
+        assert!(p.get("json_paths").is_none());
+        assert!(p.get("toggle").is_none());
+        assert!(p.get("type").and_then(Value::as_object).is_some());
+    }
+    assert!(d["outputs"].as_array().is_some_and(|a| !a.is_empty()));
+}

@@ -3460,3 +3460,110 @@ fn app_history_limit_100_and_pagination() {
     }
     app.stop();
 }
+
+#[test]
+fn generate_run_recompiles_chanpuru_with_values() {
+    // issue #40: recipe.json / patch を経ず、values で毎回再 compile する。
+    let data_dir = unique_data_dir();
+    let recipe_dir = data_dir.join("recipes");
+    let entry_dir = recipe_dir.join("image");
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    std::fs::write(
+        entry_dir.join("toggle.chanpuru"),
+        r#"use comfy.nodes as n;
+
+pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    if hires {
+        latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"out_{width}");
+    image
+}
+"#,
+    )
+    .unwrap();
+    let comfy = spawn_mock_comfyui();
+    let mut app = App::spawn_inner(
+        &data_dir,
+        &[
+            "--recipe-dir".to_owned(),
+            recipe_dir.to_string_lossy().into_owned(),
+            "--comfy-server".to_owned(),
+            comfy.clone(),
+        ],
+    );
+
+    // 既定値 (hires=false): Upscale ノードなし、width=512。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(202), "{resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    assert!(body["jobId"].is_string(), "{body}");
+    let prompt = &body["prompt"];
+    assert!(!prompt.as_object().unwrap().keys().any(|k| k.contains("LatentUpscaleBy")), "{prompt}");
+    let latent = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "EmptyLatentImage")
+        .unwrap();
+    assert_eq!(latent["inputs"]["width"], 512);
+    let save = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "SaveImage")
+        .unwrap();
+    assert_eq!(save["inputs"]["filename_prefix"], "out_512");
+    // descriptor は graph を含まない
+    assert!(body["descriptor"].get("graph").is_none());
+    assert!(body["descriptor"]["params"].is_array());
+
+    // 実値 (hires=true, width=1024): 構造が変わり Upscale が現れる。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {"hires": true, "width": 1024},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(202), "{resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let prompt = &body["prompt"];
+    assert!(prompt.as_object().unwrap().keys().any(|k| k.contains("LatentUpscaleBy")), "{prompt}");
+    let latent = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "EmptyLatentImage")
+        .unwrap();
+    assert_eq!(latent["inputs"]["width"], 1024);
+    let save = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "SaveImage")
+        .unwrap();
+    assert_eq!(save["inputs"]["filename_prefix"], "out_1024");
+
+    // 範囲違反は param 名つきで 400。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {"width": 99999},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(400), "{resp}");
+    assert!(json_body(&resp).contains("`width`"), "{resp}");
+
+    app.stop();
+}

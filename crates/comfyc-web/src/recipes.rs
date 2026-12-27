@@ -249,6 +249,106 @@ pub(crate) fn compile_recipe_entry(
     Ok(result)
 }
 
+/// 値つき再 compile の結果 (issue #40)。
+pub(crate) struct CompiledValues {
+    pub(crate) prompt: Value,
+    pub(crate) descriptor: Value,
+    pub(crate) warnings: Vec<Value>,
+}
+
+/// Recipe の `.chanpuru` を入力値で既定値を置換して compile する (issue #40)。
+/// キャッシュは使わない (値ごとに構造が変わり得るため)。
+/// seed の `control: "randomize"` 相当 (既定値なし seed param) はサーバが採番する。
+pub(crate) fn compile_recipe_entry_with_values(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    schema: &comfyc_schema::SchemaSet,
+    lib_paths: &[PathBuf],
+    values: &comfyc_graph::lower::ParamValues,
+) -> Result<CompiledValues, Vec<Value>> {
+    use crate::compile::{diag_json, prepare_diags};
+    use crate::jobs::random_seed;
+
+    let filename = format!("{stem}.chanpuru");
+    let entry_path = recipe_dir.join(&filename);
+    let text = std::fs::read_to_string(&entry_path).map_err(|e| {
+        vec![json!({"code": "CCP0000", "message": format!("cannot read {}: {e}", entry_path.display())})]
+    })?;
+    let project =
+        comfyc_project::load_project_from_source(entry_path, text.clone(), lib_paths);
+    if project.has_errors() {
+        let diags: Vec<Value> = project
+            .diagnostics
+            .iter()
+            .map(|d| {
+                let text = project
+                    .files
+                    .get(d.file_index)
+                    .map(|f| f.text.as_str())
+                    .unwrap_or("");
+                diag_json(&d.diag, text)
+            })
+            .collect();
+        return Err(diags);
+    }
+    let merged = project.merged.clone();
+    let type_diags = prepare_diags(comfyc_typeck::check_file(&merged, schema));
+    if type_diags.iter().any(|d| d.severity == comfyc_syntax::Severity::Error) {
+        return Err(type_diags.iter().map(|d| diag_json(d, &text)).collect());
+    }
+
+    // 既定値なし seed param は実行ごとにサーバが採番して値として渡す (設計書 13 §6)。
+    let mut values = values.clone();
+    for item in &merged.items {
+        let comfyc_syntax::ast::Item::Decl(decl) = item else {
+            continue;
+        };
+        if decl.kind != comfyc_syntax::ast::DeclKind::Graph {
+            continue;
+        }
+        for p in &decl.params {
+            if !values.contains_key(&p.name)
+                && p.default.is_none()
+                && matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
+            {
+                values.insert(p.name.clone(), json!(random_seed()));
+            }
+        }
+    }
+
+    let (graph, lower_diags) =
+        comfyc_graph::lower::lower_file_with_values(&merged, schema, None, &values);
+    let lower_diags = prepare_diags(lower_diags);
+    if lower_diags.iter().any(|d| d.severity == comfyc_syntax::Severity::Error) {
+        return Err(lower_diags.iter().map(|d| diag_json(d, &text)).collect());
+    }
+    let Some(graph) = graph else {
+        return Err(lower_diags.iter().map(|d| diag_json(d, &text)).collect());
+    };
+    let graph_name = merged
+        .items
+        .iter()
+        .find_map(|i| match i {
+            comfyc_syntax::ast::Item::Decl(d)
+                if d.kind == comfyc_syntax::ast::DeclKind::Graph =>
+            {
+                Some(d.name.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| stem.to_owned());
+    let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
+        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
+    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &graph_name)
+        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})])?;
+    let warnings = lower_diags.iter().map(|d| diag_json(d, &text)).collect();
+    Ok(CompiledValues {
+        prompt,
+        descriptor,
+        warnings,
+    })
+}
+
 /// 探索ルート配下を再帰走査し、見つけた全 Recipe を一覧用 JSON にする。
 /// コンパイルできない Recipe は `error` つきで残し、一覧全体を落とさない。
 /// 同じ id が複数ルートで見つかった場合は先勝ち。

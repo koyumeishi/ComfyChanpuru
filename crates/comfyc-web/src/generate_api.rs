@@ -92,6 +92,139 @@ pub(crate) fn handle_patch(mut request: Request) {
 }
 
 // ---------------------------------------------------------------------------
+// API: 値つき再 compile → job 投入 (issue #40, 設計書 13 §8)
+// ---------------------------------------------------------------------------
+
+/// `POST /api/generate/run`: `{recipeId | source, values, server, timeoutSecs?, meta?}`。
+/// `values` は `{"<paramName>": <value>}` の単一形式 (preset / history / ext API / CLI と共通)。
+/// 既定値を実値で置換して `.chanpuru` を再 compile し、prompt を ComfyUI へ投入する。
+pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
+    let parsed = match read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => {
+            respond_json(request, 400, json!({"error": e, "diagnostics": []}));
+            return;
+        }
+    };
+    let server_raw = parsed.get("server").and_then(Value::as_str).unwrap_or("");
+    if server_raw.trim().is_empty() {
+        respond_json(request, 400, json!({"error": "missing `server`", "diagnostics": []}));
+        return;
+    }
+    let Some(server) = valid_server_url(server_raw) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "invalid `server` URL (expected an origin like http://127.0.0.1:8188; path prefixes are not supported)", "diagnostics": []}),
+        );
+        return;
+    };
+    if let Err(e) = crate::check_server_allowed(state, &server) {
+        respond_json(request, 403, json!({"error": e, "diagnostics": []}));
+        return;
+    }
+    let Some(schema) = crate::compile::current_schema(state) else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "no node schema loaded (use Sync nodes or pass --schema)", "diagnostics": []}),
+        );
+        return;
+    };
+    let values = match parsed.get("values") {
+        None | Some(Value::Null) => comfyc_graph::lower::ParamValues::new(),
+        Some(v) => match comfyc_graph::lower::parse_param_values(v) {
+            Ok(vals) => vals,
+            Err(e) => {
+                respond_json(request, 400, json!({"error": e, "diagnostics": []}));
+                return;
+            }
+        },
+    };
+    let (prompt, descriptor, warnings) = if let Some(recipe_id) =
+        parsed.get("recipeId").and_then(Value::as_str)
+    {
+        let segs: Vec<&str> = recipe_id.split('/').collect();
+        let Some(stem) = segs
+            .last()
+            .and_then(|s| crate::recipes::sanitize_recipe_segment(s))
+        else {
+            respond_json(request, 400, json!({"error": "invalid `recipeId`", "diagnostics": []}));
+            return;
+        };
+        let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
+        let Some(recipe_dir) = crate::recipes::find_recipe_dir(state, &container_rel) else {
+            respond_json(request, 404, json!({"error": "recipe not found", "diagnostics": []}));
+            return;
+        };
+        let lib_paths = crate::recipes::recipe_lib_paths(state);
+        match crate::recipes::compile_recipe_entry_with_values(
+            &recipe_dir,
+            &stem,
+            &schema,
+            &lib_paths,
+            &values,
+        ) {
+            Ok(ok) => (ok.prompt, ok.descriptor, ok.warnings),
+            Err(diags) => {
+                respond_json(request, 400, json!({"error": "compile failed", "diagnostics": diags}));
+                return;
+            }
+        }
+    } else if let Some(source) = parsed.get("source").and_then(Value::as_str) {
+        if !state.ext.allow_inline_recipe {
+            respond_json(
+                request,
+                403,
+                json!({"error": "inline `source` is disabled (pass --allow-inline-recipe)", "diagnostics": []}),
+            );
+            return;
+        }
+        let ctx = crate::compile::ProjectContext::from_request(&parsed, state);
+        match crate::compile::compile_source_with_values(source, &schema, None, &ctx, &values) {
+            Ok((prompt, descriptor)) => (prompt, descriptor, Vec::new()),
+            Err(diags) => {
+                respond_json(request, 400, json!({"error": "compile failed", "diagnostics": diags}));
+                return;
+            }
+        }
+    } else {
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing `recipeId` or `source`", "diagnostics": []}),
+        );
+        return;
+    };
+
+    let timeout_secs = parsed
+        .get("timeoutSecs")
+        .and_then(Value::as_u64)
+        .unwrap_or(600)
+        .clamp(1, 3600);
+    let meta = parsed.get("meta").cloned().filter(|v| v.is_object());
+    let job_id = crate::jobs::spawn_run_job(
+        state,
+        server,
+        prompt.clone(),
+        timeout_secs,
+        meta,
+        crate::comfy_headers_snapshot(state),
+    );
+    respond_json(
+        request,
+        202,
+        json!({
+            "jobId": job_id,
+            "status": "running",
+            "prompt": prompt,
+            "descriptor": descriptor,
+            "warnings": warnings,
+        }),
+    );
+}
+
+// ---------------------------------------------------------------------------
 // API: generate の recipe ライブラリ / 履歴 / handoff
 // ---------------------------------------------------------------------------
 

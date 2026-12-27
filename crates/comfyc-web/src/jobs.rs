@@ -140,7 +140,7 @@ pub(crate) fn run_prompt(compiled: &CompileOk) -> Value {
 }
 
 /// 実行ごとに異なる seed を作る (Math.random() に依存しないサーバ側処理)。
-fn random_seed() -> u64 {
+pub(crate) fn random_seed() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()

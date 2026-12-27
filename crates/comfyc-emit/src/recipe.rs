@@ -134,6 +134,64 @@ pub fn to_recipe_json_with_source(
     Ok(recipe)
 }
 
+/// descriptor (recipe.json の後継: graph を含まない form 定義) を生成する (設計書 13 §5)。
+///
+/// `params` + `outputs` + `meta` のみ。`json_path` / `variants` / `graph` /
+/// `source` は持たない。実行は常に `.chanpuru` を values で再 compile するため、
+/// グラフやパッチ先は不要である。
+pub fn to_descriptor(
+    graph: &Graph,
+    schema: &SchemaSet,
+    name: &str,
+) -> Result<Value, EmitError> {
+    to_descriptor_with_source(graph, schema, name, None)
+}
+
+/// [`to_descriptor`] + 同梱ソースのメタ要約 (`meta.source_filename` 等)。
+/// コンパイル前ソース本文は descriptor へは同梱しない。
+pub fn to_descriptor_with_source(
+    graph: &Graph,
+    schema: &SchemaSet,
+    name: &str,
+    source: Option<SourceEmbed<'_>>,
+) -> Result<Value, EmitError> {
+    let params = recipe_params(
+        graph,
+        schema,
+        &std::collections::HashSet::new(),
+    );
+    let params: Vec<Value> = params
+        .into_iter()
+        .map(|mut p| {
+            if let Some(obj) = p.as_object_mut() {
+                obj.remove("json_path");
+                obj.remove("json_paths");
+                obj.remove("toggle");
+            }
+            p
+        })
+        .collect();
+    let outputs = recipe_outputs(graph, schema);
+    let fingerprint = schema.fingerprint();
+    let description = source
+        .as_ref()
+        .filter(|s| s.is_active())
+        .map(|s| graph_doc_comment(s.text, name))
+        .unwrap_or_default();
+    let mut meta = json!({ "name": name, "description": description });
+    if let Some(s) = source.filter(|s| s.is_active()) {
+        meta["source_filename"] = json!(source_basename(s.filename));
+        meta["source_sha256"] = json!(source_sha256(s.text));
+    }
+    Ok(json!({
+        "comfyc_version": COMFYC_VERSION,
+        "schema_fingerprint": fingerprint,
+        "meta": meta,
+        "params": params,
+        "outputs": outputs,
+    }))
+}
+
 /// recipe の `params` 配列を1グラフ分作る。
 ///
 /// param 使用箇所 (index → [[node_id, "inputs", input_name], ...]) を集め、

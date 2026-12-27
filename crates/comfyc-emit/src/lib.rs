@@ -212,7 +212,10 @@ mod recipe;
 mod workflow;
 
 pub use prompt::{to_prompt_json, to_prompt_json_with_schema};
-pub use recipe::{graph_doc_comment, to_recipe_json, to_recipe_json_with_source};
+pub use recipe::{
+    graph_doc_comment, to_descriptor, to_descriptor_with_source, to_recipe_json,
+    to_recipe_json_with_source,
+};
 pub use workflow::{to_workflow_json, to_workflow_json_with_source};
 
 pub(crate) fn number_json(v: f64, as_int: bool) -> Value {

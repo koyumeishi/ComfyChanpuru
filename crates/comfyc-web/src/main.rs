@@ -1036,6 +1036,7 @@ fn handle(request: Request, state: &State) {
             respond_text(request, 200, "text/plain; charset=utf-8", "ok");
         }
         (Method::Post, "/api/patch") => generate_api::handle_patch(request),
+        (Method::Post, "/api/generate/run") => generate_api::handle_generate_run(request, state),
         (Method::Post, "/api/check") => compile::handle_check(request, state),
         (Method::Post, "/api/compile") => compile::handle_compile(request, state),
         (Method::Post, "/api/format") => compile::handle_format(request),
