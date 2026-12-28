@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate seed controls and direct `.chanpuru` input**: the Generate sidebar can open a `.chanpuru` file or accept pasted/edited source (optional graph and project directory) and build its parameter form. Seed widgets have **Random each run / Fixed / Increment each run** modes; the mode defaults to the source declaration (`random`, `fixed(...)`, or `increment(...)`). Random rerolls and reflects the used seed after a foreground Run; Increment advances the displayed value after a successful run. Seed mode preferences are stored locally per form while presets/history continue to store the actual numeric seed in the shared values format.
+
 - **Compile-per-run, recipe.json retirement, and preset management (#40)** (breaking):
   execution no longer passes a compiled recipe or patches JSON. A run substitutes
   `values` (`{"<paramName>": <value>}`) into the param table and recompiles the

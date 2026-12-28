@@ -350,9 +350,10 @@ pub(crate) fn compile_recipe_entry_with_values(
         .unwrap_or_else(|| stem.to_owned());
     let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
         .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
-    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &graph_name).map_err(|e| {
+    let mut descriptor = comfyc_emit::to_descriptor(&graph, schema, &graph_name).map_err(|e| {
         vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})]
     })?;
+    crate::compile::annotate_seed_modes(&merged, &graph_name, &mut descriptor);
     let warnings = lower_diags.iter().map(|d| diag_json(d, &text)).collect();
     Ok(CompiledValues {
         prompt,

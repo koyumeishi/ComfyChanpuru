@@ -287,8 +287,10 @@ and on the right is Last output. Generation conditions at capture time are in Se
 The form details are as follows.
 
 - **Numeric parameters** … become a slider + numeric input from the intersection of the widget range and the declared refined type
-- **seed** … if there is no default value, it comes with a randomize checkbox. A new seed is assigned on each
-  generation and written back to the form after the run, so runs are reproducible. The 🎲 button re-rolls it on the spot
+- **seed** … the widget switches between **Random each run**, **Fixed**, and **Increment each run**.
+  Its initial mode follows `random`, `fixed(...)`, or `increment(...)` in the source. Random writes the
+  used seed back after Run; Increment advances the displayed value after a successful run. The 🎲 button
+  rolls a value and switches the widget to Fixed
 - **Enum (COMBO) parameters** … a pull-down populated from the descriptor's compile-time options (the value is revalidated against the schema when the run recompiles)
 - **Image file parameters** … thumbnail display and Upload (file picker / drag & drop /
   paste), uploaded directly into ComfyUI's input folder
@@ -296,6 +298,7 @@ The form details are as follows.
 Also supported: saving and switching presets, the history gallery
 (zoom, Inputs inspection, Reuse inputs to regenerate), and batch generation such as repeating the same input or
 sweeping numeric and enum values.
+You can open a `.chanpuru` file or paste/edit source directly in the Generate sidebar, then load it to build the form.
 For the full feature list and "the conditions for becoming a form," see the Web UI section of the [full feature reference](../README.full.md).
 
 > **Note on model names:** The txt2img sample assumes `v1-5-pruned-emaonly.safetensors`.

@@ -102,6 +102,18 @@ __COMFYC_CSS__
 <div class="genLayout">
   <aside id="recipeSidebar" data-i18n-aria="recipeLibrary" aria-label="Recipe library">
     <div class="sbHead"><span data-i18n="recipes">Recipes</span><button id="sidebarFold" class="miniBtn" type="button" data-i18n-title="foldSidebar" title="Fold sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg></button></div>
+    <details class="sbGroup">
+      <summary data-i18n="openChanpuruSource">Open .chanpuru source</summary>
+      <label for="sourceFileInput" data-i18n="sourceFile">Choose a .chanpuru file</label>
+      <input id="sourceFileInput" type="file" accept=".chanpuru,text/plain">
+      <label for="sourceGraphInput" data-i18n="sourceGraphOptional">Graph name (optional)</label>
+      <input id="sourceGraphInput" type="text" spellcheck="false">
+      <label for="sourceProjectDirInput" data-i18n="sourceProjectDirOptional">Project directory (for imports, optional)</label>
+      <input id="sourceProjectDirInput" type="text" spellcheck="false">
+      <label for="chanpuruSource" data-i18n="sourceText">Paste or edit .chanpuru</label>
+      <textarea id="chanpuruSource" rows="9" spellcheck="false" data-i18n-placeholder="sourcePlaceholder" placeholder="use comfy.nodes as n; …"></textarea>
+      <button id="loadChanpuruBtn" class="secondary" type="button" data-i18n="loadChanpuru">Load source into Generate</button>
+    </details>
     <div id="recipeSummaryName" class="sbCurrent">No recipe loaded</div>
     <div id="recipeSummaryMeta" class="muted sbCurrentMeta"></div>
     <details class="sbGroup" open>

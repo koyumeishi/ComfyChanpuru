@@ -323,7 +323,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     );
     // Build & Open in Generate / Run は常に最新ソースを自動コンパイルしてから
     // 送る/実行する (編集済みの古い recipe を送らない)。
-    for needle in ["await compile(false)", "sendToGenerate"] {
+    for needle in [
+        "await compile(false)",
+        "sendToGenerate",
+        "const { ok, data: handoff } = await postJson('/api/generate/handoff'",
+    ] {
         assert!(
             editor.contains(needle),
             "editor must auto-compile before run/send ({needle}): {editor}"
@@ -476,6 +480,19 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "chooseFileParam", // 複数候補時の投入先選択
         "recipeTree", // Recipe ツリー (階層表示)
         "renderRecipeTree", // ツリー描画
+        "id=\"recipeTree\"", // Generate page recipe picker
+        "id=\"params\"", // descriptor-driven input form
+        "id=\"chanpuruSource\"", // inline .chanpuru source editor
+        "id=\"sourceFileInput\"", // direct .chanpuru file loading
+        "loadChanpuruSource", // compile inline source into a descriptor
+        "seedModeFor", // per-seed random/fixed/increment control
+        "seedModeRandom",
+        "seedModeFixed",
+        "seedModeIncrement",
+        "writeBackSeedValues",
+        "if (seedModeFor(p.name, p) === 'random')",
+        "nextSeedValue(values[p.name])",
+        "req.syncSeedWidget = true",
         "recipeExamples", // 生成例ストリップ
         "/api/generate/recipes",
         "saveRecipeBtn",            // ライブラリへ保存
@@ -3453,11 +3470,15 @@ fn generate_run_recompiles_chanpuru_with_values() {
     let recipe_dir = data_dir.join("recipes");
     let entry_dir = recipe_dir.join("image");
     std::fs::create_dir_all(&entry_dir).unwrap();
-    std::fs::write(
-        entry_dir.join("toggle.chanpuru"),
-        r#"use comfy.nodes as n;
+    let source = r#"use comfy.nodes as n;
 
-pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
+pub graph toggle(
+    width: int<64..=2048> = 512,
+    hires: bool = false,
+    random_seed: seed = random,
+    fixed_seed: seed = fixed(42),
+    increment_seed: seed = increment(100),
+) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
     if hires {
@@ -3467,9 +3488,8 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
     n.SaveImage(images = image, filename_prefix = f"out_{width}");
     image
 }
-"#,
-    )
-    .unwrap();
+"#;
+    std::fs::write(entry_dir.join("toggle.chanpuru"), source).unwrap();
     let comfy = spawn_mock_comfyui();
     let mut app = App::spawn_inner(
         &data_dir,
@@ -3480,6 +3500,23 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
             comfy.clone(),
         ],
     );
+
+    // Defaults descriptor retains source seed modes for the Generate widgets.
+    let resp = app.get("/api/generate/recipes/image%2Ftoggle");
+    assert_eq!(status_code(&resp), Some(200), "descriptor: {resp}");
+    let descriptor: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let params = descriptor["descriptor"]["params"].as_array().unwrap();
+    let seed_mode = |name: &str| {
+        params
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("missing parameter {name}"))["seed_mode"]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(seed_mode("random_seed"), "random");
+    assert_eq!(seed_mode("fixed_seed"), "fixed");
+    assert_eq!(seed_mode("increment_seed"), "increment");
 
     // 既定値 (hires=false): Upscale ノードなし、width=512。
     let req = serde_json::json!({
@@ -3518,6 +3555,11 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
     // descriptor は graph を含まない
     assert!(body["descriptor"].get("graph").is_none());
     assert!(body["descriptor"]["params"].is_array());
+    let params = body["descriptor"]["params"].as_array().unwrap();
+    assert_eq!(
+        params.iter().find(|p| p["name"] == "random_seed").unwrap()["seed_mode"],
+        "random"
+    );
 
     // 実値 (hires=true, width=1024): 構造が変わり Upscale が現れる。
     let req = serde_json::json!({
@@ -3552,6 +3594,28 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
         .find(|v| v["class_type"] == "SaveImage")
         .unwrap();
     assert_eq!(save["inputs"]["filename_prefix"], "out_1024");
+
+    // Directly entered .chanpuru source follows the same compile-per-run path and
+    // exposes its seed modes in the returned descriptor.
+    let req = serde_json::json!({
+        "source": source,
+        "graph": "toggle",
+        "preview": true,
+        "values": {},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(200), "source preview: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let params = body["descriptor"]["params"].as_array().unwrap();
+    assert_eq!(
+        params
+            .iter()
+            .find(|p| p["name"] == "increment_seed")
+            .unwrap()["seed_mode"],
+        "increment"
+    );
 
     // 範囲違反は param 名つきで 400。
     let req = serde_json::json!({

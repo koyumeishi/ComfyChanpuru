@@ -158,10 +158,11 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 
 - **プリセット** — recipe ごとの名前つき入力値セットをサーバ側ストア (store v2) に保存し、
   セレクトで切り替えて使えます（保存・更新・削除つき）。同梱 preset (`presets/*.values.json`) も
-  同じピッカーに出ます。前回開いた recipe と、recipe ごとの入力値（seed の randomize 中の生入力も含む）は次回起動時に自動で復元されます
+  同じピッカーに出ます。前回開いた recipe、入力値、seed mode の選択は次回起動時に自動で復元されます
 - **Recipe ツリー（ディレクトリ管理）** — モデル・用途ごとに階層フォルダへ置いた
   `.chanpuru` 群・説明・同梱 preset を、`/generate` のツリー表示で切り替えて使えます
   （詳細は後述「Recipe をディレクトリツリーで管理する」）
+- **ソースの直接入力** — Generate サイドバーから `.chanpuru` ファイルを開くか、ソースを貼り付け・編集してフォーム化できます。graph 名と project directory も任意指定できます
 - **recipe の読み込み** — recipe ツリーの葉、保存済み preset、Editor からの handoff で開きます。
   recipe JSON の file / paste 読み込みは issue #40 で廃止しました（正本は `.chanpuru`）
 - **Editor からのリダイレクト** — Editor の主要ボタン **Build & Open in Generate**（ビルドして Generate で開く）が
@@ -170,9 +171,10 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
 - **パラメータの slider と範囲** — 数値パラメータには、使用先 widget の範囲と
   宣言した絞り込み型（`int<64..=2048>` 等）を交差させた `min`/`max`/`step`
   （descriptor の `type` に記録）で slider＋数値入力が生成され、範囲外の入力は
-  送信前に検証されます。seed 等には 🎲 ボタン、数値にはツールチップが表示されます。
+  送信前に検証されます。seed mode は毎回ランダム / 固定 / 毎回 increment から選べ、🎲 ボタンは値を振って固定に切り替えます。数値にはツールチップが表示されます。
   color 型のパラメータにはカラーピッカー＋HSV スライダも出ます。
   ピッカ面は Oklch 面と円環＋三角（HSV）の2種類を切り替えられ、選択は記憶されます
+- **Seed mode** — seed widget で「毎回ランダム / 固定 / 毎回 increment」を切り替えられます。初期選択はソースの `random` / `fixed(...)` / `increment(...)` に従い、履歴と preset には実際に使った数値 seed を保存します
 - **画像の入出力まわり** — 画像ファイルパラメータにはサムネイルと
   **Upload**（ファイル選択／ドラッグ＆ドロップ／クリップボード貼り付け＝
   スクリーンショット）があり、ComfyUI の入力フォルダへ直接アップロード
@@ -312,7 +314,7 @@ recipes/
    | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢は descriptor のコンパイル時点の options から作ります（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)） |
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が recipe にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
-   | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
+   | `seed` | `seed` | 数値入力＋モード選択（`random` / `fixed` / `increment`）。初期モードはソース宣言に従います |
    | 列挙型（名前付き enum） | `enum` | プルダウン |
    | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、`list<color>` は色見本になります（画像リストは `@ui(file_list, media = "image")` と明示します） |
    | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | カラーピッカー（同梱 plugin `color-picker`。plugin directory に無い場合は hex テキスト入力）。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
@@ -330,8 +332,9 @@ recipes/
      **`DynamicEnum` 型で宣言**します（候補は実行時に解決され、recipe では enum になります）。
    - それ以外は宣言型で決まります: `str` → テキスト、`int` / `float` → 数値入力、
      `bool` → チェックボックス、`seed` → 数値入力。
-     `seed` は既定値が無い場合（`seed = random` を含む）にフォームへ
-     randomize チェックが付き、生成のたびに新しい seed が振られます。
+     seed widget では **毎回ランダム / 固定 / 毎回 increment** を切り替えられます。
+     初期モードはソースの `random` / `fixed(...)` / `increment(...)` に従い、
+     ランダムは Run ごとに再抽選、increment は成功後に表示値を進めます。
 5. **既定値**: パラメータ宣言の `= 値` がフォームの初期値になります。
    宣言に既定値が無いパラメータは、prompt.json ではその入力自体が
    省略されます（ComfyUI サーバ側の既定値が使われます）。

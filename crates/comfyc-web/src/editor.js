@@ -2770,17 +2770,17 @@ async function sendToGenerate() {
     logConsole('description: ' + meta.description.split('\n')[0] + ' …', '');
   }
   try {
-    const { ok, data } = await postJson('/api/generate/handoff', {
+    const { ok, data: handoff } = await postJson('/api/generate/handoff', {
       source: sourceEl.value,
       graph: data.graphName || null,
       server,
       ...projectFields(),
     });
-    if (!ok || !data || !data.url) {
-      throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
+    if (!ok || !handoff || !handoff.url) {
+      throw new Error((handoff && handoff.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
     }
     logConsole(t('openingInGenerate'), 'logOk');
-    window.open(data.url, '_blank');
+    window.open(handoff.url, '_blank');
   } catch (e) {
     showTab('artifacts');
     $('outView').textContent = 'failed to send source to Generate: ' + e.message;

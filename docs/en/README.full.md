@@ -150,16 +150,17 @@ the `.chanpuru` before submitting (issue #40: recipe.json retired).
 
 Features of `/generate`:
 
-- **Presets** — save named values sets for a recipe (user presets in the store v2) and switch between them with a selector (save, update, delete); bundled presets from `presets/*.values.json` appear in the same picker. The previously opened recipe and each recipe's
-  input values (including raw input while a seed is being randomized) are automatically restored on the next startup
+- **Presets** — save named values sets for a recipe (user presets in the store v2) and switch between them with a selector (save, update, delete); bundled presets from `presets/*.values.json` appear in the same picker. The previously opened recipe, input values, and local seed-mode choices are restored on the next startup
 - **Recipe tree (directory management)** — `.chanpuru` files, descriptions, and bundled presets placed in hierarchical folders by model and purpose can be switched in the `/generate` tree view
   (see "Manage recipes in a directory tree" below for details)
+- **Direct source input** — open a `.chanpuru` file or paste/edit source in the Generate sidebar, optionally selecting a graph and project directory, then compile it into a form
 - **Loading a recipe** — select a leaf from the recipe tree, a saved preset, or a handoff from the Editor. Recipe JSON file/paste loading was removed with issue #40 (the `.chanpuru` is the canonical source)
 - **Redirect from the Editor** — **Build & Open in Generate** (the Editor's primary button) always hands off the latest `.chanpuru` source to the server (one-shot) and opens the `Generate` page in another tab. Handoff carries `{source, graph, server, projectDir}` (no recipe JSON)
 - **Parameter sliders and ranges** — numeric parameters get a slider plus numeric input with `min`/`max`/`step`
   (recorded in the descriptor's `type`) intersecting the range of the destination widget and the declared refined type (such as `int<64..=2048>`),
-  and out-of-range input is validated before sending. Seeds and similar get a 🎲 button, and numeric parameters show a tooltip.
+  and out-of-range input is validated before sending. Seed modes include Random each run, Fixed, and Increment each run; the 🎲 button rolls a value and switches to Fixed. Numeric parameters show a tooltip.
   Color-typed parameters get a color picker + HSV sliders.
+- **Seed modes** — seed inputs can switch between Random each run, Fixed, and Increment each run. The initial selection follows the source's `random`, `fixed(...)`, or `increment(...)`; the actual numeric seed remains the value saved in history and presets.
   The picker surface can be switched between two types, an Oklch plane and an annulus + triangle (HSV), and the choice is remembered
 - **Around image input/output** — image file parameters have a thumbnail and
   **Upload** (file selection / drag & drop / clipboard paste =
@@ -278,7 +279,7 @@ The conditions are as follows (language specification: [docs/en/reference/langua
    | `DynamicEnum` (when passed to a COMBO widget) | `enum` | Dropdown populated from the descriptor's compile-time options (image file names are passed this way; concrete example: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)) |
    | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
    | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
-   | `seed` | `seed` | Numeric input (with a randomize checkbox when there is no default value) |
+   | `seed` | `seed` | Numeric input + a mode selector (`random` / `fixed` / `increment`); initial mode follows the source declaration |
    | Enum type (named enum) | `enum` | Dropdown |
    | `list<T>` | `list` | Per-element input fields (with add/remove). `list<bool>` gives per-element checkboxes, and `list<color>` gives color swatches (declare an image list explicitly with `@ui(file_list, media = "image")`) |
    | `color` | `color` (`format` derives from `.to_str(fmt = ...)`) | Color picker (bundled plugin `color-picker`; a hex text input when no plugin directory is present). Conversion to a string is decided per use site with `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv", etc.)` (no implicit conversion) |
@@ -296,8 +297,10 @@ The conditions are as follows (language specification: [docs/en/reference/langua
      **declared with the `DynamicEnum` type** (candidates are resolved at runtime and become an enum in the recipe).
    - Otherwise the declared type decides: `str` -> text, `int` / `float` -> numeric input,
      `bool` -> checkbox, `seed` -> numeric input.
-     When a `seed` has no default value (including `seed = random`), the form gets a
-     randomize checkbox, and a new seed is assigned on every generation.
+     The seed widget can switch between **Random each run**, **Fixed**, and
+     **Increment each run**. Its initial mode follows `random`, `fixed(...)`, or
+     `increment(...)` in the source; Random rerolls on each Run and Increment advances
+     the displayed seed after a successful run.
 5. **Default value**: the `= value` in the parameter declaration becomes the form's initial value.
    A parameter with no default in its declaration has the input itself omitted from prompt.json
    (the ComfyUI server-side default is used).

@@ -551,15 +551,16 @@ pub(crate) fn compile_project(
         None
     };
     let descriptor = if want_descriptor {
-        Some(
+        let mut descriptor =
             comfyc_emit::to_descriptor_with_source(&graph, schema, &decl_name, Some(embed.clone()))
                 .map_err(|e| {
                     vec![emit_web_diag(
                         format!("descriptor emit failed: {e}"),
                         source,
                     )]
-                })?,
-        )
+                })?;
+        annotate_seed_modes(&project.merged, &decl_name, &mut descriptor);
+        Some(descriptor)
     } else {
         None
     };
@@ -635,15 +636,16 @@ pub(crate) fn compile_source_single(
     };
 
     let descriptor = if want_descriptor {
-        Some(
+        let mut descriptor =
             comfyc_emit::to_descriptor_with_source(&graph, schema, &decl_name, Some(embed.clone()))
                 .map_err(|e| {
                     vec![emit_web_diag(
                         format!("descriptor emit failed: {e}"),
                         source,
                     )]
-                })?,
-        )
+                })?;
+        annotate_seed_modes(&ast, &decl_name, &mut descriptor);
+        Some(descriptor)
     } else {
         None
     };
@@ -671,6 +673,48 @@ pub(crate) fn compile_source_descriptor(
         )]
     })?;
     Ok((ok.graph_name, descriptor))
+}
+
+/// GraphIR stores seed defaults as numeric values, so preserve the source's
+/// `random` / `fixed(...)` / `increment(...)` choice in the form descriptor.
+pub(crate) fn annotate_seed_modes(
+    file: &comfyc_syntax::ast::File,
+    graph_name: &str,
+    descriptor: &mut Value,
+) {
+    use comfyc_syntax::ast::{DeclKind, ExprKind, Item, TypeKind};
+
+    let Some(decl) = file.items.iter().find_map(|item| match item {
+        Item::Decl(decl) if decl.kind == DeclKind::Graph && decl.name == graph_name => Some(decl),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some(params) = descriptor.get_mut("params").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for param in &decl.params {
+        if !matches!(&param.ty.kind, TypeKind::Name(name) if name.eq_ignore_ascii_case("seed")) {
+            continue;
+        }
+        let mode = match &param.default {
+            None => "random",
+            Some(expr) => match &expr.kind {
+                ExprKind::Ident(name) if name == "random" => "random",
+                ExprKind::Call { callee, .. } => match &callee.kind {
+                    ExprKind::Ident(name) if name == "increment" => "increment",
+                    _ => "fixed",
+                },
+                _ => "fixed",
+            },
+        };
+        if let Some(entry) = params
+            .iter_mut()
+            .find(|entry| entry.get("name").and_then(Value::as_str) == Some(param.name.as_str()))
+        {
+            entry["seed_mode"] = json!(mode);
+        }
+    }
 }
 
 /// `control: "randomize"` 相当の seed param (既定値なし、または `= random`)。
@@ -767,9 +811,10 @@ pub(crate) fn compile_source_with_values(
     let name = chosen.unwrap_or_else(|| "workflow".to_owned());
     let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
         .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
-    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &name).map_err(|e| {
+    let mut descriptor = comfyc_emit::to_descriptor(&graph, schema, &name).map_err(|e| {
         vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})]
     })?;
+    annotate_seed_modes(&merged, &name, &mut descriptor);
     Ok((prompt, descriptor))
 }
 

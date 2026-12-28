@@ -119,6 +119,10 @@
   .recipeTree summary { cursor: pointer; padding: .12rem 0; color: var(--text); }
   .recipeTreeLeaf { display: block; width: 100%; text-align: left; margin: .12rem 0 .12rem .9rem; padding: .22rem .5rem; }
   .recipeTreeLeaf:disabled { opacity: .45; cursor: not-allowed; }
+  #chanpuruSource { min-height: 8rem; resize: vertical; }
+  .seedModeRow { display: flex; gap: .5rem; align-items: center; margin-top: .25rem; }
+  .seedModeRow label { margin: 0; flex: none; }
+  .seedModeRow select { width: auto; min-width: 9.5rem; flex: 1; }
   .bannerSave { display: flex; gap: .5rem; align-items: end; flex: none; flex-wrap: wrap; }
   .bannerSave label { margin: 0 0 .15rem; }
   .bannerSave input { width: 150px; max-width: 55vw; }

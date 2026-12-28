@@ -178,7 +178,8 @@ jobs:
           curl -fsS http://127.0.0.1:8765/ -o /tmp/editor.html
           grep -q 'id="source"' /tmp/editor.html
           curl -fsS http://127.0.0.1:8765/generate -o /tmp/generate.html
-          grep -q 'recipeFile' /tmp/generate.html
+          grep -q 'id="recipeTree"' /tmp/generate.html
+          grep -q 'id="params"' /tmp/generate.html
           echo "distroless smoke test ok"
       - name: Build (and push) Distroless image
         uses: docker/build-push-action@v6
@@ -234,5 +235,6 @@ jobs:
           curl -fsS http://127.0.0.1:8765/ -o /tmp/editor.html
           grep -q 'id="source"' /tmp/editor.html
           curl -fsS http://127.0.0.1:8765/generate -o /tmp/generate.html
-          grep -q 'recipeFile' /tmp/generate.html
+          grep -q 'id="recipeTree"' /tmp/generate.html
+          grep -q 'id="params"' /tmp/generate.html
           echo "smoke test ok"

@@ -55,6 +55,12 @@ const COMFYC_I18N = {
     inputAssets: 'Input assets', useAsset: 'Use asset', noInputAssets: 'No input assets yet — put frequently used images in the inputs directory (Settings → Open)',
     done: 'Done', recipeSummaryTitle: 'Select, save, and load recipes (click to expand/collapse)',
     bannerNote: 'Pick a .chanpuru recipe in the sidebar, or hand one off from the Editor.',
+    openChanpuruSource: 'Open .chanpuru source', sourceFile: 'Choose a .chanpuru file',
+    sourceGraphOptional: 'Graph name (optional)', sourceProjectDirOptional: 'Project directory (for imports, optional)',
+    sourceText: 'Paste or edit .chanpuru', sourcePlaceholder: 'use comfy.nodes as n; …',
+    loadChanpuru: 'Load source into Generate', seedMode: 'Seed mode',
+    seedModeRandom: 'Random each run', seedModeFixed: 'Fixed', seedModeIncrement: 'Increment each run',
+    rollFixedSeed: 'Roll a value and switch this seed to Fixed',
     saveAs: 'Save as', presetNamePlaceholder: '(preset name)', saveToLibrary: 'Save preset',
     recipeLibrary: 'Presets', foldSidebar: 'Fold sidebar',
     recipeSearchPlaceholder: 'Search recipes… (name / folder)', loadingRecipes: 'Loading recipes…',
@@ -152,6 +158,12 @@ const COMFYC_I18N = {
     inputAssets: '入力アセット', useAsset: 'アセットを使う', noInputAssets: '入力アセットはまだありません — よく使う画像を inputs ディレクトリへ置いてください (Settings → Open)',
     done: '閉じる', recipeSummaryTitle: 'Recipe の選択・保存・読み込み (クリックで開閉)',
     bannerNote: 'サイドバーで .chanpuru レシピを選ぶか、Editor から引き継いでください。',
+    openChanpuruSource: '.chanpuru ソースを開く', sourceFile: '.chanpuru ファイルを選択',
+    sourceGraphOptional: 'graph 名 (省略可)', sourceProjectDirOptional: 'Project directory (import 用、任意)',
+    sourceText: '.chanpuru を貼り付け・編集', sourcePlaceholder: 'use comfy.nodes as n; …',
+    loadChanpuru: 'ソースを Generate に読み込む', seedMode: 'Seed モード',
+    seedModeRandom: '毎回ランダム', seedModeFixed: '固定', seedModeIncrement: '毎回 increment',
+    rollFixedSeed: '値を振り、seed モードを固定にする',
     saveAs: '名前を付けて保存', presetNamePlaceholder: '(プリセット名)', saveToLibrary: 'プリセットを保存',
     recipeLibrary: 'プリセット', foldSidebar: 'サイドバーを折りたたむ',
     recipeSearchPlaceholder: 'レシピを検索… (名前 / フォルダ)', loadingRecipes: 'レシピ読み込み中…',
@@ -266,6 +278,11 @@ function randomSeedValue() {
   } catch (e) {
     return Math.floor(Math.random() * 2 ** 48);
   }
+}
+const SEED_MODULUS = 2 ** 48;
+function nextSeedValue(value) {
+  const n = Number.isSafeInteger(value) ? value : 0;
+  return (n + 1) % SEED_MODULUS;
 }
 function paramByName(name) {
   return ((recipe && recipe.params) || []).find(p => p.name === name) || null;
@@ -903,9 +920,40 @@ function recipeValuesKey() {
   if (currentLibraryId) return 'preset:' + currentLibraryId;
   // transient な recipe は内容の簡易ハッシュでキーを作る (再読込時の値復元用)
   let h = 5381;
-  const s = JSON.stringify(recipe || {});
+  // seed_mode は #40 以降の補助 UI metadata。除外して従来 localStorage の
+  // descriptor hash を保ち、既存入力値を seed mode 追加だけで失わない。
+  const stableRecipe = recipe && Array.isArray(recipe.params)
+    ? { ...recipe, params: recipe.params.map(({ seed_mode, ...p }) => p) }
+    : recipe;
+  const s = JSON.stringify(stableRecipe || {});
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
   return 'hash:' + h.toString(36);
+}
+function seedModesKey() { return 'comfyc-generate-seed-modes:' + recipeValuesKey(); }
+function loadSeedModes() {
+  try {
+    const raw = localStorage.getItem(seedModesKey());
+    const value = raw ? JSON.parse(raw) : {};
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch (e) { return {}; }
+}
+function storeSeedModes(modes) {
+  try { localStorage.setItem(seedModesKey(), JSON.stringify(modes)); } catch (e) {}
+}
+function defaultSeedMode(p) {
+  return ['random', 'fixed', 'increment'].includes(p && p.seed_mode)
+    ? p.seed_mode
+    : (p && p.control === 'randomize' ? 'random' : 'fixed');
+}
+function seedModeFor(name, param) {
+  const el = $('param-' + name + '-mode');
+  const mode = el ? el.value : defaultSeedMode(param || paramByName(name));
+  return ['random', 'fixed', 'increment'].includes(mode) ? mode : 'fixed';
+}
+function updateSeedModeControl(name) {
+  const mode = $('param-' + name + '-mode');
+  const value = $('param-' + name);
+  if (mode && value) value.readOnly = mode.value === 'random';
 }
 function loadStoredValues() {
   try {
@@ -918,7 +966,11 @@ function storeValues(values) {
 }
 function scheduleStoreValues() {
   clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => { if (recipe) storeValues(collectRawValues()); }, 300);
+  persistTimer = setTimeout(() => {
+    if (!recipe) return;
+    storeValues(collectRawValues());
+    storeSeedModes(collectCurrentSeedModes());
+  }, 300);
 }
 
 function loadRecipeObject(obj, sourceLabel, presetId) {
@@ -1786,12 +1838,17 @@ function refreshAllFileCandidates() {
 
 function buildForm(restoreValues) {
   destroyCustomWidgetInstances();
+  const storedSeedModes = loadSeedModes();
   const form = $('params');
   form.innerHTML = '';
   for (const p of recipe.params || []) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
     const ty = paramTypeOf(p);
+    const seedMode = ty.kind === 'seed'
+      ? (['random', 'fixed', 'increment'].includes(storedSeedModes[p.name])
+        ? storedSeedModes[p.name] : defaultSeedMode(p))
+      : null;
     const isFileList = isFileListParam(p);
     const isFile = isFileParam(p) || isFileList;
     if (isFile) wrap.classList.add('fileDropZone');
@@ -1864,6 +1921,7 @@ function buildForm(restoreValues) {
       if (typeof ty.min === 'number' && ty.kind !== 'seed') input.min = String(ty.min);
       if (typeof ty.max === 'number' && ty.kind !== 'seed' && Math.abs(ty.max) < 1e15) input.max = String(ty.max);
       if (p.default !== null && p.default !== undefined) input.value = String(p.default);
+      else if (ty.kind === 'seed') input.value = String(randomSeedValue());
     } else if (ty.kind === 'list') {
       input = document.createElement('input');
       input.type = 'text'; input.hidden = true;
@@ -1875,6 +1933,7 @@ function buildForm(restoreValues) {
     }
     input.id = 'param-' + p.name;
     input.dataset.kind = ty.kind || '';
+    if (ty.kind === 'seed' && !isCustom) input.readOnly = seedMode === 'random';
     wrap.appendChild(label);
     if (!isCustom && (ty.kind === 'int' || ty.kind === 'float' || ty.kind === 'seed')) {
       const row = document.createElement('div');
@@ -1897,10 +1956,33 @@ function buildForm(restoreValues) {
         dice.className = 'miniBtn';
         dice.textContent = '🎲';
         dice.dataset.diceFor = p.name;
-        dice.title = 'Random seed';
+        dice.title = t('rollFixedSeed');
         row.appendChild(dice);
       }
       wrap.appendChild(row);
+      if (ty.kind === 'seed' && !isCustom) {
+        const modeRow = document.createElement('div');
+        modeRow.className = 'seedModeRow';
+        const modeLabel = document.createElement('label');
+        modeLabel.htmlFor = 'param-' + p.name + '-mode';
+        modeLabel.textContent = t('seedMode');
+        const modeSelect = document.createElement('select');
+        modeSelect.id = 'param-' + p.name + '-mode';
+        modeSelect.dataset.seedModeFor = p.name;
+        for (const [value, key] of [
+          ['random', 'seedModeRandom'],
+          ['fixed', 'seedModeFixed'],
+          ['increment', 'seedModeIncrement'],
+        ]) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = t(key);
+          modeSelect.appendChild(option);
+        }
+        modeSelect.value = seedMode;
+        modeRow.append(modeLabel, modeSelect);
+        wrap.appendChild(modeRow);
+      }
       if (range || typeof ty.step === 'number') {
         const hint = document.createElement('div');
         hint.className = 'rangeHint';
@@ -1971,15 +2053,6 @@ function buildForm(restoreValues) {
         }
       });
     }
-    if (ty.kind === 'seed' && p.control === 'randomize' && !isCustom) {
-      const cbWrap = document.createElement('div');
-      const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.id = 'param-' + p.name + '-random'; cb.checked = true;
-      const cbLabel = document.createElement('label');
-      cbLabel.htmlFor = cb.id; cbLabel.style.display = 'inline'; cbLabel.textContent = ' randomize';
-      cbWrap.appendChild(cb); cbWrap.appendChild(cbLabel);
-      wrap.appendChild(cbWrap);
-    }
     if (ty.tooltip) {
       const hint = document.createElement('div');
       hint.className = 'paramHint';
@@ -1987,6 +2060,7 @@ function buildForm(restoreValues) {
       wrap.appendChild(hint);
     }
     form.appendChild(wrap);
+    if (ty.kind === 'seed') updateSeedModeControl(p.name);
   }
   if (restoreValues) applyValues(restoreValues);
   applyVariantVisibility();
@@ -2864,11 +2938,13 @@ function validateValues(values) {
     const el = $('param-' + p.name);
     if (el) el.classList.remove('invalid');
     const t = paramTypeOf(p);
-    if (!['int', 'float'].includes(t.kind)) continue;
+    if (!['int', 'float', 'seed'].includes(t.kind)) continue;
     const v = values[p.name];
     if (v === undefined) continue;
     let bad = null;
-    if (t.kind === 'int' && !Number.isInteger(v)) bad = p.name + ': ' + v + ' is not an integer';
+    if (t.kind === 'seed' && (!Number.isSafeInteger(v) || v < 0 || v >= SEED_MODULUS)) {
+      bad = p.name + ': seed must be an integer from 0 through ' + (SEED_MODULUS - 1);
+    } else if (t.kind === 'int' && !Number.isInteger(v)) bad = p.name + ': ' + v + ' is not an integer';
     else if (typeof t.min === 'number' && v < t.min) bad = p.name + ': ' + v + ' is below min ' + t.min;
     else if (typeof t.max === 'number' && (t.max_exclusive ? v >= t.max : v > t.max)) bad = p.name + ': ' + v + ' is above max ' + t.max;
     if (bad) {
@@ -2885,7 +2961,7 @@ function collectListValue(el) {
   } catch (e) { return el.value; }
 }
 
-// 実際に投げる値 (seed randomize を実値化する)。生成時は必ず1回だけ呼んで共有する。
+// 実際に投げる値。seed mode は widget から選択し、Run ごとに実値化する。
 function collectValues() {
   const values = {};
   for (const p of recipe.params || []) {
@@ -2894,9 +2970,15 @@ function collectValues() {
     const kind = el.dataset.kind;
     if (kind === 'bool') { values[p.name] = el.checked; continue; }
     if (kind === 'list') { values[p.name] = collectListValue(el); continue; }
-    if (kind === 'int' || kind === 'seed') {
-      const rnd = $('param-' + p.name + '-random');
-      if (rnd && rnd.checked) { values[p.name] = randomSeedValue(); continue; }
+    if (kind === 'seed') {
+      if (seedModeFor(p.name, p) === 'random') {
+        values[p.name] = randomSeedValue();
+        continue;
+      }
+      if (el.value === '') { values[p.name] = Number.NaN; continue; }
+      values[p.name] = parseInt(el.value, 10); continue;
+    }
+    if (kind === 'int') {
       if (el.value === '') continue;
       values[p.name] = parseInt(el.value, 10); continue;
     }
@@ -2907,6 +2989,14 @@ function collectValues() {
     values[p.name] = el.value;
   }
   return values;
+}
+
+function collectCurrentSeedModes() {
+  const modes = {};
+  for (const p of (recipe && recipe.params) || []) {
+    if (paramTypeOf(p).kind === 'seed') modes[p.name] = seedModeFor(p.name, p);
+  }
+  return modes;
 }
 
 // 保存用 (randomize の実値を焼き込まない入力そのものの値)
@@ -2930,13 +3020,19 @@ function collectRawValues() {
   }
   return values;
 }
-// randomize で振った seed は入力へ書き戻す (再現できるように)
-function writeBackRandomSeeds(values) {
+// Run で使った seed を表示し、increment mode は次の実行値へ進める。
+function writeBackSeedValues(values, overrides) {
   for (const p of (recipe && recipe.params) || []) {
     if (paramTypeOf(p).kind !== 'seed') continue;
-    const rnd = $('param-' + p.name + '-random');
     const el = $('param-' + p.name);
-    if (rnd && rnd.checked && el && values[p.name] !== undefined) el.value = String(values[p.name]);
+    if (!el || values[p.name] === undefined) continue;
+    const mode = seedModeFor(p.name, p);
+    if (mode === 'increment') {
+      el.value = String(nextSeedValue(values[p.name]));
+    } else if (mode === 'random' || (overrides && Object.prototype.hasOwnProperty.call(overrides, p.name))) {
+      el.value = String(values[p.name]);
+    }
+    updateSeedModeControl(p.name);
   }
 }
 
@@ -2987,6 +3083,11 @@ $('params').addEventListener('input', (e) => {
 $('params').addEventListener('change', (e) => {
   applyVariantVisibility();
   const t = e.target;
+  if (t.dataset && t.dataset.seedModeFor) {
+    updateSeedModeControl(t.dataset.seedModeFor);
+    storeSeedModes(collectCurrentSeedModes());
+    $('promptPreview').hidden = true;
+  }
   if (t.dataset && t.dataset.uploadFor) {
     const file = t.files && t.files[0];
     if (file) uploadImageFileToParam(t.dataset.uploadFor, file, 'file dialog');
@@ -3026,6 +3127,12 @@ $('params').addEventListener('click', (e) => {
     if (!p || !el) return;
     const v = randomSeedValue();
     el.value = String(v);
+    const mode = $('param-' + ds.diceFor + '-mode');
+    if (mode) {
+      mode.value = 'fixed';
+      updateSeedModeControl(ds.diceFor);
+      storeSeedModes(collectCurrentSeedModes());
+    }
     syncParamControl(p);
     scheduleStoreValues();
     status(p.name + ' rolled to ' + v);
@@ -3059,6 +3166,7 @@ $('params').addEventListener('click', (e) => {
 $('resetParamsBtn').addEventListener('click', () => {
   if (!confirm(t('resetConfirm'))) return;
   try { localStorage.removeItem('comfyc-generate-values:' + recipeValuesKey()); } catch (e) {}
+  try { localStorage.removeItem(seedModesKey()); } catch (e) {}
   buildForm(null);
   status('params reset to recipe defaults');
 });
@@ -3102,6 +3210,50 @@ async function compileSourceDescriptor(source, graph, projectDir, values) {
   const data = await resp.json();
   return data.descriptor;
 }
+
+async function loadChanpuruSource() {
+  const source = $('chanpuruSource').value;
+  if (!source.trim()) {
+    status('error: paste or choose a .chanpuru source first');
+    $('chanpuruSource').focus();
+    return;
+  }
+  const graph = $('sourceGraphInput').value.trim() || null;
+  const projectDir = $('sourceProjectDirInput').value.trim() || null;
+  const button = $('loadChanpuruBtn');
+  button.disabled = true;
+  status('compiling .chanpuru source…');
+  try {
+    const descriptor = await compileSourceDescriptor(source, graph, projectDir, {});
+    const name = (descriptor.meta && descriptor.meta.name) || graph || 'source';
+    loadRecipeObject(descriptor, 'source: ' + name, null);
+    currentSource = source;
+    currentGraph = graph;
+    currentProjectDir = projectDir;
+    currentRecipeLabel = name;
+    $('saveName').value = name;
+    updateBanner('source: ' + name);
+    status('loaded .chanpuru (' + name + ')');
+  } catch (e) {
+    status('error loading .chanpuru: ' + e.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('loadChanpuruBtn').addEventListener('click', loadChanpuruSource);
+$('sourceFileInput').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    $('chanpuruSource').value = await file.text();
+    status('loaded source text from ' + file.name + ' — click Load source into Generate to compile it');
+  } catch (err) {
+    status('error reading .chanpuru file: ' + err.message);
+  } finally {
+    e.target.value = '';
+  }
+});
 
 async function compilePrompt(values, snapshot) {
   const target = compileRunTarget(snapshot);
@@ -3239,9 +3391,10 @@ async function runOne(overrides, metaExtra, runLabel, snapshot) {
   };
   const result = await compileAndWait(values, meta, runLabel, snapshot);
   const job = result;
-  if (!snapshot) {
-    writeBackRandomSeeds(values);
+  if (!snapshot || snapshot.syncSeedWidget) {
+    writeBackSeedValues(values, overrides);
     storeValues(collectRawValues());
+    storeSeedModes(collectCurrentSeedModes());
   }
   // サーバ側で履歴に記録済みのはず。取り直してギャラリーへ反映する。
   const refreshed = await refreshHistory();
@@ -3281,6 +3434,7 @@ function captureGenRequest() {
     values: collectValues(),
     target: activeTarget(),
     label: currentRecipeLabel,
+    syncSeedWidget: false,
   };
 }
 
@@ -3394,10 +3548,16 @@ function generate() {
     status(t('genQueued', { count: genQueue.length }));
     return;
   }
+  req.syncSeedWidget = true;
   generateNext(req);
 }
 $('topGenerateBtn').addEventListener('click', generate);
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && e.target === $('chanpuruSource')) {
+    e.preventDefault();
+    loadChanpuruSource();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !batchRunning) {
     e.preventDefault();
     generate();
@@ -3411,10 +3571,17 @@ function setBatchRunning(on) {
   $('batchStop').disabled = !on;
   updateGenerateButton();
 }
-function seedOverrides() {
+function seedOverrides(incrementOffset) {
   const overrides = {};
   for (const p of recipe.params || []) {
-    if (paramTypeOf(p).kind === 'seed') overrides[p.name] = randomSeedValue();
+    if (paramTypeOf(p).kind !== 'seed') continue;
+    if (Number.isInteger(incrementOffset) && seedModeFor(p.name, p) === 'increment') {
+      const el = $('param-' + p.name);
+      const start = el && Number.isSafeInteger(parseInt(el.value, 10)) ? parseInt(el.value, 10) : 0;
+      overrides[p.name] = (start + incrementOffset) % SEED_MODULUS;
+    } else {
+      overrides[p.name] = randomSeedValue();
+    }
   }
   return overrides;
 }
@@ -3456,7 +3623,7 @@ function buildBatchRuns() {
     if (!count || count < 1 || count > 100) throw new Error('count must be 1..100');
     const vary = $('batchVarySeed').checked;
     for (let i = 0; i < count; i++) {
-      runs.push({ label: 'run ' + (i + 1), overrides: vary ? seedOverrides() : {} });
+      runs.push({ label: 'run ' + (i + 1), overrides: vary ? seedOverrides(i) : {} });
     }
   } else if (mode === 'sweepNumeric') {
     const p = paramByName($('sweepParamNum').value);
@@ -4449,6 +4616,9 @@ document.addEventListener('keydown', (e) => {
         $('server').value = data.server;
         pollBackendStatus();
       }
+      $('chanpuruSource').value = data.source || '';
+      $('sourceGraphInput').value = data.graph || '';
+      $('sourceProjectDirInput').value = data.projectDir || '';
       const descriptor = await compileSourceDescriptor(data.source, data.graph, data.projectDir, {});
       loadRecipeObject(descriptor, 'editor', null);
       currentSource = data.source;
