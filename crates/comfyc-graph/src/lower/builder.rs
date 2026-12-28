@@ -20,13 +20,6 @@ pub(super) struct Builder<'a> {
     pub(super) ctx: Vec<String>,
     pub(super) counters: HashMap<(String, String), usize>,
     pub(super) depth: usize,
-    /// バリアント生成時のトグル上書き (param index → bool 値)。
-    /// 上書き中の param は `if` 条件評価にその値で使われる。
-    pub(super) overrides: HashMap<u32, bool>,
-    /// true のとき `if` 条件の bool param を発見してバリアントを生成する。
-    pub(super) generate_variants: bool,
-    /// 発見したトグル param index (発見順、重複なし)。
-    pub(super) toggle_params: Vec<u32>,
     /// const context の評価中は true (param 表の既定値を定数として読む)。
     pub(super) const_param_mode: bool,
     /// ファイルスコープの `const` の評価値 (宣言順)。
@@ -81,9 +74,6 @@ impl<'a> Builder<'a> {
             ctx: Vec::new(),
             counters: HashMap::new(),
             depth: 0,
-            overrides: HashMap::new(),
-            generate_variants: true,
-            toggle_params: Vec::new(),
             const_param_mode: false,
             consts: Vec::new(),
             expand_work: 0,
@@ -208,91 +198,8 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// 既定グラフ (宣言既定値で決定的) を低下し、発見した bool トグルについて
-    /// 全組み合わせのバリアントグラフを追加する。
-    pub(super) fn run(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
-        let (mut graph, mut diags) = self.run_inner(decl);
-        if !self.generate_variants || self.toggle_params.is_empty() {
-            return (graph, diags);
-        }
-        if self.toggle_params.len() > MAX_TOGGLE_PARAMS {
-            diags.push(Diagnostic::error(
-                "CCP0314",
-                decl.name_span,
-                format!(
-                    "too many bool parameters used in `if` conditions for recipe toggle variants \
-                     (found {}, max {MAX_TOGGLE_PARAMS})",
-                    self.toggle_params.len()
-                ),
-            ));
-            return (graph, diags);
-        }
-        // トグル param の既定値 (既定値なしは各 `if` で診断済みなので生成しない)。
-        let mut toggles: Vec<u32> = self.toggle_params.clone();
-        toggles.sort_unstable();
-        let mut defaults: Vec<(u32, bool)> = Vec::new();
-        for &idx in &toggles {
-            match graph
-                .params
-                .iter()
-                .find(|p| p.index == idx)
-                .and_then(|p| p.default.as_ref())
-            {
-                Some(ConstValue::Bool(b)) => defaults.push((idx, *b)),
-                _ => return (graph, diags),
-            }
-        }
-        let mut seen: HashSet<String> = diags
-            .iter()
-            .map(|d| format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message))
-            .collect();
-        let n = toggles.len();
-        for mask in 0..(1u32 << n) {
-            let when: Vec<(u32, bool)> = toggles
-                .iter()
-                .enumerate()
-                .map(|(i, &idx)| (idx, ((mask >> i) & 1) == 1))
-                .collect();
-            if when == defaults {
-                continue;
-            }
-            let mut builder = Builder::new(self.file, self.schema, self.values);
-            builder.generate_variants = false;
-            builder.overrides = when.iter().copied().collect();
-            let (variant_graph, variant_diags) = builder.run_inner(decl);
-            for d in variant_diags {
-                let key = format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message);
-                if seen.insert(key) {
-                    diags.push(d);
-                }
-            }
-            graph.variants.push(GraphVariant {
-                when,
-                graph: Box::new(variant_graph),
-            });
-        }
-        // 既定グラフで到達不能でもバリアントに現れるノードは生きているため、
-        // CCP0402 警告を取り下げる (「到達不能」という誤解を防ぐ)。
-        if !graph.variants.is_empty() {
-            let mut variant_ids: HashSet<&str> = HashSet::new();
-            for v in &graph.variants {
-                for node in &v.graph.nodes {
-                    variant_ids.insert(node.id.as_str());
-                }
-            }
-            diags.retain(|d| {
-                if d.code != "CCP0402" {
-                    return true;
-                }
-                // メッセージ `node `{id}` is not reachable ...` から id を拾う。
-                let id = d.message.split('`').nth(1).unwrap_or_default();
-                !variant_ids.contains(id)
-            });
-        }
-        (graph, diags)
-    }
 
-    fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
+    pub(super) fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
         self.graph_name = decl.name.clone();
         let mut env = self.const_env();
         for (i, p) in decl.params.iter().enumerate() {
@@ -365,10 +272,6 @@ impl<'a> Builder<'a> {
                         index,
                         format: None,
                     }
-                } else if let Some(&override_value) = self.overrides.get(&index) {
-                    // バリアント低下中: トグル param は上書き値の定数として束縛する
-                    // (`if` 条件もこの値で決まる)。
-                    Value::Const(ConstValue::Bool(override_value))
                 } else {
                     Value::Param(index)
                 },
@@ -412,7 +315,6 @@ impl<'a> Builder<'a> {
             nodes: std::mem::take(&mut self.nodes),
             params: std::mem::take(&mut self.params),
             outputs: outputs_dedup,
-            variants: Vec::new(),
             return_outputs: std::mem::take(&mut self.return_outputs),
         };
         let graph = cse(&graph, &self.no_cse);

@@ -44,9 +44,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use comfyc_schema::{InputKind, SchemaSet};
 use comfyc_syntax::ast::*;
 
-use crate::{
-    valid_widget_plugin_id, ConstValue, CustomWidget, Graph, GraphVariant, InputValue, Node, Param,
-};
+use crate::{valid_widget_plugin_id, ConstValue, CustomWidget, Graph, InputValue, Node, Param};
 
 pub use cse::{cse, prune_unreachable};
 
@@ -73,10 +71,6 @@ const MAX_CALL_DEPTH: usize = 64;
 /// コンパイラが無制限に時間/メモリを使うのを防ぐ (超過分は CCP0404)。
 pub const MAX_EXPAND_WORK: usize = 2_000_000;
 pub const MAX_GRAPH_NODES: usize = 100_000;
-/// recipe toggle バリアントの上限 (`if` 条件に使える bool param の数)。
-/// 全組み合わせ (2^n) を recipe に同梱するため小さく抑える。
-pub const MAX_TOGGLE_PARAMS: usize = 4;
-
 /// ファイル内の graph 宣言を1つ選び、低下して GraphIR にする。
 /// `graph_name` 省略時は最初の graph 宣言。見つからなければ CCP0401。
 pub fn lower_file(
@@ -144,7 +138,7 @@ pub fn lower_decl_with_values(
     values: &ParamValues,
 ) -> (Graph, Vec<Diagnostic>) {
     let mut builder = Builder::new(file, schema, values);
-    builder.run(decl)
+    builder.run_inner(decl)
 }
 
 #[cfg(test)]

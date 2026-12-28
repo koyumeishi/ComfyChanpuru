@@ -5,12 +5,11 @@
 //! - リテラルの list 値は `{"__value__": [...]}` で包む (素の配列はリンクを意味するため)
 //! - `Defaulted` 入力は出力しない (サーバ側デフォルトが使われる)
 //! - Param 入力は宣言済み既定値があればそれを、無ければ省略する
-//!   (recipe.json での差し替えは M5。M0 では既定値省略を許容する)
+//!   (issue #40: 実行時は入力値で既定値を置換して再 compile する)
 //! - hidden 入力は IR に存在しない前提 (正規化時に除外済み) ため自動的に出ない
 //! - コンパイル前ソース (`.chanpuru`) の同梱は workflow.json (フロントエンド専用
-//!   `Note` ノード + `extra`) と recipe.json (`source` フィールド) のみ。
-//!   prompt.json には **入れない** (未知クラスはサーバ検証で落ちるため)。
-//!   詳細は `docs/en/agent/design/03-json-format.md` §3.3/§4。
+//!   `Note` ノード + `extra`) のみ。prompt.json / descriptor には **入れない**。
+//!   詳細は `docs/en/agent/design/03-json-format.md` §3.3 と 13 §5。
 
 // サブモジュール (prompt/workflow/recipe) が glob 経由で使うため残す。
 #[allow(unused_imports)]
@@ -210,10 +209,7 @@ mod recipe;
 mod workflow;
 
 pub use prompt::{to_prompt_json, to_prompt_json_with_schema};
-pub use recipe::{
-    graph_doc_comment, to_descriptor, to_descriptor_with_source, to_recipe_json,
-    to_recipe_json_with_source,
-};
+pub use recipe::{graph_doc_comment, to_descriptor, to_descriptor_with_source};
 pub use workflow::{to_workflow_json, to_workflow_json_with_source};
 
 pub(crate) fn number_json(v: f64, as_int: bool) -> Value {

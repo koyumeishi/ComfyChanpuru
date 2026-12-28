@@ -531,12 +531,13 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         },
     ));
 
-    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
-    assert_eq!(recipe["comfyc_version"], "0.1.0");
-    assert_eq!(recipe["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
-    assert_eq!(recipe["meta"]["name"], "txt2img");
+    let descriptor = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
+    assert_eq!(descriptor["comfyc_version"], "0.1.0");
+    assert_eq!(descriptor["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
+    assert_eq!(descriptor["meta"]["name"], "txt2img");
+    assert!(descriptor.get("graph").is_none(), "descriptor has no graph");
 
-    let params = recipe["params"].as_array().expect("params");
+    let params = descriptor["params"].as_array().expect("params");
     assert_eq!(params.len(), 3, "params: {params:?}");
     let prompt_param = &params[0];
     assert_eq!(prompt_param["name"], "prompt");
@@ -545,10 +546,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
     assert_eq!(seed_param["name"], "seed");
     assert_eq!(seed_param["type"]["kind"], "seed");
     assert_eq!(seed_param["control"], "randomize");
-    assert_eq!(
-        seed_param["json_path"],
-        json!(["txt2img/ksampler#0", "inputs", "seed"])
-    );
+    assert!(seed_param.get("json_path").is_none());
     // 列挙型 widget への param は enum 記述子になる (型名 str でも)
     let sampler_param = &params[2];
     assert_eq!(sampler_param["type"]["kind"], "enum");
@@ -558,7 +556,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
         .iter()
         .any(|o| o == "euler"));
 
-    let outputs = recipe["outputs"].as_array().expect("outputs");
+    let outputs = descriptor["outputs"].as_array().expect("outputs");
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0]["node"], "save");
     assert_eq!(outputs[0]["kind"], "image");
@@ -575,76 +573,8 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
     assert_eq!(output_kind(&["MODEL".into(), "CLIP".into()]), "model");
     assert_eq!(output_kind(&["SOMETHING_ELSE".into()]), "value");
 
-    // graph 本体は prompt.json と同内容 (param 既定値で埋まる)
-    assert_eq!(
-        recipe["graph"]["txt2img/ksampler#0"]["class_type"],
-        "KSampler"
-    );
-}
-
-#[test]
-fn recipe_emits_toggle_variants_and_marks_param() {
-    // bool トグルのバリアントは `variants` に同梱され、param には "toggle" が付く。
-    let schema = workflow_fixture_schema();
-    let mut graph = txt2img_graph();
-    graph.params.push(Param {
-        index: 1,
-        name: "hires".into(),
-        ty: "bool".into(),
-        default: Some(C::Bool(true)),
-        min: None,
-        max: None,
-        max_exclusive: false,
-        element_ty: None,
-        widget: None,
-        format: None,
-        custom_widget: None,
-        step: None,
-    });
-    let mut variant_graph = graph.clone();
-    {
-        let ksampler = variant_graph
-            .nodes
-            .iter_mut()
-            .find(|n| n.class == "KSampler")
-            .expect("KSampler node");
-        ksampler
-            .inputs
-            .insert("steps".into(), InputValue::Const(C::Int(33)));
-    }
-    graph.variants.push(GraphVariant {
-        when: vec![(1, false)],
-        graph: Box::new(variant_graph),
-    });
-
-    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
-    let variants = recipe["variants"].as_array().expect("variants");
-    assert_eq!(variants.len(), 1);
-    assert_eq!(variants[0]["when"]["hires"], json!(false));
-    assert_eq!(
-        variants[0]["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
-        json!(33),
-        "variant graph must carry the toggled-off shape: {variants:?}"
-    );
-    assert_eq!(
-        recipe["graph"]["txt2img/ksampler#0"]["inputs"]["steps"],
-        json!(20),
-        "default graph stays deterministic on the declared default"
-    );
-    let hires = &recipe["params"].as_array().expect("params")[1];
-    assert_eq!(hires["name"], "hires");
-    assert_eq!(hires["toggle"], json!(true));
-    assert_eq!(hires["type"]["kind"], "bool");
-    let prompt_param = &recipe["params"].as_array().expect("params")[0];
-    assert!(prompt_param.get("toggle").is_none());
-    let variant_hires = &variants[0]["params"].as_array().expect("variant params")[1];
-    assert_eq!(variant_hires["toggle"], json!(true));
-
-    // バリアントが無いグラフでは `variants` キー自体を出さない (旧形式のまま)。
-    let mut plain = txt2img_graph();
-    plain.variants.clear();
-    let plain_recipe = to_recipe_json(&plain, &schema, "txt2img").expect("recipe");
-    assert!(plain_recipe.get("variants").is_none());
+    assert!(descriptor.get("variants").is_none());
+    assert!(descriptor.get("source").is_none());
 }
 
 #[test]
@@ -692,7 +622,7 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
         },
     );
 
-    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
     let params = recipe["params"].as_array().expect("params");
     let by_name = |name: &str| {
         params
@@ -772,7 +702,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
         variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
     let params = recipe["params"].as_array().expect("params");
     let by_name = |name: &str| {
         params
@@ -843,7 +773,7 @@ fn recipe_merges_widget_and_declared_ranges() {
         },
     );
 
-    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
     let params = recipe["params"].as_array().expect("params");
     let steps = params
         .iter()
@@ -894,7 +824,7 @@ fn recipe_param_step_hint_overrides_widget_step() {
             format: None,
         },
     );
-    let recipe = to_recipe_json(&graph, &schema, "txt2img").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
     let cfg = recipe["params"]
         .as_array()
         .expect("params")
@@ -993,37 +923,24 @@ fn workflow_without_source_has_no_note() {
 }
 
 #[test]
-fn recipe_with_source_keeps_graph_prompt_pure() {
+fn descriptor_with_source_keeps_meta_only() {
     let schema = workflow_fixture_schema();
-    let recipe =
-        to_recipe_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
-            .expect("recipe");
-    assert_eq!(recipe["source"]["format"], SOURCE_FORMAT);
-    assert_eq!(recipe["source"]["text"], SAMPLE_SOURCE);
-    assert_eq!(recipe["source"]["filename"], "txt2img.chanpuru");
-    assert_eq!(recipe["meta"]["source_format"], SOURCE_FORMAT);
-    assert_eq!(recipe["meta"]["source_filename"], "txt2img.chanpuru");
+    let descriptor =
+        to_descriptor_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+            .expect("descriptor");
+    assert!(descriptor.get("source").is_none(), "no embedded source");
+    assert!(descriptor.get("graph").is_none(), "no graph");
+    assert_eq!(descriptor["meta"]["source_filename"], "txt2img.chanpuru");
     assert_eq!(
-        recipe["meta"]["source_sha256"],
+        descriptor["meta"]["source_sha256"],
         source_sha256(SAMPLE_SOURCE)
     );
     // 宣言直前コメントが meta.description になる。
     assert_eq!(
-        recipe["meta"]["description"],
+        descriptor["meta"]["description"],
         "SDXL txt2img のサンプル。\n2行目。"
     );
-    // graph 本体には Note もソース全文も入らない (実行経路の純度)。
-    let graph_text = recipe["graph"].to_string();
-    assert!(
-        !graph_text.contains("Note"),
-        "graph must not contain Note: {graph_text}"
-    );
-    assert!(
-        !graph_text.contains("pub graph"),
-        "graph must not contain source text: {graph_text}"
-    );
-    let prompt = to_prompt_json(&txt2img_graph()).expect("prompt");
-    assert_eq!(recipe["graph"], prompt);
+    assert!(descriptor.to_string().contains("pub graph") == false);
 }
 
 #[test]
@@ -1052,12 +969,12 @@ fn graph_doc_comment_rules() {
 }
 
 #[test]
-fn recipe_without_source_has_no_source_key() {
+fn descriptor_without_source_has_no_source_meta() {
     let schema = workflow_fixture_schema();
-    let recipe = to_recipe_json(&txt2img_graph(), &schema, "txt2img").expect("recipe");
-    assert!(recipe.get("source").is_none(), "recipe: {recipe}");
-    assert!(recipe["meta"].get("source_format").is_none());
-    assert_eq!(recipe["meta"]["description"], "");
+    let descriptor = to_descriptor(&txt2img_graph(), &schema, "txt2img").expect("descriptor");
+    assert!(descriptor.get("source").is_none(), "descriptor: {descriptor}");
+    assert!(descriptor["meta"].get("source_filename").is_none());
+    assert_eq!(descriptor["meta"]["description"], "");
 }
 
 #[test]
@@ -1257,9 +1174,10 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
         variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+    let descriptor = to_descriptor(&graph, &schema, "g").expect("descriptor");
+    let prompt = to_prompt_json_with_schema(&graph, &schema).expect("prompt");
     let by_name = |n: &str| {
-        recipe["params"]
+        descriptor["params"]
             .as_array()
             .expect("params")
             .iter()
@@ -1267,21 +1185,21 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
             .unwrap_or_else(|| panic!("param {n}"))
             .clone()
     };
-    // checkbox + on/off (bool-enum) と、変換済み既定値 (recipe graph)
+    // checkbox + on/off (bool-enum) と、変換済み既定値 (prompt)
     let preview = by_name("preview");
     assert_eq!(preview["type"]["kind"], "bool");
     assert_eq!(preview["type"]["widget"], "checkbox");
     assert_eq!(preview["type"]["on"], "enable");
     assert_eq!(preview["type"]["off"], "disable");
     assert_eq!(
-        recipe["graph"]["g/enum"]["inputs"]["enable_preview"],
+        prompt["g/enum"]["inputs"]["enable_preview"],
         "disable"
     );
     // BOOLEAN widget は checkbox のみで on/off は載らない
     let flag = by_name("flag");
     assert_eq!(flag["type"]["widget"], "checkbox");
     assert!(flag["type"].get("on").is_none(), "flag type: {flag}");
-    assert_eq!(recipe["graph"]["g/flag"]["inputs"]["flag"], true);
+    assert_eq!(prompt["g/flag"]["inputs"]["flag"], true);
     // COLOR widget は widget: color
     let bg = by_name("bg");
     assert_eq!(bg["type"]["widget"], "color");
@@ -1296,7 +1214,7 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
     assert_eq!(palette["type"]["widget"], "list");
     assert_eq!(palette["type"]["element_widget"], "color");
     assert_eq!(
-        recipe["graph"]["g/list"]["inputs"]["items"],
+        prompt["g/list"]["inputs"]["items"],
         json!({ "__value__": ["#ff0000", "#00ff00"] })
     );
     // 明示なしは画像 widget でも select (種別からの推定はしない)
@@ -1406,7 +1324,7 @@ fn explicit_widget_kind_overrides_inference() {
         variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
     let by_name = |n: &str| {
         recipe["params"]
             .as_array()
@@ -1458,7 +1376,7 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
         variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_recipe_json(&graph, &schema, "g").expect("recipe");
+    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
     let by_name = |n: &str| {
         recipe["params"]
             .as_array()

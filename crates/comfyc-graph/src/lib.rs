@@ -1298,20 +1298,6 @@ pub fn valid_widget_plugin_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
-/// bool パラメータの `if` 条件で切り替わるバリアントグラフ (recipe toggle)。
-///
-/// コンパイル結果 (prompt / workflow / recipe の既定グラフ) は常に宣言の
-/// 既定値で決定的に1つだけ生成し、他の分岐はバリアントとしてここに残す。
-/// recipe 化時に各バリアントも prompt 形式へ変換され、生成アプリが
-/// トグル値に応じて選んでパラメータをパッチする。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GraphVariant {
-    /// トグル条件: (param index, そのバリアントでの bool 値) の全組み合わせ。
-    pub when: Vec<(u32, bool)>,
-    /// この組み合わせで低下したグラフ (`variants` は空)。
-    pub graph: Box<Graph>,
-}
-
 /// グラフ全体。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
@@ -1319,10 +1305,6 @@ pub struct Graph {
     pub params: Vec<Param>,
     /// 出力ノード id (暗黙ルート収集の結果)。
     pub outputs: Vec<NodeId>,
-    /// bool param の `if` 条件に対するバリアント (既定グラフ以外)。
-    /// 空 = バリアントなし (従来形式)。
-    #[serde(default)]
-    pub variants: Vec<GraphVariant>,
     /// `@subgraph` 宣言の戻り値露出 (node id, slot) (issue #33)。
     /// Run 完結形 (シンク呼び出し) を取らない function 的 graph の戻り値を
     /// workflow の出力として公開する。通常グラフでは空。
