@@ -15,10 +15,9 @@ use tiny_http::{Header, Request, Response};
 // 再帰走査して見つける。`*.chanpuru` を直下に持つディレクトリが置き場で、
 // その相対パスがツリーの階層 (カテゴリ) になり、各 `*.chanpuru` が1 Recipe
 // (エントリはそのファイルの最初の `pub graph`)。置き場の `README.md` が
-// その階層の説明、`examples/<stem>-<label>.<ext>` +
-// `<stem>-<label>.values.json` のペアが生成例になる。Recipe の正本は
-// `.chanpuru` で、サーバが発見のたびにコンパイルするため、同梱の
-// `<stem>.recipe.json` は配布用の派生物に過ぎない。
+// その階層の説明、`presets/<stem>-<label>.<ext>` (preview 任意) +
+// `<stem>-<label>.values.json` のペアが bundled preset になる (issue #40)。
+// Recipe の正本は `.chanpuru` のみで、descriptor は既定値 compile から導く。
 // Recipe の id は相対パス + stem を `/` でつないだもの (例: `image/sdxl/txt2img`)。
 
 pub(crate) fn handle_recipes_list(request: Request, state: &State) {
@@ -42,16 +41,16 @@ fn recipe_roots(state: &State) -> Vec<PathBuf> {
     crate::dirs_snapshot(state).recipe_dirs
 }
 
-/// `/api/generate/recipes/<recipeId>` (本体) と
-/// `/api/generate/recipes/<recipeId>/examples/<filename>` (生成例) の振り分け。
+/// `/api/generate/recipes/<recipeId>` (descriptor) と
+/// `/api/generate/recipes/<recipeId>/presets/<filename>` (bundled preset の preview media) の振り分け。
 /// recipeId は URL エンコードされて届く (`/` を含むため、まず全体をデコードする)。
 pub(crate) fn handle_recipe_subpath(request: Request, state: &State, rest: &str) {
     let rest = percent_decode(rest);
     let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-    if segs.len() >= 2 && segs[segs.len() - 2] == "examples" {
+    if segs.len() >= 2 && segs[segs.len() - 2] == "presets" {
         let recipe_id = segs[..segs.len() - 2].join("/");
         let filename = segs[segs.len() - 1];
-        handle_recipe_example(request, state, &recipe_id, filename);
+        handle_recipe_preset(request, state, &recipe_id, filename);
     } else if !segs.is_empty() {
         let recipe_id = segs.join("/");
         handle_recipe_get(request, state, &recipe_id);
@@ -80,22 +79,23 @@ pub(crate) fn handle_recipe_get(request: Request, state: &State, recipe_id: &str
         return;
     };
     let lib_paths = recipe_lib_paths(state);
-    match compile_recipe_entry(&recipe_dir, &stem, &schema, &lib_paths) {
-        Ok((name, recipe)) => respond_json(
+    match compile_recipe_entry_descriptor(&recipe_dir, &stem, &schema, &lib_paths) {
+        Ok((name, descriptor)) => respond_json(
             request,
             200,
             json!({
                 "id": recipe_id,
                 "name": name,
                 "stem": stem,
-                "recipe": recipe,
+                "recipe": descriptor,
+                "descriptor": descriptor,
             }),
         ),
         Err(e) => respond_json(request, 400, json!({"error": e})),
     }
 }
 
-pub(crate) fn handle_recipe_example(
+pub(crate) fn handle_recipe_preset(
     request: Request,
     state: &State,
     recipe_id: &str,
@@ -110,7 +110,7 @@ pub(crate) fn handle_recipe_example(
             Some("image" | "video" | "audio")
         )
     {
-        respond_json(request, 400, json!({"error": "invalid example filename"}));
+        respond_json(request, 400, json!({"error": "invalid preset filename"}));
         return;
     }
     let container_rel = recipe_id
@@ -121,13 +121,13 @@ pub(crate) fn handle_recipe_example(
         respond_json(request, 404, json!({"error": "recipe not found"}));
         return;
     };
-    let path = recipe_dir.join("examples").join(base);
+    let path = recipe_dir.join("presets").join(base);
     let Ok(bytes) = std::fs::read(&path) else {
-        respond_json(request, 404, json!({"error": "example not found"}));
+        respond_json(request, 404, json!({"error": "preset not found"}));
         return;
     };
     if bytes.len() > 64 * 1024 * 1024 {
-        respond_json(request, 413, json!({"error": "example too large"}));
+        respond_json(request, 413, json!({"error": "preset too large"}));
         return;
     }
     let header =
@@ -240,6 +240,56 @@ pub(crate) fn compile_recipe_entry(
     let result = (ok.graph_name, recipe);
     if let Some(key) = &cache_key {
         if let Ok(mut cache) = recipe_compile_cache().lock() {
+            if cache.len() > 256 {
+                cache.clear();
+            }
+            cache.insert(key.clone(), result.clone());
+        }
+    }
+    Ok(result)
+}
+
+/// descriptor 用の指紋キャッシュ (既定値 compile は決定的なので継続)。
+fn recipe_descriptor_cache() -> &'static Mutex<std::collections::HashMap<String, (String, Value)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (String, Value)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Recipe 置き場の1エントリを既定値で compile し、descriptor を返す (issue #40)。
+pub(crate) fn compile_recipe_entry_descriptor(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    schema: &comfyc_schema::SchemaSet,
+    lib_paths: &[PathBuf],
+) -> Result<(String, Value), String> {
+    let cache_key = recipe_entry_cache_key(recipe_dir, stem, schema, lib_paths);
+    if let Some(key) = &cache_key {
+        if let Ok(cache) = recipe_descriptor_cache().lock() {
+            if let Some(hit) = cache.get(key) {
+                return Ok(hit.clone());
+            }
+        }
+    }
+    let filename = format!("{stem}.chanpuru");
+    let text = std::fs::read_to_string(recipe_dir.join(&filename))
+        .map_err(|e| format!("cannot read {}: {e}", recipe_dir.join(&filename).display()))?;
+    let ctx = ProjectContext {
+        dir: Some(recipe_dir.to_path_buf()),
+        lib_paths: lib_paths.to_vec(),
+        filename: Some(filename),
+    };
+    let (name, descriptor) =
+        crate::compile::compile_source_descriptor(&text, schema, &ctx).map_err(|diags| {
+            diags
+                .first()
+                .map(|d| format!("{}: {}", d.code, d.message))
+                .unwrap_or_else(|| "compile failed".to_owned())
+        })?;
+    let result = (name, descriptor);
+    if let Some(key) = &cache_key {
+        if let Ok(mut cache) = recipe_descriptor_cache().lock() {
             if cache.len() > 256 {
                 cache.clear();
             }
@@ -385,7 +435,7 @@ pub(crate) fn discover_recipes(state: &State) -> Vec<Value> {
 }
 
 /// `*.chanpuru` を直下に持つディレクトリを Recipe の置き場として集める。
-/// `examples` と隠しディレクトリは辿らず、深さは8階層までに制限する。
+/// `presets` と隠しディレクトリは辿らず、深さは8階層までに制限する。
 pub(crate) fn collect_recipe_containers(
     dir: &std::path::Path,
     segs: Vec<String>,
@@ -418,7 +468,7 @@ pub(crate) fn collect_recipe_containers(
         let Some(name) = sub.file_name().map(|s| s.to_string_lossy().into_owned()) else {
             continue;
         };
-        if name == "examples" || name.starts_with('.') || name == "target" {
+        if name == "presets" || name.starts_with('.') || name == "target" {
             continue;
         }
         let mut child = segs.clone();
@@ -474,7 +524,7 @@ pub(crate) fn discover_recipe_dir(
         if !seen_ids.insert(recipe_id.clone()) {
             continue;
         }
-        let examples = recipe_entry_examples(recipe_dir, &recipe_id, &stem);
+        let presets = recipe_entry_presets(recipe_dir, &recipe_id, &stem);
         let (name, prof_desc, param_count, error) = match schema {
             None => (
                 stem.clone(),
@@ -482,19 +532,19 @@ pub(crate) fn discover_recipe_dir(
                 0,
                 Some("no node schema loaded".to_owned()),
             ),
-            Some(schema) => match compile_recipe_entry(recipe_dir, &stem, schema, lib_paths) {
-                Ok((graph_name, recipe)) => {
-                    let param_count = recipe
+            Some(schema) => match compile_recipe_entry_descriptor(recipe_dir, &stem, schema, lib_paths) {
+                Ok((graph_name, descriptor)) => {
+                    let param_count = descriptor
                         .get("params")
                         .and_then(Value::as_array)
                         .map(|a| a.len())
                         .unwrap_or(0);
-                    let meta_name = recipe
+                    let meta_name = descriptor
                         .pointer("/meta/name")
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_owned();
-                    let meta_desc = recipe
+                    let meta_desc = descriptor
                         .pointer("/meta/description")
                         .and_then(Value::as_str)
                         .unwrap_or("")
@@ -523,7 +573,7 @@ pub(crate) fn discover_recipe_dir(
             "dirDescription": dir_description,
             "readme": readme,
             "paramCount": param_count,
-            "examples": examples,
+            "presets": presets,
             "error": error,
         }));
     }
@@ -531,15 +581,15 @@ pub(crate) fn discover_recipe_dir(
     recipes
 }
 
-/// `examples/<stem>-<label>` のペア (画像 + values.json) を集める。
-/// 画像だけ／values だけでも1件として数える (values のみは名前つきプリセット)。
-pub(crate) fn recipe_entry_examples(
+/// `presets/<stem>-<label>` のペア (preview media + values.json) を集める。
+/// preview だけ／values だけでも1件として数える (values のみは名前つきプリセット)。
+pub(crate) fn recipe_entry_presets(
     recipe_dir: &std::path::Path,
     recipe_id: &str,
     stem: &str,
 ) -> Vec<Value> {
-    let examples_dir = recipe_dir.join("examples");
-    let Ok(entries) = std::fs::read_dir(&examples_dir) else {
+    let presets_dir = recipe_dir.join("presets");
+    let Ok(entries) = std::fs::read_dir(&presets_dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
@@ -581,14 +631,14 @@ pub(crate) fn recipe_entry_examples(
             continue;
         }
         let values = match &values_file {
-            Some(f) => std::fs::read_to_string(examples_dir.join(f))
+            Some(f) => std::fs::read_to_string(presets_dir.join(f))
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok()),
             None => None,
         };
         let image_url = image.as_ref().map(|f| {
             format!(
-                "/api/generate/recipes/{}/examples/{}",
+                "/api/generate/recipes/{}/presets/{}",
                 percent_encode(recipe_id),
                 percent_encode(f)
             )

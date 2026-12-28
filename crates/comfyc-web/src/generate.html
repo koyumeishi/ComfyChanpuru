@@ -171,7 +171,7 @@ __COMFYC_CSS__
             <option value="sweepNumeric" data-i18n="batchOptSweepNumeric">Sweep one numeric parameter</option>
             <option value="sweepEnum" data-i18n="batchOptSweepEnum">Sweep enum options</option>
             <option value="sweepList" data-i18n="batchOptSweepList">Sweep string/file values (one per line)</option>
-            <option value="sweepBool" data-i18n="batchOptSweepBool">Sweep bool on/off (incl. graph toggles)</option>
+            <option value="sweepBool" data-i18n="batchOptSweepBool">Sweep bool on/off</option>
             <option value="auto" data-i18n="batchOptAuto">Auto-generate (until Stop)</option>
           </select>
           <p id="batchModeHelp" class="batchHelp"></p>
@@ -236,7 +236,7 @@ __COMFYC_CSS__
               <label for="sweepParamBool" data-i18n="parameter">Parameter</label>
               <select id="sweepParamBool"></select>
             </div>
-            <div class="muted" style="align-self:center" data-i18n="sweepBoolNote">Runs ON, then OFF. For a graph toggle this also switches the graph variant.</div>
+            <div class="muted" style="align-self:center" data-i18n="sweepBoolNote">Runs ON, then OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.</div>
           </div>
           <div id="batchAutoRow" class="batchRow" hidden>
             <div>

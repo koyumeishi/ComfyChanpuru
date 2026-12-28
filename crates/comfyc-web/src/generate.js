@@ -84,13 +84,13 @@ const COMFYC_I18N = {
     batchSummary: 'Batch / sweep / auto-generate', mode: 'Mode',
     batchOptRepeat: 'Repeat (same inputs, new seeds)', batchOptSweepNumeric: 'Sweep one numeric parameter',
     batchOptSweepEnum: 'Sweep enum options', batchOptSweepList: 'Sweep string/file values (one per line)',
-    batchOptSweepBool: 'Sweep bool on/off (incl. graph toggles)', batchOptAuto: 'Auto-generate (until Stop)',
+    batchOptSweepBool: 'Sweep bool on/off', batchOptAuto: 'Auto-generate (until Stop)',
     count: 'Count', varySeed: 'Vary seed each run', parameter: 'Parameter', values: 'Values',
     valuesList: 'comma-separated list', valuesRange: 'range (from … to, in N steps)',
     valuesComma: 'Values (comma separated)', from: 'From', to: 'To', steps: 'Steps',
     useParamRange: 'Use parameter range', oneRunPerOption: 'One run per option.',
     valuesPerLine: 'Values (one per line)',
-    sweepBoolNote: 'Runs ON, then OFF. For a graph toggle this also switches the graph variant.',
+    sweepBoolNote: 'Runs ON, then OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.',
     intervalLabel: 'Interval (seconds, 0 = back-to-back)', maxRunsLabel: 'Max runs (safety cap)',
     stopOnError: 'Stop on error', runBatchBtn: '▶ Run batch', stopAfterCurrentBtn: '■ Stop after current',
     batchHelpIntroA: 'Batch runs the normal generation path (the same as ▶ Generate) one run at a time, in order. Runs are not parallel: the next run starts only after the previous one finishes. Each run adds one History entry tagged with the batch (e.g. ',
@@ -124,13 +124,12 @@ const COMFYC_I18N = {
     resizeOutputHistoryTitle: 'Drag to resize output / history panes (double-click to reset)',
     colorPickerNoOpenPicker: 'The color-picker plugin does not provide openPicker — edit the color as text',
     colorPickerMissing: 'The color-picker plugin is missing (check widgets/color-picker.js in the plugin directory) — edit the color as text',
-    toggleHint: 'graph toggle — ON/OFF switches the graph itself (compile-time default: {def})',
     resetConfirm: 'Reset to recipe defaults?\nYour current input values and any values saved for this recipe will be discarded.',
     batchModeHelpRepeat: 'Repeat: generates Count times with the same inputs. With "Vary seed" ON, the seed changes each run (when the recipe has a seed param). Each result is kept separately in History with a batch tag.',
     batchModeHelpSweepNumeric: 'Sweep numeric: picks one numeric param and generates with each listed value (or a value from an evenly divided range) substituted in turn. All other inputs stay as in the form.',
     batchModeHelpSweepEnum: 'Sweep enum: generates once per option of the selected enum param, top to bottom. Handy for comparing checkpoints or sampler_name values.',
     batchModeHelpSweepList: 'Sweep string/file: substitutes the listed values (one per line) into the selected string/file param and generates once per value.',
-    batchModeHelpSweepBool: 'Sweep bool: generates twice with the selected bool param, ON then OFF. For a graph-toggle param, the graph itself switches too.',
+    batchModeHelpSweepBool: 'Sweep bool: generates twice with the selected bool param, ON then OFF. Each run recompiles with the given values (compile-per-run).',
     batchModeHelpAuto: 'Auto-generate: keeps generating with the current inputs (a fresh seed each run) until Stop is pressed. Interval is the gap in seconds between runs; Max runs is the safety cap.',
   },
   ja: {
@@ -184,13 +183,13 @@ const COMFYC_I18N = {
     batchSummary: 'バッチ / スイープ / 自動生成', mode: 'モード',
     batchOptRepeat: '繰り返し (同じ入力・新しい seed)', batchOptSweepNumeric: '数値パラメータ1つをスイープ',
     batchOptSweepEnum: '列挙型の選択肢をスイープ', batchOptSweepList: '文字列/ファイル値をスイープ (1行1値)',
-    batchOptSweepBool: 'bool の ON/OFF をスイープ (グラフのトグル含む)', batchOptAuto: '自動生成 (Stop まで)',
+    batchOptSweepBool: 'bool の ON/OFF をスイープ', batchOptAuto: '自動生成 (Stop まで)',
     count: '回数', varySeed: '毎回 seed を変える', parameter: 'パラメータ', values: '値',
     valuesList: 'カンマ区切りリスト', valuesRange: '範囲 (From … To、N 等分)',
     valuesComma: '値 (カンマ区切り)', from: 'From', to: 'To', steps: '等分数 (Steps)',
     useParamRange: 'パラメータの範囲を使う', oneRunPerOption: '選択肢ごとに1回ずつ実行します。',
     valuesPerLine: '値 (1行1値)',
-    sweepBoolNote: 'ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
+    sweepBoolNote: 'ON で1回、OFF で1回実行します。毎回現在の値で再 compile するため、`if` に使う bool はグラフの形も変えます。',
     intervalLabel: 'Interval (秒、0 = 連続)', maxRunsLabel: 'Max runs (安全上限)',
     stopOnError: 'エラーで停止', runBatchBtn: '▶ バッチ実行', stopAfterCurrentBtn: '■ 現在の1回で停止',
     batchHelpIntroA: 'Batch は通常の生成 (▶ Generate と同じ経路) を1回ずつ順番に繰り返すものです。並列実行はせず、1回が終わってから次が始まります。各回は History に1件ずつ入り、batch タグ (例: ',
@@ -224,13 +223,12 @@ const COMFYC_I18N = {
     resizeOutputHistoryTitle: 'ドラッグで出力 / 履歴の比率を変更 (ダブルクリックでリセット)',
     colorPickerNoOpenPicker: 'color-picker プラグインが openPicker を提供していません — テキストで色を編集してください',
     colorPickerMissing: 'color-picker プラグインがありません (plugin directory の widgets/color-picker.js を確認してください) — テキストで色を編集してください',
-    toggleHint: 'graph toggle — ON/OFF でグラフ自体が切り替わります (compile 時の既定: {def})',
     resetConfirm: 'Reset to recipe defaults?\n現在の入力値と、このレシピ向けに保存済みの値は破棄されます。',
     batchModeHelpRepeat: 'Repeat: 同じ入力で Count 回生成します。「Vary seed」を ON にすると毎回 seed が変わります (seed param がある場合)。結果は History に batch タグ付きで1回ずつ残ります。',
     batchModeHelpSweepNumeric: 'Sweep numeric: 数値 param を1つ選び、列挙した値 (または範囲を等分した値) へ順に差し替えて生成します。他の入力はフォームのままです。',
     batchModeHelpSweepEnum: 'Sweep enum: enum param の選択肢を上から順に1つずつ生成します。checkpoint や sampler_name の比較にどうぞ。',
     batchModeHelpSweepList: 'Sweep string/file: 文字列・ファイル系 param を「1行1値」で列挙した値へ順に差し替えて生成します。',
-    batchModeHelpSweepBool: 'Sweep bool: bool param を ON → OFF の順に2回生成します。グラフを切り替えるトグル param では、グラフ自体も切り替わります。',
+    batchModeHelpSweepBool: 'Sweep bool: bool param を ON → OFF の順に2回生成します。毎回現在の値で再 compile します (compile-per-run)。',
     batchModeHelpAuto: 'Auto-generate: Stop を押すまで、現在の入力 (seed は毎回新しい値) で生成し続けます。Interval は合間の待ち秒数、Max runs は安全上限です。',
   },
 };
@@ -480,13 +478,6 @@ function hostOpenColorPicker(anchor, value, onPick) {
   }).catch(() => {
     status(t('colorPickerMissing'));
   });
-}
-function firstUsage(p) {
-  const paths = (typeof paramPathsList === 'function') ? paramPathsList(p) : [];
-  const path = paths.find(x => Array.isArray(x) && x.length >= 3);
-  if (!path || !recipe || !recipe.graph) return null;
-  const node = recipe.graph[path[0]];
-  return { class: (node && node.class_type) || path[0], input: path[2], nodeId: path[0] };
 }
 // slider を出す範囲 (seed と巨大範囲は除外)。descriptor の min/max/step 由来。
 function numericRangeOf(p) {
@@ -894,17 +885,15 @@ document.addEventListener('keydown', (e) => {
 // ---------- recipe loading ----------
 function normalizeRecipe(obj) {
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-    if (obj.graph && typeof obj.graph === 'object' && !Array.isArray(obj.graph)) {
-      if (!Array.isArray(obj.params)) obj = {...obj, params: []};
-      return obj;
-    }
-    // prompt JSON (ノード id → {class_type, inputs}) として扱う
+    // issue #40: descriptor = params + outputs + meta (graph は含まない)。
+    if (Array.isArray(obj.params)) return obj;
+    // prompt JSON (ノード id → {class_type, inputs}) として扱う (旧互換)
     const vals = Object.values(obj);
     if (vals.length && vals.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
-      return {graph: obj, params: [], meta: {name: 'pasted prompt'}};
+      return {graph: obj, params: [], outputs: [], meta: {name: 'pasted prompt'}};
     }
   }
-  throw new Error('not a recipe — expected {"graph": {...}, "params": [...]} (.recipe.json) or a prompt object');
+  throw new Error('not a descriptor — expected {"params": [...], "outputs": [...], "meta": {...}}');
 }
 
 function recipeValuesKey() {
@@ -932,6 +921,7 @@ function scheduleStoreValues() {
 function loadRecipeObject(obj, sourceLabel, libraryId) {
   recipe = normalizeRecipe(obj);
   currentLibraryId = libraryId || null;
+  currentEntryId = null;
   currentRecipeLabel = (recipe.meta && recipe.meta.name) || '';
   buildForm(loadStoredValues());
   updateGenerateButton();
@@ -1195,27 +1185,16 @@ function updateBanner(sourceLabel) {
   const sumMeta = $('recipeSummaryMeta');
   if (sumMeta) {
     const params = (recipe && recipe.params) || [];
-    const nUnused = params.filter(p => !hasAnyPaths(p) && !isToggleParam(p)).length;
-    const nVariants = Array.isArray(recipe.variants) ? recipe.variants.length : 0;
-    sumMeta.textContent = sourceLabel + (params.length ? ' · ' + params.length + ' params' : '')
-      + (nUnused ? ' · ' + nUnused + ' unused' : '')
-      + (nVariants ? ' · ' + nVariants + ' variants' : '');
+    sumMeta.textContent = sourceLabel + (params.length ? ' · ' + params.length + ' params' : '');
   }
 }
 
-function hasPaths(p) {
-  return (Array.isArray(p.json_paths) && p.json_paths.length > 0) || !!p.json_path;
-}
-// トグル param は、別バリアント側にだけ使用先がある場合もある
-// (例: `if` の枝の中だけで使う param)。全バリアントで使用先が無いときだけ unused。
-function hasAnyPaths(p) {
-  if (hasPaths(p)) return true;
-  const variants = (recipe && Array.isArray(recipe.variants)) ? recipe.variants : [];
-  return variants.some(v => ((v.params || []).some(q => q.name === p.name && hasPaths(q))));
-}
-function isToggleParam(p) {
-  return !!(p && p.toggle);
-}
+// issue #40: 毎回 compile するため、どの param が構造に効くかを UI は区別しない
+// (`structural` フラグ不要の決定どおり。usage hint も descriptor に graph が無いため出さない)。
+function firstUsage() { return null; }
+function hasPaths() { return true; }
+function hasAnyPaths() { return true; }
+function isToggleParam() { return false; }
 
 function parseRecipeText(text, sourceLabel, libraryId) {
   const obj = JSON.parse(text);
@@ -1408,7 +1387,7 @@ $('deleteRecipeBtn').addEventListener('click', async () => {
   }
 });
 
-// ---------- recipes (directory tree + generation examples) ----------
+// ---------- recipes (directory tree + bundled presets) ----------
 function clearRecipeExamples() {
   const box = $('recipeExamples');
   if (box) box.innerHTML = '';
@@ -1418,15 +1397,15 @@ function renderRecipeExamples(recipeEntry) {
   const box = $('recipeExamples');
   if (!box) return;
   box.innerHTML = '';
-  const examples = (recipeEntry && recipeEntry.examples) || [];
-  if (!examples.length) return;
+  const presets = (recipeEntry && (recipeEntry.presets || recipeEntry.examples)) || [];
+  if (!presets.length) return;
   const head = document.createElement('div');
   head.className = 'muted';
-  head.textContent = 'Generation examples — click to apply values:';
+  head.textContent = 'Bundled presets — click to apply values:';
   box.appendChild(head);
   const row = document.createElement('div');
   row.className = 'recipeExamplesRow';
-  for (const ex of examples) {
+  for (const ex of presets) {
     const fig = document.createElement('figure');
     fig.className = 'recipeExample';
     fig.style.margin = '0';
@@ -1817,7 +1796,6 @@ function buildForm(restoreValues) {
   for (const p of recipe.params || []) {
     const wrap = document.createElement('div');
     wrap.className = 'paramCard';
-    if (!hasAnyPaths(p) && !isToggleParam(p)) wrap.classList.add('unused');
     const ty = paramTypeOf(p);
     const isFileList = isFileListParam(p);
     const isFile = isFileParam(p) || isFileList;
@@ -1825,12 +1803,6 @@ function buildForm(restoreValues) {
     const label = document.createElement('label');
     label.textContent = p.name;
     label.htmlFor = 'param-' + p.name;
-    if (!hasAnyPaths(p) && !isToggleParam(p)) {
-      const badge = document.createElement('span');
-      badge.className = 'badge';
-      badge.textContent = 'unused — no effect';
-      label.appendChild(badge);
-    }
     const usage = firstUsage(p);
     if (usage) {
       const uh = document.createElement('span');
@@ -1980,12 +1952,6 @@ function buildForm(restoreValues) {
       const hint = document.createElement('div');
       hint.className = 'paramHint';
       hint.textContent = (ty.on || 'true') + ' / ' + (ty.off || 'false');
-      wrap.appendChild(hint);
-    }
-    if (isToggleParam(p)) {
-      const hint = document.createElement('div');
-      hint.className = 'toggleHint';
-      hint.textContent = t('toggleHint', { def: !!p.default ? 'ON' : 'OFF' });
       wrap.appendChild(hint);
     }
     if (ty.kind === 'color' && !isCustom) {
@@ -3181,14 +3147,36 @@ async function patchPromptForRecipe(rec, values) {
   if (!resp.ok) throw new Error('patch failed: ' + (await resp.text()));
   return resp.json();
 }
-async function patchPrompt(values) {
-  return patchPromptForRecipe(recipe, values);
+
+// issue #40: tree recipe は .chanpuru を values で毎回再 compile する。
+// library / handoff / history の旧 graph スナップショットは移行まで patch 経路を使う。
+function compileRunTarget(snapshot) {
+  const rec = snapshot ? snapshot.recipe : recipe;
+  if (rec && rec.graph) return { recipeId: null, legacyRecipe: rec };
+  return { recipeId: (snapshot ? snapshot.recipeId : currentEntryId) || null, legacyRecipe: null };
+}
+async function compilePrompt(values, snapshot) {
+  const target = compileRunTarget(snapshot);
+  if (!target.recipeId) return patchPromptForRecipe(target.legacyRecipe, values);
+  const server = $('server').value.replace(/\/+$/, '');
+  const resp = await fetch('/api/generate/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ recipeId: target.recipeId, values, server, preview: true }),
+  });
+  if (!resp.ok) {
+    let detail = await resp.text();
+    try { detail = (JSON.parse(detail).diagnostics || []).map(d => d.code + ': ' + d.message).join('\n') || detail; } catch (e) {}
+    throw new Error('compile failed: ' + detail);
+  }
+  const data = await resp.json();
+  return data.prompt;
 }
 
 $('previewBtn').addEventListener('click', async () => {
   if (!recipe) return;
   try {
-    const prompt = await patchPrompt(collectValues());
+    const prompt = await compilePrompt(collectValues(), null);
     const pre = $('promptPreview');
     pre.textContent = JSON.stringify(prompt, null, 2);
     pre.hidden = false;
@@ -3236,28 +3224,83 @@ async function submitAndWait(prompt, meta, labelPrefix) {
   }
 }
 
-// 1回分の生成 (patch → submit → 履歴反映)。batch / enqueue の各回もこれを使う。
-// snapshot を渡すと、キューに入れた時点の recipe / values で実行する (issue #22)。
+async function waitForJob(jobId, labelPrefix) {
+  const prefix = labelPrefix ? labelPrefix + ' — ' : '';
+  status(prefix + 'queued (job ' + jobId + ')');
+  for (;;) {
+    await sleep(700);
+    const jobResp = await fetch('/api/jobs/' + encodeURIComponent(jobId));
+    const job = await jobResp.json();
+    if (job.status === 'running') {
+      if (job.progress && job.progress.max > 0) {
+        setProgress(Math.round(5 + 90 * job.progress.value / job.progress.max), true);
+        status(prefix + 'running ' + job.progress.value + '/' + job.progress.max + ' (node ' + (job.progress.node ?? '?') + ')');
+      } else {
+        setProgress(10, true);
+        status(prefix + (job.message || 'running…'));
+      }
+      continue;
+    }
+    if (job.status !== 'succeeded') {
+      throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
+    }
+    setProgress(100, true);
+    status(prefix + 'done in ' + fmtDuration(job.durationMs) + (job.promptId ? ' — prompt ' + job.promptId : ''));
+    return job;
+  }
+}
+
+// 値つき再 compile → job 投入 → 完了待ち (issue #40)。
+async function compileAndWait(values, meta, labelPrefix, snapshot) {
+  const target = compileRunTarget(snapshot);
+  if (!target.recipeId) {
+    const prompt = await patchPromptForRecipe(target.legacyRecipe, values);
+    return { ...(await submitAndWait(prompt, meta, labelPrefix)), prompt };
+  }
+  const server = $('server').value.replace(/\/+$/, '');
+  const prefix = labelPrefix ? labelPrefix + ' — ' : '';
+  status(prefix + 'compiling with values...');
+  const resp = await fetch('/api/generate/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      recipeId: target.recipeId,
+      values,
+      server,
+      timeoutSecs: 600,
+      meta,
+    }),
+  });
+  if (!resp.ok) {
+    let detail = await resp.text();
+    try { detail = (JSON.parse(detail).diagnostics || []).map(d => d.code + ': ' + d.message).join('\n') || detail; } catch (e) {}
+    throw new Error('compile failed: ' + detail);
+  }
+  const data = await resp.json();
+  return { ...(await waitForJob(data.jobId, labelPrefix)), prompt: data.prompt };
+}
+
+// 1回分の生成 (compile-per-run → 履歴反映)。batch / enqueue の各回もこれを使う。
+// snapshot を渡すと、キューに入れた時点の values で実行する (issue #22)。
 async function runOne(overrides, metaExtra, runLabel, snapshot) {
   const values = { ...(snapshot ? snapshot.values : collectValues()), ...(overrides || {}) };
   const rec = snapshot ? snapshot.recipe : recipe;
   const invalid = validateValues(values);
   if (invalid) throw new Error(invalid);
-  status((runLabel ? runLabel + ' — ' : '') + 'patching params...');
-  const prompt = await patchPromptForRecipe(rec, values);
-  // 代表出力 (return value 由来の sink) を履歴に残し、compact mode で使う。
-  const primaryNode = primaryOutputNode(prompt, rec);
+  status((runLabel ? runLabel + ' — ' : '') + 'compiling params...');
   const recipeName = snapshot ? snapshot.label : currentRecipeLabel;
-  const recipeId = snapshot ? snapshot.recipeId : currentLibraryId;
+  const recipeId = snapshot ? snapshot.recipeId : (currentEntryId || currentLibraryId);
   const meta = {
     recipeName,
     recipeId,
     label: recipeName,
     values,
-    primaryNode,
+    primaryNode: primaryOutputNode(null, rec),
     ...(metaExtra || {}),
   };
-  const job = await submitAndWait(prompt, meta, runLabel);
+  const result = await compileAndWait(values, meta, runLabel, snapshot);
+  const prompt = result.prompt;
+  const job = result;
   if (!snapshot) {
     writeBackRandomSeeds(values);
     storeValues(collectRawValues());
@@ -3299,7 +3342,7 @@ function captureGenRequest() {
     time: new Date().toLocaleTimeString(),
     values: collectValues(),
     recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null,
-    recipeId: currentLibraryId,
+    recipeId: currentEntryId || currentLibraryId,
     label: currentRecipeLabel,
   };
 }

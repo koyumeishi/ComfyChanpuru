@@ -492,7 +492,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "isFileParam",
         // issue #18: buildForm の型ローカル変数は ty (翻訳関数 t() を隠蔽しない)
         "const ty = paramTypeOf(p)",
-        "hint.textContent = t('toggleHint'",
         // slider / 範囲 / 色pick / 画像upload・chain / batch queue / presets
         "batchMode",
         "batchRun",
@@ -559,14 +558,15 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"batchModeHelp\"",
         "updateBatchModeHelp",
         "BATCH_MODE_HELP",
-        // bool トグルの sweep と、graph toggle (variants) の表示
+        // bool トグルの sweep (issue #40: 毎回 compile なので variants 区別は廃止)
         "sweepParamBool",
         "batchSweepBoolRow",
         "sweepBool",
         "isToggleParam",
         "hasAnyPaths",
-        "graph toggle",
-        "recipe.variants",
+        "compile-per-run",
+        "/api/generate/run",
+        "compileAndWait",
         // sidebar に recipe 名と整理されたセクションを表示 (上部バナーは廃止: #36)
         "id=\"recipeSummaryName\"",
         "class=\"sbGroup\"",
@@ -1888,8 +1888,8 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     // カテゴリ階層 (category/testpack) の下に置き場を作り、再帰走査を確認する。
     let recipe_root = unique_data_dir();
     let recipe_dir = recipe_root.join("category").join("testpack");
-    let examples_dir = recipe_dir.join("examples");
-    std::fs::create_dir_all(&examples_dir).expect("create recipe dirs");
+    let presets_dir = recipe_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).expect("create recipe dirs");
     std::fs::write(
         recipe_dir.join("README.md"),
         "# Test Category\n\n動画用のテストカテゴリーです。\n",
@@ -1904,14 +1904,14 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     std::fs::write(recipe_dir.join("broken.chanpuru"), "pub graph broken( {\n")
         .expect("write broken");
     std::fs::write(
-        examples_dir.join("txt2img-wide.values.json"),
+        presets_dir.join("txt2img-wide.values.json"),
         r#"{"scale": 3.0}"#,
     )
     .expect("write values");
-    std::fs::write(examples_dir.join("txt2img-wide.png"), "fake-png-bytes")
-        .expect("write example image");
-    // 別 recipe の例は混ざらない。
-    std::fs::write(examples_dir.join("other-01.values.json"), r#"{}"#).expect("write other values");
+    std::fs::write(presets_dir.join("txt2img-wide.png"), "fake-png-bytes")
+        .expect("write preset preview");
+    // 別 recipe の preset は混ざらない。
+    std::fs::write(presets_dir.join("other-01.values.json"), r#"{}"#).expect("write other values");
 
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
@@ -1946,9 +1946,9 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     );
     assert!(
         body.contains(
-            "/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png"
+            "/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/txt2img-wide.png"
         ),
-        "example image url: {body}"
+        "preset preview url: {body}"
     );
     assert!(
         !body.contains("other-01"),
@@ -1959,27 +1959,29 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
         "broken entry listed: {body}"
     );
 
-    // Recipe 本体は .chanpuru からその場でコンパイルされる。
+    // Recipe 本体は descriptor (graph を含まない)。
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img");
     assert_eq!(status_code(&resp), Some(200), "recipe get: {resp}");
     let body = json_body(&resp);
-    assert!(body.contains("\"graph\""), "compiled recipe graph: {body}");
+    assert!(!body.contains("\"graph\""), "descriptor must not carry graph: {body}");
+    assert!(!body.contains("\"variants\""), "descriptor must not carry variants: {body}");
+    assert!(body.contains("\"params\""), "descriptor params: {body}");
     assert!(body.contains("テスト用グラフ"), "meta description: {body}");
     assert!(
         body.contains("2行目の説明"),
         "meta description line2: {body}"
     );
 
-    // 生成例画像の配信 (拡張子ベースの Content-Type)。
+    // bundled preset preview の配信 (拡張子ベースの Content-Type)。
     let resp =
-        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
-    assert_eq!(status_code(&resp), Some(200), "example image: {resp}");
-    assert!(resp.contains("image/png"), "example content type: {resp}");
-    assert!(resp.contains("fake-png-bytes"), "example bytes: {resp}");
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/txt2img-wide.png");
+    assert_eq!(status_code(&resp), Some(200), "preset preview: {resp}");
+    assert!(resp.contains("image/png"), "preset content type: {resp}");
+    assert!(resp.contains("fake-png-bytes"), "preset bytes: {resp}");
 
     // パストラバーサルや未知 stem は弾く。
     let resp =
-        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/..%2Fsecret.png");
     assert_eq!(
         status_code(&resp),
         Some(404),

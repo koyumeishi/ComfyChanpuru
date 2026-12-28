@@ -437,6 +437,8 @@ pub(crate) struct CompileOk {
     pub(crate) prompt: Value,
     pub(crate) workflow: Option<Value>,
     pub(crate) recipe: Option<Value>,
+    /// issue #40: graph を含まない form 定義 (recipe.json の後継)。
+    pub(crate) descriptor: Option<Value>,
     pub(crate) graph_name: String,
     pub(crate) warnings: Vec<WebDiag>,
 }
@@ -549,18 +551,30 @@ pub(crate) fn compile_project(
     } else {
         None
     };
-    let recipe = if want_recipe {
-        Some(
-            comfyc_emit::to_recipe_json_with_source(&graph, schema, &decl_name, Some(embed))
-                .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?,
+    let (recipe, descriptor) = if want_recipe {
+        let descriptor = comfyc_emit::to_descriptor_with_source(
+            &graph,
+            schema,
+            &decl_name,
+            Some(embed.clone()),
         )
+        .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?;
+        let recipe = comfyc_emit::to_recipe_json_with_source(
+            &graph,
+            schema,
+            &decl_name,
+            Some(embed),
+        )
+        .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?;
+        (Some(recipe), Some(descriptor))
     } else {
-        None
+        (None, None)
     };
     Ok(CompileOk {
         prompt,
         workflow,
         recipe,
+        descriptor,
         graph_name: decl_name,
         warnings: lower_web,
     })
@@ -628,22 +642,47 @@ pub(crate) fn compile_source_single(
         None
     };
 
-    let recipe = if want_recipe {
-        Some(
-            comfyc_emit::to_recipe_json_with_source(&graph, schema, &decl_name, Some(embed))
-                .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?,
+    let (recipe, descriptor) = if want_recipe {
+        let descriptor = comfyc_emit::to_descriptor_with_source(
+            &graph,
+            schema,
+            &decl_name,
+            Some(embed.clone()),
         )
+        .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?;
+        let recipe = comfyc_emit::to_recipe_json_with_source(
+            &graph,
+            schema,
+            &decl_name,
+            Some(embed),
+        )
+        .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?;
+        (Some(recipe), Some(descriptor))
     } else {
-        None
+        (None, None)
     };
 
     Ok(CompileOk {
         prompt,
         workflow,
         recipe,
+        descriptor,
         graph_name: decl_name,
         warnings: buffer_diags(&lower_diags, source),
     })
+}
+
+/// `.chanpuru` を既定値で compile し、descriptor を返す (generate の form 定義用)。
+pub(crate) fn compile_source_descriptor(
+    source: &str,
+    schema: &comfyc_schema::SchemaSet,
+    ctx: &ProjectContext,
+) -> Result<(String, Value), Vec<WebDiag>> {
+    let ok = compile_source(source, schema, None, false, true, ctx)?;
+    let descriptor = ok
+        .descriptor
+        .ok_or_else(|| vec![emit_web_diag("descriptor emit produced nothing".into(), source)])?;
+    Ok((ok.graph_name, descriptor))
 }
 
 /// `.chanpuru` ソースを values で既定値置換して compile する (issue #40)。

@@ -197,6 +197,14 @@ pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
         return;
     };
 
+    if parsed.get("preview").and_then(Value::as_bool) == Some(true) {
+        respond_json(
+            request,
+            200,
+            json!({"prompt": prompt, "descriptor": descriptor, "warnings": warnings}),
+        );
+        return;
+    }
     let timeout_secs = parsed
         .get("timeoutSecs")
         .and_then(Value::as_u64)

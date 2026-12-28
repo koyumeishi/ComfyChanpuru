@@ -657,6 +657,7 @@ mod tests {
             prompt,
             workflow: None,
             recipe,
+            descriptor: None,
             graph_name: "g".to_owned(),
             warnings: Vec::new(),
         }
