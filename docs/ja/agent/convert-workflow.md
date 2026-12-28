@@ -52,7 +52,7 @@
 |---|---|---|
 | **API 形式（prompt.json）** | トップレベルが `{ "<id>": {"class_type": ..., "inputs": {...}}, ... }` | 最も変換しやすい。ComfyUI の「Save (API Format)」や Dev mode の出力 |
 | **UI 形式（workflow.json）** | `nodes` / `links` / `last_node_id` を持つ | §2.2 の正規化が必要（widgets_values の割り付け等） |
-| **recipe.json** | `graph`（API 形式）＋ `params` を持つ | `graph` を API 形式として読む。既存 param は §3 のパラメータとして引き継ぐとよい |
+| **descriptor（旧 recipe.json）** | `params` ＋ `outputs` ＋ `meta` を持つ（graph なし。issue #40 で recipe.json は廃止） | param は §3 のパラメータとして引き継げるが graph は無い（`.chanpuru` ソースがあればそちらを使う） |
 
 UI 形式で subgraph（`definitions.subgraphs`）に全体が包まれている場合は、
 §2.3 の通り **subgraph を `fn` として展開する**（subgraph の入力を fn の引数、
@@ -418,7 +418,7 @@ pub graph my_workflow(
 cargo run -p comfyc-cli -- fmt <name>.chanpuru
 cargo run -p comfyc-cli -- check <name>.chanpuru --schema <object_info.json>
 cargo run -p comfyc-cli -- compile <name>.chanpuru `
-  --schema <object_info.json> --workflow --recipe --debug-map
+  --schema <object_info.json> --workflow --debug-map
 ```
 
 - 終了コード: `0` 正常（警告のみ含む場合も 0）/ `1` 構文・型エラー / `2` 入出力・スキーマ失敗
@@ -542,7 +542,7 @@ cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
 
 # 型検査 / コンパイル / 整形
 cargo run -p comfyc-cli -- check <name>.chanpuru --schema docs/fixtures/object_info.json
-cargo run -p comfyc-cli -- compile <name>.chanpuru --schema docs/fixtures/object_info.json --workflow --recipe
+cargo run -p comfyc-cli -- compile <name>.chanpuru --schema docs/fixtures/object_info.json --workflow
 cargo run -p comfyc-cli -- fmt <name>.chanpuru
 ```
 

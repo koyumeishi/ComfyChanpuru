@@ -2295,6 +2295,8 @@ pub graph g(width: int = 512, count: int = 2, tag: str = "a", sizes: list<int> =
 "#;
     assert_clean(src);
     // 既定値が無い param は従来通り CCP0314。
-    let no_default = src.replace("count: int = 2", "count: int").replace("tag: str = \"a\"", "tag: str");
+    let no_default = src
+        .replace("count: int = 2", "count: int")
+        .replace("tag: str = \"a\"", "tag: str");
     assert_has(&no_default, "CCP0314");
 }

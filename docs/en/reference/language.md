@@ -570,7 +570,7 @@ only for `int` / `float` parameters. Note that `@ui(slider)` requires both-end r
   a fallback input that allows direct editing of the value is used.
 - Only plugins that the user has deliberately installed into the plugin
   directory (`widgets/<id>.js`) are executed. A plugin is not embedded into
-  recipe.json.
+  a recipe artifact (issue #40 retired recipe.json).
 
 ```chanpuru
 pub graph g(
@@ -782,7 +782,7 @@ let b = lib.clamp(x = 1.0);                       // CCP0205 (private)
 - Entry selection: when omitted, the first `graph` declaration in the entry
   file. When `--graph <name>` is specified, a dependency module's `pub graph`
   can also be selected.
-- `--workflow` / `--recipe` source bundling also includes dependency modules
+- `--workflow` source bundling also includes dependency modules
   (relative path + full text). `comfyc extract` writes the entry and modules
   back in their original layout ([03-json-format.md](../agent/design/03-json-format.md) §3.3).
 - Use from IDE / Web:

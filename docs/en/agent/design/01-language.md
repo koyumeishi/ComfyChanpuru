@@ -71,7 +71,7 @@ AST ──(build-time eval)──► Graph IR (node sequence + edges + parameter
    │                                  │
    │                                  ├─► prompt.json        (API / for execution)
    │                                  ├─► workflow.json      (UI format / for visual inspection)
-   │                                  └─► recipe.json        (for apps: graph + param schema)
+   │                                  └─► descriptor         (for apps: params + outputs + meta, no graph)
    ▼
 Type checking (static) — simultaneously with eval, or on HIR before eval
 ```

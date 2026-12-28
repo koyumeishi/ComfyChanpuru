@@ -11,6 +11,26 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Compile-per-run, recipe.json retirement, and preset management (#40)** (breaking):
+  execution no longer passes a compiled recipe or patches JSON. A run substitutes
+  `values` (`{"<paramName>": <value>}`) into the param table and recompiles the
+  `.chanpuru` each time (~100ms). `recipe.json` / `to_recipe_json*` /
+  `comfyc compile --recipe` / `json_path` patching / bool-toggle `variants` and
+  `apply_params` are removed. `comfyc-emit` now emits a **descriptor** (`params` +
+  `outputs` + `meta`, no graph); Generate builds its form from it, and
+  `POST /api/generate/run` compiles with input values per run. Param references in
+  const contexts (`if` / `for` / ranges / const ops / f-string / `.len` / index) are
+  allowed for all types with declared defaults, so structural changes are no longer
+  limited to bool toggles. The store is v2 (`{version: 2, presets, history}`),
+  library CRUD became `/api/generate/presets`, recipe `examples/` became `presets/`
+  (served at `/api/generate/recipes/<id>/presets/<file>`), history stores
+  `{target, values, outputs}` and restores by recompiling, and editor handoff carries
+  `{source, graph, server, projectDir}`. External API drops `library:` and inline
+  recipe JSON (`--allow-inline-source` gates inline source). The CLI drops
+  `compile --recipe` and adds `run --set name=value` / `run --values <file>`;
+  `comfyc extract` handles workflow.json only. Committed `*.recipe.json` artifacts
+  were removed.
+
 - **Generate output / history UX (#41–#45)**: both the input/output and output/history boundaries are now drag-resizable by ratio (persisted, double-click to reset); Last output images/videos are scaled to fit inside the output pane; the enlarged output viewer (lightbox) no longer shows spurious scrollbars when the image fits, supports clicking the left/right screen edges to switch images and mouse-wheel zoom; history is capped at the 100 most recent entries (oldest discarded from memory) with paginated loading (`?page=&perPage=`) and Prev/Next page controls.
 
 - **Generate/Editor header & pane UX**: unified the common header (brand + mode badge + mode switch link + Settings gear icon) across Editor and Generate; replaced Generate's Split/Inputs/Outputs selector with output-pane collapse / dock / maximize buttons; made the expanded diagnostics log resizable by dragging its top edge (persisted); removed `position: sticky` from the Parameters header and shrank it so it scrolls with the widgets.

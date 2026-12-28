@@ -1,5 +1,5 @@
 use super::*;
-use comfyc_graph::{ConstValue as C, CustomWidget, GraphVariant, Node, Param};
+use comfyc_graph::{ConstValue as C, CustomWidget, Node, Param};
 
 fn txt2img_graph() -> Graph {
     Graph {
@@ -51,7 +51,6 @@ fn txt2img_graph() -> Graph {
             step: None,
         }],
         outputs: vec!["txt2img/ksampler#0".into()],
-        variants: vec![],
         return_outputs: vec![],
     }
 }
@@ -88,7 +87,6 @@ fn wraps_list_const_with_value_key() {
         )],
         params: Vec::new(),
         outputs: vec!["n".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let prompt = to_prompt_json(&graph).expect("emit");
@@ -123,7 +121,6 @@ fn param_uses_declared_default() {
             step: None,
         }],
         outputs: vec!["n".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let prompt = to_prompt_json(&graph).expect("emit");
@@ -223,7 +220,6 @@ fn workflow_graph() -> Graph {
         ],
         params: Vec::new(),
         outputs: vec!["txt2img/save#0".into()],
-        variants: vec![],
         return_outputs: vec![],
     }
 }
@@ -330,7 +326,6 @@ fn workflow_subgraph_return_outputs_wrap_in_definitions() {
             step: None,
         }],
         outputs: vec!["g/ksampler#0".into()],
-        variants: vec![],
         return_outputs: vec![("g/ksampler#0".into(), 0)],
     };
     let embed = SourceEmbed {
@@ -424,7 +419,6 @@ fn workflow_autogrow_expanded_link_does_not_panic() {
         ],
         params: Vec::new(),
         outputs: vec!["g/save#0".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let workflow = to_workflow_json(&graph, &schema).expect("emit autogrow workflow");
@@ -445,7 +439,6 @@ fn workflow_rejects_unknown_class_and_input() {
         nodes: vec![Node::new("n", "NoSuchNode")],
         params: Vec::new(),
         outputs: vec!["n".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     assert!(matches!(
@@ -459,7 +452,6 @@ fn workflow_rejects_unknown_class_and_input() {
         ],
         params: Vec::new(),
         outputs: vec!["n".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     assert!(matches!(
@@ -469,7 +461,7 @@ fn workflow_rejects_unknown_class_and_input() {
 }
 
 #[test]
-fn recipe_records_param_paths_outputs_and_fingerprint() {
+fn descriptor_records_param_paths_outputs_and_fingerprint() {
     let schema = workflow_fixture_schema();
     let mut graph = txt2img_graph();
     // seed param を追加し KSampler.seed に差す (index 1)
@@ -533,7 +525,10 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
 
     let descriptor = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
     assert_eq!(descriptor["comfyc_version"], "0.1.0");
-    assert_eq!(descriptor["schema_fingerprint"].as_str().unwrap().len(), 7 + 64);
+    assert_eq!(
+        descriptor["schema_fingerprint"].as_str().unwrap().len(),
+        7 + 64
+    );
     assert_eq!(descriptor["meta"]["name"], "txt2img");
     assert!(descriptor.get("graph").is_none(), "descriptor has no graph");
 
@@ -578,7 +573,7 @@ fn recipe_records_param_paths_outputs_and_fingerprint() {
 }
 
 #[test]
-fn recipe_dynamic_enum_param_kind_follows_usage() {
+fn descriptor_dynamic_enum_param_kind_follows_usage() {
     // DynamicEnum param: enum widget 使用先では enum、STRING widget では str。
     let schema = workflow_fixture_schema();
     let mut graph = txt2img_graph();
@@ -622,8 +617,8 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
         },
     );
 
-    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
-    let params = recipe["params"].as_array().expect("params");
+    let descriptor = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
+    let params = descriptor["params"].as_array().expect("params");
     let by_name = |name: &str| {
         params
             .iter()
@@ -635,7 +630,7 @@ fn recipe_dynamic_enum_param_kind_follows_usage() {
 }
 
 #[test]
-fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
+fn descriptor_dynamiccombo_sub_param_gets_variant_condition() {
     // 親 param (DynamicEnum) で選択肢が決まるサブ入力 param には
     // `variant` 条件が付き、生成フォームが表示を切り替えられる。
     let schema = comfyc_schema::normalize_object_info(&json!({
@@ -699,11 +694,10 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
             },
         ],
         outputs: vec!["g/shader#0".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
-    let params = recipe["params"].as_array().expect("params");
+    let descriptor = to_descriptor(&graph, &schema, "g").expect("descriptor");
+    let params = descriptor["params"].as_array().expect("params");
     let by_name = |name: &str| {
         params
             .iter()
@@ -720,7 +714,7 @@ fn recipe_dynamiccombo_sub_param_gets_variant_condition() {
 }
 
 #[test]
-fn recipe_merges_widget_and_declared_ranges() {
+fn descriptor_merges_widget_and_declared_ranges() {
     let schema = workflow_fixture_schema();
     let mut graph = txt2img_graph();
     // steps: widget 1..=10000 × 宣言 5..=20000 → 5..=10000
@@ -773,8 +767,8 @@ fn recipe_merges_widget_and_declared_ranges() {
         },
     );
 
-    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
-    let params = recipe["params"].as_array().expect("params");
+    let descriptor = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
+    let params = descriptor["params"].as_array().expect("params");
     let steps = params
         .iter()
         .find(|p| p["name"] == "steps")
@@ -794,7 +788,7 @@ fn recipe_merges_widget_and_declared_ranges() {
 }
 
 #[test]
-fn recipe_param_step_hint_overrides_widget_step() {
+fn descriptor_param_step_hint_overrides_widget_step() {
     // issue #38: `@ui(step = ...)` が widget 側の step より優先される。
     let schema = workflow_fixture_schema();
     let mut graph = txt2img_graph();
@@ -824,8 +818,8 @@ fn recipe_param_step_hint_overrides_widget_step() {
             format: None,
         },
     );
-    let recipe = to_descriptor(&graph, &schema, "txt2img").expect("recipe");
-    let cfg = recipe["params"]
+    let descriptor = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
+    let cfg = descriptor["params"]
         .as_array()
         .expect("params")
         .iter()
@@ -972,7 +966,10 @@ fn graph_doc_comment_rules() {
 fn descriptor_without_source_has_no_source_meta() {
     let schema = workflow_fixture_schema();
     let descriptor = to_descriptor(&txt2img_graph(), &schema, "txt2img").expect("descriptor");
-    assert!(descriptor.get("source").is_none(), "descriptor: {descriptor}");
+    assert!(
+        descriptor.get("source").is_none(),
+        "descriptor: {descriptor}"
+    );
     assert!(descriptor["meta"].get("source_filename").is_none());
     assert_eq!(descriptor["meta"]["description"], "");
 }
@@ -988,13 +985,9 @@ fn extract_roundtrips_workflow() {
     assert_eq!(got["source_sha256"], source_sha256(SAMPLE_SOURCE));
 
     // recipe.json 経路は廃止 (issue #40)。descriptor にも source は同梱されない。
-    let descriptor = to_descriptor_with_source(
-        &txt2img_graph(),
-        &schema,
-        "txt2img",
-        Some(sample_embed()),
-    )
-    .expect("descriptor");
+    let descriptor =
+        to_descriptor_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
+            .expect("descriptor");
     assert!(extract_embedded_source(&descriptor).is_none());
 
     // prompt.json や通常 workflow には無い。
@@ -1092,7 +1085,7 @@ fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
 }
 
 #[test]
-fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
+fn descriptor_marks_checkbox_color_file_and_color_chart() {
     let schema = widget_fixture_schema();
     let graph = Graph {
         nodes: vec![
@@ -1171,11 +1164,10 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
             widget_param(5, "plain", "dynamicenum", Some(C::Str("a.png".into()))),
         ],
         outputs: vec!["g/enum".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let descriptor = to_descriptor(&graph, &schema, "g").expect("descriptor");
-    let prompt = to_prompt_json_with_schema(&graph, &schema).expect("prompt");
+    let prompt = to_prompt_json_with_schema(&graph, Some(&schema)).expect("prompt");
     let by_name = |n: &str| {
         descriptor["params"]
             .as_array()
@@ -1191,10 +1183,7 @@ fn recipe_descriptor_marks_checkbox_color_file_and_color_chart() {
     assert_eq!(preview["type"]["widget"], "checkbox");
     assert_eq!(preview["type"]["on"], "enable");
     assert_eq!(preview["type"]["off"], "disable");
-    assert_eq!(
-        prompt["g/enum"]["inputs"]["enable_preview"],
-        "disable"
-    );
+    assert_eq!(prompt["g/enum"]["inputs"]["enable_preview"], "disable");
     // BOOLEAN widget は checkbox のみで on/off は載らない
     let flag = by_name("flag");
     assert_eq!(flag["type"]["widget"], "checkbox");
@@ -1236,7 +1225,6 @@ fn prompt_with_schema_converts_bool_param_to_on_off_string() {
         )],
         params: vec![widget_param(0, "preview", "bool", Some(C::Bool(true)))],
         outputs: vec!["g/enum".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let with = to_prompt_json_with_schema(&graph, Some(&schema)).expect("prompt");
@@ -1271,7 +1259,6 @@ fn workflow_widgets_values_keep_bool_enum_and_color_forms() {
             widget_param(1, "bg", "str", Some(C::Str("#aabbcc".into()))),
         ],
         outputs: vec!["g/enum".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
     let workflow = to_workflow_json(&graph, &schema).expect("workflow");
@@ -1321,12 +1308,11 @@ fn explicit_widget_kind_overrides_inference() {
         ],
         params: vec![bg, count, pal],
         outputs: vec!["g/list".into()],
-        variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
+    let descriptor = to_descriptor(&graph, &schema, "g").expect("descriptor");
     let by_name = |n: &str| {
-        recipe["params"]
+        descriptor["params"]
             .as_array()
             .expect("params")
             .iter()
@@ -1344,7 +1330,7 @@ fn explicit_widget_kind_overrides_inference() {
 }
 
 #[test]
-fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
+fn descriptor_marks_custom_textarea_radio_and_tags() {
     // 10-custom-widgets.md §6/§7: 新種別は descriptor の widget として伝わり、
     // custom では plugin/options が足されるだけで kind は宣言型のまま。
     let schema = widget_fixture_schema();
@@ -1373,12 +1359,11 @@ fn recipe_descriptor_marks_custom_textarea_radio_and_tags() {
         nodes: vec![],
         params: vec![note, lines, sel, tags, curve],
         outputs: vec![],
-        variants: vec![],
         return_outputs: vec![],
     };
-    let recipe = to_descriptor(&graph, &schema, "g").expect("recipe");
+    let descriptor = to_descriptor(&graph, &schema, "g").expect("descriptor");
     let by_name = |n: &str| {
-        recipe["params"]
+        descriptor["params"]
             .as_array()
             .expect("params")
             .iter()

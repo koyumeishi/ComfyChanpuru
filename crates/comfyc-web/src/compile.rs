@@ -552,13 +552,13 @@ pub(crate) fn compile_project(
     };
     let descriptor = if want_descriptor {
         Some(
-            comfyc_emit::to_descriptor_with_source(
-                &graph,
-                schema,
-                &decl_name,
-                Some(embed.clone()),
-            )
-            .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?,
+            comfyc_emit::to_descriptor_with_source(&graph, schema, &decl_name, Some(embed.clone()))
+                .map_err(|e| {
+                    vec![emit_web_diag(
+                        format!("descriptor emit failed: {e}"),
+                        source,
+                    )]
+                })?,
         )
     } else {
         None
@@ -636,13 +636,13 @@ pub(crate) fn compile_source_single(
 
     let descriptor = if want_descriptor {
         Some(
-            comfyc_emit::to_descriptor_with_source(
-                &graph,
-                schema,
-                &decl_name,
-                Some(embed.clone()),
-            )
-            .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?,
+            comfyc_emit::to_descriptor_with_source(&graph, schema, &decl_name, Some(embed.clone()))
+                .map_err(|e| {
+                    vec![emit_web_diag(
+                        format!("descriptor emit failed: {e}"),
+                        source,
+                    )]
+                })?,
         )
     } else {
         None
@@ -664,18 +664,21 @@ pub(crate) fn compile_source_descriptor(
     ctx: &ProjectContext,
 ) -> Result<(String, Value), Vec<WebDiag>> {
     let ok = compile_source(source, schema, None, false, true, ctx)?;
-    let descriptor = ok
-        .descriptor
-        .ok_or_else(|| vec![emit_web_diag("descriptor emit produced nothing".into(), source)])?;
+    let descriptor = ok.descriptor.ok_or_else(|| {
+        vec![emit_web_diag(
+            "descriptor emit produced nothing".into(),
+            source,
+        )]
+    })?;
     Ok((ok.graph_name, descriptor))
 }
 
 /// `control: "randomize"` 相当の seed param (既定値なし、または `= random`)。
 pub(crate) fn is_randomize_seed(p: &comfyc_syntax::ast::Param) -> bool {
     matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
-        && p.default.as_ref().is_none_or(|e| {
-            matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random")
-        })
+        && p.default.as_ref().is_none_or(
+            |e| matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random"),
+        )
 }
 
 /// `.chanpuru` ソースを values で既定値置換して compile する (issue #40)。
@@ -695,7 +698,9 @@ pub(crate) fn compile_source_with_values(
     }
     let merged = if has_user_modules(&ast) {
         let dir = ctx.dir.clone().ok_or_else(|| {
-            vec![json!({"code": "CCP0204", "message": "module imports require a project directory"})]
+            vec![
+                json!({"code": "CCP0204", "message": "module imports require a project directory"}),
+            ]
         })?;
         let entry = virtual_entry_path(&dir, ctx, &ast);
         let project =
@@ -762,8 +767,9 @@ pub(crate) fn compile_source_with_values(
     let name = chosen.unwrap_or_else(|| "workflow".to_owned());
     let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
         .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
-    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &name)
-        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})])?;
+    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &name).map_err(|e| {
+        vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})]
+    })?;
     Ok((prompt, descriptor))
 }
 

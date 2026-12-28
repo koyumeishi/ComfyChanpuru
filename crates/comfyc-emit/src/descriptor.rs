@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// `pub graph <name>` 宣言の直前にある連続コメント行 (`//` / `///`) を
-/// ドキュメントとして集める (recipe の `meta.description` 用、03 §4)。
+/// ドキュメントとして集める (descriptor の `meta.description` 用、03 §4)。
 ///
 /// 宣言までの間にある属性行 (`@...`) は読み飛ばす。空行やコード行で
 /// 連続が途切れたらそこで打ち切る (宣言と無関係なコメントを拾わない)。
@@ -48,16 +48,12 @@ pub fn graph_doc_comment(text: &str, graph: &str) -> String {
     collected.join("\n").trim().to_owned()
 }
 
-/// descriptor (recipe.json の後継: graph を含まない form 定義) を生成する (設計書 13 §5)。
+/// descriptor (旧 recipe.json の後継: graph を含まない form 定義) を生成する (設計書 13 §5)。
 ///
 /// `params` + `outputs` + `meta` のみ。`json_path` / `variants` / `graph` /
 /// `source` は持たない。実行は常に `.chanpuru` を values で再 compile するため、
 /// グラフやパッチ先は不要である。
-pub fn to_descriptor(
-    graph: &Graph,
-    schema: &SchemaSet,
-    name: &str,
-) -> Result<Value, EmitError> {
+pub fn to_descriptor(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
     to_descriptor_with_source(graph, schema, name, None)
 }
 
@@ -69,8 +65,8 @@ pub fn to_descriptor_with_source(
     name: &str,
     source: Option<SourceEmbed<'_>>,
 ) -> Result<Value, EmitError> {
-    let params = recipe_params(graph, schema);
-    let outputs = recipe_outputs(graph, schema);
+    let params = descriptor_params(graph, schema);
+    let outputs = descriptor_outputs(graph, schema);
     let fingerprint = schema.fingerprint();
     let description = source
         .as_ref()
@@ -95,7 +91,7 @@ pub fn to_descriptor_with_source(
 ///
 /// 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
 /// `json_path` / `json_paths` / `toggle` は持たない: 実行は常に値つき再 compile のため。
-fn recipe_params(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
+fn descriptor_params(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
     let mut usage_records: HashMap<u32, Vec<(String, String)>> = HashMap::new();
     let mut param_specs: HashMap<u32, Vec<(&str, InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
@@ -105,7 +101,7 @@ fn recipe_params(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
                     .entry(*index)
                     .or_default()
                     .push((node.id.clone(), input_name.clone()));
-                if let Some(spec) = recipe_spec_for(schema, &node.class, input_name) {
+                if let Some(spec) = descriptor_spec_for(schema, &node.class, input_name) {
                     param_specs
                         .entry(*index)
                         .or_default()
@@ -143,9 +139,9 @@ fn recipe_params(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
         .collect()
 }
 
-/// recipe 用に入力仕様を解決する。ドット名 (`size_mode.width`、
+/// descriptor 用に入力仕様を解決する。ドット名 (`size_mode.width`、
 /// `loras.0.strength`) は DYNAMICCOMBO/DYNAMICGROUP のサブ仕様を返す。
-fn recipe_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
+fn descriptor_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
     let ns = schema.get(class)?;
     let direct = |name: &str| {
         ns.inputs_required
@@ -240,8 +236,8 @@ fn param_variant_condition(
     cond.map(|(param, values)| json!({"param": param, "values": values}))
 }
 
-/// recipe の `outputs` 配列を1グラフ分作る。
-fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
+/// descriptor の `outputs` 配列を1グラフ分作る。
+fn descriptor_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
     graph
         .outputs
         .iter()
@@ -269,7 +265,7 @@ fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
         .collect()
 }
 
-/// param の型記述子 (recipe の `type`)。
+/// param の型記述子 (descriptor の `type`)。
 ///
 /// enum widget へ刺さる場合は enum 記述子になる (宣言型によらない)。
 /// 数値型には使用先 widget の範囲と宣言型の絞り込みを交差させた
@@ -509,7 +505,7 @@ fn apply_explicit_widget(
         // ユーザー定義ウィジェット (10-custom-widgets.md §3/§7):
         // kind・範囲・on/off・format 等は宣言型からの写像のまま残し、
         // plugin/options だけを足す。値は宣言型のままなので prompt への
-        // 符号化 (apply_params) は従来通り kind で行われる。
+        // 符号化 (values 正規化) は従来通り kind で行われる。
         "custom" => {
             desc["widget"] = json!("custom");
             remove_media(desc);

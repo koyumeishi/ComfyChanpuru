@@ -12,7 +12,7 @@
 |---|---|---|
 | `*.prompt.json` | `POST /prompt` に投げる本体 | API 形式 |
 | `*.workflow.json` | 目視確認 / GUI に読み込ませる | UI 形式 |
-| `*.recipe.json` | 生成アプリ用 (グラフ + param schema) | 独自 |
+| descriptor (JSON) | 生成アプリ用 (graph を含まない params + outputs + meta。comfyc-web が応答で返し、コミットする成果物ではない) | 独自 (13 §5) |
 
 ---
 
@@ -184,115 +184,122 @@ base = graph 名 + "/" + 呼び出しの系列 (ネストしたブロックの�
   復元 (`comfyc extract`) はエントリと各モジュールを相対配置で書き戻す
   (パスは `..` / 絶対成分を採用せず、既存ファイルは `--force` 無しに上書きしない)。
 - 復元は `comfyc extract <workflow.json>`。探索優先順位は
-  recipe `source` → `extra.comfyc.source` → `properties.comfyc_source` 付き
+  `extra.comfyc.source` → `properties.comfyc_source` 付き
   `Note` → `pub graph` を含む `Note` が1件だけの場合 (GUI 保存で `extra` が
-  落ちたファイル向け)。
+  落ちたファイル向け)。issue #40 で recipe.json は廃止したため recipe の `source` 経路は無い。
 
 ---
 
-## 4. recipe.json (アプリ用)
+## 4. descriptor (アプリ用フォーム定義)
+
+> **issue #40 (設計書 13) で recipe.json は廃止した。** `graph`、`json_path` /
+> `json_paths`、`variants`、同梱 `source` は無い。実行は入力値で param 既定値を
+> 置換して `.chanpuru` を再 compile し、得た prompt を投入する。
+> descriptor は generate のフォーム生成に必要な射影で、graph を含まない。
 
 ```json
 {
   "comfyc_version": "0.1.0",
   "schema_fingerprint": "sha256:…",
-  "graph": { "/* API 形式と同じ */": "…" },
   "params": [
     {
       "index": 0,
       "name": "prompt",
-      "json_path": ["6", "inputs", "text"],
-      "json_paths": [["6", "inputs", "text"]],
       "type": {"kind": "str", "multiline": true},
       "default": ""
     },
     {
       "index": 1,
       "name": "seed",
-      "json_path": ["3", "inputs", "seed"],
-      "json_paths": [["3", "inputs", "seed"]],
       "type": {"kind": "seed"},
       "default": null,
       "control": "randomize"
+    },
+    {
+      "index": 2,
+      "name": "width",
+      "type": {"kind": "int", "min": 64, "max": 2048},
+      "default": 1024
     }
   ],
   "outputs": [
-    {"node": "txt2img/SaveImage#0", "kind": "image", "json_id": "9"}
+    {
+      "node": "txt2img/SaveImage#0",
+      "kind": "image",
+      "type": "IMAGE",
+      "json_id": "txt2img/SaveImage#0",
+      "sink": "save",
+      "persistent": true
+    }
   ],
-  "meta": {"name": "txt2img", "description": "…",
-           "source_format": "comfyc-source/1",
-           "source_filename": "txt2img.chanpuru",
-           "source_sha256": "sha256:…"},
-  "source": {"format": "comfyc-source/1", "…": "§3.3 と同形式 (text = .chanpuru 全文)"}
+  "meta": {
+    "name": "txt2img",
+    "description": "…",
+    "source_format": "comfyc-source/1",
+    "source_filename": "txt2img.chanpuru",
+    "source_sha256": "sha256:…"
+  }
 }
 ```
 
-- `json_path` は prompt ルートからの完全パス (`["<id>", "inputs", "<name>"]`)。
-  実行時は **JSON をパッチするだけ**でパラメータを反映できる (再コンパイル不要)。
-  複数箇所で使う param は `json_paths` に全パスを列挙する。
+- descriptor は**既定値 compile** (宣言既定値で決定的) から作る。
+  含むのは `params` + `outputs` + `meta` のみで、`graph`・`json_path`・
+  `variants`・ソース本文は含まない。
+- `values` は全経路 (generate フォーム / preset / history / 外部 API / CLI) で
+  共通の単一形式 `{"<paramName>": <value>}`。実行時はサーバが値を param 表へ
+  置換して `.chanpuru` を再 compile する。
+- `type` は [`08-generate-widgets.md`](08-generate-widgets.md) と
+  [`10-custom-widgets.md`](10-custom-widgets.md) の widget 記述子をそのまま
+  継承する: `widget` (`checkbox` / `color` / `file` / `select` / `slider` /
+  `number` / `text` / `seed` / `list`)、`on`/`off` (bool-enum)、`media`、
+  `element_widget`、plugin フィールド、数値範囲・step。
+- 既定値の無い seed param には `control: "randomize"` が付き、サーバが
+  seed を採番して値として渡す。
+- DYNAMICCOMBO / DYNAMICGROUP のサブ入力としてのみ使われる param には、
+  `variant: {"param": "<親 param>", "values": [...]}` の表示条件が付くことがある
+  (親の選択肢に応じてフォームの表示を切り替える)。廃止した bool トグルの
+  `variants` とは無関係。
 - `meta.description` は `pub graph` 宣言の直前にある連続コメント行 (`//` / `///`、
-  属性行は読み飛ばす) を集めたもの。同梱ソースが無い場合は空文字列になる。
-- 列挙型 widget に刺さる param の `type` は `{"kind": "enum", "options": [...]}` になる。
-- `type` には generate のコントロール指定 `widget`（`checkbox` / `color` /
-  `file` / `select` / `slider` / `number` / `text` / `seed` / `list`）と、
-  `on`/`off`（bool-enum）、`media`（file）、`element_widget`（list 要素）を
-  additive に載せる。UI はこれを優先し、旧 recipe では名前・拡張子の
-  heuristic にフォールバックする。詳細は
-  [`08-generate-widgets.md`](08-generate-widgets.md)。
-- パラメータがエッジ (リンク) に刺さる場合は `json_path` が
-  `["<id>", "inputs", "<name>", 0]` の形になり、PrimitiveNode の値を書き換える。
-- bool トグル (`if` 条件に使われた既定値つき bool param) がある場合に限り、
-  最上位へ `variants` を additive に載せる。各要素は
-  `{when: {param名: bool, ...}, graph, params, outputs}` で、`when` はその
-  バリアントが選ばれるトグル値の全組み合わせ、`graph` / `params` / `outputs` は
-  そのバリアント用の prompt / param 一覧 / 出力一覧。
-  トップレベルの `graph` / `params` / `outputs` は宣言既定値の組み合わせに対応し
-  (コンパイルは決定的)、トグル param 自体には `"toggle": true` が付く。
-  `apply_params` は現在のトグル値 (値が無ければ param 既定値) に一致する
-  バリアントを選んでパッチする。バリアントが無ければこのキーは出ない。
-- コンパイル前ソース (`comfyc compile --recipe` の既定動作でも同梱) は
-  `graph` には入れず、最上位の `source` と `meta.source_*` に入る (§3.3)。
-  実行は `apply_params` が `graph` だけをパッチするため影響しない。
-  `comfyc extract <recipe.json>` で `.chanpuru` に戻せる。
-  省略は `--no-embed-source`。なお recipe も厳格 JSON とする
-  (コメントを入れる JSONC 化は、生成画面の `JSON.parse` や
-  `serde_json` の消費側・汎用 JSON ツールとの互換を壊すため行わない)。
+  属性行は読み飛ばす) を集めたもの。ソースメタが無い場合は空文字列になる。
+  `meta.source_*` はファイル名とハッシュのみで、ソース本文は同梱しない。
+- `schema_fingerprint` は情報用 (実行ごとに現行スキーマで再検証するため)。
+- 実行後の実際の出力 (構造 param により件数が変わり得る) はその回の compile
+  結果から得る (descriptor の既定値スナップショットではない)。
 
-### 4.1 Recipe ツリー (ディレクトリ階層による管理)
+### 4.1 Recipe ツリーと同梱 preset
 
-recipe 単体は §4 の JSON ファイルだが、generate の運用単位としては
-「動画用」「あのモデル用」「i2i 用」のようなモデル・用途ごとの階層フォルダに
-`.chanpuru` 群を置いてツリーで管理する。中身は規約で決める
-(manifest ファイルは不要):
+recipe は `.chanpuru` ファイルであり、「動画用」「あのモデル用」「i2i 用」の
+ようなモデル・用途ごとの階層フォルダで管理する (manifest ファイルは不要):
 
 ```text
 <recipe-root>/<カテゴリ階層...>/
   README.md                  # この置き場の説明 (先頭段落がツリーの要約になる)
   <stem>.chanpuru            # Recipe の正本 (直下の各 *.chanpuru が1 Recipe)
-  <stem>.recipe.json         # コンパイル生成物 (配布用。サーバは .chanpuru から都度コンパイル)
-  examples/
-    <stem>-<label>.<ext>          # 生成画像などの出力例
-    <stem>-<label>.values.json    # その入力値 (preset と同じ形式)
+  presets/
+    <stem>-<label>.values.json    # 同梱 preset の入力値 (全経路共通の values 形式)
+    <stem>-<label>.<ext>          # preset のプレビュー媒体 (任意)
 ```
 
 - 探索ルートは `comfyc-web --recipe-dir` (繰り返し可) / `$COMFYC_RECIPE_DIR`、
   既定は `./recipes`。配下を再帰走査し、`*.chanpuru` を直下に持つディレクトリが
-  Recipe の置き場になる (階層の深さは8まで、`examples` と隠しディレクトリは辿らない)。
+  Recipe の置き場になる (階層の深さは8まで、`presets` と隠しディレクトリは辿らない)。
   Recipe の id はルートからの相対パスと stem をつないだもの (例: `image/sdxl/txt2img`)。
-  画面では左サイドバーの折りたたみ式ツリーとして表示し、保存済みライブラリも
-  同サイドバーから参照する
-- Web サーバが `GET /api/generate/recipes` で発見・コンパイルし、
-  `GET /api/generate/recipes/<id>` で Recipe 本体、
-  `GET /api/generate/recipes/<id>/examples/<file>` で生成例を配信する。
+  画面では左サイドバーの折りたたみ式ツリーとして表示し、ユーザー preset も
+  同サイドバーから参照する。
+- Web サーバは `GET /api/generate/recipes` で発見・概要 (`presets` を含む) を返し、
+  `GET /api/generate/recipes/<id>` で descriptor (`id` / `name` / `stem` 付き)、
+  `GET /api/generate/recipes/<id>/presets/<file>` でプレビュー媒体を配信する。
+  preset の values は発見応答に含め、ピッカーから適用できる。
   コンパイルできないエントリは一覧に `error` つきで残し、一覧全体は落とさない。
-  サーバ側ストアへの保存 (ライブラリ) は別系統で `/api/generate/library` が担う
-- 生成例は `<stem>-<label>` ベース名で Recipe に紐づく。画像なしの
-  `.values.json` だけのエントリは名前つきプリセットとして扱う
+- ユーザー preset は `/api/generate/presets` の CRUD (`GET` / `POST` /
+  `GET /<id>` / `DELETE /<id>`) で管理する (旧 library API は廃止)。
+  history は `{target, values, outputs}` を記録し、復元は source + values の再 compile。
+- 同梱 preset は `<stem>-<label>` ベース名で Recipe に紐づく。
+  画像なしの `.values.json` だけのエントリも名前つき preset として扱う。
 - モジュール参照 (`use`) は置き場ディレクトリ内と `--lib-path` から解決する
-  (複数ファイルプロジェクト §11 と同じ規則)
-- Recipe は都度コンパイルが正本なので、同梱の `<stem>.recipe.json` と
-  差分が出ても `.chanpuru` が勝つ。単体配布したい場合は `.recipe.json` 1ファイルを
-  そのまま generate へ渡せる (§4 の形式は単体で完結する)
+  (複数ファイルプロジェクト §11 と同じ規則)。
+- recipe の永続化は `.chanpuru` のみ。コミットする `*.recipe.json` 成果物は無く、
+  単体配布も `.chanpuru` をそのまま使う。
 
 ---
 

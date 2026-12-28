@@ -467,16 +467,16 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     );
     for needle in [
         "compileSourceDescriptor", // handoff / preset source の descriptor 取得
-        "recipeSidebar",    // 左サイドバー (折りたたみ式)
-        "sidebarToggle",    // サイドバー開閉ボタン
-        "topbarLeft",       // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
-        "savedList",        // 保存済みライブラリ一覧 (サイドバー内)
-        "flashCopyButton",  // コピー成否のボタン表示
-        "paramChooser",     // 画像投入先の選択ダイアログ
-        "chooseFileParam",  // 複数候補時の投入先選択
-        "recipeTree",       // Recipe ツリー (階層表示)
+        "recipeSidebar",           // 左サイドバー (折りたたみ式)
+        "sidebarToggle",           // サイドバー開閉ボタン
+        "topbarLeft", // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
+        "savedList",  // 保存済みライブラリ一覧 (サイドバー内)
+        "flashCopyButton", // コピー成否のボタン表示
+        "paramChooser", // 画像投入先の選択ダイアログ
+        "chooseFileParam", // 複数候補時の投入先選択
+        "recipeTree", // Recipe ツリー (階層表示)
         "renderRecipeTree", // ツリー描画
-        "recipeExamples",   // 生成例ストリップ
+        "recipeExamples", // 生成例ストリップ
         "/api/generate/recipes",
         "saveRecipeBtn",            // ライブラリへ保存
         "historySearch",            // 履歴の絞り込み
@@ -519,7 +519,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/upload-image",
         "/api/generate/use-as-input", // file param の「Use latest output」は残す
         "/api/generate/combo-options",
-        "refreshComboOptions",
         "presetSelect",
         // sidebar の recipe 一覧 / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
@@ -563,8 +562,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "sweepParamBool",
         "batchSweepBoolRow",
         "sweepBool",
-        "isToggleParam",
-        "hasAnyPaths",
         "compile-per-run",
         "/api/generate/run",
         "compileAndWait",
@@ -644,7 +641,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
 
     // issue #40: `/api/patch` は廃止 (常に値つき再 compile)。
     let resp = app.post_json("/api/patch", r#"{"recipe":{},"values":{}}"#);
-    assert_eq!(status_code(&resp), Some(404), "patch endpoint must be gone: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "patch endpoint must be gone: {resp}"
+    );
 
     app.stop();
 }
@@ -1790,7 +1791,10 @@ fn app_generate_presets_and_handoff() {
         b.contains("\"name\":\"my txt2img\""),
         "saved name listed: {b}"
     );
-    assert!(b.contains("\"target\":\"image-basic/txt2img\""), "target: {b}");
+    assert!(
+        b.contains("\"target\":\"image-basic/txt2img\""),
+        "target: {b}"
+    );
 
     // 個別取得で values が返る
     let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
@@ -1814,7 +1818,11 @@ fn app_generate_presets_and_handoff() {
 
     // target が無いのは 400
     let resp = app.post_json("/api/generate/presets", r#"{"values":{}}"#);
-    assert_eq!(status_code(&resp), Some(400), "missing target must be 400: {resp}");
+    assert_eq!(
+        status_code(&resp),
+        Some(400),
+        "missing target must be 400: {resp}"
+    );
 
     // editor → generate handoff: {source, graph, server} → 1回だけ取得 → 再取得は 404
     let body = serde_json::json!({
@@ -1951,8 +1959,14 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img");
     assert_eq!(status_code(&resp), Some(200), "recipe get: {resp}");
     let body = json_body(&resp);
-    assert!(!body.contains("\"graph\""), "descriptor must not carry graph: {body}");
-    assert!(!body.contains("\"variants\""), "descriptor must not carry variants: {body}");
+    assert!(
+        !body.contains("\"graph\""),
+        "descriptor must not carry graph: {body}"
+    );
+    assert!(
+        !body.contains("\"variants\""),
+        "descriptor must not carry variants: {body}"
+    );
     assert!(body.contains("\"params\""), "descriptor params: {body}");
     assert!(body.contains("テスト用グラフ"), "meta description: {body}");
     assert!(
@@ -2065,7 +2079,10 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     );
     // store v2: prompt / recipe スナップショットは持たず target + values を記録する
     assert!(entry.get("prompt").is_none(), "list omits prompt: {entry}");
-    assert!(entry.get("recipe").is_none(), "list omits recipe body: {entry}");
+    assert!(
+        entry.get("recipe").is_none(),
+        "list omits recipe body: {entry}"
+    );
 
     // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
     let view = app.get(view_url);
@@ -2618,7 +2635,8 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     assert_eq!(checked["hasProject"], true, "{checked}");
 
     // compile: ライブラリのノードが入り、依存モジュールが同梱される。
-    let body = serde_json::json!({ "source": entry, "workflow": true, "descriptor": true }).to_string();
+    let body =
+        serde_json::json!({ "source": entry, "workflow": true, "descriptor": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
     assert_eq!(
         status_code(&resp),
@@ -3475,7 +3493,14 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
     assert!(body["jobId"].is_string(), "{body}");
     let prompt = &body["prompt"];
-    assert!(!prompt.as_object().unwrap().keys().any(|k| k.contains("LatentUpscaleBy")), "{prompt}");
+    assert!(
+        !prompt
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| k.contains("LatentUpscaleBy")),
+        "{prompt}"
+    );
     let latent = prompt
         .as_object()
         .unwrap()
@@ -3505,7 +3530,14 @@ pub graph toggle(width: int<64..=2048> = 512, hires: bool = false) -> Image {
     assert_eq!(status_code(&resp), Some(202), "{resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
     let prompt = &body["prompt"];
-    assert!(prompt.as_object().unwrap().keys().any(|k| k.contains("LatentUpscaleBy")), "{prompt}");
+    assert!(
+        prompt
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| k.contains("LatentUpscaleBy")),
+        "{prompt}"
+    );
     let latent = prompt
         .as_object()
         .unwrap()

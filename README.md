@@ -31,8 +31,8 @@ The source is [examples/classical_upscale.chanpuru](examples/classical_upscale.c
 
 - **Manage workflows as code** — keep workflows in reviewable `.chanpuru` text, get small diffs, and catch wiring/type mistakes before running.
 - **Remove copy-paste with reusable logic** — `fn` helpers, compile-time `for` / `if`, and multi-file shared libraries.
-- **Edit and run in the browser** — the `comfyc-web` editor offers live diagnostics, completion, compile, and execution on ComfyUI; `/generate` turns recipes into parameter forms.
-- **Generate from a reusable form** — expose `pub graph` parameters as a recipe to get sliders, image upload, batch/sweep runs, and a history gallery.
+- **Edit and run in the browser** — the `comfyc-web` editor offers live diagnostics, completion, compile, and execution on ComfyUI; `/generate` turns `.chanpuru` recipes into parameter forms (descriptor-based, recompiled per run).
+- **Generate from a reusable form** — expose `pub graph` parameters to get sliders, image upload, presets, batch/sweep runs, and a history gallery.
 - **Automate and integrate** — the `comfyc` CLI covers check / compile / run / fmt for scripts and CI, and `comfyc-lsp` provides editor integration.
 
 ## Try it locally

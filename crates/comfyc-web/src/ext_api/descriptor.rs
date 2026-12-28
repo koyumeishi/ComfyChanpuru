@@ -17,7 +17,13 @@ pub(super) fn project_outputs(descriptor: &Value) -> Vec<Value> {
                 .unwrap_or("")
                 .to_owned();
             let (sink, persistent) = if let Some(sink) = entry.get("sink").and_then(Value::as_str) {
-                (sink.to_owned(), entry.get("persistent").and_then(Value::as_bool).unwrap_or(false))
+                (
+                    sink.to_owned(),
+                    entry
+                        .get("persistent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                )
             } else if node.contains("Preview") {
                 ("preview".to_owned(), false)
             } else if node.contains("Save") {

@@ -2,29 +2,30 @@
 
 > **v2.0 以降、言語側の明示指定は `widget.*` 型ではなく `@ui(...)` ヒント +
 > プリミティブ型 `color` である (規範: [`reference/language.md`](../../reference/language.md) §7)。
-> 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor (recipe) の
-> 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である。
+> 本書 §6 の型コンストラクタ記法と `.get()` は廃止された。descriptor の
+> 形式は不変であり、§1〜§5 の descriptor 仕様は現行のまま有効である
+> (issue #40 で recipe.json は廃止し、descriptor がその後継)。
 > 固定種別に無いユーザー定義ウィジェット (`@ui(custom, ...)`) は
 > [`10-custom-widgets.md`](10-custom-widgets.md) を参照。**
 >
 > ステータス: 実装済み（明示 widget 型による決定的指定 + generate の
 > checkbox / list / image / color / color chart 対応。推定は撤去済み）。
-> 前提資料: [`03-json-format.md`](03-json-format.md) §4 (recipe)、
+> 前提資料: [`03-json-format.md`](03-json-format.md) §4 (descriptor)、
 > [`02-architecture.md`](02-architecture.md) §7.2 (param が UI 生成の唯一の情報源)。
 
 ---
 
 ## 1. 背景と課題
 
-`/generate` ページは recipe の `params` からフォームを自動生成する。従来は
+`/generate` ページは descriptor の `params` からフォームを自動生成する。従来は
 `type.kind`（str / int / enum / …）から JS がウィジェットを推定し、色・画像に
 ついては**パラメータ名・既定値・使用先入力名の heuristic**（色は名前や既定値の
 パース、画像は拡張子・クラス名・入力名）に頼っていた。問題点:
 
 1. **推定が名前依存** — `bg: str = "#000000"`（使用先は COLOR widget）のような
    本来色であるはずの欄が、名前が `color` を含まないと色 UI にならない。
-2. **checkbox / list の prompt 形状が壊れる** — recipe の `graph` 既定値は
-   正しくても、`apply_params` が素の値を patch すると:
+2. **checkbox / list の prompt 形状が壊れる** — compile 済みの既定値は
+   正しくても、変換せずに素の入力値を patch すると:
    - list: ComfyUI API では素の配列は「リンク `[id, slot]`」を意味するため、
      リテラル list は `{"__value__": [...]}` ラップが必須（03 §2.2-7）。
      JS が集めた配列をそのまま patch すると実行時検証で落ちる。
@@ -41,7 +42,7 @@
 
 名前・既定値・使用先クラス名などからの推定は撤去した。コントロール種別は
 (a) 明示 widget 型（§6）が最優先、(b) 無ければ宣言型（kind）からの写像だけで
-決まる。recipe param の `type` 記述子はそれをそのまま伝える:
+決まる。descriptor param の `type` はそれをそのまま伝える:
 
 | フィールド | 意味 |
 |---|---|
@@ -91,13 +92,14 @@ JS は descriptor の `widget` / `media` / `element_widget` だけを見て表�
 prompt への変換責任:
 
 - **コンパイル時** (`comfyc-emit`): schema を持つ emit 経路
-  （`to_prompt_json_with_schema` / recipe 生成）が、使用先 widget の
-  `bool_map` を見て param 既定値を on/off 文字列へ変換する。list は従来通り
-  `__value__` で包む。
-- **generate 実行時** (`comfyc-client::apply_params`): descriptor の
-  `on`/`off` があれば bool 値を文字列へ変換し、`kind:"list"` の配列値は
-  `{"__value__": [...]}` で包み（既に包まれていれば二重に包まない）、
-  `kind:"color"` の値は descriptor の `format` へ変換する。
+  （`to_prompt_json_with_schema`）が、使用先 widget の `bool_map` を見て
+  param 値（既定値または置換後の入力値）を on/off 文字列へ変換する。
+  list は従来通り `__value__` で包む。issue #40 で毎回入力値つき再 compile に
+  なったため、既定値 compile と実行の両方をこの経路が担う。
+- **values 正規化** (`comfyc-graph::lower::parse_param_values` と Web 実行経路):
+  入力値は宣言型・範囲で検証され、color は正規化 hex、list は要素列へ変換され、
+  seed の `control:"randomize"` はサーバが採番する。変換は上の compile 経路が
+  descriptor に従って行う (JSON patch は無い)。
 
 ## 4. workflow.json 互換性の問題点と対策
 
@@ -188,7 +190,7 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
   （`Param.format`）に記録する。同一パラメータを異なる形式で使う場合は
   CCP0317（曖昧な宣言を許さない）。
 - generate の色ピッカーは正規化済み hex を編集するだけであり、変換は
-  emit（recipe 既定値）と `apply_params`（実行時値）が descriptor の
+  emit（既定値 compile と値つき compile の両方）が descriptor の
   `format` に従って行う（宣言由来の決定的変換）。
 - workflow.json の `widgets_values` にはフロントエンドの COLOR widget が
   期待する正規化済み hex を出す（`.to_str` の形式は prompt 専用）。
@@ -200,6 +202,7 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
 | `comfyc-graph` | 色のパース/整形、明示 widget 型の lowering（`.get()` / `.to_str()`） |
 | `comfyc-typeck` | `Ty::Widget` / `Ty::Color`、CCP0317 検証、`.to_str()` の型検査 |
 | `comfyc-emit` | descriptor の `widget` / `on` / `off` / `media` / `element_widget` / `format`、schema 付き prompt emit |
-| `comfyc-client` | `apply_params` の on/off 変換・`__value__` ラップ・color 形式変換 |
+| `comfyc-client` | HTTP/WS クライアントのみ (issue #40 で JSON patch を撤去) |
+| `comfyc-graph` | values のパース・検証 (`parse_param_values`)、既定値置換 (`lower_file_with_values`) |
 | `comfyc-web` (`generate.html`) | descriptor 通りの表示、color chart スウォッチ、list bool checkbox、bool ラベル、色ピッカー |
 | `comfyc-cli` / `comfyc-web` (`main.rs`) | schema 付き prompt emit の利用 |

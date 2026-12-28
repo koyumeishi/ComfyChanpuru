@@ -287,7 +287,12 @@ fn const_as_f64(v: &ConstValue) -> Option<f64> {
     }
 }
 
-fn in_range(v: &ConstValue, min: Option<&ConstValue>, max: Option<&ConstValue>, excl: bool) -> bool {
+fn in_range(
+    v: &ConstValue,
+    min: Option<&ConstValue>,
+    max: Option<&ConstValue>,
+    excl: bool,
+) -> bool {
     let Some(x) = const_as_f64(v) else {
         return true;
     };

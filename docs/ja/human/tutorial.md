@@ -57,14 +57,15 @@ cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema do
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
-  --schema docs/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow
 cargo run -p comfyc-cli -- run examples/classical_upscale.chanpuru --server http://127.0.0.1:8188
 ```
 
 ## 2. パラメータを穴にする
 
 `graph` の引数は「後から差し替えられる穴」です。既定値を持つ引数は
-`recipe.json` の `params` として記録され、生成アプリがフォームを自動生成します。
+descriptor の `params` として公開され、生成アプリがフォームを自動生成します
+(実行のたびに値を置換して `.chanpuru` を再 compile します)。
 
 ```chanpuru
 use comfy.nodes as n;
@@ -301,7 +302,7 @@ pub graph g(
 
 ```powershell
 cargo run -p comfyc-cli -- fmt examples/txt2img.chanpuru
-cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/fixtures/object_info.json --recipe --debug-map
+cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/fixtures/object_info.json --debug-map
 ```
 
 - `comfyc fmt` は決定的に整形します (文末の `;`、引数の折り返し、コメント保持)。
@@ -358,7 +359,7 @@ pub graph app(factor: float = 2.0) -> Image {
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
-  --schema docs/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow
 ```
 
 - 呼び出しは修飾形のみです (`ops.scale_by(...)`、引数は名前付き)。
@@ -372,7 +373,7 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   [examples/shared_lib/](../../../examples/shared_lib/) を参照してください。
 - ライブラリ内の `pub graph` は、エントリからヘルパとして呼ぶことも、
   そのファイルを `--graph <name>` で直接コンパイルすることもできます。
-- `--workflow` / `--recipe` には依存モジュールも同梱され、
+- `--workflow` には依存モジュールも同梱され、
   `comfyc extract` でファイルツリーごと復元できます。
 - Web エディタでもプロジェクトディレクトリを決めればモジュールを読めます
   (Editor の **Project** 入力にサーバ上のディレクトリパスを書くか、起動時に

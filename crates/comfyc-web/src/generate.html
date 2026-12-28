@@ -248,10 +248,10 @@ __COMFYC_CSS__
               <li><b>Sweep numeric</b><span data-i18n="batchHelpSweepNumeric"> — replaces only the selected numeric param and runs once per value. Values can be listed explicitly (comma-separated) or taken from a From→To range divided into Steps.</span></li>
               <li><b>Sweep enum</b><span data-i18n="batchHelpSweepEnum"> — runs once per option of the selected enum param (handy for comparing checkpoints, etc.).</span></li>
               <li><b>Sweep string/file</b><span data-i18n="batchHelpSweepList"> — replaces the selected string/file param with each listed value (one per line) and runs once per value (e.g. enumerating image file names).</span></li>
-              <li><b>Sweep bool</b><span data-i18n="batchHelpSweepBool"> — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.</span></li>
+              <li><b>Sweep bool</b><span data-i18n="batchHelpSweepBool"> — runs the selected bool param once with ON and once with OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.</span></li>
               <li><b>Auto-generate</b><span data-i18n="batchHelpAuto"> — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.</span></li>
             </ul>
-            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.</p>
+            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool params, …) use the current form values for every run in the batch (bool params also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.</p>
           </div>
         </div>
       </details>

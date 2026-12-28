@@ -70,7 +70,7 @@ crates/
   comfyc-hir/         AST -> HIR (name resolution)
   comfyc-typeck/      type checking + constant evaluation + diagnostics
   comfyc-graph/       HIR -> GraphIR (node emission, DCE, topological sorting, ID assignment)
-  comfyc-emit/        GraphIR -> prompt.json / workflow.json / recipe.json
+  comfyc-emit/        GraphIR -> prompt.json / workflow.json / descriptor
   comfyc-fmt/         formatter
   comfyc-cli/         `comfyc` binary
   comfyc-lsp/         LSP server binary

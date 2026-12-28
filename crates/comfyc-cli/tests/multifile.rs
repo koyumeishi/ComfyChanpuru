@@ -441,7 +441,10 @@ pub graph derived_const(prompt: str = derived_prompt, factor: float = derived_fa
     );
 
     let (imported_prompt, imported_factor) = compile_graph("imported_const");
-    assert_eq!(imported_prompt, serde_json::json!("masterpiece, best quality"));
+    assert_eq!(
+        imported_prompt,
+        serde_json::json!("masterpiece, best quality")
+    );
     assert_eq!(imported_factor, serde_json::json!(1.5));
 
     let (derived_prompt, derived_factor) = compile_graph("derived_const");

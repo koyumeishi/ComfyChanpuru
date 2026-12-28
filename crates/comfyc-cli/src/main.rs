@@ -593,18 +593,18 @@ fn collect_shifted_diags_json(
 /// プロジェクト読み込み → 型検査 → lowering の結果一式。
 struct BuiltGraph {
     graph: comfyc_graph::Graph,
-    /// 選択した graph 宣言の元の名前 (recipe meta 用)。
+    /// 選択した graph 宣言の元の名前 (descriptor / 履歴 meta 用)。
     decl_name: String,
     /// debug-map 用のソース呼び出し列。
     bindings: Vec<SourceCall>,
-    /// エントリファイルの全文 (workflow/recipe 同梱用)。
+    /// エントリファイルの全文 (workflow 同梱用)。
     source_text: String,
     /// 依存モジュール (エントリからの相対パス, 全文) の列 (同梱用)。
     modules: Vec<(String, String)>,
 }
 
 /// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名、ソース全文を返す。
-/// ソース全文は workflow/recipe への同梱 (`SourceEmbed`) 用。
+/// ソース全文は workflow への同梱 (`SourceEmbed`) 用。
 /// 診断は描画済みで、エラー時は終了コードを Err で返す。
 type SourceCall = (String, Option<String>);
 
@@ -711,11 +711,14 @@ fn build_graph_with_values(
                 let randomize = matches!(
                     &p.ty.kind,
                     comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed")
-                ) && p.default.as_ref().is_none_or(|e| {
-                    matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random")
-                });
+                ) && p.default.as_ref().is_none_or(
+                    |e| matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random"),
+                );
                 if !vals.contains_key(&p.name) && randomize {
-                    vals.insert(p.name.clone(), serde_json::json!(comfyc_client::random_seed()));
+                    vals.insert(
+                        p.name.clone(),
+                        serde_json::json!(comfyc_client::random_seed()),
+                    );
                 }
             }
             vals
@@ -1202,10 +1205,7 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "workflow".to_owned());
-                    let stem = stem
-                        .strip_suffix(".workflow")
-                        .or_else(|| stem.strip_suffix(".recipe"))
-                        .unwrap_or(&stem);
+                    let stem = stem.strip_suffix(".workflow").unwrap_or(&stem);
                     format!("{stem}.chanpuru")
                 });
             match file.parent().filter(|p| !p.as_os_str().is_empty()) {

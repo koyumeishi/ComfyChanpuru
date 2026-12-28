@@ -20,7 +20,7 @@ ComfyChanpuru には 3 つの使い方があります。
 |---|---|---|
 | CLI（`comfyc`） | `.chanpuru` を検査・コンパイル・実行するコマンドライン | スクリプト化、CI、既存ファイルの一括処理 |
 | Web エディタ（`comfyc-web` の `/`） | ブラウザで編集し、その場で型検査とコンパイル結果を確認する | 書きながらエラーを見て直す学習・試作 |
-| Generate（`comfyc-web` の `/generate`） | recipe のパラメータから自動生成されるフォームで画像生成する | プロンプトや seed を変えて繰り返し生成する |
+| Generate（`comfyc-web` の `/generate`） | `.chanpuru` の descriptor から自動生成されるフォームで画像生成する | プロンプトや seed を変えて繰り返し生成する |
 
 処理の流れは一貫して次の 1 本です。
 
@@ -28,7 +28,7 @@ ComfyChanpuru には 3 つの使い方があります。
 .chanpuru ソース
   └─ check（型検査・診断）→ compile ─┬─ *.prompt.json   （ComfyUI API 形式。そのまま POST /prompt できる）
                                       ├─ *.workflow.json （ComfyUI GUI で開ける形式）
-                                      └─ *.recipe.json   （Generate ページのフォーム定義）
+                                      └─ descriptor     （Generate ページのフォーム定義。実行ごとに再 compile）
   └─ run（コンパイルして ComfyUI サーバで実行し、出力をダウンロード）
 ```
 
@@ -130,7 +130,7 @@ cargo run -p comfyc-cli -- check examples\classical_upscale.chanpuru --schema do
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples\classical_upscale.chanpuru `
-  --schema docs\research\fixtures\object_info.json --workflow --recipe
+  --schema docs\research\fixtures\object_info.json --workflow
 ```
 
 出力はソースと同じディレクトリに作られます（`--out-dir` で変更可）。
@@ -139,7 +139,7 @@ cargo run -p comfyc-cli -- compile examples\classical_upscale.chanpuru `
 |---|---|
 | `*.prompt.json` | ComfyUI API 形式。`POST /prompt` にそのまま投げられます |
 | `*.workflow.json` | ComfyUI GUI で開ける UI 形式（`--workflow` 時） |
-| `*.recipe.json` | Generate ページ用（グラフ＋パラメータ定義、`--recipe` 時） |
+| (descriptor) | Generate ページ用: 既定値 compile から `GET /api/generate/recipes/<id>` が返す。ファイルは書かない (issue #40) |
 
 `prompt.json` の中身はノードの連なりだけです。ノード id は
 `<graph名>/<Class>#<番号>` の形で決定的に生成され、リンクは
@@ -165,8 +165,8 @@ cargo run -p comfyc-cli -- compile examples\classical_upscale.chanpuru `
 }
 ```
 
-`--workflow` / `--recipe` 時は既定で、コンパイル元の `.chanpuru` ソースが
-生成物に同梱されます（次節）。省く場合は `--no-embed-source` を付けます。
+`--workflow` 時は既定で、コンパイル元の `.chanpuru` ソースが
+workflow 生成物に同梱されます（次節）。省く場合は `--no-embed-source` を付けます。
 
 ### 3.3 ComfyUI で実行する
 
@@ -203,13 +203,12 @@ ComfyUI 側の画面にも通常どおり履歴として残ります。*
 
 ### 3.4 ソースを同梱物から取り出す
 
-`--workflow` / `--recipe` の生成物には `.chanpuru` 全文と
+`--workflow` の生成物には `.chanpuru` 全文と
 メタ情報（ファイル名・graph 名・スキーマ fingerprint・全文の sha256）が同梱されます
-（`prompt.json` には入りません）。配布した生成物からソースを復元できます。
+（`prompt.json` には入りません）。配布した workflow からソースを復元できます。
 
 ```powershell
 cargo run -p comfyc-cli -- extract examples\classical_upscale.workflow.json
-cargo run -p comfyc-cli -- extract examples\classical_upscale.recipe.json --out restored.chanpuru
 ```
 
 出力先は `--out`、無ければ同梱メタのファイル名です。既存ファイルは
@@ -248,8 +247,9 @@ cargo run -p comfyc-web -- --schema docs\research\fixtures\object_info.json
 
 ![Web エディタの Artifacts パネル](../../assets/user-guide/web-editor-build.png)
 
-*図 4: Build 後のエディタ。左下の Artifacts に `recipe.json` / `prompt.json` /
-`workflow.json` が並び、選択中の生成物がプレビューされます（Copy / Download 可）。*
+*図 4: Build 後のエディタ。左下の Artifacts に `prompt.json` /
+`workflow.json` が並び、選択中の生成物がプレビューされます（Copy / Download 可）。
+(issue #40 で recipe JSON タブは削除し、Generate は descriptor からフォームを作ります。)*
 
 画面の主な要素は次のとおりです（図 1・4 と対応します）。
 
@@ -260,8 +260,8 @@ cargo run -p comfyc-web -- --schema docs\research\fixtures\object_info.json
   （Category / Provider / Flat）する Node Library です。選択すると入出力の詳細が
   表示され、「Insert call」でカーソル位置に `n.<Class>(` を挿入できます
 - **上部ボタン** … Format（整形）、Check（型検査）、Run（コンパイルして ComfyUI で実行）、
-  Build（prompt/workflow/recipe を生成して Artifacts でプレビュー）、
-  Build & Open in Generate（Build して Generate ページへ渡す）、
+  Build（prompt/workflow を生成して Artifacts でプレビュー）、
+  Build & Open in Generate（ソースを handoff して Generate ページで開く）、
   ComfyUI（ComfyUI サーバを別タブで開く）
 - **ステータスバー** … LSP の状態、ComfyUI 接続状態、スキーマのクラス数、診断件数
 
@@ -277,16 +277,17 @@ cargo run -p comfyc-web -- --schema docs\research\fixtures\object_info.json
 
 ## 5. Generate ページで生成する
 
-`pub graph` の宣言パラメータは、コンパイル時に recipe の `params` として記録され、
-Generate ページ（`/generate`）が自動でフォームを生成します。
+`pub graph` の宣言パラメータは descriptor の `params` として公開され、
+Generate ページ（`/generate`）が自動でフォームを生成します。実行のたびにフォームの値を
+param 表へ置換して `.chanpuru` を再 compile してから ComfyUI へ投入します。
 サンプルの txt2img では `prompt` / `negative_prompt` / `steps` / `cfg` / `seed` がフォームになります。
 
 ![Generate ページで txt2img を実行した結果](../../assets/user-guide/web-generate-result.png)
 
 *図 5: Generate ページ。左サイドバーの Recipes から `image-basic/txt2img` を選び、
-プロンプトを入力して Generate したところ。中央がパラメータフォーム
-（使用先の `CLIPTextEncode.text` / `KSampler.steps` などのバッジつき）、
-右が Last output です。撮影時の生成条件は §9。*
+プロンプトを入力して Generate したところ。中央がパラメータフォーム、
+右が Last output です。撮影時の生成条件は §9。
+(descriptor ベースのフォームでは使用先バッジは表示されません。)*
 
 ![実際に生成された画像](../../assets/user-guide/example-txt2img-output.png)
 
@@ -297,13 +298,13 @@ Generate ページ（`/generate`）が自動でフォームを生成します。
 - **数値パラメータ** … widget の範囲と宣言した絞り込み型の交差で slider＋数値入力になります
 - **seed** … 既定値が無い場合は randomize チェックつき。生成のたびに新しい seed が振られ、
   実行後にフォームへ書き戻されるため再現できます。🎲 ボタンでその場で振り直せます
-- **列挙（COMBO）パラメータ** … プルダウン。選択肢は表示時に ComfyUI サーバから
-  最新化されます
+- **列挙（COMBO）パラメータ** … プルダウン。選択肢は descriptor のコンパイル時点の
+  options から作られます (実行時の再 compile 時にスキーマで再検証されます)
 - **画像ファイルパラメータ** … サムネイル表示と Upload（ファイル選択／ドラッグ＆ドロップ／
   貼り付け）ができ、ComfyUI の入力フォルダへ直接アップロードされます
 
-その他、recipe のライブラリ保存・切り替え、入力値プリセット、履歴ギャラリー
-（Expand 拡大・Inputs 確認・Reuse inputs 再生成）、同じ入力の繰り返しや
+その他、preset の保存・切り替え、履歴ギャラリー
+（拡大・Inputs 確認・Reuse inputs 再生成）、同じ入力の繰り返しや
 数値・列挙の sweep などの一括生成にも対応しています。
 詳しい機能一覧と「フォームになる条件」は [全機能リファレンスの Web UI 節](../README.full.md) を参照してください。
 
@@ -339,7 +340,7 @@ pub graph txt2img(
 ```
 
 - `pub graph` の引数が「後から差し替えられる穴」です。既定値つきの引数は
-  recipe のパラメータになり、Generate のフォームになります
+  descriptor のパラメータになり、Generate のフォームになります
 - 宣言できるのはプリミティブ・`seed`・`color`・`DynamicEnum`・`list<T>`・絞り込み型などです。
   ソケット型（`IMAGE` 等の画像そのもの）は宣言できません（CCP0315）。
   画像を入口にする場合はファイル名を受けて `LoadImage` で読みます

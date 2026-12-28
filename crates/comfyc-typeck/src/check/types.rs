@@ -7,7 +7,7 @@ use super::*;
 pub(super) enum IfCond {
     /// コンパイル時定数条件 (値で枝が確定する)。
     Const(bool),
-    /// 既定値つき bool param の論理式 (recipe トグル。バリアントごとに枝が変わる)。
+    /// 既定値の無い param の論理式 (CCP0314 診断済み。両枝を検査する)。
     Toggle,
     /// 実行時条件 (`fn` テンプレートや診断済みの定数でない式)。
     Runtime,

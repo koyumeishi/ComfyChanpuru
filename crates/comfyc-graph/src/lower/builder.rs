@@ -33,11 +33,7 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(
-        file: &'a File,
-        schema: &'a SchemaSet,
-        values: &'a ParamValues,
-    ) -> Self {
+    pub(super) fn new(file: &'a File, schema: &'a SchemaSet, values: &'a ParamValues) -> Self {
         let mut decls = HashMap::new();
         let mut aliases = HashMap::new();
         for item in &file.items {
@@ -149,9 +145,10 @@ impl<'a> Builder<'a> {
             Value::Param(i) | Value::SeedParam(i) => {
                 self.params.get(*i as usize).and_then(|p| p.default.clone())
             }
-            Value::ColorParam { index, .. } => {
-                self.params.get(*index as usize).and_then(|p| p.default.clone())
-            }
+            Value::ColorParam { index, .. } => self
+                .params
+                .get(*index as usize)
+                .and_then(|p| p.default.clone()),
             Value::Handles(items) | Value::Tuple(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
@@ -197,7 +194,6 @@ impl<'a> Builder<'a> {
             severity: Severity::Warning,
         });
     }
-
 
     pub(super) fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
         self.graph_name = decl.name.clone();

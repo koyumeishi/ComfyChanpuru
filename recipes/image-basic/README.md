@@ -14,7 +14,7 @@ The basic image generation category, using only standard ComfyUI nodes. It bundl
 - `txt2img` — Generates an image from text (`txt2img.chanpuru`)
 - `img2img` — Redraws an input image (`img2img.chanpuru`)
 
-## Example outputs
+## Presets
 
-The `<recipe-name>-<label>.values.json` files in `examples/` are the input values for an example output of that name.
+The `<recipe-name>-<label>.values.json` files in `presets/` are bundled preset values (selected from the preset picker in Generate).
 When bundling an example output with an image, place an image file with the same base name alongside it (e.g. `txt2img-portrait.png`).

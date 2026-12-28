@@ -12,7 +12,7 @@
 |---|---|---|
 | `*.prompt.json` | Body posted to `POST /prompt` | API format |
 | `*.workflow.json` | Visual inspection / loaded into the GUI | UI format |
-| `*.recipe.json` | For generation apps (graph + param schema) | Custom |
+| descriptor (JSON) | For generation apps (params + outputs + meta; no graph; served by comfyc-web, not a committed file) | Custom (13 §5) |
 
 ---
 
@@ -202,112 +202,126 @@ Embedded object format (the recipe `source` uses the same format):
   Restore (`comfyc extract`) writes the entry and each module back in relative layout
   (paths do not adopt `..` / absolute components, and existing files are not overwritten without `--force`).
 - Restore is `comfyc extract <workflow.json>`. Search priority is
-  recipe `source` -> `extra.comfyc.source` -> `Note` with `properties.comfyc_source` ->
+  `extra.comfyc.source` -> `Note` with `properties.comfyc_source` ->
   the case where there is exactly one `Note` containing `pub graph` (for files where GUI saving dropped `extra`).
+  (Issue #40 retired recipe.json, so there is no `source` path in recipes.)
 
 ---
 
-## 4. recipe.json (for Apps)
+## 4. Descriptor (Form Definition for Apps)
+
+> **Issue #40 (design 13) retired recipe.json.** `graph`, `json_path` / `json_paths`,
+> `variants`, and embedded `source` are gone. A run recompiles the `.chanpuru` with
+> the input values substituted for param defaults, then submits the resulting prompt.
+> The descriptor is the projection needed to build the generate form; it contains no graph.
 
 ```json
 {
   "comfyc_version": "0.1.0",
   "schema_fingerprint": "sha256:…",
-  "graph": { "/* same as API format */": "…" },
   "params": [
     {
       "index": 0,
       "name": "prompt",
-      "json_path": ["6", "inputs", "text"],
-      "json_paths": [["6", "inputs", "text"]],
       "type": {"kind": "str", "multiline": true},
       "default": ""
     },
     {
       "index": 1,
       "name": "seed",
-      "json_path": ["3", "inputs", "seed"],
-      "json_paths": [["3", "inputs", "seed"]],
       "type": {"kind": "seed"},
       "default": null,
       "control": "randomize"
+    },
+    {
+      "index": 2,
+      "name": "width",
+      "type": {"kind": "int", "min": 64, "max": 2048},
+      "default": 1024
     }
   ],
   "outputs": [
-    {"node": "txt2img/SaveImage#0", "kind": "image", "json_id": "9"}
+    {
+      "node": "txt2img/SaveImage#0",
+      "kind": "image",
+      "type": "IMAGE",
+      "json_id": "txt2img/SaveImage#0",
+      "sink": "save",
+      "persistent": true
+    }
   ],
-  "meta": {"name": "txt2img", "description": "…",
-           "source_format": "comfyc-source/1",
-           "source_filename": "txt2img.chanpuru",
-           "source_sha256": "sha256:…"},
-  "source": {"format": "comfyc-source/1", "…": "same format as §3.3 (text = full .chanpuru text)"}
+  "meta": {
+    "name": "txt2img",
+    "description": "…",
+    "source_format": "comfyc-source/1",
+    "source_filename": "txt2img.chanpuru",
+    "source_sha256": "sha256:…"
+  }
 }
 ```
 
-- `json_path` is the full path from the prompt root (`["<id>", "inputs", "<name>"]`).
-  At runtime, parameters can be reflected by **patching the JSON only** (no recompilation needed).
-  A param used in multiple places lists all paths in `json_paths`.
+- The descriptor is generated from a **defaults compile** (deterministic on declared
+  defaults). It carries only `params` + `outputs` + `meta`; there is no `graph`,
+  `json_path`, `variants`, or embedded source text.
+- `values` use one shared format across every path (generate form / presets / history /
+  external API / CLI): `{"<paramName>": <value>}`. At run time the server substitutes
+  those values into the param table and recompiles `.chanpuru`.
+- `type` follows the generate widget descriptors of
+  [`08-generate-widgets.md`](08-generate-widgets.md) and
+  [`10-custom-widgets.md`](10-custom-widgets.md) unchanged: `widget` (`checkbox` /
+  `color` / `file` / `select` / `slider` / `number` / `text` / `seed` / `list`),
+  `on`/`off` (bool-enum), `media`, `element_widget`, plugin fields, and numeric ranges/step.
+- A seed param without a default is marked `control: "randomize"`: the server rolls
+  the seed and passes it as a value.
+- A param used only as a DYNAMICCOMBO/DYNAMICGROUP sub-input may carry a
+  `variant: {"param": "<parent param>", "values": [...]}` condition so the form shows
+  the field only for the matching parent choice. This is unrelated to the retired
+  bool-toggle `variants`.
 - `meta.description` is the collected consecutive comment lines (`//` / `///`,
-  skipping attribute lines) immediately before the `pub graph` declaration. It is an empty string when there is no embedded source.
-- A param bound to an enum widget has `type` as `{"kind": "enum", "options": [...]}`.
-- `type` additively carries the generate control specification `widget` (`checkbox` / `color` /
-  `file` / `select` / `slider` / `number` / `text` / `seed` / `list`) and
-  `on`/`off` (bool-enum), `media` (file), and `element_widget` (list element). The UI prefers this, and for old recipes it
-  falls back to a name/extension heuristic. For details, see
-  [`08-generate-widgets.md`](08-generate-widgets.md).
-- If a parameter is bound to an edge (link), `json_path` takes the form
-  `["<id>", "inputs", "<name>", 0]` and rewrites the PrimitiveNode value.
-- Only when a bool toggle exists (a bool param with a default value used in an `if` condition),
-  add `variants` at the top level additively. Each element is
-  `{when: {param name: bool, ...}, graph, params, outputs}`, where `when` is the
-  full combination of toggle values selecting that variant, and `graph` / `params` / `outputs` are the
-  prompt / param list / output list for that variant.
-  The top-level `graph` / `params` / `outputs` correspond to the declared default combination
-  (compilation is deterministic), and the toggle param itself has `"toggle": true`.
-  `apply_params` selects the variant matching the current toggle values (or the param defaults if there is no value) and patches.
-  If there is no variant, this key does not appear.
-- The pre-compilation source (also embedded by default in `comfyc compile --recipe`) goes
-  not in `graph`, but in the top-level `source` and `meta.source_*` (§3.3).
-  Execution is unaffected because `apply_params` patches only `graph`.
-  `comfyc extract <recipe.json>` can restore it to `.chanpuru`.
-  Omit with `--no-embed-source`. Note that recipe is also strict JSON
-  (converting it to JSONC with comments is not done because it would break compatibility with the generate screen's `JSON.parse`,
-  `serde_json` consumers, and generic JSON tools).
+  skipping attribute lines) immediately before the `pub graph` declaration. It is an
+  empty string when there is no source metadata. `meta.source_*` records the filename
+  and hash only; the source text itself is not embedded.
+- `schema_fingerprint` is informational: every run revalidates against the current
+  schema anyway.
+- Actual outputs after a run (counts can vary with structural params) come from that
+  run's compile result, not from the descriptor's defaults snapshot.
 
-### 4.1 Recipe Tree (Management via Directory Hierarchy)
+### 4.1 Recipe Tree and Bundled Presets
 
-A single recipe is the JSON file in §4, but as the unit of generation operation, place `.chanpuru` files in hierarchical folders by model and purpose,
-such as "for video", "for that model", or "for i2i", and manage them as a tree. The contents are determined by convention
-(no manifest file is needed):
+A recipe is a `.chanpuru` file. Recipes are organized in hierarchical folders by model
+and purpose (e.g. "for video", "for that model", "for i2i"), with no manifest file:
 
 ```text
 <recipe-root>/<category hierarchy...>/
   README.md                  # Description of this location (the first paragraph becomes the tree summary)
   <stem>.chanpuru            # Recipe canonical source (each *.chanpuru directly below is 1 Recipe)
-  <stem>.recipe.json         # Compilation output (for distribution. The server compiles from .chanpuru each time)
-  examples/
-    <stem>-<label>.<ext>          # Output examples such as generated images
-    <stem>-<label>.values.json    # Its input values (same format as a preset)
+  presets/
+    <stem>-<label>.values.json    # Bundled preset values (same format as every values path)
+    <stem>-<label>.<ext>          # Optional preview media for the preset
 ```
 
 - Search roots are `comfyc-web --recipe-dir` (repeatable) / `$COMFYC_RECIPE_DIR`,
-  default `./recipes`. Recursively scan below them; a directory directly containing `*.chanpuru` becomes
-  a Recipe location (hierarchy depth up to 8; do not follow `examples` or hidden directories).
-  A Recipe ID is the relative path from the root joined with the stem (e.g. `image/sdxl/txt2img`).
-  Display it in the UI as a collapsible tree in the left sidebar, and also reference the saved library from
-  the same sidebar
-- The Web server discovers and compiles via `GET /api/generate/recipes`,
-  serves the Recipe body at `GET /api/generate/recipes/<id>`, and
-  generation examples at `GET /api/generate/recipes/<id>/examples/<file>`.
-  Entries that cannot be compiled remain in the list with an `error`, without dropping the whole list.
-  Saving to the server-side store (library) is handled separately by `/api/generate/library`
-- Generation examples are tied to a Recipe by the `<stem>-<label>` basename. An entry with only
-  a `.values.json` and no image is treated as a named preset
+  default `./recipes`. Recursively scan below them; a directory directly containing
+  `*.chanpuru` becomes a Recipe location (hierarchy depth up to 8; do not follow
+  `presets` or hidden directories). A Recipe ID is the relative path from the root
+  joined with the stem (e.g. `image/sdxl/txt2img`). The UI shows a collapsible tree
+  in the left sidebar alongside user presets.
+- The Web server discovers recipes via `GET /api/generate/recipes` (summary with
+  `presets`), returns the descriptor at `GET /api/generate/recipes/<id>` (plus `id`,
+  `name`, `stem`), and serves preview media at
+  `GET /api/generate/recipes/<id>/presets/<file>`. Preset values are included in the
+  discovery response so the picker can apply them.
+  Entries that cannot be compiled remain in the list with an `error`, without dropping
+  the whole list.
+- User presets are managed by `/api/generate/presets` CRUD (`GET` / `POST` /
+  `GET /<id>` / `DELETE /<id>`); the old `library` API is retired. History records
+  `{target, values, outputs}` and restoring recompiles from source + values.
+- A bundled preset is tied to a Recipe by the `<stem>-<label>` basename. A
+  values-only entry (no preview media) is still listed as a named preset.
 - Module references (`use`) are resolved within the location directory and `--lib-path`
-  (same rules as a multi-file project, §11)
-- Since compile-on-demand from the `.chanpuru` source is canonical, even if the embedded `<stem>.recipe.json` differs,
-  the `.chanpuru` wins. To distribute a single file, pass that one `.recipe.json` file
-  to generate as-is (§4 format is self-contained)
+  (same rules as a multi-file project, §11).
+- Recipes persist as `.chanpuru` files only. There are no committed `*.recipe.json`
+  artifacts; single-file sharing uses the `.chanpuru` itself.
 
 ---
 

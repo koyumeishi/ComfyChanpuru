@@ -1,14 +1,15 @@
 //! `comfyc-web`: ComfyChanpuru の Web アプリ。
 //!
 //! - `/` — ComfyChanpuru Editor: `.chanpuru` を編集し、サーバ側で検査・コンパイルして
-//!   prompt/workflow/recipe JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
-//! - `/generate` — recipe.json の param フォームから生成するアプリ。
-//!   よく使う recipe をライブラリとして保存して切り替えられ (file / paste /
-//!   editor からの handoff で投入)、生成履歴はギャラリーとして振り返れる。
+//!   prompt/workflow JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
+//! - `/generate` — `.chanpuru` の descriptor から作る param フォームで生成するアプリ
+//!   (issue #40: 実行は入力値で既定値を置換した再 compile)。
+//!   presets を保存して切り替えられ (file / paste / editor からの handoff で投入)、
+//!   生成履歴はギャラリーとして振り返れる。
 //!   画像の実ファイルは保持せず、ComfyUI サーバの `/view` を都度プロキシ取得する。
 //!   また `--recipe-dir` / `$COMFYC_RECIPE_DIR` (既定 `./recipes`) 配下の
-//!   recipe ツリー (階層フォルダ＋説明＋生成例) からも recipe を選んで
-//!   生成できる (design/03 §4.1)。
+//!   recipe ツリー (階層フォルダ＋説明＋presets) からも recipe を選んで
+//!   生成できる (design/13 §7)。
 //!
 //! 実行はサーバ側 (`comfyc-client`) 経由で行うためブラウザの CORS に依存しない。
 //! 投入はジョブとして別スレッドで実行し、`GET /api/jobs/<id>` で進捗を引く。
@@ -1083,9 +1084,7 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/outputs/save") => dirs_api::handle_save_output(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
         (Method::Get, "/api/generate/presets") => generate_api::handle_presets_list(request, state),
-        (Method::Post, "/api/generate/presets") => {
-            generate_api::handle_preset_save(request, state)
-        }
+        (Method::Post, "/api/generate/presets") => generate_api::handle_preset_save(request, state),
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
         }

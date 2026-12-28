@@ -39,8 +39,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | `comfyc-lsp` | 診断・補完・hover・定義ジャンプ・整形 |
 | `*.prompt.json` | ComfyUI API 形式 (`POST /prompt`) |
 | `*.workflow.json` | GUI で開ける UI 形式 |
-| `*.recipe.json` | 生成アプリ用 (グラフ + パラメータスキーマ) |
-| 生成アプリ | recipe を読み、パラメータ UI を自動生成して実行 |
+| descriptor (JSON) | 生成アプリ用 (graph を含まない params + outputs + meta。必要時に応答で返す) |
+| 生成アプリ | `.chanpuru` を開き、descriptor からパラメータ UI を作り、入力値で再 compile して実行 |
 
 ---
 
@@ -56,7 +56,7 @@ JSON にシリアライズして HTTP API に投げているだけである。
 | [06-stdlib.md](06-stdlib.md) | 標準ライブラリ (ヘルパ関数) の方針 |
 | [07-roadmap.md](07-roadmap.md) | マイルストーン |
 | [11-external-rest-api.md](11-external-rest-api.md) | 外部ソフト向け REST API (recipe 生成 POST → 結果 buffer) の設計案 |
-| [13-compile-per-run.md](13-compile-per-run.md) | 値つき再 compile・recipe.json 廃止・preset 管理 (Issue #40。未実装の決定記録) |
+| [13-compile-per-run.md](13-compile-per-run.md) | 値つき再 compile・recipe.json 廃止・preset 管理 (Issue #40。実装済み) |
 | `../research/` | 調査メモ (先行事例・API 実体・型規則) |
 
 ---
@@ -115,8 +115,8 @@ JSON にシリアライズして HTTP API に投げているだけである。
       formatting + completion + hover + signature help + 定義ジャンプ +
       document symbols。
       残りは salsa による増分パースとエディタ実機確認
-- [x] M5 基盤 — recipe.json 出力 (`comfyc compile --recipe`) と `comfyc-client`
-      (submit / history / download / WebSocket 進捗) + `comfyc run`
-      (WS 進捗表示、接続失敗時は履歴ポーリングへ自動フォールバック) +
-      Web アプリ `comfyc-web` (recipe→フォーム自動生成→実行→結果表示)。
-      実サーバでE2E検証済み。残りはアプリの見た目・永続化
+- [x] M5 基盤 — `comfyc-client` (submit / history / download / WebSocket 進捗) +
+      `comfyc run` (WS 進捗表示、接続失敗時は履歴ポーリングへ自動フォールバック) +
+      Web アプリ `comfyc-web` (descriptor → フォーム自動生成 → values → 再 compile → 実行 → 結果表示)。
+      実サーバでE2E検証済み。issue #40 で recipe.json を廃止して値つき再 compile に一本化し、
+      library を preset 管理へ転用した。残りはアプリの見た目・永続化

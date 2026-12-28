@@ -74,8 +74,8 @@ const COMFYC_I18N = {
     staleTabConfirm: 'This tab has changes made after the last build. Close it?',
     skipRebuild: 'No changes since the last build — skipping rebuild.',
     buildFailed: 'Build failed — check Problems.',
-    skipRebuildOpenGenerate: 'No changes since the last build — reusing the existing Recipe in Generate mode.',
-    openingInGenerate: 'Opening the Recipe in Generate mode.',
+    skipRebuildOpenGenerate: 'No changes since the last build — reusing the existing source handoff in Generate mode.',
+    openingInGenerate: 'Opening the source in Generate mode.',
     sendToGenerateFailed: 'Failed to send to Generate: {msg}',
     workflowCopiedClipboard: 'Copied workflow.json to the clipboard. Paste it into the ComfyUI web app.',
     copyWorkflowFailed: 'Failed to copy workflow.json: {msg}',
@@ -85,7 +85,7 @@ const COMFYC_I18N = {
     workflowCopiedOpenComfy: 'Copied workflow.json. Paste it into ComfyUI.',
     schemaSyncFailed: 'Node schema sync failed: {msg}',
     schemaSynced: 'Synced the node schema: {classes} classes',
-    editorGreeting: 'ComfyChanpuru Editor — edit the DSL, then use [Build & Open in Generate] to build a Recipe and open it in Generate mode.',
+    editorGreeting: 'ComfyChanpuru Editor — edit the DSL, then use [Build & Open in Generate] to hand off the source and open it in Generate mode (compiled per run).',
   },
   ja: {
     project: 'プロジェクト', format: '整形', formatTitle: 'DSL を整形 (ソースの再インデント)',
@@ -154,8 +154,8 @@ const COMFYC_I18N = {
     staleTabConfirm: 'このタブにはビルド後に変更された内容があります。閉じますか？',
     skipRebuild: '変更がないため再ビルドをスキップします。',
     buildFailed: 'Build に失敗しました — Problems を確認してください。',
-    skipRebuildOpenGenerate: '変更がないため再ビルドをスキップし、既存の Recipe で Generate を開きます。',
-    openingInGenerate: 'Recipe を Generate mode で開きます。',
+    skipRebuildOpenGenerate: '変更がないため再ビルドをスキップし、既存の handoff ソースで Generate を開きます。',
+    openingInGenerate: 'ソースを Generate mode で開きます。',
     sendToGenerateFailed: 'Generate への送信に失敗しました: {msg}',
     workflowCopiedClipboard: 'workflow.json を Clipboard へコピーしました。ComfyUI Web app に貼り付けてください。',
     copyWorkflowFailed: 'workflow.json のコピーに失敗しました: {msg}',
@@ -165,7 +165,7 @@ const COMFYC_I18N = {
     workflowCopiedOpenComfy: 'workflow.json をコピーしました。ComfyUI に貼り付けてください。',
     schemaSyncFailed: 'スキーマ同期に失敗しました: {msg}',
     schemaSynced: 'ノードスキーマを同期しました: {classes} classes',
-    editorGreeting: 'ComfyChanpuru Editor — DSL を編集し、[Build & Open in Generate] で Recipe をビルドして Generate mode で開きます。',
+    editorGreeting: 'ComfyChanpuru Editor — DSL を編集し、[Build & Open in Generate] でソースを handoff して Generate mode で開きます (実行ごとに再 compile)。',
   },
 };
 let uiLang = 'en';
@@ -221,7 +221,7 @@ let currentDiags = [];
 let outputs = { prompt: null, workflow: null };
 // 成果物 (outputs) は「どのバッファから作ったか」を覚えておく。
 // 無いと別バッファへ移動したときに outputStale だけが再計算され、
-// 直前のバッファの recipe をそのまま Generate へ送ってしまう (#19)。
+// 直前のバッファのソースをそのまま Generate へ送ってしまう (#19)。
 let outputsTabId = null;
 let outputStale = false;
 let currentOut = 'prompt';

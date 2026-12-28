@@ -292,7 +292,8 @@ fn serve_capture_prompt() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String
                 );
                 let _ = stream.write_all(resp.as_bytes());
             } else {
-                let resp = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA";
+                let resp =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nPNGDATA";
                 let _ = stream.write_all(resp.as_bytes());
             }
         }
@@ -304,12 +305,16 @@ fn serve_capture_prompt() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String
 fn run_set_and_values_recompile_with_given_inputs() {
     let dir = test_dir("set-values");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let src = SOURCE.replace(
-        "pub graph txt2img() -> Image",
-        "pub graph txt2img(prompt: str = \"a cat\", seed: seed = random) -> Image",
-    ).replace("text = \"a cat\"", "text = prompt").replace("seed = 42", "seed = seed");
+    let src = SOURCE
+        .replace(
+            "pub graph txt2img() -> Image",
+            "pub graph txt2img(prompt: str = \"a cat\", seed: seed = random) -> Image",
+        )
+        .replace("text = \"a cat\"", "text = prompt")
+        .replace("seed = 42", "seed = seed");
     let source = write(&dir, "txt2img.chanpuru", &src);
     let values_file = write(&dir, "inputs.values.json", r#"{"prompt": "from file"}"#);
+    let out_dir = dir.join("out");
     let (server, captured) = serve_capture_prompt();
 
     let out = Command::new(env!("CARGO_BIN_EXE_comfyc"))
@@ -320,6 +325,8 @@ fn run_set_and_values_recompile_with_given_inputs() {
             &server,
             "--schema",
             &schema.display().to_string(),
+            "--out-dir",
+            &out_dir.display().to_string(),
             "--values",
             &values_file.display().to_string(),
             "--set",
@@ -340,6 +347,12 @@ fn run_set_and_values_recompile_with_given_inputs() {
     );
     let bodies = captured.lock().unwrap();
     let posted = bodies.first().expect("POST /prompt captured");
-    assert!(posted.contains("from --set"), "prompt substituted: {posted}");
-    assert!(posted.contains("\"seed\":12345"), "seed substituted: {posted}");
+    assert!(
+        posted.contains("from --set"),
+        "prompt substituted: {posted}"
+    );
+    assert!(
+        posted.contains("\"seed\":12345"),
+        "seed substituted: {posted}"
+    );
 }

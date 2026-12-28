@@ -278,8 +278,16 @@ pub(crate) fn load_store(path: &std::path::Path) -> GenerateStore {
             };
             store.presets.push(Preset {
                 id: id.to_owned(),
-                name: p.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
-                target: p.get("target").and_then(Value::as_str).unwrap_or("").to_owned(),
+                name: p
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                target: p
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
                 source: p.get("source").and_then(Value::as_str).map(str::to_owned),
                 values: p.get("values").cloned().unwrap_or(json!({})),
                 created_at: p.get("createdAt").and_then(Value::as_u64).unwrap_or(0),

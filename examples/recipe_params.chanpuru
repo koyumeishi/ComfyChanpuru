@@ -4,8 +4,8 @@ use comfy.nodes as n;
 // pub graph の引数はそのまま generate の入力フォームになります:
 //   str (multiline) / 絞り込み型 int・float / DynamicEnum (列挙 widget 用) / seed
 //
-// コンパイルすると recipe.json が生成され、generate ページで
-// スライダー・数値欄・プルダウンとして表示されます。
+// generate ページは .chanpuru の descriptor からフォームを作り、
+// スライダー・数値欄・プルダウンとして表示します (実行時に再 compile)。
 // なお list<T> 型のパラメータも宣言できます (要素ごとの入力欄になります) が、
 // AUTOGROW 入力 (GLSLShader の floats 等) へ渡す場合はリテラルリストが必要です。
 pub graph recipe_params(

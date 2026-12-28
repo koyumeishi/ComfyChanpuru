@@ -135,7 +135,7 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
   （ノードクラス・引数名・パラメータ・let 変数（推論した型つき）・
   `ckpt.model` のようなフィールド出力型・fn シグネチャ・use エイリアス）。
   **Ctrl+クリック**（または F12）で定義箇所へジャンプします
-- **Compile** で prompt.json / workflow.json / recipe.json をプレビュー
+- **Compile** で prompt.json / workflow.json をプレビュー
   （コピー・ダウンロード可能。Copy したときはボタンに「Copied ✓」と表示されます）
 - **Open ComfyUI ↗**（タブ列右端）で ComfyUI サーバ（ヘッダの URL）を
   別タブで開きます。コンパイル済み workflow を読み込みたい場合は、Output の
@@ -150,32 +150,28 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
   取り消せます (実行中のものには影響しません)。
   各実行の処理時間はステータスと Console ログに表示されます
 
-recipe.json からパラメータフォームで生成するページは
-`/generate` にあります。
+`.chanpuru` の descriptor からパラメータフォームで生成するページは
+`/generate` にあります。実行のたびに入力値を param 表へ置換して `.chanpuru` を再 compile してから投入します
+(issue #40 で recipe.json は廃止)。
 
 `/generate` の機能:
 
-- **Recipe ライブラリ** — よく使う recipe をサーバ側ストアに保存し、セレクトで
-  切り替えて使えます（保存・更新・削除つき）。前回開いた recipe と、recipe ごとの
-  入力値（seed の randomize 中の生入力も含む）は次回起動時に自動で復元されます
+- **プリセット** — recipe ごとの名前つき入力値セットをサーバ側ストア (store v2) に保存し、
+  セレクトで切り替えて使えます（保存・更新・削除つき）。同梱 preset (`presets/*.values.json`) も
+  同じピッカーに出ます。前回開いた recipe と、recipe ごとの入力値（seed の randomize 中の生入力も含む）は次回起動時に自動で復元されます
 - **Recipe ツリー（ディレクトリ管理）** — モデル・用途ごとに階層フォルダへ置いた
-  `.chanpuru` 群・説明・生成例を、`/generate` のツリー表示で切り替えて使えます
+  `.chanpuru` 群・説明・同梱 preset を、`/generate` のツリー表示で切り替えて使えます
   （詳細は後述「Recipe をディレクトリツリーで管理する」）
-- **recipe の読み込み3系統** — file から開く従来の方法に加え、JSON をテキストエリアへ
-  貼る／ページ上へ貼る（Ctrl+V）／`.json` ファイルをドラッグ&ドロップすることでも
-  読み込めます。`{graph, params}` 形式の recipe のほか、prompt JSON
-  （ノード id → `{class_type, inputs}`）を貼った場合は param 無しの recipe として扱います
-- **Editor からのリダイレクト** — Editor のタブ列（Diagnostics / Output / Result の右端）にある
-  **Send to Generate ↗** が、コンパイル済み recipe（未コンパイルならその場でコンパイル）を
-  サーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます。
-  受けた recipe はページ上部に「Received from the Editor」と大きく表示されます。
-  Compile も同列にあり、コンパイル後にソースを編集するとボタンが目立って再コンパイルを促します
+- **recipe の読み込み** — recipe ツリーの葉、保存済み preset、Editor からの handoff で開きます。
+  recipe JSON の file / paste 読み込みは issue #40 で廃止しました（正本は `.chanpuru`）
+- **Editor からのリダイレクト** — Editor の主要ボタン **Build & Open in Generate**（ビルドして Generate で開く）が
+  最新の `.chanpuru` ソースをサーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます。
+  handoff は `{source, graph, server, projectDir}` で recipe JSON は渡しません
 - **パラメータの slider と範囲** — 数値パラメータには、使用先 widget の範囲と
   宣言した絞り込み型（`int<64..=2048>` 等）を交差させた `min`/`max`/`step`
-  （recipe の `type` に記録）で slider＋数値入力が生成され、範囲外の入力は
-  送信前に検証されます。seed 等には 🎲 ボタン、数値にはツールチップと
-  使用先（`KSampler.cfg` 等）が表示されます。色パラメータ（hex / `rgb()` /
-  RGB リスト等）と判定された場合はカラーピッカー＋HSV スライダも出ます。
+  （descriptor の `type` に記録）で slider＋数値入力が生成され、範囲外の入力は
+  送信前に検証されます。seed 等には 🎲 ボタン、数値にはツールチップが表示されます。
+  color 型のパラメータにはカラーピッカー＋HSV スライダも出ます。
   ピッカ面は Oklch 面と円環＋三角（HSV）の2種類を切り替えられ、選択は記憶されます
 - **画像の入出力まわり** — 画像ファイルパラメータにはサムネイルと
   **Upload**（ファイル選択／ドラッグ＆ドロップ／クリップボード貼り付け＝
@@ -184,11 +180,11 @@ recipe.json からパラメータフォームで生成するページは
   入力に回す（img2img の繰り返し）ことができます。履歴側の Use as input は
   投入先が分かりにくいため廃止しました。
   画像パラメータが複数あるときは、投入先を選ぶダイアログが出ます。
-  enum パラメータは **↻ options** でサーバの最新選択肢を取り直せます
 - **Batch / sweep / 自動生成** — 同じ入力の繰り返し（seed 毎回変更可）、
   数値パラメータや enum・文字列/ファイル値の sweep（1項目ずつ変えて連続生成）、
-  上限付きの自動生成モード（間隔・エラー停止つき）に対応。各実行は履歴に
-  batch タグつきで1件ずつ残ります。recipe ごとの値プリセットの保存・適用と
+  上限付きの自動生成モード（間隔・エラー停止つき）に対応。毎回現在の値で再 compile するため、
+  `if` に使う bool はグラフの形も変えます。各実行は履歴に
+  batch タグつきで1件ずつ残ります。preset の保存・適用と
   値の Copy/Paste JSON、`Ctrl+Enter` 生成、ランダム seed の入力への書き戻し
   （再現性確保）もあります。履歴カードからは **Copy values**・**Download** もできます。
   保存済み prompt をそのまま再投入する Re-run は seed が変わらないため廃止し、
@@ -203,7 +199,7 @@ recipe.json からパラメータフォームで生成するページは
   （comfyc-web を再起動しても、履歴からは取得し直せます）。
   サムネイルをクリックすると拡大表示（前後移動・クリックで原寸ズーム・ダウンロード）が開きます。
   **Details** で使用した入力値の個別コピーと prompt JSON の確認、
-  **Reuse inputs** でライブラリ上の recipe へその値を流し込んで再生成できます。
+  **Reuse inputs** で recipe へその値を流し込んで再生成できます（値つきで再 compile）。
   **Compact** を押すと recipe 名・パラメータ・操作を隠して出力だけにフォーカスします。
   Compact 時の代表出力は graph の return value 由来の sink（PreviewImage / PreviewAudio）を
   優先し、他の出力は **Details** をワンクッションはさんで参照できます。
@@ -252,7 +248,7 @@ config.json へ保存されます。詳細なレイアウト・Docker イメー�
 「動画用」「あのモデル用」「i2i 用」のように用途・モデル系統の階層フォルダを切り、
 各所に `.chanpuru`（正本）・説明・生成例を一緒に git 管理・配布します。
 `/generate` では左サイドバーに階層ツリーとして表示され（折りたたみ可）、
-葉をクリックして切り替えます。保存済みライブラリも同サイドバーから参照します。
+葉をクリックして切り替えます。ユーザー preset も同サイドバーから参照します。
 
 ```text
 recipes/
@@ -260,11 +256,10 @@ recipes/
     basic/                     # カテゴリ階層 (任意の深さ)
       README.md                # この置き場の説明 (先頭段落がツリーの要約になる)
       txt2img.chanpuru         # Recipe の正本 (直下の *.chanpuru が1 Recipe)
-      txt2img.recipe.json      # コンパイル生成物 (配布用。サーバは .chanpuru から都度コンパイル)
       img2img.chanpuru
-      examples/
-        txt2img-portrait.png   # 生成画像
-        txt2img-portrait.values.json  # その入力値 (preset と同じ形式)
+      presets/
+        txt2img-portrait.png   # プレビュー画像 (任意)
+        txt2img-portrait.values.json  # 同梱 preset の入力値
   video/
     ltx-i2v.chanpuru           # ルート直下も置き場になる
 ```
@@ -274,12 +269,13 @@ recipes/
 - `pub graph` の直前にある連続コメント行は recipe の `meta.description` になり、
   generate 画面に説明として表示されます（doc comment として `///` 推奨。
   Rust の慣習に合わせたもので、`//` でも互換として拾われます）
-- 生成例は `examples/<recipe名>-<label>.<画像拡張子>` と同じベース名の
+- 同梱 preset は `presets/<recipe名>-<label>.<画像拡張子>` と同じベース名の
   `<recipe名>-<label>.values.json` のペアで表します。画像なしの values だけでも
-  「名前つきプリセット」として表示され、クリックで入力値に適用されます
+  一覧に出て、クリックで入力値に適用されます。issue #40 で `examples/` を `presets/` に改名し、
+  コミット済み `*.recipe.json` は削除しました
 - Recipe はディレクトリから毎回発見・コンパイルされるため、`.chanpuru` の
-  編集は再起動なしで反映されます。ライブラリへ保存したい場合は、読み込んだうえで
-  **Save to library** を押すとストア側のコピーになります
+  編集は再起動なしで反映されます。現在の入力をユーザー preset として残すには
+  **プリセットを保存** を押します
 
 エディタの左サイドバーにはスキーマ内のノードクラスを検索できる
 **Node Library** があり、選択すると入出力の詳細が表示され、
@@ -299,7 +295,8 @@ recipes/
 
 ### generate ページで入力フォームになる条件
 
-`comfyc compile --recipe` が出す recipe.json の `params` がフォームになります。
+`.chanpuru` の既定値 compile から作る descriptor の `params` がフォームになります。
+実行時はサーバが入力値を param 表へ置換してソースを再 compile します。
 条件は以下のとおりです（言語仕様は [docs/ja/reference/language.md](reference/language.md) §7）。
 
 1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
@@ -312,7 +309,7 @@ recipes/
    | 宣言した型（`pub graph` 引数） | recipe の種別 | `/generate` のフォーム |
    |---|---|---|
    | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `@ui(file, media = "image")` を付けます |
-   | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢はコンパイル時点のものですが、表示時に ComfyUI サーバから取得し直して最新化します（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)） |
+   | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢は descriptor のコンパイル時点の options から作ります（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)） |
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が recipe にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
    | `seed` | `seed` | 数値入力（既定値が無い場合は randomize チェック付き） |
@@ -323,11 +320,9 @@ recipes/
    | `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` | `str` / `DynamicEnum` / `list<str 等>` | 複数行テキスト / セグメント状のラジオボタン群 / チップ入力 |
    | `@ui(custom, plugin = "<id>", ...)` | 宣言型（任意） | ユーザー定義ウィジェット。実体は recipe-dir の `widgets/<id>.js` sidecar plugin で、値は宣言型のまま（prompt / workflow の形は不変）plugin が無い場合は直接編集できる入力欄にフォールバックします（設計: [docs/ja/agent/design/10-custom-widgets.md](agent/design/10-custom-widgets.md)、実例: [examples/custom_widget.chanpuru](../../examples/custom_widget.chanpuru) と [recipes/widgets/xy-curve.js](../../recipes/widgets/xy-curve.js)） |
    | `IMAGE` / `MODEL` 等のソケット型、レコード、タプル | — | 宣言できません（CCP0315） |
-3. **ノードの widget 入力へ渡されること**。recipe には宣言パラメータ全件が
-   `params` として載りますが、実際にフォーム値が効くのは
-   `json_paths`（使用箇所）があるものだけです。未使用のパラメータは
-   フォーム欄だけ出て、値を変えてもグラフに反映されません
-   （`/generate` のフォームでは `unused — no effect` バッジが付きます）。
+3. **ノードの widget 入力へ渡されること**。descriptor には宣言パラメータ全件が
+   `params` として載ります。未使用のパラメータはフォーム欄だけ出て、値を変えても
+   グラフに反映されません（descriptor は使用箇所を持たないため `unused` バッジはありません）。
 4. **コントロールの種別**:
    - 最初の使用箇所の widget が COMBO 列挙型なら **プルダウン（enum）**。
      選択肢はその widget の定義から来ます。通常の `str` 型パラメータを
@@ -340,9 +335,10 @@ recipes/
 5. **既定値**: パラメータ宣言の `= 値` がフォームの初期値になります。
    宣言に既定値が無いパラメータは、prompt.json ではその入力自体が
    省略されます（ComfyUI サーバ側の既定値が使われます）。
-6. パラメータはコンパイル時に値を確定できないため、`for` / `if` の
-   反復対象・条件には使えません（実行時に差し替えられるのは
-   ノード入力への埋め込みだけです）。
+6. 既定値つきのパラメータは const context (`if` 条件 / `for` の反復・範囲 / 定数演算 /
+   f-string / `.len`) に使えます。check・editor は宣言既定値で決定的に compile し、
+   実行時は入力値で置換して再 compile するため構造も変わります。
+   既定値の無いパラメータを const context で使うと CCP0314 になります。
 
 具体例は [examples/txt2img.chanpuru](../../examples/txt2img.chanpuru)（prompt / steps / cfg / seed が
 フォームになる）を参照してください。
@@ -384,7 +380,7 @@ cargo run -p comfyc-cli -- check examples/classical_upscale.chanpuru --schema do
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
   --schema docs/fixtures/object_info.json `
-  --workflow --recipe
+  --workflow
 ```
 
 出力:
@@ -393,7 +389,7 @@ cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
 |---|---|
 | `*.prompt.json` | ComfyUI API 形式（`POST /prompt` に投げる本体） |
 | `*.workflow.json` | GUI で開ける UI 形式（`--workflow` 時） |
-| `*.recipe.json` | 生成アプリ用（グラフ＋パラメータスキーマ、`--recipe` 時） |
+| (descriptor) | 生成アプリ用: `GET /api/generate/recipes/<id>` が返す（ファイルは書かない。issue #40） |
 
 compile 後の出力例（[examples/classical_upscale.prompt.json](../../examples/classical_upscale.prompt.json)）：
 
@@ -447,22 +443,18 @@ compile 後の出力例（[examples/classical_upscale.prompt.json](../../example
 
 ### コンパイル前ソースを同梱する / 取り出す
 
-`--workflow` / `--recipe` 時は既定で、コンパイル元の `.chanpuru` 全文と
+`--workflow` 時は既定で、コンパイル元の `.chanpuru` 全文と
 メタ情報（ファイル名・graph 名・スキーマ fingerprint・全文の sha256）を
 実行に影響しない場所へ同梱します（`prompt.json` には入れません）。
 workflow ではフロントエンド専用の `Note` ノード（GUI で目視できる）と
-`extra.comfyc.source`、recipe では `source` フィールド＋ `meta.source_*` です。
+`extra.comfyc.source` です。
 JSON へのコメント埋め込みは ComfyUI が素の `JSON.parse` で読み込むため使えません
 （[03-json-format.md §3.2/§3.3](agent/design/03-json-format.md)）。
 同梱を省く場合は `--no-embed-source` を付けます。
 
 ```powershell
-# workflow.json / recipe.json から .chanpuru を復元する
-# （workflow 版は examples/ に同梱済み。recipe.json から復元したい場合は
-#  先に --recipe でコンパイルすること）
+# workflow.json から .chanpuru を復元する (issue #40 で recipe.json は廃止)
 cargo run -p comfyc-cli -- extract examples/classical_upscale.workflow.json
-cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru --schema docs/fixtures/object_info.json --recipe
-cargo run -p comfyc-cli -- extract examples/classical_upscale.recipe.json --out restored.chanpuru
 ```
 
 出力先は `--out`、無ければ同梱メタのファイル名です（既存ファイルは `--force` 無しでは上書きしません）。
@@ -498,7 +490,7 @@ pub graph app(factor: float = 2.0) -> Image {
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
-  --schema docs/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow
 ```
 
 - モジュール探索順: 取り込み元と同じディレクトリ → エントリと同じディレクトリ →
@@ -586,7 +578,7 @@ cargo run -p comfyc-lsp
 | `comfyc-syntax` | lexer / lossless CST（rowan）/ AST 低下 |
 | `comfyc-typeck` | 型検査＋定数評価（診断コード CCP0xxx） |
 | `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定、autogrow 展開） |
-| `comfyc-emit` | prompt.json / workflow.json / recipe.json 出力 |
+| `comfyc-emit` | prompt.json / workflow.json / descriptor 出力 |
 | `comfyc-fmt` | AST プリンタによる整形 |
 | `comfyc-cli` | `comfyc` バイナリ |
 | `comfyc-lsp` | LSP サーバ |

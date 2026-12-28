@@ -223,8 +223,8 @@ pub(crate) fn compile_recipe_entry_descriptor(
         lib_paths: lib_paths.to_vec(),
         filename: Some(filename),
     };
-    let (name, descriptor) =
-        crate::compile::compile_source_descriptor(&text, schema, &ctx).map_err(|diags| {
+    let (name, descriptor) = crate::compile::compile_source_descriptor(&text, schema, &ctx)
+        .map_err(|diags| {
             diags
                 .first()
                 .map(|d| format!("{}: {}", d.code, d.message))
@@ -285,8 +285,7 @@ pub(crate) fn compile_recipe_entry_with_values(
     let text = std::fs::read_to_string(&entry_path).map_err(|e| {
         vec![json!({"code": "CCP0000", "message": format!("cannot read {}: {e}", entry_path.display())})]
     })?;
-    let project =
-        comfyc_project::load_project_from_source(entry_path, text.clone(), lib_paths);
+    let project = comfyc_project::load_project_from_source(entry_path, text.clone(), lib_paths);
     if project.has_errors() {
         let diags: Vec<Value> = project
             .diagnostics
@@ -304,7 +303,10 @@ pub(crate) fn compile_recipe_entry_with_values(
     }
     let merged = project.merged.clone();
     let type_diags = prepare_diags(comfyc_typeck::check_file(&merged, schema));
-    if type_diags.iter().any(|d| d.severity == comfyc_syntax::Severity::Error) {
+    if type_diags
+        .iter()
+        .any(|d| d.severity == comfyc_syntax::Severity::Error)
+    {
         return Err(type_diags.iter().map(|d| diag_json(d, &text)).collect());
     }
 
@@ -327,7 +329,10 @@ pub(crate) fn compile_recipe_entry_with_values(
     let (graph, lower_diags) =
         comfyc_graph::lower::lower_file_with_values(&merged, schema, None, &values);
     let lower_diags = prepare_diags(lower_diags);
-    if lower_diags.iter().any(|d| d.severity == comfyc_syntax::Severity::Error) {
+    if lower_diags
+        .iter()
+        .any(|d| d.severity == comfyc_syntax::Severity::Error)
+    {
         return Err(lower_diags.iter().map(|d| diag_json(d, &text)).collect());
     }
     let Some(graph) = graph else {
@@ -337,9 +342,7 @@ pub(crate) fn compile_recipe_entry_with_values(
         .items
         .iter()
         .find_map(|i| match i {
-            comfyc_syntax::ast::Item::Decl(d)
-                if d.kind == comfyc_syntax::ast::DeclKind::Graph =>
-            {
+            comfyc_syntax::ast::Item::Decl(d) if d.kind == comfyc_syntax::ast::DeclKind::Graph => {
                 Some(d.name.clone())
             }
             _ => None,
@@ -347,8 +350,9 @@ pub(crate) fn compile_recipe_entry_with_values(
         .unwrap_or_else(|| stem.to_owned());
     let prompt = comfyc_emit::to_prompt_json_with_schema(&graph, Some(schema))
         .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("emit failed: {e}")})])?;
-    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &graph_name)
-        .map_err(|e| vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})])?;
+    let descriptor = comfyc_emit::to_descriptor(&graph, schema, &graph_name).map_err(|e| {
+        vec![json!({"code": "CCP0000", "message": format!("descriptor emit failed: {e}")})]
+    })?;
     let warnings = lower_diags.iter().map(|d| diag_json(d, &text)).collect();
     Ok(CompiledValues {
         prompt,
@@ -490,36 +494,38 @@ pub(crate) fn discover_recipe_dir(
                 0,
                 Some("no node schema loaded".to_owned()),
             ),
-            Some(schema) => match compile_recipe_entry_descriptor(recipe_dir, &stem, schema, lib_paths) {
-                Ok((graph_name, descriptor)) => {
-                    let param_count = descriptor
-                        .get("params")
-                        .and_then(Value::as_array)
-                        .map(|a| a.len())
-                        .unwrap_or(0);
-                    let meta_name = descriptor
-                        .pointer("/meta/name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    let meta_desc = descriptor
-                        .pointer("/meta/description")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    (
-                        if meta_name.is_empty() {
-                            graph_name
-                        } else {
-                            meta_name
-                        },
-                        meta_desc,
-                        param_count,
-                        None,
-                    )
+            Some(schema) => {
+                match compile_recipe_entry_descriptor(recipe_dir, &stem, schema, lib_paths) {
+                    Ok((graph_name, descriptor)) => {
+                        let param_count = descriptor
+                            .get("params")
+                            .and_then(Value::as_array)
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        let meta_name = descriptor
+                            .pointer("/meta/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let meta_desc = descriptor
+                            .pointer("/meta/description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        (
+                            if meta_name.is_empty() {
+                                graph_name
+                            } else {
+                                meta_name
+                            },
+                            meta_desc,
+                            param_count,
+                            None,
+                        )
+                    }
+                    Err(e) => (stem.clone(), String::new(), 0, Some(e)),
                 }
-                Err(e) => (stem.clone(), String::new(), 0, Some(e)),
-            },
+            }
         };
         recipes.push(json!({
             "id": recipe_id,

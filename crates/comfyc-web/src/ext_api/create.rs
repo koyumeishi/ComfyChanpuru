@@ -130,11 +130,27 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
         };
         let segs: Vec<&str> = id.split('/').collect();
         let Some(stem) = segs.last().and_then(|s| sanitize_recipe_segment(s)) else {
-            return respond_problem(request, 400, "bad_request", "invalid recipe id", false, None, None);
+            return respond_problem(
+                request,
+                400,
+                "bad_request",
+                "invalid recipe id",
+                false,
+                None,
+                None,
+            );
         };
         let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
         let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
-            return respond_problem(request, 404, "not_found", "recipe not found", false, None, None);
+            return respond_problem(
+                request,
+                404,
+                "not_found",
+                "recipe not found",
+                false,
+                None,
+                None,
+            );
         };
         let lib_paths = recipe_lib_paths(state);
         let (text, ctx) = match load_recipe_entry_source(&recipe_dir, &stem, &lib_paths) {
@@ -160,24 +176,25 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
             lib_paths: recipe_lib_paths(state),
             filename: None,
         };
-        let (name, descriptor) = match crate::compile::compile_source_descriptor(&text, &schema, &ctx) {
-            Ok(v) => v,
-            Err(ds) => {
-                let diag_json: Vec<Value> = ds
-                    .iter()
-                    .map(|d| json!({"code": d.code, "message": d.message}))
-                    .collect();
-                return respond_problem(
-                    request,
-                    422,
-                    "compile_failed",
-                    "compile failed",
-                    false,
-                    None,
-                    Some(json!({"diagnostics": diag_json})),
-                );
-            }
-        };
+        let (name, descriptor) =
+            match crate::compile::compile_source_descriptor(&text, &schema, &ctx) {
+                Ok(v) => v,
+                Err(ds) => {
+                    let diag_json: Vec<Value> = ds
+                        .iter()
+                        .map(|d| json!({"code": d.code, "message": d.message}))
+                        .collect();
+                    return respond_problem(
+                        request,
+                        422,
+                        "compile_failed",
+                        "compile failed",
+                        false,
+                        None,
+                        Some(json!({"diagnostics": diag_json})),
+                    );
+                }
+            };
         (format!("source:{name}"), name, text, ctx, descriptor)
     };
 
@@ -267,32 +284,32 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
         merged.insert(k, v);
     }
     // 値つき再 compile (issue #40): 既定値を実値で置換して prompt を作る。
-    let values: comfyc_graph::lower::ParamValues = merged.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let (prompt, run_descriptor) = match compile_source_with_values(
-        &source_text,
-        &schema,
-        None,
-        &ctx,
-        &values,
-    ) {
-        Ok(v) => v,
-        Err(diags) => {
-            let detail = diags
-                .iter()
-                .filter_map(|d| d.get("message").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("; ");
-            return respond_problem(
-                request,
-                422,
-                "compile_failed",
-                if detail.is_empty() { "compile failed" } else { &detail },
-                false,
-                None,
-                Some(json!({"diagnostics": diags})),
-            );
-        }
-    };
+    let values: comfyc_graph::lower::ParamValues =
+        merged.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let (prompt, run_descriptor) =
+        match compile_source_with_values(&source_text, &schema, None, &ctx, &values) {
+            Ok(v) => v,
+            Err(diags) => {
+                let detail = diags
+                    .iter()
+                    .filter_map(|d| d.get("message").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return respond_problem(
+                    request,
+                    422,
+                    "compile_failed",
+                    if detail.is_empty() {
+                        "compile failed"
+                    } else {
+                        &detail
+                    },
+                    false,
+                    None,
+                    Some(json!({"diagnostics": diags})),
+                );
+            }
+        };
     let timeout_secs = parsed
         .get("timeoutSecs")
         .and_then(Value::as_u64)

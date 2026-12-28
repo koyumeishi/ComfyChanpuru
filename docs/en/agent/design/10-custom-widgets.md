@@ -4,9 +4,10 @@
 > `@ui(custom, plugin = "...", ...)` + the generate JS plugin registry + sidecar delivery.
 > Also added the declarative new controls `@ui(textarea)` / `@ui(radio)` / `@ui(tags)`.
 > Plugins are fixed to run only what the user has installed into the plugin directory of their own
-> volition, and embedding into recipe.json was rejected (§5).
+> volition, and embedding into distributed artifacts was rejected (§5; issue #40 retired
+> recipe.json, so the descriptor carries only the plugin id/options).
 > Prerequisite materials: [`08-generate-widgets.md`](08-generate-widgets.md) (descriptor specification,
-> workflow compatibility), [`03-json-format.md`](03-json-format.md) §4 (recipe),
+> workflow compatibility), [`03-json-format.md`](03-json-format.md) §4 (descriptor),
 > normative: [`reference/language.md`](../../reference/language.md) §7.4.
 
 ---
@@ -40,7 +41,7 @@ loaded when the frontend starts and hooking node creation, configuration, and se
 Reasons it cannot be reused as-is:
 
 - **Runtime infrastructure dependency**: it presupposes the ComfyUI frontend (LiteGraph canvas,
-  node object lifecycle, the `api` module), whereas this project's generate page is a "form that draws a list of recipe params"
+  node object lifecycle, the `api` module), whereas this project's generate page is a "form that draws a list of descriptor params"
   and has no graph canvas. Reusing it would require embedding the entire frontend
   or writing an equivalent compatibility layer, and would also incur the cost of following ComfyUI versions.
 - **Difference in value-passing form**: custom widget values include node-specific
@@ -49,7 +50,7 @@ Reasons it cannot be reused as-is:
   differs per node, so it does not become a common foundation.
 - **Difference in trust boundary**: custom-node JS is code of a "package installed on the server", and ComfyUI
   itself trusts and executes it.
-  A recipe, by contrast, is a distributable, shareable artifact, and unconditionally executing embedded JS
+  A `.chanpuru` recipe, by contrast, is a distributable, shareable artifact, and unconditionally executing embedded JS
   in the generate page's origin when a shared recipe is opened creates a path by which merely opening it can hit server APIs (`/api/run`, etc.) (§5).
 
 However, the direction of "redefining a thin compatibility layer" is viable. This design's plugin API is
@@ -92,7 +93,7 @@ ComfycWidgets.register("xy-curve", function mount(el, ctx) {
   // el: container element dedicated to the plugin (created inside the param card)
   // ctx.value: current value (see "Value domain" below; treat as read-only)
   // ctx.options: JSON object synthesized from the extra arguments of @ui(custom, ...)
-  // ctx.descriptor: the recipe type descriptor (kind / min / max / options, etc.; read-only)
+  // ctx.descriptor: the param type descriptor (kind / min / max / options, etc.; read-only)
   // ctx.name: parameter name
   // ctx.onChange(v): call when the value changes; the host validates and accepts it (§3.2)
   // return value: { setValue(v), destroy() } (optional, but setValue is recommended)
@@ -111,8 +112,8 @@ The registered value may be either the mount function itself or an entry object 
 
 ### 3.1 Value domain = declared-type values
 
-The values a plugin handles are **the recipe-level values of the declared type themselves**, and
-prompt/workflow-level encoding is performed by the host and `apply_params` as before:
+The values a plugin handles are **the declared-type values themselves**, and
+prompt/workflow-level encoding is performed by the host and the compile/emit path as before:
 
 | Declared type | Value passed to/from the plugin | Host-side encoding (as before) |
 |---|---|---|
@@ -175,7 +176,7 @@ Future extension candidates (not implemented in v1):
   on top of the plugin API (value-conversion adapters held on the plugin side).
   Consider together with support for socketless widgets (CURVE, etc.) in object_info.
 
-Note that **embedding plugins into recipe.json was rejected** (decision of 2026-12-14).
+Note that **embedding plugins into a distributed recipe artifact was rejected** (decision of 2026-12-14; recipe.json itself was later retired by issue #40).
 Only plugins the user has installed into the plugin directory are execution targets (§5).
 
 ## 5. Trust and security
@@ -189,8 +190,8 @@ Trust premise (decision of 2026-12-14):
 - Execution targets are **only sidecar files the user has installed into the plugin directory of their own volition**
   (`widgets/<id>.js`; the recipe-dir is the range explicitly specified by `--recipe-dir` / `$COMFYC_RECIPE_DIR`).
   They are "code of the person who placed them" and are treated at the same trust level as `.chanpuru` files.
-- **Embedding into recipe.json is rejected**. A recipe is a distributable, shareable artifact
-  (value data), and no path is created by which opening it executes arbitrary JS.
+- **Embedding into a distributed recipe artifact is rejected**. A `.chanpuru` recipe is a
+  distributable, shareable artifact (value data), and no path is created by which opening it executes arbitrary JS.
   A recipe that needs a plugin leaves the plugin body to user-side installation,
   and when it is absent, operates with fallback inputs (§3.3) — that is the only compatible form.
   For this reason there is no mechanism for "safely executing untrusted JS", such as a sandbox iframe.
@@ -241,14 +242,14 @@ Declarative controls added alongside (built-ins; not via plugins):
 
 Introducing custom widgets changes none of the following:
 
-1. **prompt.json**: params are filled with default values, and runtime replacement is only
-   the existing `json_paths` patching (`apply_params`).
+1. **prompt.json**: params are filled with the current values, and a run substitutes input
+   values into the param table before recompiling and emitting (no JSON patching, issue #40).
    Plugin values enter as declared-type values, and encoding conversion is as before (§3.1).
 2. **workflow.json**: the element count and order of `widgets_values` derive from the schema's
    `input_order`, and generate-only display forms do not increase or decrease entries (08 §4). A custom widget is likewise only a display form under "1 param = 1 widget input".
-3. **recipe.json**: the only additions are the three descriptor fields
+3. **descriptor**: the only additions are the three fields
    `widget: "custom"` / `plugin` / `options` and the `widget` values of the new kinds (`textarea` / `radio` / `tags`).
-   `kind`, default values, and `json_paths` are as before.
+   `kind` and default values are as before; there are no `json_path` paths in the descriptor.
 4. **Environments without the plugin**: generation works with default values as-is via fallback inputs (§3.3).
    Even when the side distributing the recipe cannot bundle the plugin, compatibility is not lost.
 
@@ -272,7 +273,7 @@ Introducing custom widgets changes none of the following:
 - Completion and hover for plugin definitions in the Editor (currently only the generate screen draws them)
 - Additional methods of the host API bridge (upload, node details, etc.; the not-yet-provided parts of §10)
 
-Note that embedding plugins into recipe.json has already been rejected (§4/§5) and is not included among the candidates.
+Note that embedding plugins into a distributed recipe artifact has already been rejected (§4/§5) and is not included among the candidates.
 
 ## 10. Host API bridge (`ctx.api`) details
 

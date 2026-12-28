@@ -66,7 +66,7 @@ lossless CST (rowan) ── Lexical/syntax diagnostics (CCP01xx)
 Type checking + constant evaluation (comfyc-typeck) ── Type/name/graph diagnostics (CCP02xx-CCP06xx)
   │ Graph lowering (inline expansion, CSE, pruning)
   ▼
-Graph IR ──► prompt.json / workflow.json / recipe.json (comfyc-emit)
+Graph IR ──► prompt.json / workflow.json / descriptor (comfyc-emit)
 ```
 
 Terminology:

@@ -11,7 +11,7 @@
 //!   `Note` ノード + `extra`) のみ。prompt.json / descriptor には **入れない**。
 //!   詳細は `docs/en/agent/design/03-json-format.md` §3.3 と 13 §5。
 
-// サブモジュール (prompt/workflow/recipe) が glob 経由で使うため残す。
+// サブモジュール (prompt/workflow/descriptor) が glob 経由で使うため残す。
 #[allow(unused_imports)]
 use std::collections::{HashMap, HashSet};
 
@@ -58,12 +58,12 @@ impl From<CycleError> for EmitError {
 }
 
 /// 同梱ソース形式の識別子。workflow の `extra.comfyc.source` / `Note` ノードの
-/// `properties.comfyc_source`、recipe の `source` で共通に使う。
+/// `properties.comfyc_source` で使う (issue #40: recipe.json 廃止)。
 pub const SOURCE_FORMAT: &str = "comfyc-source/1";
 
-/// recipe の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
+/// 生成物 (descriptor) の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
 ///
-/// これは生成物 (recipe / workflow) の**フォーマット版**であり、バイナリの
+/// これは生成物 (descriptor / workflow) の**フォーマット版**であり、バイナリの
 /// リリース版 (workspace package version、例: `0.1.0-beta.2`) とは独立。
 /// フォーマット互換性が変わるときにだけ上げること (版表記だけ変えても
 /// 消費者には意味が無いため、リリースのたびに追随させない)。
@@ -204,12 +204,12 @@ pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     None
 }
 
+mod descriptor;
 mod prompt;
-mod recipe;
 mod workflow;
 
+pub use descriptor::{graph_doc_comment, to_descriptor, to_descriptor_with_source};
 pub use prompt::{to_prompt_json, to_prompt_json_with_schema};
-pub use recipe::{graph_doc_comment, to_descriptor, to_descriptor_with_source};
 pub use workflow::{to_workflow_json, to_workflow_json_with_source};
 
 pub(crate) fn number_json(v: f64, as_int: bool) -> Value {
@@ -242,7 +242,7 @@ pub(crate) fn output_kind(outputs: &[String]) -> String {
     "value".to_owned()
 }
 
-/// recipe の出力種別。出力型から決めるが、SaveImage のような出力型なしの
+/// descriptor の出力種別。出力型から決めるが、SaveImage のような出力型なしの
 /// 出力ノードは入力ソケットから推定する。
 pub(crate) fn node_output_kind(ns: &NodeSchema) -> String {
     let kind = output_kind(&ns.outputs);

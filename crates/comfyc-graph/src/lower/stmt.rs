@@ -61,7 +61,8 @@ impl Builder<'_> {
             );
             return Some((false, false));
         }
-        Some((value?, !value))
+        let value = value?;
+        Some((value, !value))
     }
 
     pub(super) fn lower_stmt(&mut self, stmt: &Stmt, env: &mut Env) {

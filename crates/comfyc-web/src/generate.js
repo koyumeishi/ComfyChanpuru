@@ -100,9 +100,9 @@ const COMFYC_I18N = {
     batchHelpSweepNumeric: ' — replaces only the selected numeric param and runs once per value. Values can be listed explicitly (comma-separated) or taken from a From→To range divided into Steps.',
     batchHelpSweepEnum: ' — runs once per option of the selected enum param (handy for comparing checkpoints, etc.).',
     batchHelpSweepList: ' — replaces the selected string/file param with each listed value (one per line) and runs once per value (e.g. enumerating image file names).',
-    batchHelpSweepBool: ' — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.',
+    batchHelpSweepBool: ' — runs the selected bool param once with ON and once with OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.',
     batchHelpAuto: ' — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.',
-    batchHelpOutro: 'All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.',
+    batchHelpOutro: 'All other params (images, strings, seed, bool params, …) use the current form values for every run in the batch (bool params also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.',
     presetsLabel: 'Presets (per recipe)', noPreset: '— no preset —', presetName: 'Preset name',
     presetNamePlaceholder: 'portrait preset…', savePreset: 'Save preset', delete: 'Delete',
     copyValues: 'Copy values', pasteValues: 'Paste values', previewSummary: 'Preview the patched prompt',
@@ -197,9 +197,9 @@ const COMFYC_I18N = {
     batchHelpSweepNumeric: ' — 選んだ数値 param だけを差し替えて1値ずつ実行します。値の列挙 (カンマ区切り) か、From→To を Steps 等分した範囲から選べます。',
     batchHelpSweepEnum: ' — 選んだ enum param の選択肢を1つずつ実行します (checkpoint の比較などに)。',
     batchHelpSweepList: ' — 選んだ文字列・ファイル系 param を、1行1値ずつ差し替えて実行します (画像ファイル名の列挙など)。',
-    batchHelpSweepBool: ' — 選んだ bool param を ON で1回、OFF で1回実行します。グラフを切り替えるトグル param では、ON/OFF でグラフ自体が切り替わります。',
+    batchHelpSweepBool: ' — 選んだ bool param を ON で1回、OFF で1回実行します。毎回現在の値で再 compile するため、`if` に使う bool はグラフの形も変えます。',
     batchHelpAuto: ' — 「Stop after current」を押すまで現在の入力で繰り返し生成します。Interval は1回の完了から次まで空ける秒数 (0 = 連続)、Max runs は暴走防止の上限です。「Stop on error」が ON ならエラー時に自動で止まります。',
-    batchHelpOutro: '他の param (画像・文字列・seed・bool トグルなど) はバッチ中も現在のフォームの値を全回共通で使います (bool トグルも Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大100件で古いものから間引かれるため、N回のバッチは N枠を使います。',
+    batchHelpOutro: '他の param (画像・文字列・seed・bool など) はバッチ中も現在のフォームの値を全回共通で使います (bool も Sweep bool 以外では現在の ON/OFF が全回共通です)。History は最大100件で古いものから間引かれるため、N回のバッチは N枠を使います。',
     presetsLabel: 'プリセット (レシピごと)', noPreset: '— プリセットなし —', presetName: 'プリセット名',
     presetNamePlaceholder: 'ポートレートプリセット…', savePreset: 'プリセットを保存', delete: '削除',
     copyValues: '値をコピー', pasteValues: '値を貼り付け', previewSummary: '変更後の prompt をプレビュー',
@@ -1209,11 +1209,7 @@ function updateBanner(sourceLabel) {
 }
 
 // issue #40: 毎回 compile するため、どの param が構造に効くかを UI は区別しない
-// (`structural` フラグ不要の決定どおり。usage hint も descriptor に graph が無いため出さない)。
-function firstUsage() { return null; }
-function hasPaths() { return true; }
-function hasAnyPaths() { return true; }
-function isToggleParam() { return false; }
+// (`structural` フラグ不要の決定どおり)。
 
 // メディアファイルが貼られた場合はファイルパラメータへのアップロードとして扱う。
 // (issue #40: recipe JSON の読み込みは廃止。正本は .chanpuru のみ。)
@@ -1543,11 +1539,6 @@ $('recipeSearch').addEventListener('input', (e) => {
 });
 
 // ---------- param form ----------
-// 画像ファイルを受け取るパラメータか (名前・既定値・使用先ノードから判定する)
-function paramPathsList(p) {
-  if (Array.isArray(p.json_paths) && p.json_paths.length) return p.json_paths;
-  return p.json_path ? [p.json_path] : [];
-}
 // ---------- メディア種別 (image / audio / video) とファイルパラメータ判定 ----------
 // カスタムノードのファイル入力も対象にするため、クラス名・入力名・拡張子の
 // いずれかから種別を推定する (LoadImage への接続だけが条件ではない)。
@@ -1807,14 +1798,6 @@ function buildForm(restoreValues) {
     const label = document.createElement('label');
     label.textContent = p.name;
     label.htmlFor = 'param-' + p.name;
-    const usage = firstUsage(p);
-    if (usage) {
-      const uh = document.createElement('span');
-      uh.className = 'usageHint';
-      uh.textContent = usage.class + '.' + usage.input;
-      uh.title = 'first usage in the graph';
-      label.appendChild(uh);
-    }
     let input;
     const range = numericRangeOf(p);
     const isCustom = isCustomWidgetParam(p);
@@ -1853,14 +1836,13 @@ function buildForm(restoreValues) {
     } else if (ty.kind === 'bool') {
       input = document.createElement('input');
       input.type = 'checkbox';
-      // グラフを切り替えるトグル param は常にスイッチとして出す。
-      if (ty.widget === 'toggle' || isToggleParam(p)) input.className = 'toggleSwitch';
+      if (ty.widget === 'toggle') input.className = 'toggleSwitch';
       input.checked = !!p.default;
     } else if (ty.kind === 'str') {
       if (ty.widget === 'commentable_textarea') {
         // gutter で行ごとに有効/無効を切替えられる textarea (issue #32)。
         // 隠し入力には「有効行のみ」を改行連結して持つため、
-        // collectValues / apply_params は通常の str と同じ経路で動く。
+        // collectValues / values 正規化は通常の str と同じ経路で動く。
         // type=hidden は改行を除去しないため、複数行文字列も保持できる。
         input = document.createElement('input');
         input.type = 'hidden';
@@ -1967,17 +1949,6 @@ function buildForm(restoreValues) {
       host.dataset.customFor = p.name;
       wrap.appendChild(host);
       mountWidgetPlugin(p, host, input, 'color-picker');
-    }
-    if (ty.kind === 'enum' && !isFile && !isCustom && ty.widget !== 'radio') {
-      const row = document.createElement('div');
-      row.className = 'fileTools';
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'miniBtn';
-      b.dataset.comboRefresh = p.name;
-      b.textContent = '↻ options';
-      b.title = 'Re-fetch this combo\'s options from the ComfyUI server (e.g. after adding a checkpoint)';
-      row.appendChild(b);
-      wrap.appendChild(row);
     }
     if (isFile) {
       // list 画像パラメータは要素ごとにツールを持つため単体用ツールは付けない。
@@ -2691,10 +2662,8 @@ function chooseFileParam(candidates, label) {
       btn.className = 'secondary paramChooserBtn';
       const curEl = $('param-' + p.name);
       const cur = curEl ? curEl.value : '';
-      const usage = firstUsage(p);
       btn.textContent = p.name
         + (p.name === lastFileParamName ? ' (last used)' : '')
-        + (usage ? ' — ' + usage.class + '.' + usage.input : '')
         + (cur ? ' · current: ' + cur : '');
       btn.addEventListener('click', () => closeParamChooser(p.name));
       list.appendChild(btn);
@@ -2821,39 +2790,6 @@ async function useAsInputForParam(name, refBody) {
 }
 // 出力画像→入力チェーンは file param の「Use latest output」に集約したため、
 // 履歴カード / 拡大表示からの画像 input チェーンは廃止 (投入先が分かりにくかった)。
-async function refreshComboOptions(p) {
-  const usage = firstUsage(p);
-  const el = $('param-' + p.name);
-  if (!usage || !el || el.tagName !== 'SELECT') return;
-  const server = $('server').value.replace(/\/+$/, '');
-  status('refreshing options for ' + p.name + ' from the server…');
-  try {
-    const resp = await fetch('/api/generate/combo-options?server=' + encodeURIComponent(server)
-      + '&class=' + encodeURIComponent(usage.class) + '&input=' + encodeURIComponent(usage.input));
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data || !Array.isArray(data.options) || !data.options.length) {
-      throw new Error((data && data.error) || ('HTTP ' + resp.status + ' (no options)'));
-    }
-    const current = el.value;
-    el.innerHTML = '';
-    const values = data.options.map(o => String(o));
-    if (current && !values.includes(current)) {
-      const o = document.createElement('option');
-      o.value = current; o.textContent = current;
-      el.appendChild(o);
-    }
-    for (const v of values) {
-      const o = document.createElement('option');
-      o.value = v; o.textContent = v;
-      el.appendChild(o);
-    }
-    if (current) el.value = current;
-    scheduleStoreValues();
-    status('options refreshed for ' + p.name + ' (' + values.length + ')');
-  } catch (e) {
-    status('error: failed to refresh options: ' + e.message);
-  }
-}
 
 // ---------- values <-> controls ----------
 function syncParamControl(p) {
@@ -3110,9 +3046,6 @@ $('params').addEventListener('click', (e) => {
     renderListItems(p, items.length ? items : ['']);
     syncListHidden(p.name);
     scheduleStoreValues();
-  } else if (ds.comboRefresh) {
-    const p = paramByName(ds.comboRefresh);
-    if (p) refreshComboOptions(p);
   } else if (ds.useLatest) {
     const entry = latestOutputEntry;
     if (!entry) {

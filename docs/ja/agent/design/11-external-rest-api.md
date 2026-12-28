@@ -40,10 +40,10 @@ ComfyChanpuru の recipe 生成モードを REST で呼び、**画像 buffer を
 | 部品 | 現行 | 根拠 |
 |---|---|---|
 | 非同期実行 | `POST /api/submit` → `202 {jobId}`、別スレッド実行、進捗は WS 優先 + history ポーリング (250ms) フォールバック | `jobs.rs:141-179`, `jobs.rs:87-128`, `comfyc-client/src/lib.rs:201-252` |
-| recipe → prompt | `apply_params` が `json_path(s)` へパッチ (bool-enum on/off、color format、list `__value__` ラップを含む) | `comfyc-client/src/lib.rs:440-527` |
+| recipe → prompt | 値つき再 compile: `values` を param 表へ置換して `.chanpuru` を再 compile し emit (bool-enum on/off、color format、list `__value__` ラップを含む) | `comfyc-web/src/compile.rs`, `comfyc-graph/src/lower`, `comfyc-emit/src/descriptor.rs` |
 | 入力 upload 中継 | 生バイト本文 → ComfyUI `/upload/image` (multipart 手組み) | `generate_api.rs:438-481`, `comfyc-client/src/lib.rs:295-352` |
 | 結果取得 | `/api/view?job=` プロキシ、出力収集は `images/gifs/audio/files/text/videos` 横断 + `kind` 付与 | `jobs.rs:321-416`, `jobs.rs:436-495` |
-| recipe 発見 | ツリー (`GET /api/generate/recipes[/<id>]`) とライブラリ (`/api/generate/library`) の二系統 | `recipes.rs:24-87`, `generate_api.rs:92-162` |
+| recipe 発見 | ツリー (`GET /api/generate/recipes[/<id>]`、descriptor) とユーザー preset (`GET /api/generate/presets`)。旧 library API は廃止 (issue #40) | `recipes.rs`, `generate_api.rs` |
 | 上限の前例 | upload 32MiB (`MAX_UPLOAD_BYTES`)、recipe 2MB、history 200件、timeout 既定600s・clamp `1..=3600` | `http.rs:19`, `store.rs:14-20`, `jobs.rs:44-48` |
 
 逆に、外部向けに不足しているもの: 認証 (全 `/api/*` 無認証・`main.rs:561-667`)、
@@ -77,8 +77,8 @@ multipart 受信パーサ (workspace に依存なし)、上限付き JSON 読み
 | D5 | エラーは新名前空間では **RFC 9457 Problem Details** (`application/problem+json`)。拡張で `code` / `retryable` / `errors`(param別) を持つ。既存 `/api/*` の `{"error":...}` は変えない | 機械可読コード + 人間向け文面 + param 別詳細を同時に返せる。C# の `ProblemDetails` への写像も容易 |
 | D6 | ComfyUI サーバは **サーバ側設定に固定** (`--comfy-server`)。リクエストの `server` は任意指定とし、固定値または `--allow-server` 完全一致 allowlist に含まれる場合のみ受理 | リクエスト任意 server は SSRF の足場 (現行 `valid_server_url` は scheme prefix のみ、`http.rs:36-46`)。外部ソフトに2つの URL を書かせる UX も悪い |
 | D7 | 認証は **Bearer トークン** (`Authorization: Bearer`)。loopback bind 時はトークン任意 (Host 検証 + Origin 検証を常時適用)。**非 loopback bind でトークン未設定なら起動失敗** (fail-closed) | 現行は無認証。遠隔公開時に無認証のままであることを許さない。詳細 §12 |
-| D8 | recipe は **登録済み id (`tree:` / `library:` 名前空間付き ref) を正規形**。インライン recipe JSON と `.chanpuru` ソース指定は `--allow-inline-recipe` 明示フラグ時のみ。prompt 直指定は v1 に入れない | インライン recipe = 任意ノード実行 = ComfyUI プロセスでのコード実行権 (`validate_recipe` は graph 非空しか見ない、`store.rs:307-333`)。既定で渡さない |
-| D9 | params は **宣言型の JSON 値をそのまま渡す** 契約。変換 (on/off、color format、`__value__` ラップ) はサーバの `apply_params` の責任のまま。**未知 param 名・型不一致・範囲外は 422 で拒否** (現行の「無視」挙動とは意図的に変える) | 08 §3 の責務分担を API 契約にする。綴りミスが「既定値で静かに実行」になる事故を防ぐ |
+| D8 | recipe は **登録済みツリー id (`tree:` ref) を正規形**。インラインの `.chanpuru` `source` のみ `--allow-inline-source` 明示フラグ時許可。インライン recipe JSON と `library:` 名前空間は廃止 (issue #40)。prompt 直指定は v1 に入れない | インライン source = 任意ノード実行 = ComfyUI プロセスでのコード実行権。既定で渡さない |
+| D9 | params は **宣言型の JSON 値をそのまま渡す** 契約。検証 (型・範囲・enum) と変換 (on/off、color format、`__value__` ラップ) はサーバが値置換 + 再 compile で行う。**未知 param 名・型不一致・範囲外は 422 で拒否** | 08 §3 の責務分担を API 契約にする。綴りミスが「既定値で静かに実行」になる事故を防ぐ |
 | D10 | 入力は **temp 領域 (`comfyc-ext/<要求UUID>/` サブフォルダ) + サーバ生成名** (`comfyc-api-<128bit乱数>.<ext>`)、`overwrite=false` で配置し、prompt には `<subfolder>/<name>[temp]` 注釈形で渡す。元ファイル名は保存しない。出力シンクは recipe 側の宣言に従う (Preview 系 = temp の ephemeral、Save 系 = 永続で recipe 作者の責任、§9.3) | 現行の元名 + `overwrite=true` + input 直置き (`generate_api.rs:473`) は上書き・推測・恒常残留を許す。要求単位のサブフォルダにより、同一FS運用時の後片付けも単位化できる |
 | D11 | 同時実行は **セマフォ + 有界キュー** (既定: 同時2・キュー8、超過は 429 + `Retry-After`)。1リクエスト = 1入力 (ファイル param ごとに1つ) / 複数出力可。バッチ生成の増幅は契約で排除 | 現行は無制限 spawn (`jobs.rs:118`)。GPU 1枚ではキューイングが実態に合う |
 | D12 | 外部 API の生成は **UI 履歴へ既定で記録しない** (`--record-history` で opt-in)。job id は推測不能な乱数形とし、参照には同一トークンを要する | 履歴の `values` にはプロンプト本文が入る (`jobs.rs:292-293`)。画像バイト列を保存しない現行方針 (`store.rs:9-11`) は維持 |
@@ -100,7 +100,7 @@ multipart 受信パーサ (workspace に依存なし)、上限付き JSON 読み
     |<-- {uploadId} ---------------------|                                |
     |                                    |                                |
     |-- POST /api/ext/v1/generations --->|  recipe解決→strict検証         |
-    |    {recipeRef, values, inputs,     |  apply_params → prompt         |
+    |    {recipeRef, values, inputs,     |  values → 再 compile → prompt  |
     |     Idempotency-Key}               |  (ファイルparamは [temp] 注釈形) |
     |                                    |-- POST /prompt --------------->|
     |<-- 202 + Location + Retry-After ---|                                |
@@ -115,8 +115,8 @@ multipart 受信パーサ (workspace に依存なし)、上限付き JSON 読み
 (単一出力ならバイナリ、複数ならマニフェスト JSON) 返し、未完なら 202 を返す (§8)。
 
 サーバ内部の責務分担は現行のまま: 本 API は「解決・検証・マッピング」だけを行い、
-実行は既存 `spawn_run_job` (`jobs.rs:87-128`)、変換は `apply_params`、
-upload/download は `comfyc-client` を再利用する (§14)。
+実行は既存 `spawn_run_job` (`jobs.rs:87-128`)、変換は値つき再 compile 経路
+(`compile_source_with_values`)、upload/download は `comfyc-client` を再利用する (§14)。
 
 ---
 
@@ -158,15 +158,13 @@ upload/download は `comfyc-client` を再利用する (§14)。
 
 ### 5.2 `GET /api/ext/v1/recipes`
 
-ツリー (`recipes.rs:24-34`) とライブラリ (`generate_api.rs:92-104`) の統合ビュー。
-各要素は `{ref, name, description, paramCount, kind}` を持ち、`ref` がそのまま
-生成リクエストの `recipeRef` になる:
+recipe ツリー (`recipes.rs`) のビュー。各要素は `{ref, name, description, paramCount, kind}` を持ち、
+`ref` がそのまま生成リクエストの `recipeRef` になる:
 
-- ツリー: `tree:image/sdxl/txt2img` (id は相対パス + stem、`03-json-format.md:281`、
-  正本は `.chanpuru` で都度コンパイル `recipes.rs:54-87`)
-- ライブラリ: `library:recipe-<seq>-<nanos>` (`generate_api.rs:137`)
+- ツリー: `tree:image/sdxl/txt2img` (id は相対パス + stem、`03-json-format.md` §4.1、
+  正本は `.chanpuru` で都度コンパイル `recipes.rs`)
 
-名前空間を付ける理由は、スラッシュを含むツリー id とライブラリ id の衝突回避。
+issue #40 で `library:` 名前空間は廃止した (library は preset 管理へ転用)。
 
 ### 5.3 descriptor (`GET .../recipes/<ns>/<id>/descriptor`)
 
@@ -190,17 +188,16 @@ recipe 全文 (graph + `.chanpuru` ソース全文) ではなく、**外部ク�
     { "name": "seed", "kind": "seed", "default": null }
   ],
   "outputs": [ { "kind": "image", "node": "img2img/PreviewImage#0", "sink": "preview", "persistent": false } ],
-  "variants": [ { "when": { "use_hrfix": true }, "outputs": [ … ] } ],
   "inputSchema": { "$schema": "…", "type": "object", "properties": { … } },
   "meta": { "source_sha256": "…", "schema_fingerprint": "sha256:…" }
 }
 ```
 
 - `min` / `max` / `max_exclusive` / `step` は emit 済み descriptor の `type` に
-  既に存在する (`crates/comfyc-emit/src/recipe.rs:383-432`) ので、そのまま射影する
+  既に存在する (`crates/comfyc-emit/src/descriptor.rs`) ので、そのまま射影する
   (検証にも使う、§7.3)。08 のフィールド表に無いだけで実装はある。
-- `outputs` はバリアントごとに変わりうる (`03-json-format.md:244-252`) ため、
-  トグル値ごとの出力予告を含める。各出力にはシンク種別 (`sink`: `preview` / `save` / その他) と
+- `outputs` は既定値 compile の射影であり、実行後の実際の出力は構造 param により
+  変わりうる (その回の compile 結果から得る)。各出力にはシンク種別 (`sink`: `preview` / `save` / その他) と
   `persistent` (Save 系 = true、Preview 系 = false) を付け、実行結果が temp に一時的に
   置かれるか output へ永続化されるかをクライアントが実行前に知れるようにする (§9.3)。
   プラグインは「透過画像が返るか」も実行前に知れる。
@@ -341,43 +338,42 @@ opt-in とし、第1フェーズの正規形は上記 temp 配置とする (§7.
 
 ### 7.2 recipe の指定方法 (相互排他)
 
-`recipeRef` / `recipe` / `source` のうち**1つだけ**。複数指定は 422
+`recipeRef` / `source` のうち**1つだけ**。複数指定は 422
 `ambiguous_recipe` («どちらが効いたか» の曖昧さを残さない)。
+インライン recipe JSON は廃止 (issue #40、`03-json-format.md` §4)。
 
 | フィールド | 意味 | 既定 |
 |---|---|---|
-| `recipeRef` | `tree:<id>` / `library:<id>` (§5.2) | **正規形**。解決とコンパイルはサーバ (`recipes.rs:54-87`) |
-| `recipe` | インライン recipe JSON (`03-json-format.md:193-259` 形) | `--allow-inline-recipe` 時のみ (D8)。`validate_recipe` (`store.rs:307-333`) + 全 `class_type` がスキーマ存在を検証 |
-| `source` | `.chanpuru` ソース文字列 | `--allow-inline-recipe` 時のみ。サーバが現行スキーマでコンパイル (既存 `/api/run` 経路、`jobs.rs:13-82`)。スキーマ未ロードは 409 `schema_not_loaded` |
+| `recipeRef` | `tree:<id>` (§5.2) | **正規形**。解決はサーバ (`recipes.rs`) |
+| `source` | `.chanpuru` ソース文字列 | `--allow-inline-source` 時のみ (D8)。サーバが現行スキーマでコンパイル (`compile_source_descriptor` / `compile_source_with_values`)。スキーマ未ロードは 409 `schema_not_loaded` |
 
 prompt JSON 直指定は v1 に**入れない** (既存 `/api/submit` は UI 専用として残す。
 ただし §12.4 の警告を参照)。
 
 ### 7.3 param 値の契約と検証 (fail-closed)
 
-**原則: クライアントは宣言型の JSON 値を渡す。prompt 形式への変換はサーバの責任**
-(`08-generate-widgets.md:91-100`、`apply_params` `lib.rs:459-511`)。
+**原則: クライアントは宣言型の JSON 値を渡す。検証と prompt 形式への変換はサーバの責任**
+(`08-generate-widgets.md` §3: 値を param 表へ置換して `.chanpuru` を再 compile する)。
 
 | 宣言型 `kind` | 渡す JSON 値 | サーバ側変換 / 検証 |
 |---|---|---|
-| `bool` | `true` / `false` | bool-enum 使用先では on/off 文字列へ変換 (`lib.rs:460-472`) |
-| `color` | `"#rrggbb"` 正規化 hex | descriptor `format` へ変換、不正値は 422 (`lib.rs:473-503`) |
+| `bool` | `true` / `false` | bool-enum 使用先では emit が on/off 文字列へ変換 |
+| `color` | `"#rrggbb"` 正規化 hex | emit が descriptor `format` へ変換、不正値は 422 |
 | `str` | 文字列 (長さ上限あり、§11) | そのまま |
 | `int` / `float` / `seed` | 数値。文字列数値 `"20"` は 422 (暗黙変換しない) | `type.min/max/max_exclusive` 範囲検証 (§5.3) |
 | `enum` | 選択肢文字列 | descriptor `options` 非属は 422 |
-| `list` | 素の配列 (ラップしない) | `{"__value__": [...]}` へラップ (`lib.rs:504-509`)。長さ・要素型を検証 |
+| `list` | 素の配列 (ラップしない) | emit が `{"__value__": [...]}` へラップ。長さ・要素型を検証 |
 | file (`widget:"file"`, `media`) | `inputs` の参照、または互換として `values` のファイル名文字列 | 使用先ノードで転送方式が決まる: LoadImage 系なら temp 配置した注釈形 `<subfolder>/<name>[temp]` へ束縛し、enum 候補チェックは適用しない (§6.1)。`list<file>` は参照の配列 (`08-generate-widgets.md:89`)。"server 上の任意ファイル名" 参照は (§12) allowlist 的に扱う |
 
 検証ルール (Must、D9):
 
-- **未知 param 名は 422** (現行 `apply_params` は黙って無視する `lib.rs:450-452`。
-  厳密化は意図的変更として §14 で `ext_api` 側に検証を先行させる)。
+- **未知 param 名は 422** (§14 で `ext_api` 側のコンパイル前に検証する)。
 - 型不一致は 422。特に**非 list 型への配列値は必ず拒否**する (配列はリンク
   `[id, slot]` と解釈されるため、`03-json-format.md:63-65`。リンク注入対策)。
-- 未指定 param は従来どおり graph 既定値のまま (`lib.rs:450-452` の `continue`)。
+- 未指定 param は宣言既定値のまま (値つき再 compile は与えた値だけ置換する)。
   ただし descriptor 上 `required` (既定値なし宣言) の未指定は 422。
-- `seed` は u64 範囲。未指定なら graph 既定 / null のまま (サーバは乱数を補わない。
-  生成 UI のランダム化はクライアントの仕事。Phase 2 で opt-in 補充を検討、§16)。
+- `seed` は u64 範囲。既定値の無い `seed = random` param が未指定ならサーバが採番して
+  値として渡す (生成 UI と同じ規則)。
 
 検証責任の線引き: recipe 形状・param 型/範囲・ファイル参照存在・サイズ上限は
 サーバが検証する。ノード整合など prompt 意味論は ComfyUI に委譲し、拒否されたら
@@ -409,7 +405,7 @@ IMAGE/MASK テンソルを直接生成する同梱カスタムノード
 そのまま prompt の widget 値として束縛する。判断条件は descriptor の使用先
 クラスであり、`object_info` に当該クラスが無い環境では 409
 `buffer_node_missing` を返して導入を促す。既存 LoadImage recipe は
-自動的にはこの経路にならない (バリアントは bool トグル専用のため)。
+自動的にはこの経路にならない (値つき再 compile に構造バリアントは無い)。
 注意: base64 リテラルは prompt JSON / ComfyUI の history に残るため、
 §12 の通り履歴記録は既定 OFF を維持し、promptId 経由の履歴照会でも
 本文を外部へ返さない。
@@ -684,7 +680,7 @@ PromptRejected / ExecutionFailed / Timeout / Json) が文字列化で潰れる�
 | `--previous-api-token` | `COMFYC_API_TOKEN_PREVIOUS` | — | ローテーション grace (Should) |
 | `--allow-unauthenticated-remote` | — | 無効 | 危険フラグ |
 | `--allowed-host` (反復可) | `COMFYC_ALLOWED_HOST` | bind から自動導出 | Host 検証 |
-| `--allow-inline-recipe` | — | 無効 | 危険フラグ (D8) |
+| `--allow-inline-source` | — | 無効 | 危険フラグ (D8) |
 | `--max-concurrent` / `--max-queue` | `COMFYC_EXT_MAX_CONCURRENT` 等 | `2` / `8` | §8.2 |
 | `--max-input-bytes` | `COMFYC_MAX_INPUT_BYTES` | 33554432 | §11 |
 | `--max-output-bytes` | — | 67108864 | §11 |
@@ -918,8 +914,8 @@ JSON パート + `ByteArrayContent(png, "image/png")` のファイルパート�
 
 ## 18. 関連ドキュメント
 
-- [`03-json-format.md`](03-json-format.md) §4 — recipe 形式 (`graph` / `params` /
-  `variants` / `outputs`)。本 API の `values` / descriptor 射影の正本
+- [`03-json-format.md`](03-json-format.md) §4 — descriptor (`params` / `outputs` /
+  `meta`)。本 API の `values` / descriptor 射影の正本
 - [`08-generate-widgets.md`](08-generate-widgets.md) — param 型と prompt 変換の責務分担
 - [`02-architecture.md`](02-architecture.md) §7.2 — param が UI 生成の唯一の情報源
   (本 API の discovery も同じ情報源から作る)

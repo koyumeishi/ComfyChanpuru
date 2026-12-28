@@ -66,7 +66,7 @@ lossless CST (rowan) ── 字句・構文診断 (CCP01xx)
 型検査 + 定数評価 (comfyc-typeck) ── 型・名前・グラフ診断 (CCP02xx〜CCP06xx)
   │ グラフ低下 (インライン展開・CSE・剪定)
   ▼
-Graph IR ──► prompt.json / workflow.json / recipe.json (comfyc-emit)
+Graph IR ──► prompt.json / workflow.json / descriptor (comfyc-emit)
 ```
 
 用語:

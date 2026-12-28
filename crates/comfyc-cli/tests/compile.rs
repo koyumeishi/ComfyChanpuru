@@ -778,12 +778,8 @@ fn compile_embeds_source_in_workflow_not_prompt() {
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(
-        &source,
-        &schema,
-        &out_dir,
-        &["--workflow"],
-    ));
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     // prompt.json には同梱しない (実行純度)。
@@ -868,12 +864,8 @@ fn extract_restores_chanpuru_from_workflow() {
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(
-        &source,
-        &schema,
-        &out_dir,
-        &["--workflow"],
-    ));
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     // workflow から --out 指定で復元 (byte 単位で元ソースと一致)。

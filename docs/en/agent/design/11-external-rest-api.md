@@ -39,10 +39,10 @@ The new API is not built from scratch. Existing `comfyc-web` (tiny_http, default
 | Component | Current state | Basis |
 |---|---|---|
 | Asynchronous execution | `POST /api/submit` -> `202 {jobId}`, execution on a separate thread, progress prefers WS + history polling (250ms) fallback | `jobs.rs:141-179`, `jobs.rs:87-128`, `comfyc-client/src/lib.rs:201-252` |
-| recipe -> prompt | `apply_params` patches to `json_path(s)` (including bool-enum on/off, color format, list `__value__` wrapping) | `comfyc-client/src/lib.rs:440-527` |
+| recipe -> prompt | compile-per-run: substitute `values` into the param table, recompile `.chanpuru`, then emit (including bool-enum on/off, color format, list `__value__` wrapping) | `comfyc-web/src/compile.rs`, `comfyc-graph/src/lower`, `comfyc-emit/src/descriptor.rs` |
 | Input upload relay | Raw byte body -> ComfyUI `/upload/image` (hand-built multipart) | `generate_api.rs:438-481`, `comfyc-client/src/lib.rs:295-352` |
 | Result retrieval | `/api/view?job=` proxy, output collection across `images/gifs/audio/files/text/videos` + `kind` annotation | `jobs.rs:321-416`, `jobs.rs:436-495` |
-| Recipe discovery | Two systems: tree (`GET /api/generate/recipes[/<id>]`) and library (`/api/generate/library`) | `recipes.rs:24-87`, `generate_api.rs:92-162` |
+| Recipe discovery | Tree (`GET /api/generate/recipes[/<id>]`, descriptor) and user presets (`GET /api/generate/presets`); the old library API is retired (issue #40) | `recipes.rs`, `generate_api.rs` |
 | Precedent for limits | upload 32MiB (`MAX_UPLOAD_BYTES`), recipe 2MB, history 200 items, timeout default 600s, clamp `1..=3600` | `http.rs:19`, `store.rs:14-20`, `jobs.rs:44-48` |
 
 Conversely, what is missing for external use: authentication (all `/api/*` unauthenticated, `main.rs:561-667`),
@@ -76,8 +76,8 @@ machine-readable errors (blanket `{"error":"..."}` strings), and a means of canc
 | D5 | In the new namespace, errors are **RFC 9457 Problem Details** (`application/problem+json`). Extensions carry `code` / `retryable` / `errors` (per param). Existing `/api/*` `{"error":...}` is left unchanged | Machine-readable code + human-readable text + per-param detail can be returned simultaneously. Mapping to C#'s `ProblemDetails` is also easy |
 | D6 | The ComfyUI server is **fixed in server-side configuration** (`--comfy-server`). The request's `server` is optional, and is accepted only if it equals the fixed value or is included in the `--allow-server` exact-match allowlist | An arbitrary request `server` is an SSRF foothold (current `valid_server_url` checks only the scheme prefix, `http.rs:36-46`). Having external software write two URLs is also bad UX |
 | D7 | Authentication is a **Bearer token** (`Authorization: Bearer`). Token is optional on loopback bind (Host validation + Origin validation always applied). **Non-loopback bind without a token fails to start** (fail-closed) | Currently unauthenticated. Unauthenticated remote exposure must not be permitted. Details in §12 |
-| D8 | Recipes take a **registered id (`tree:` / `library:` namespaced ref) as the canonical form**. Inline recipe JSON and `.chanpuru` source specification are allowed only with the explicit `--allow-inline-recipe` flag. Direct prompt specification is not included in v1 | Inline recipe = arbitrary node execution = code execution rights in the ComfyUI process (`validate_recipe` checks only that the graph is non-empty, `store.rs:307-333`). It is not passed by default |
-| D9 | Params follow a contract of **passing declared-type JSON values as-is**. Conversion (on/off, color format, `__value__` wrapping) remains the responsibility of the server's `apply_params`. **Unknown param names, type mismatches, and out-of-range values are rejected with 422** (intentionally different from the current "ignore" behavior) | The division of responsibilities in 08 §3 becomes the API contract. This prevents accidents where a typo silently runs with default values |
+| D8 | Recipes take a **registered tree id (`tree:` ref) as the canonical form**. Inline `.chanpuru` `source` is allowed only with the explicit `--allow-inline-source` flag. Inline recipe JSON and the `library:` namespace are retired (issue #40). Direct prompt specification is not included in v1 | Inline source = arbitrary node execution = code execution rights in the ComfyUI process. It is not passed by default |
+| D9 | Params follow a contract of **passing declared-type JSON values as-is**. Validation against the descriptor (types/ranges/enums) and conversion (on/off, color format, `__value__` wrapping) are the server's responsibility via values substitution + recompile. **Unknown param names, type mismatches, and out-of-range values are rejected with 422** | The division of responsibilities in 08 §3 becomes the API contract. This prevents accidents where a typo silently runs with default values |
 | D10 | Input is placed in the **temp area (`comfyc-ext/<request UUID>/` subfolder) + server-generated name** (`comfyc-api-<128-bit random>.<ext>`), with `overwrite=false`, and is passed into the prompt in the annotated form `<subfolder>/<name>[temp]`. The original filename is not saved. Output sinks follow the recipe's declaration (Preview family = ephemeral temp, Save family = persistent, the recipe author's responsibility, §9.3) | The current original-name + `overwrite=true` + direct placement in input (`generate_api.rs:473`) permits overwrite, guessing, and permanent residue. Per-request subfolders also unitize cleanup under same-FS operation |
 | D11 | Concurrency is a **semaphore + bounded queue** (defaults: concurrent 2, queue 8, excess is 429 + `Retry-After`). 1 request = 1 input (one per file param) / multiple outputs allowed. Batch generation amplification is excluded by contract | Currently unlimited spawn (`jobs.rs:118`). On a single GPU, queuing matches reality |
 | D12 | External API generation is **not recorded in UI history by default** (`--record-history` opts in). Job ids are unguessable random form, and referencing a job requires the same token | History `values` contains prompt text (`jobs.rs:292-293`). The current policy of not storing image byte sequences (`store.rs:9-11`) is maintained |
@@ -99,7 +99,7 @@ External software                    comfyc-web (this API)             ComfyUI
     |<-- {uploadId} ---------------------|                                |
     |                                    |                                |
     |-- POST /api/ext/v1/generations --->|  recipe resolution -> strict validation
-    |    {recipeRef, values, inputs,     |  apply_params -> prompt        |
+    |    {recipeRef, values, inputs,     |  values -> recompile -> prompt |
     |     Idempotency-Key}               |  (file params in [temp] annotated form)
     |                                    |-- POST /prompt --------------->|
     |<-- 202 + Location + Retry-After ---|                                |
@@ -114,8 +114,8 @@ With the synchronous shortcut (`?wait=`), instead of `202` it waits and, if comp
 (binary for a single output, manifest JSON for multiple), and returns 202 if not yet complete (§8).
 
 The internal division of responsibilities on the server remains as currently: this API performs only "resolution, validation, and mapping";
-execution reuses existing `spawn_run_job` (`jobs.rs:87-128`), conversion reuses `apply_params`,
-and upload/download reuse `comfyc-client` (§14).
+execution reuses existing `spawn_run_job` (`jobs.rs:87-128`), conversion reuses the
+compile-per-run path (`compile_source_with_values`), and upload/download reuse `comfyc-client` (§14).
 
 ---
 
@@ -156,14 +156,13 @@ Existing `GET /healthz` returns only the `"ok"` text, and neither version nor co
 
 ### 5.2 `GET /api/ext/v1/recipes`
 
-A unified view of the tree (`recipes.rs:24-34`) and the library (`generate_api.rs:92-104`).
-Each element has `{ref, name, description, paramCount, kind}`, and `ref` becomes the generation request's `recipeRef` as-is:
+A view of the recipe tree (`recipes.rs`). Each element has `{ref, name, description, paramCount, kind}`,
+and `ref` becomes the generation request's `recipeRef` as-is:
 
-- Tree: `tree:image/sdxl/txt2img` (id is relative path + stem, `03-json-format.md:281`,
-  canonical form is `.chanpuru`, compiled on each occasion, `recipes.rs:54-87`)
-- Library: `library:recipe-<seq>-<nanos>` (`generate_api.rs:137`)
+- Tree: `tree:image/sdxl/txt2img` (id is relative path + stem, `03-json-format.md` §4.1,
+  canonical form is `.chanpuru`, compiled on each occasion, `recipes.rs`)
 
-The reason for namespacing is to avoid collisions between tree ids containing slashes and library ids.
+Issue #40 retired the `library:` namespace (the library was repurposed as preset management).
 
 ### 5.3 descriptor (`GET .../recipes/<ns>/<id>/descriptor`)
 
@@ -187,17 +186,16 @@ The projection can be generated mechanically from the descriptor
     { "name": "seed", "kind": "seed", "default": null }
   ],
   "outputs": [ { "kind": "image", "node": "img2img/PreviewImage#0", "sink": "preview", "persistent": false } ],
-  "variants": [ { "when": { "use_hrfix": true }, "outputs": [ ... ] } ],
   "inputSchema": { "$schema": "...", "type": "object", "properties": { ... } },
   "meta": { "source_sha256": "...", "schema_fingerprint": "sha256:..." }
 }
 ```
 
 - `min` / `max` / `max_exclusive` / `step` already exist in the emitted descriptor's `type`
-  (`crates/comfyc-emit/src/recipe.rs:383-432`), so project them as-is
+  (`crates/comfyc-emit/src/descriptor.rs`), so project them as-is
   (also used for validation, §7.3). The implementation exists; it is merely absent from 08's field table.
-- `outputs` can vary per variant (`03-json-format.md:244-252`), so
-  include an output preview per toggle value. For each output, attach the sink kind (`sink`: `preview` / `save` / other) and
+- `outputs` is the defaults-compile projection; actual outputs after a run can vary with
+  structural params and come from that run's compile. For each output, attach the sink kind (`sink`: `preview` / `save` / other) and
   `persistent` (Save family = true, Preview family = false), so the client knows before execution whether the result
   will be placed temporarily in temp or persisted to output (§9.3).
   The plugin can also know before execution "whether a transparent image will be returned".
@@ -335,43 +333,42 @@ under same-FS operation also deletes the actual file. Remotely, explicitly state
 
 ### 7.2 How a recipe is specified (mutually exclusive)
 
-Exactly **one** of `recipeRef` / `recipe` / `source`. Multiple specifications are 422
+Exactly **one** of `recipeRef` / `source`. Multiple specifications are 422
 `ambiguous_recipe` (do not leave ambiguity about 'which one took effect').
+Inline recipe JSON is retired (issue #40; see `03-json-format.md` §4).
 
 | Field | Meaning | Default |
 |---|---|---|
-| `recipeRef` | `tree:<id>` / `library:<id>` (§5.2) | **Canonical form**. Resolution and compilation are server-side (`recipes.rs:54-87`) |
-| `recipe` | Inline recipe JSON (`03-json-format.md:193-259` form) | Only with `--allow-inline-recipe` (D8). `validate_recipe` (`store.rs:307-333`) + verification that every `class_type` exists in the schema |
-| `source` | `.chanpuru` source string | Only with `--allow-inline-recipe`. The server compiles with the current schema (existing `/api/run` path, `jobs.rs:13-82`). Schema not loaded is 409 `schema_not_loaded` |
+| `recipeRef` | `tree:<id>` (§5.2) | **Canonical form**. Resolution is server-side (`recipes.rs`) |
+| `source` | `.chanpuru` source string | Only with `--allow-inline-source` (D8). The server compiles with the current schema (`compile_source_descriptor` / `compile_source_with_values`). Schema not loaded is 409 `schema_not_loaded` |
 
 Direct prompt JSON specification is **not included** in v1 (existing `/api/submit` remains for UI only.
 See the warning in §12.4, though).
 
 ### 7.3 Param value contract and validation (fail-closed)
 
-**Principle: the client passes declared-type JSON values. Conversion to prompt form is the server's responsibility**
-(`08-generate-widgets.md:91-100`, `apply_params` `lib.rs:459-511`).
+**Principle: the client passes declared-type JSON values. Validation and conversion to prompt form are the server's responsibility**
+(`08-generate-widgets.md` §3: values are substituted into the param table and the `.chanpuru` is recompiled).
 
 | Declared type `kind` | JSON value to pass | Server-side conversion / validation |
 |---|---|---|
-| `bool` | `true` / `false` | At bool-enum use sites, convert to on/off strings (`lib.rs:460-472`) |
-| `color` | `"#rrggbb"` normalized hex | Convert to descriptor `format`, invalid values are 422 (`lib.rs:473-503`) |
+| `bool` | `true` / `false` | At bool-enum use sites, emit converts to on/off strings |
+| `color` | `"#rrggbb"` normalized hex | Emit converts to descriptor `format`, invalid values are 422 |
 | `str` | String (with a length limit, §11) | As-is |
 | `int` / `float` / `seed` | Number. Numeric strings `"20"` are 422 (no implicit conversion) | Range validation against `type.min/max/max_exclusive` (§5.3) |
 | `enum` | Choice string | Not in descriptor `options` is 422 |
-| `list` | Bare array (do not wrap) | Wrap into `{"__value__": [...]}` (`lib.rs:504-509`). Validate length and element types |
+| `list` | Bare array (do not wrap) | Emit wraps into `{"__value__": [...]}`. Validate length and element types |
 | file (`widget:"file"`, `media`) | Reference in `inputs`, or as compatibility a filename string in `values` | The transfer method is decided by the use-site node: for the LoadImage family, bind to the temp-placed annotated form `<subfolder>/<name>[temp]`, and do not apply enum candidate checks (§6.1). `list<file>` is an array of references (`08-generate-widgets.md:89`). An "arbitrary filename on the server" reference is treated in an allowlist-like manner (§12) |
 
 Validation rules (Must, D9):
 
-- **Unknown param names are 422** (current `apply_params` silently ignores them, `lib.rs:450-452`.
-  Strictness is an intentional change; validation is placed first on the `ext_api` side in §14).
+- **Unknown param names are 422** (validated on the `ext_api` side before compile, §14).
 - Type mismatches are 422. In particular, **array values for non-list types must always be rejected** (arrays are interpreted as links
   `[id, slot]`, `03-json-format.md:63-65`. Link injection countermeasure).
-- Unspecified params remain at graph defaults as before (`continue` at `lib.rs:450-452`).
+- Unspecified params keep their declared defaults (compile-per-run substitutes only the given values).
   However, an unspecified param that is `required` in the descriptor (declared without a default) is 422.
-- `seed` is the u64 range. If unspecified, remains the graph default / null (the server does not supply randomness.
-  Randomization in the generation UI is the client's job. Opt-in supplementation is under consideration for Phase 2, §16).
+- `seed` is the u64 range. A `seed = random` param with no default is rolled by the server and passed
+  as a value when unspecified (the same rule as the generate UI).
 
 Division of validation responsibility: the server validates recipe shape, param types/ranges, file reference existence, and size limits.
 Prompt semantics such as node consistency are delegated to ComfyUI, and if rejected, mapped
@@ -401,7 +398,7 @@ For a param in this form, never place the image as a file; bind the base64 liter
 as-is as the prompt widget value. The decision condition is the descriptor's use-site
 class, and in an environment without that class in `object_info`, return 409
 `buffer_node_missing` to prompt installation. Existing LoadImage recipes do not
-automatically take this path (variants are exclusively for bool toggles).
+automatically take this path (compile-per-run has no structural variants to select).
 Note: base64 literals remain in prompt JSON / ComfyUI history, so
 per §12 keep history recording OFF by default, and do not return the body externally
 even when querying history via promptId.
@@ -674,7 +671,7 @@ mapped to the table above.
 | `--previous-api-token` | `COMFYC_API_TOKEN_PREVIOUS` | - | Rotation grace (Should) |
 | `--allow-unauthenticated-remote` | - | Disabled | Dangerous flag |
 | `--allowed-host` (repeatable) | `COMFYC_ALLOWED_HOST` | Auto-derived from bind | Host validation |
-| `--allow-inline-recipe` | - | Disabled | Dangerous flag (D8) |
+| `--allow-inline-source` | - | Disabled | Dangerous flag (D8) |
 | `--max-concurrent` / `--max-queue` | `COMFYC_EXT_MAX_CONCURRENT`, etc. | `2` / `8` | §8.2 |
 | `--max-input-bytes` | `COMFYC_MAX_INPUT_BYTES` | 33554432 | §11 |
 | `--max-output-bytes` | - | 67108864 | §11 |
@@ -904,8 +901,8 @@ For Phase 2's multipart one-shot, put a JSON part + a `ByteArrayContent(png, "im
 
 ## 18. Related documents
 
-- [`03-json-format.md`](03-json-format.md) §4 - recipe format (`graph` / `params` /
-  `variants` / `outputs`). Canonical source for this API's `values` / descriptor projection
+- [`03-json-format.md`](03-json-format.md) §4 - descriptor (`params` / `outputs` /
+  `meta`). Canonical source for this API's `values` / descriptor projection
 - [`08-generate-widgets.md`](08-generate-widgets.md) - param types and the division of responsibilities for prompt conversion
 - [`02-architecture.md`](02-architecture.md) §7.2 - params are the sole information source for UI generation
   (this API's discovery is built from the same information source)

@@ -309,7 +309,10 @@ impl Builder<'_> {
                         (l, r)
                     })
                 } else {
-                    (self.eval_expr(lhs, env, None), self.eval_expr(rhs, env, None))
+                    (
+                        self.eval_expr(lhs, env, None),
+                        self.eval_expr(rhs, env, None),
+                    )
                 };
                 fn list_items_of(v: &Value) -> Option<Vec<Value>> {
                     match v {
@@ -444,7 +447,9 @@ impl Builder<'_> {
                     Some(rel) => {
                         let inner = raw[i + 1..i + 1 + rel].trim();
                         match parse_inner_expr(inner) {
-                            Some(e) => match self.eval_in_const_context(|b| b.eval_expr(&e, env, None)) {
+                            Some(e) => match self
+                                .eval_in_const_context(|b| b.eval_expr(&e, env, None))
+                            {
                                 Value::Const(ConstValue::Str(s)) => out.push_str(&s),
                                 Value::Const(ConstValue::Int(n)) => out.push_str(&n.to_string()),
                                 Value::Const(ConstValue::Float(f)) => out.push_str(&fmt_float(f)),

@@ -243,7 +243,6 @@
   input.invalid { border-color: var(--err) !important; outline: 1px solid var(--err); }
   button.miniBtn { margin-top: 0; padding: .25rem .55rem; font-size: .8rem; background: transparent; border: 1px solid var(--border); color: var(--text); flex: none; }
   button.miniBtn:hover { background: var(--hover); border-color: var(--border); }
-  .usageHint { font-size: .68rem; background: var(--panel-deep); border: 1px solid var(--border); color: var(--accent-hover); border-radius: 6px; padding: .02rem .45rem; margin-left: .4rem; vertical-align: middle; font-family: var(--font-mono); }
   .paramHint { font-size: .75rem; color: var(--muted); margin-top: .12rem; }
   .colorRow { display: flex; gap: .5rem; align-items: center; margin-top: .35rem; flex-wrap: wrap; }
   input[type=color].colorInput { width: 54px; height: 34px; padding: 2px; flex: none; cursor: pointer; }

@@ -1,6 +1,7 @@
 # 13. Compile-per-run, recipe.json retirement, and preset management (Issue #40)
 
-> This document records the design decisions of 2026-12-27. **Not yet implemented.**
+> This document records the design decisions of 2026-12-27. **Implemented** (steps 1–6
+> across 2026-12-27/28; recipe.json/variants cleanup and documentation completed).
 > Issue #40 ("design review": stop passing a compiled recipe, compile the
 > `.chanpuru` each time) is adopted in full, accepting breaking changes
 > since the project is pre-release.
@@ -310,10 +311,10 @@ changes; 3–5 are incremental server/CLI swaps).
 
 ## 15. Remaining open points (decide lightly during implementation)
 
-- Whether to keep media-only entries (old "generated examples") in the
-  presets listing (§7.1)
+- ~~Whether to keep media-only entries (old "generated examples") in the
+  presets listing (§7.1)~~ — implemented: media-only and values-only entries are both listed as presets
 - Whether to expose a `preset:` ref in the external API (optional, since
-  values can be passed directly)
-- An editor feature to save a `.chanpuru` into a recipe directory (future)
+  values can be passed directly) — not implemented (open)
+- An editor feature to save a `.chanpuru` into a recipe directory (future) — open
 - Preset import/export UI (the file format being shared makes transfer
-  itself trivial)
+  itself trivial) — open

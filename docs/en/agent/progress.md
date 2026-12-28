@@ -1,6 +1,6 @@
 # ComfyChanpuru Progress Summary
 
-> Last updated: 2026-12-16 (fixed directories + access policy/MXC + Docker/GHCR + GitHub Pages WASM editor. Former name ComfyFlow / `.cfl` / `cfl`)
+> Last updated: 2026-12-28 (issue #40 compile-per-run / recipe.json retirement / presets. Former name ComfyFlow / `.cfl` / `cfl`)
 > The normative language specification is [`../reference/`](../reference/README.md);
 > see [`design/01-language.md`](design/01-language.md) for the v1 design history
 > and [`design/07-roadmap.md`](design/07-roadmap.md) for the roadmap.
@@ -9,7 +9,7 @@
 
 A toolchain that describes ComfyUI node graphs (workflow.json) in the typed
 programming language `.chanpuru`, type-checks them with LSP, and compiles them
-to `prompt.json` / `workflow.json` / `recipe.json`.
+to `prompt.json` / `workflow.json` and, for generation apps, a descriptor (issue #40).
 
 - Language name: **ComfyChanpuru**, extension `.chanpuru`, CLI `comfyc`
   (renamed 2026-12-10. Formerly ComfyFlow / `.cfl` / `cfl`. LSP is `comfyc-lsp`,
@@ -33,7 +33,7 @@ to `prompt.json` / `workflow.json` / `recipe.json`.
 | `comfyc-syntax` | lexer / rowan CST / AST lowering, range expression `a..b`, raw string |
 | `comfyc-typeck` | type checking + constant evaluation (single pass), diagnostic codes CCP0xxx |
 | `comfyc-graph` | AST to GraphIR lowering (CSE, unreachable pruning), autogrow expansion |
-| `comfyc-emit` | prompt.json / workflow.json / recipe.json output |
+| `comfyc-emit` | prompt.json / workflow.json / descriptor output |
 | `comfyc-fmt` | formatting via AST printer (idempotent) |
 | `comfyc-cli` | `comfyc` binary (check/compile/run/fmt/nodes sync) |
 | `comfyc-lsp` | LSP server (diagnostics, completion, hover, go-to-definition, formatting) |
@@ -60,6 +60,38 @@ Fixtures:
   confirmed an exact match in the 32x32 output and workflow.json shape (blocker A resolved).
 - Confirmed WebSocket progress display for `comfyc run` on a real server (falls back to history polling when the connection fails).
 - All workspace tests pass (`cargo test --workspace`, 369 tests as of the 0.1.0-beta.1 freeze; recount from the `test result` lines).
+
+## Compile-per-run, recipe.json retirement, and presets (Issue #40, 2026-12-27/28)
+
+Design record: [`design/13-compile-per-run.md`](design/13-compile-per-run.md).
+
+- **Language**: `lower_file_with_values` / `lower_decl_with_values` /
+  `parse_param_values` substitute input values into the param table while keeping
+  `Value::Param` identity intact (color `.to_str`, autogrow, seed). Param references
+  in const contexts (`if` / `for` / ranges / const ops / f-string / `.len` / index)
+  are generalized from bool-only to all types (defaulted params only; missing default
+  is CCP0314). The bool-toggle `variants` machinery (`GraphVariant`, `variants`,
+  `generate_variants`, `overrides`, `MAX_TOGGLE_PARAMS`) is removed.
+- **emit**: `recipe.rs` renamed to `descriptor.rs`; `to_descriptor` returns only
+  `params` + `outputs` + `meta` (no graph, `json_path`, `variants`, or source text).
+  `to_recipe_json*` is gone. `comfyc-client` shrinks to the HTTP/WS client.
+- **web**: `POST /api/generate/run` substitutes values and recompiles the `.chanpuru`
+  per run (preview = compile only); `GET /api/generate/recipes/<id>` returns the
+  descriptor; `examples/` was renamed to `presets/`; `POST /api/patch` and the recipe
+  JSON paths are removed. Store v2 is `{version: 2, presets, history}`; library CRUD
+  was renamed to `/api/generate/presets`; history records `{target, values, outputs}`
+  and restore recompiles. Handoff carries `{source, graph, server, projectDir}`;
+  Editor Artifacts drops the recipe tab; Generate forms come from the descriptor and
+  no longer distinguish structural params.
+- **external API**: `library:` and inline recipe JSON are retired; `recipeRef` is
+  `tree:` only, inline `source` is gated by `--allow-inline-source`, and prompt
+  generation uses the same values → recompile path.
+- **CLI**: `compile --recipe` is removed; `run --set name=value` (repeatable) and
+  `run --values <file>` compile with substituted values. `comfyc extract` handles
+  workflow.json only.
+- **docs/examples**: in-repo `*.recipe.json` and `examples/` presets were cleaned up;
+  design docs 00/01/02/03/05/07/08/09/10/11/13 and user docs describe the descriptor
+  and preset model. Remaining open points are listed in design 13 §15.
 
 ## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
 

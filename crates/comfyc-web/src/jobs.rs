@@ -75,11 +75,7 @@ pub(crate) fn handle_run(mut request: Request, state: &State) {
         Some(v) => match comfyc_graph::lower::parse_param_values(v) {
             Ok(vals) => vals,
             Err(e) => {
-                respond_json(
-                    request,
-                    400,
-                    json!({"error": e, "diagnostics": []}),
-                );
+                respond_json(request, 400, json!({"error": e, "diagnostics": []}));
                 return;
             }
         },
@@ -342,7 +338,10 @@ pub(crate) fn run_job(
                             .or_else(|| meta.get("recipeId"))
                             .and_then(Value::as_str)
                             .map(str::to_owned),
-                        source: meta.get("source").and_then(Value::as_str).map(str::to_owned),
+                        source: meta
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         recipe_name: meta
                             .get("recipeName")
                             .and_then(Value::as_str)

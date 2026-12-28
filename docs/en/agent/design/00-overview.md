@@ -39,8 +39,8 @@ the construction side can be given a complete static type system — this is the
 | `comfyc-lsp` | Diagnostics, completion, hover, go-to-definition, formatting |
 | `*.prompt.json` | ComfyUI API format (`POST /prompt`) |
 | `*.workflow.json` | UI format that can be opened in the GUI |
-| `*.recipe.json` | For generation apps (graph + parameter schema) |
-| Generation app | Reads a recipe, auto-generates the parameter UI, and executes |
+| descriptor (JSON) | For generation apps (params + outputs + meta; no graph, served on demand) |
+| Generation app | Opens a `.chanpuru`, builds the parameter UI from its descriptor, recompiles per run with input values, and executes |
 
 ---
 
@@ -56,7 +56,7 @@ the construction side can be given a complete static type system — this is the
 | [06-stdlib.md](06-stdlib.md) | Standard library (helper functions) policy |
 | [07-roadmap.md](07-roadmap.md) | Milestones |
 | [11-external-rest-api.md](11-external-rest-api.md) | Design proposal for an external REST API (recipe generation POST → result buffer) |
-| [13-compile-per-run.md](13-compile-per-run.md) | Compile-per-run, recipe.json retirement, preset management (Issue #40; record of unimplemented decisions) |
+| [13-compile-per-run.md](13-compile-per-run.md) | Compile-per-run, recipe.json retirement, preset management (Issue #40; implemented) |
 | `../research/` | Research notes (prior art, API realities, type rules) |
 
 ---
@@ -115,8 +115,8 @@ the construction side can be given a complete static type system — this is the
       formatting + completion + hover + signature help + go-to-definition +
       document symbols.
       Remaining: incremental parsing with salsa and real-editor verification
-- [x] M5 foundation — recipe.json output (`comfyc compile --recipe`) and `comfyc-client`
-      (submit / history / download / WebSocket progress) + `comfyc run`
-      (WS progress display, automatic fallback to history polling on connection failure) +
-      Web app `comfyc-web` (recipe→auto-generated form→execute→display results).
-      E2E-verified on a real server. Remaining: the app's appearance and persistence
+- [x] M5 foundation — `comfyc-client` (submit / history / download / WebSocket progress) +
+      `comfyc run` (WS progress display, automatic fallback to history polling) +
+      Web app `comfyc-web` (descriptor → auto-generated form → values → recompile → execute → display).
+      E2E-verified on a real server. Issue #40 retired recipe.json in favor of compile-per-run
+      and repurposed the library as preset management. Remaining: the app's appearance and persistence

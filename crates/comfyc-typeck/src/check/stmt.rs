@@ -18,7 +18,7 @@ impl<'a> Checker<'a> {
 
     /// `if` 条件の分類 (文・式共通)。
     pub(super) fn check_if_cond(&mut self, cond: &Expr, env: &mut Env) -> IfCond {
-        // bool トグル param の論理式 (仕様 §5.2) は、条件検査中に
+        // 既定値つき bool param の論理式は、条件検査中に
         // 二項/単項演算子が出す定数要求 (CCP0314) を取り消す。
         // 判定は式の形で先に行い、条件側の診断だけを巻き戻す。
         let mut pre_missing: Vec<String> = Vec::new();
@@ -39,8 +39,8 @@ impl<'a> Checker<'a> {
             Some(ConstValue::Bool(b)) => IfCond::Const(*b),
             _ => {
                 if ct.konst.is_none() && self.in_graph() {
-                    // 既定値つき bool param の論理式は recipe トグルとして
-                    // 許可する (コンパイルは既定値で決定的、generate で切替)。
+                    // 既定値つき bool param の論理式は const context の param と
+                    // して許可する (コンパイルは既定値で決定的、実行時は値で再 compile)。
                     let mut missing: Vec<String> = Vec::new();
                     let is_toggle = self.toggle_formula(cond, env, &mut missing);
                     if is_toggle && !missing.is_empty() {
@@ -48,9 +48,9 @@ impl<'a> Checker<'a> {
                             "CCP0314",
                             cond.span,
                             format!(
-                                "bool parameter {} used in an `if` condition needs a \
+                                "parameter {} used in an `if` condition needs a \
                                  default value: compile is deterministic on the declared \
-                                 default, and the generate toggle switches recipe variants",
+                                 default",
                                 missing
                                     .iter()
                                     .map(|n| format!("`{n}`"))

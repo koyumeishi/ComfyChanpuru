@@ -72,7 +72,7 @@ impl<'a> Checker<'a> {
                 );
                 self.validate_ui_default(p, &ty, &typed);
             }
-            // bool param は `if` トグル判定用に記録する (graph のみ)。
+            // bool param は `if` 条件の const context 判定用に記録する (graph のみ)。
             if d.kind == DeclKind::Graph && matches!(ty.unraw(), Ty::Bool) {
                 match &default_konst {
                     Some(ConstValue::Bool(b)) => {

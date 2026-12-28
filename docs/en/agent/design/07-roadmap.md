@@ -116,7 +116,7 @@ recompilation makes them equivalent.
 
 ## M5: recipe and generation app (equivalent to 2-3 weeks)
 
-- [x] `comfyc-emit`: recipe.json (params + json_path + outputs)
+- [x] `comfyc-emit`: descriptor (params + outputs + meta); recipe.json retired by issue #40
 - [x] `comfyc-client`: client for `/prompt`, `/history`, `/view`
 - [x] App: automatic parameter-form generation from a recipe (`comfyc-web` Web version v0)
 - [x] App: progress display (WS `executing`, etc.; implemented in `comfyc run`, falls back to polling when not connected)

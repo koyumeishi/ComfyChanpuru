@@ -80,7 +80,11 @@ pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
     };
     let server_raw = parsed.get("server").and_then(Value::as_str).unwrap_or("");
     if server_raw.trim().is_empty() {
-        respond_json(request, 400, json!({"error": "missing `server`", "diagnostics": []}));
+        respond_json(
+            request,
+            400,
+            json!({"error": "missing `server`", "diagnostics": []}),
+        );
         return;
     }
     let Some(server) = valid_server_url(server_raw) else {
@@ -113,55 +117,70 @@ pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
             }
         },
     };
-    let (prompt, descriptor, warnings) = if let Some(recipe_id) =
-        parsed.get("recipeId").and_then(Value::as_str)
-    {
-        let segs: Vec<&str> = recipe_id.split('/').collect();
-        let Some(stem) = segs
-            .last()
-            .and_then(|s| crate::recipes::sanitize_recipe_segment(s))
-        else {
-            respond_json(request, 400, json!({"error": "invalid `recipeId`", "diagnostics": []}));
+    let (prompt, descriptor, warnings) =
+        if let Some(recipe_id) = parsed.get("recipeId").and_then(Value::as_str) {
+            let segs: Vec<&str> = recipe_id.split('/').collect();
+            let Some(stem) = segs
+                .last()
+                .and_then(|s| crate::recipes::sanitize_recipe_segment(s))
+            else {
+                respond_json(
+                    request,
+                    400,
+                    json!({"error": "invalid `recipeId`", "diagnostics": []}),
+                );
+                return;
+            };
+            let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
+            let Some(recipe_dir) = crate::recipes::find_recipe_dir(state, &container_rel) else {
+                respond_json(
+                    request,
+                    404,
+                    json!({"error": "recipe not found", "diagnostics": []}),
+                );
+                return;
+            };
+            let lib_paths = crate::recipes::recipe_lib_paths(state);
+            match crate::recipes::compile_recipe_entry_with_values(
+                &recipe_dir,
+                &stem,
+                &schema,
+                &lib_paths,
+                &values,
+            ) {
+                Ok(ok) => (ok.prompt, ok.descriptor, ok.warnings),
+                Err(diags) => {
+                    respond_json(
+                        request,
+                        400,
+                        json!({"error": "compile failed", "diagnostics": diags}),
+                    );
+                    return;
+                }
+            }
+        } else if let Some(source) = parsed.get("source").and_then(Value::as_str) {
+            // generate UI の handoff 由来ソースは local trusted なので flag gate は
+            // ext API 側だけに適用する (設計書 13 §8)。
+            let ctx = crate::compile::ProjectContext::from_request(&parsed, state);
+            match crate::compile::compile_source_with_values(source, &schema, None, &ctx, &values) {
+                Ok((prompt, descriptor)) => (prompt, descriptor, Vec::new()),
+                Err(diags) => {
+                    respond_json(
+                        request,
+                        400,
+                        json!({"error": "compile failed", "diagnostics": diags}),
+                    );
+                    return;
+                }
+            }
+        } else {
+            respond_json(
+                request,
+                400,
+                json!({"error": "missing `recipeId` or `source`", "diagnostics": []}),
+            );
             return;
         };
-        let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
-        let Some(recipe_dir) = crate::recipes::find_recipe_dir(state, &container_rel) else {
-            respond_json(request, 404, json!({"error": "recipe not found", "diagnostics": []}));
-            return;
-        };
-        let lib_paths = crate::recipes::recipe_lib_paths(state);
-        match crate::recipes::compile_recipe_entry_with_values(
-            &recipe_dir,
-            &stem,
-            &schema,
-            &lib_paths,
-            &values,
-        ) {
-            Ok(ok) => (ok.prompt, ok.descriptor, ok.warnings),
-            Err(diags) => {
-                respond_json(request, 400, json!({"error": "compile failed", "diagnostics": diags}));
-                return;
-            }
-        }
-    } else if let Some(source) = parsed.get("source").and_then(Value::as_str) {
-        // generate UI の handoff 由来ソースは local trusted なので flag gate は
-        // ext API 側だけに適用する (設計書 13 §8)。
-        let ctx = crate::compile::ProjectContext::from_request(&parsed, state);
-        match crate::compile::compile_source_with_values(source, &schema, None, &ctx, &values) {
-            Ok((prompt, descriptor)) => (prompt, descriptor, Vec::new()),
-            Err(diags) => {
-                respond_json(request, 400, json!({"error": "compile failed", "diagnostics": diags}));
-                return;
-            }
-        }
-    } else {
-        respond_json(
-            request,
-            400,
-            json!({"error": "missing `recipeId` or `source`", "diagnostics": []}),
-        );
-        return;
-    };
 
     if parsed.get("preview").and_then(Value::as_bool) == Some(true) {
         respond_json(
@@ -225,7 +244,11 @@ pub(crate) fn handle_preset_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(target) = parsed.get("target").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+    let Some(target) = parsed
+        .get("target")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
         respond_json(request, 400, json!({"error": "missing `target`"}));
         return;
     };
@@ -243,7 +266,10 @@ pub(crate) fn handle_preset_save(mut request: Request, state: &State) {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| target.rsplit('/').next().unwrap_or("preset").to_owned());
-    let source = parsed.get("source").and_then(Value::as_str).map(str::to_owned);
+    let source = parsed
+        .get("source")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let now = now_unix();
     let saved = {
         let mut store = state.store.lock().unwrap();
@@ -390,7 +416,11 @@ pub(crate) fn handle_handoff_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(source) = parsed.get("source").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+    let Some(source) = parsed
+        .get("source")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
         respond_json(request, 400, json!({"error": "missing `source`"}));
         return;
     };

@@ -481,7 +481,7 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 - 値は常に宣言型の recipe レベルの値であり、prompt / workflow の形は変わらない。
   plugin が無い環境では、値を直接編集できるフォールバック入力が使われる。
 - plugin は、利用者が plugin directory (`widgets/<id>.js`) へ自分の意志で
-  インストールしたものだけが実行される。recipe.json への plugin の埋め込みはしない。
+  インストールしたものだけが実行される。配布成果物への plugin の埋め込みはしない (issue #40 で recipe.json は廃止)。
 
 ```chanpuru
 pub graph g(
@@ -671,7 +671,7 @@ let b = lib.clamp(x = 1.0);                       // CCP0205 (private)
 - ノード id はエントリの graph 名を基に生成される (ライブラリ由来の宣言名が漏れることはない)。
 - エントリの選択: 省略時はエントリファイルの最初の `graph` 宣言。
   `--graph <name>` を指定すると依存モジュールの `pub graph` も選べる。
-- `--workflow` / `--recipe` のソース同梱は依存モジュールも含む
+- `--workflow` のソース同梱は依存モジュールも含む
   (相対パス + 全文)。`comfyc extract` はエントリとモジュールを元の配置で
   書き戻す ([03-json-format.md](../agent/design/03-json-format.md) §3.3)。
 - IDE / Web からの利用:
