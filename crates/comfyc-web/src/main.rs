@@ -132,9 +132,9 @@ struct Args {
     /// 外部 API の Host 検証で許可するホスト名 (複数指定可)。省略時は bind から導出。
     #[arg(long = "allowed-host")]
     allowed_host: Vec<String>,
-    /// 外部 API でインライン recipe / `.chanpuru` ソース指定を許可する (危険)。
-    #[arg(long = "allow-inline-recipe")]
-    allow_inline_recipe: bool,
+    /// 外部 API でインライン `.chanpuru` ソース指定を許可する (危険)。
+    #[arg(long = "allow-inline-source")]
+    allow_inline_source: bool,
     /// 外部 API の生成を generate UI の履歴にも記録する (既定は記録しない)。
     #[arg(long = "record-history")]
     record_history: bool,
@@ -253,12 +253,13 @@ struct Job {
     duration_ms: Option<u64>,
 }
 
-/// editor から generate へ渡す recipe (リダイレクト直後に1回だけ取得できる)。
+/// editor から generate へ渡す `.chanpuru` ソース (リダイレクト直後に1回だけ取得できる)。
 #[derive(Clone)]
 struct Handoff {
-    recipe: Value,
+    source: String,
+    graph: Option<String>,
     server: String,
-    name: String,
+    project_dir: Option<String>,
     created_at: u64,
 }
 
@@ -414,9 +415,9 @@ fn main() {
             let store = state.store.lock().unwrap();
             let _ = writeln!(
                 out,
-                "  generate store: {} ({} recipes, {} history entries)",
+                "  generate store: {} ({} presets, {} history entries)",
                 state.store_path.display(),
-                store.recipes.len(),
+                store.presets.len(),
                 store.history.len()
             );
         }
@@ -1035,7 +1036,6 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/healthz") => {
             respond_text(request, 200, "text/plain; charset=utf-8", "ok");
         }
-        (Method::Post, "/api/patch") => generate_api::handle_patch(request),
         (Method::Post, "/api/generate/run") => generate_api::handle_generate_run(request, state),
         (Method::Post, "/api/check") => compile::handle_check(request, state),
         (Method::Post, "/api/compile") => compile::handle_compile(request, state),
@@ -1082,11 +1082,9 @@ fn handle(request: Request, state: &State) {
         }
         (Method::Post, "/api/outputs/save") => dirs_api::handle_save_output(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
-        (Method::Get, "/api/generate/library") => {
-            generate_api::handle_saved_recipes_list(request, state)
-        }
-        (Method::Post, "/api/generate/library") => {
-            generate_api::handle_saved_recipe_save(request, state)
+        (Method::Get, "/api/generate/presets") => generate_api::handle_presets_list(request, state),
+        (Method::Post, "/api/generate/presets") => {
+            generate_api::handle_preset_save(request, state)
         }
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
@@ -1107,18 +1105,14 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/generate/handoff") => {
             generate_api::handle_handoff_save(request, state)
         }
-        (Method::Get, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_get(
-                request,
-                state,
-                &p["/api/generate/library/".len()..],
-            );
+        (Method::Get, p) if p.starts_with("/api/generate/presets/") => {
+            generate_api::handle_preset_get(request, state, &p["/api/generate/presets/".len()..]);
         }
-        (Method::Delete, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_delete(
+        (Method::Delete, p) if p.starts_with("/api/generate/presets/") => {
+            generate_api::handle_preset_delete(
                 request,
                 state,
-                &p["/api/generate/library/".len()..],
+                &p["/api/generate/presets/".len()..],
             );
         }
         (Method::Get, p) if p.starts_with("/api/generate/history/") => {
@@ -1140,13 +1134,6 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/ext/v1/generations") => ext_api::handle_create(request, state, &query),
         (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/tree/") => {
             ext_api::handle_descriptor_tree(request, state, &p["/api/ext/v1/recipes/tree/".len()..])
-        }
-        (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/library/") => {
-            ext_api::handle_descriptor_library(
-                request,
-                state,
-                &p["/api/ext/v1/recipes/library/".len()..],
-            )
         }
         (Method::Get, p) if p.starts_with("/api/ext/v1/generations/") => {
             ext_api::handle_get_generation(

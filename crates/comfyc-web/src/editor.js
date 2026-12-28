@@ -24,8 +24,8 @@ const COMFYC_I18N = {
     runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
     resultViewer: 'Result detail viewer', prev: '← Prev', next: 'Next →', closeEsc: 'Close (Esc)',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
-    build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
-    buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)',
+    build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
+    buildOpen: 'Build & Open in Generate', buildOpenTitle: 'Open the .chanpuru in Generate mode (hands off the latest source for compile-per-run)',
     openComfyTitle: 'Open in ComfyUI: copy workflow.json to the clipboard and open the ComfyUI web app (paste it there yourself)',
     navGenerateTitle: 'Open Generate mode in a new tab', langSelectAria: 'Interface language',
     settings: 'Settings', settingsTitle: 'Settings (backend URL, project directory, schema)',
@@ -104,8 +104,8 @@ const COMFYC_I18N = {
     runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
     resultViewer: '結果の詳細表示', prev: '← 前へ', next: '次へ →', closeEsc: '閉じる (Esc)',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
-    build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json / recipe.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
-    buildOpen: 'ビルドして Generate で開く', buildOpenTitle: 'DSL から Recipe をビルドして Generate mode で開きます (変更がなければ再ビルドをスキップ)',
+    build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
+    buildOpen: 'ビルドして Generate で開く', buildOpenTitle: '最新の .chanpuru ソースを Generate mode へ引き継ぎ、実行ごとに再 compile します',
     openComfyTitle: 'ComfyUI で開く: workflow.json をクリップボードへコピーして ComfyUI Web app を開きます (貼り付けはユーザー側で行います)',
     navGenerateTitle: 'Generate mode を新しいタブで開く', langSelectAria: 'UI 言語',
     settings: '設定', settingsTitle: '設定 (バックエンド URL・プロジェクト directory・スキーマ)',
@@ -218,13 +218,13 @@ const SAMPLE = [
 ].join('\n');
 
 let currentDiags = [];
-let outputs = { prompt: null, workflow: null, recipe: null };
+let outputs = { prompt: null, workflow: null };
 // 成果物 (outputs) は「どのバッファから作ったか」を覚えておく。
 // 無いと別バッファへ移動したときに outputStale だけが再計算され、
 // 直前のバッファの recipe をそのまま Generate へ送ってしまう (#19)。
 let outputsTabId = null;
 let outputStale = false;
-let currentOut = 'recipe';
+let currentOut = 'prompt';
 let checkTimer = null;
 let running = false;
 // Run 実行中に押されたリクエストを FIFO で溜める (Ctrl+Enter / ボタンどちらも enqueue される)。
@@ -447,7 +447,7 @@ function closeTab(id) {
   tabs.splice(idx, 1);
   if (outputsTabId === id) {
     // 成果物の元になったバッファが消えたら再利用できないように破棄する。
-    outputs = { prompt: null, workflow: null, recipe: null };
+    outputs = { prompt: null, workflow: null };
     outputsTabId = null;
     outputStale = false;
     setBuildStale(false);
@@ -1100,7 +1100,7 @@ function renderOutput() {
   document.querySelectorAll('.artifactItem').forEach(b => {
     b.classList.toggle('active', b.dataset.out === currentOut);
   });
-  for (const k of ['recipe', 'prompt', 'workflow']) {
+  for (const k of ['prompt', 'workflow']) {
     const s = fmtSize(outputs[k]);
     const a = $('artSize-' + k); if (a) a.textContent = s;
     const e = $('expSize-' + k); if (e) e.textContent = s;
@@ -1120,11 +1120,11 @@ function setBuildStale(stale) {
   if (bl) bl.textContent = stale ? 'Build & Open in Generate *' : 'Build & Open in Generate';
   cb.title = stale
     ? 'Source changed since the last build — click to rebuild and open in Generate mode'
-    : 'Build Recipe from the DSL and open it in Generate mode (always builds the latest source first)';
+    : 'Hand off the latest .chanpuru source and open it in Generate mode';
 }
 
 // コンパイルは安いので、Run / Send to Generate の前にも必ず最新ソースで行う
-// (古い outputs.recipe を送ってしまう事故を防ぐ)。
+// (古い outputs を送ってしまう事故を防ぐ)。
 // 引数 false のときは Output タブへ切り替えない (呼び出し側がタブを管理する)。
 // sourceOverride を渡すと、キューに入れた時点のソースをコンパイルする
 // (実行中にエディタが書き換わっても enqueue 時のスナップショットを使う)。
@@ -1134,7 +1134,7 @@ async function compile(showOutput, sourceOverride) {
   let ok = false, data = null;
   try {
     ({ ok, data } = await postJson('/api/compile', {
-      source: sentSource, workflow: true, recipe: true, ...projectFields(),
+      source: sentSource, workflow: true, descriptor: true, ...projectFields(),
     }));
   } catch (e) {
     reportNetError(e);
@@ -1147,7 +1147,7 @@ async function compile(showOutput, sourceOverride) {
     showTab('problems');
     return null;
   }
-  outputs = { prompt: data.prompt, workflow: data.workflow, recipe: data.recipe };
+  outputs = { prompt: data.prompt, workflow: data.workflow };
   // 現在のバッファと違うスナップショットをビルドした場合は「このタブはビルド済み」とは記録しない。
   // (#19) 成果物の所有者も記録し、別バッファでは再利用しないようにする。
   const ownsOutputs = !!(sentTab && sentSource === sourceEl.value);
@@ -2707,11 +2707,11 @@ $('copyOutBtn').addEventListener('click', async (e) => {
 });
 $('downloadOutBtn').addEventListener('click', () => {
   const v = outputs[currentOut];
-  const names = { recipe: 'recipe.json', prompt: 'prompt.json', workflow: 'workflow.json' };
+  const names = { prompt: 'prompt.json', workflow: 'workflow.json' };
   if (v) downloadText(names[currentOut] || 'output.json', JSON.stringify(v, null, 2) + '\n');
 });
 
-// Build (単独コマンド): prompt.json / workflow.json / recipe.json を生成して
+// Build (単独コマンド): prompt.json / workflow.json を生成して
 // Artifacts に置くだけ。ComfyUI への実行も Generate への遷移も伴わない。
 // 前回のビルドから変更がなければ再ビルドせず Artifacts を開く。
 async function buildOnly() {
@@ -2720,23 +2720,23 @@ async function buildOnly() {
   try {
     if (!outputStale && outputs.prompt && outputsTabId === activeTabId) {
       logConsole(t('skipRebuild'));
-      currentOut = 'recipe';
+      currentOut = 'prompt';
       renderOutput();
       showTab('artifacts');
       return;
     }
-    logConsole('Build: DSL → prompt.json / workflow.json / recipe.json …');
+    logConsole('Build: DSL → prompt.json / workflow.json …');
     const data = await compile(false);
     if (!data) {
       logConsole(t('buildFailed'), 'logErr');
       return;
     }
-    currentOut = 'recipe';
+    currentOut = 'prompt';
     renderOutput();
     showTab('artifacts');
-    const meta = (data.recipe && data.recipe.meta) || {};
+    const meta = (data.descriptor && data.descriptor.meta) || {};
     const name = meta.name || data.graphName || '';
-    logConsole('Built artifacts: recipe.json / prompt.json / workflow.json (' + name + ')', 'logOk');
+    logConsole('Built artifacts: prompt.json / workflow.json (' + name + ')', 'logOk');
     if (meta.description) {
       logConsole('description: ' + meta.description.split('\n')[0] + ' …', '');
     }
@@ -2746,35 +2746,36 @@ async function buildOnly() {
 }
 $('buildBtn').addEventListener('click', buildOnly);
 
-// Build & Open in Generate (primary action): 最新の Recipe をビルド (変更が
-// なければ既存の成果物を利用) してからサーバ側の handoff に預け、Generate
-// ページ (別タブ) で開く。(編集後に古い recipe を送らないため「変わってない」を防ぐ。)
+// Build & Open in Generate (primary action): 最新の `.chanpuru` ソースをサーバ側の
+// handoff に預け、Generate ページ (別タブ) で開く。Generate 側で毎回 compile する。
 async function sendToGenerate() {
   const server = $('server').value.replace(/\/+$/, '');
   const btn = $('compileBtn');
   btn.disabled = true;
   let data = null;
-  if (!outputStale && outputs.recipe && outputsTabId === activeTabId) {
+  if (!outputStale && outputs.prompt && outputsTabId === activeTabId) {
     logConsole(t('skipRebuildOpenGenerate'));
-    data = { recipe: outputs.recipe, graphName: outputs.recipe.meta && outputs.recipe.meta.name };
+    data = { graphName: activeTab() ? activeTab().name : null };
   } else {
-    logConsole('Build Recipe: DSL → recipe.json …');
+    logConsole('Compile: DSL → source handoff …');
     data = await compile(false);
   }
-  if (!data || !data.recipe) { btn.disabled = false; return; } // compile() が Problems を開いて理由を表示済み
-  currentOut = 'recipe';
-  renderOutput();
-  const meta = data.recipe.meta || {};
+  if (!data) { btn.disabled = false; return; } // compile() が Problems を開いて理由を表示済み
+  const meta = (data.descriptor && data.descriptor.meta) || {};
   const name = meta.name || data.graphName || '';
-  const nParams = Array.isArray(data.recipe.params) ? data.recipe.params.length : 0;
-  logConsole('Recipe built: ' + name + ' (exposed params: ' + nParams + ')', 'logOk');
+  const nParams = Array.isArray(data.descriptor && data.descriptor.params) ? data.descriptor.params.length : 0;
+  logConsole('Source ready: ' + name + ' (params: ' + nParams + ')', 'logOk');
   if (meta.description) {
     // pub graph 直上の /// コメント (互換で // も可) が description になる。
     logConsole('description: ' + meta.description.split('\n')[0] + ' …', '');
   }
-  const b = data.recipe;
   try {
-    const { ok, data } = await postJson('/api/generate/handoff', { recipe: b, server });
+    const { ok, data } = await postJson('/api/generate/handoff', {
+      source: sourceEl.value,
+      graph: data.graphName || null,
+      server,
+      ...projectFields(),
+    });
     if (!ok || !data || !data.url) {
       throw new Error((data && data.error) || ('handoff failed: HTTP ' + (ok ? '?' : 'error')));
     }
@@ -2782,7 +2783,7 @@ async function sendToGenerate() {
     window.open(data.url, '_blank');
   } catch (e) {
     showTab('artifacts');
-    $('outView').textContent = 'failed to send recipe to Generate: ' + e.message;
+    $('outView').textContent = 'failed to send source to Generate: ' + e.message;
     logConsole(t('sendToGenerateFailed', { msg: e.message }), 'logErr');
   } finally {
     btn.disabled = false;

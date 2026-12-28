@@ -448,6 +448,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "Debug Run",
         "Backend Connected",
         "Backend Unavailable",
+        "data-art=\"recipe\"",
+        "data-out=\"recipe\"",
+        "recipe.json",
     ] {
         assert!(
             !editor.contains(absent),
@@ -455,7 +458,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         );
     }
 
-    // `/generate` は recipe 生成ページ (file / paste / library / 履歴ギャラリー)
+    // `/generate` は .chanpuru recipe + preset + 履歴ギャラリー
     let generate = app.get("/generate");
     assert_eq!(
         status_code(&generate),
@@ -463,9 +466,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "generate response: {generate}"
     );
     for needle in [
-        "recipeFile",       // file から開く (従来)
-        "recipePaste",      // paste で入力
-        "loadPasteBtn",     // paste 読み込みボタン
+        "compileSourceDescriptor", // handoff / preset source の descriptor 取得
         "recipeSidebar",    // 左サイドバー (折りたたみ式)
         "sidebarToggle",    // サイドバー開閉ボタン
         "topbarLeft",       // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
@@ -485,7 +486,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "function primaryOutputNode",
         "comfyc-generate-history-compact",
         "lightbox", // 画像拡大表示
-        "/api/generate/library",
+        "/api/generate/presets",
         "/api/generate/history",
         "/api/generate/input-files",
         "populateFileSelects",
@@ -540,7 +541,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "copyInputValue",
         "formatInputValue",
         "histInputTable",
-        "Copy submitted prompt JSON",
+        "Save as preset",
         "Copy all values (JSON)",
         "id=\"lastOutput\"",
         "renderLastOutput",
@@ -607,6 +608,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"lbUseInput\"",
         "useAsInputForEntry",
         "function rerunEntry",
+        // issue #40: recipe.json / patch 経路は廃止
+        "/api/patch",
+        "patchPromptForRecipe",
+        "restoreHistoryRecipe",
+        ".recipe.json",
     ] {
         assert!(
             !generate.contains(absent),
@@ -636,14 +642,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "unreachable backend must be disconnected: {resp}"
     );
 
-    // `/api/patch` (既存互換)
-    let body = r#"{"recipe":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
-    let resp = app.post_json("/api/patch", body);
-    assert_eq!(status_code(&resp), Some(200), "patch response: {resp}");
-    assert!(
-        resp.contains("\"seed\":777"),
-        "patched prompt must contain seed: {resp}"
-    );
+    // issue #40: `/api/patch` は廃止 (常に値つき再 compile)。
+    let resp = app.post_json("/api/patch", r#"{"recipe":{},"values":{}}"#);
+    assert_eq!(status_code(&resp), Some(404), "patch endpoint must be gone: {resp}");
 
     app.stop();
 }
@@ -699,7 +700,7 @@ fn app_generate_enqueues_while_running_fifo() {
         "const genQueue = []",
         "function captureGenRequest()",
         "values: collectValues()",
-        "recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null",
+        "target: activeTarget()",
         "genQueue.push(req)",
         "function generateNext(req)",
         "genQueue.shift()",
@@ -787,16 +788,16 @@ fn app_generate_status_scrollable_and_header_stable() {
             "generate layout must use full browser width ({needle})"
         );
     }
-    // issue #31: 履歴から recipe 自体を復元できる
+    // issue #40: 履歴復元は target + values の再 compile で行う
     for needle in [
-        "async function restoreHistoryRecipe(entry)",
-        "async function historyRecipeSnapshot(entry)",
-        "'Restore recipe'",
-        "hasRecipe",
+        "async function loadEntryTarget(entry)",
+        "async function reuseEntryInputs(entry)",
+        "async function saveHistoryAsPreset(entry)",
+        "compileSourceDescriptor",
     ] {
         assert!(
             generate.contains(needle),
-            "generate must allow restoring recipe from history ({needle})"
+            "generate must recompile history target + values ({needle})"
         );
     }
     app.stop();
@@ -856,11 +857,11 @@ pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
 "#;
     let resp = app.post_json(
         "/api/compile",
-        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+        &serde_json::json!({"source": src, "descriptor": true}).to_string(),
     );
     assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
-    let params = body["recipe"]["params"].as_array().expect("params");
+    let params = body["descriptor"]["params"].as_array().expect("params");
     let prompt = params
         .iter()
         .find(|p| p["name"] == "prompt")
@@ -887,11 +888,11 @@ pub graph g(@ui(slider, step = 8) count: int<1..=100> = 20) -> Image {
 "#;
     let resp = app.post_json(
         "/api/compile",
-        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+        &serde_json::json!({"source": src, "descriptor": true}).to_string(),
     );
     assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
-    let params = body["recipe"]["params"].as_array().expect("params");
+    let params = body["descriptor"]["params"].as_array().expect("params");
     let count = params
         .iter()
         .find(|p| p["name"] == "count")
@@ -1621,7 +1622,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         let compile_body = serde_json::json!({
             "source": s["source"].as_str().unwrap(),
             "workflow": true,
-            "recipe": true,
+            "descriptor": true,
         })
         .to_string();
         let resp = app.post_json("/api/compile", &compile_body);
@@ -1755,83 +1756,70 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
 }
 
 /// generate 用の最小 recipe (KSampler の seed だけ param 化)。
-fn sample_recipe() -> serde_json::Value {
-    serde_json::json!({
-        "graph": {"n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}},
-        "params": [
-            {"name": "seed", "json_path": ["n1", "inputs", "seed"],
-             "json_paths": [["n1", "inputs", "seed"]],
-             "type": {"kind": "seed"}, "default": null}
-        ],
-        "meta": {"name": "txt2img"},
-    })
-}
-
 #[test]
-fn app_generate_recipe_library_and_handoff() {
+fn app_generate_presets_and_handoff() {
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_data_dir(&data_dir);
 
-    // 初期状態: ライブラリは空
-    let resp = app.get("/api/generate/library");
-    assert_eq!(status_code(&resp), Some(200), "recipes list: {resp}");
+    // 初期状態: preset は空
+    let resp = app.get("/api/generate/presets");
+    assert_eq!(status_code(&resp), Some(200), "presets list: {resp}");
     assert!(
-        json_body(&resp).contains("\"recipes\":[]"),
+        json_body(&resp).contains("\"presets\":[]"),
         "initially empty: {resp}"
     );
 
-    // 保存 (新規)
-    let body = serde_json::json!({"name": "my txt2img", "recipe": sample_recipe()}).to_string();
-    let resp = app.post_json("/api/generate/library", &body);
-    assert_eq!(status_code(&resp), Some(200), "save recipe: {resp}");
-    let recipe_id = extract_string(json_body(&resp), "id").expect("recipe id");
+    // 保存 (新規): {target, values} のみ
+    let body = serde_json::json!({
+        "name": "my txt2img",
+        "target": "image-basic/txt2img",
+        "values": {"seed": 42},
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/presets", &body);
+    assert_eq!(status_code(&resp), Some(200), "save preset: {resp}");
+    let preset_id = extract_string(json_body(&resp), "id").expect("preset id");
     assert!(
-        recipe_id.starts_with("recipe-"),
-        "recipe id prefix: {recipe_id}"
+        preset_id.starts_with("preset-"),
+        "preset id prefix: {preset_id}"
     );
 
-    // 一覧に載る (param 件数付き)
-    let resp = app.get("/api/generate/library");
+    let resp = app.get("/api/generate/presets");
     let b = json_body(&resp);
     assert!(
         b.contains("\"name\":\"my txt2img\""),
         "saved name listed: {b}"
     );
-    assert!(b.contains("\"paramCount\":1"), "param count: {b}");
+    assert!(b.contains("\"target\":\"image-basic/txt2img\""), "target: {b}");
 
-    // 個別取得で recipe 本体が返る
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    // 個別取得で values が返る
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
     let b = json_body(&resp);
-    assert_eq!(status_code(&resp), Some(200), "get recipe: {resp}");
-    assert!(
-        b.contains("\"class_type\":\"KSampler\""),
-        "recipe graph returned: {b}"
-    );
+    assert_eq!(status_code(&resp), Some(200), "get preset: {resp}");
+    assert!(b.contains("\"seed\":42"), "preset values: {b}");
 
     // 同一 id で更新できる (名前も差し替わる)
     let body = serde_json::json!({
-        "id": recipe_id, "name": "renamed txt2img", "recipe": sample_recipe(),
+        "id": preset_id, "name": "renamed", "target": "image-basic/txt2img",
+        "values": {"seed": 99},
     })
     .to_string();
-    let resp = app.post_json("/api/generate/library", &body);
-    assert_eq!(status_code(&resp), Some(200), "update recipe: {resp}");
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.post_json("/api/generate/presets", &body);
+    assert_eq!(status_code(&resp), Some(200), "update preset: {resp}");
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
     assert!(
-        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
+        json_body(&resp).contains("\"name\":\"renamed\""),
         "updated name: {resp}"
     );
 
-    // 不正な recipe は 400
-    let resp = app.post_json("/api/generate/library", r#"{"recipe":{"nope":1}}"#);
-    assert_eq!(
-        status_code(&resp),
-        Some(400),
-        "invalid recipe must be 400: {resp}"
-    );
+    // target が無いのは 400
+    let resp = app.post_json("/api/generate/presets", r#"{"values":{}}"#);
+    assert_eq!(status_code(&resp), Some(400), "missing target must be 400: {resp}");
 
-    // editor → generate handoff: 保存 → 1回だけ取得 → 再取得は 404
+    // editor → generate handoff: {source, graph, server} → 1回だけ取得 → 再取得は 404
     let body = serde_json::json!({
-        "recipe": sample_recipe(),
+        "source": "pub graph txt2img() {}",
+        "graph": "txt2img",
         "server": "http://127.0.0.1:8188",
     })
     .to_string();
@@ -1848,31 +1836,31 @@ fn app_generate_recipe_library_and_handoff() {
         "handoff server: {b}"
     );
     assert!(
-        b.contains("\"name\":\"txt2img\""),
-        "handoff name from meta: {b}"
+        b.contains("\"source\":\"pub graph txt2img() {}\""),
+        "handoff source: {b}"
     );
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
     assert_eq!(status_code(&resp), Some(404), "handoff is one-time: {resp}");
 
-    // 再起動してもライブラリが残る (ファイル永続化)
+    // 再起動しても preset が残る (ファイル永続化)
     app.stop_keep();
     let mut app = App::spawn_with_data_dir(&data_dir);
-    let resp = app.get("/api/generate/library");
+    let resp = app.get("/api/generate/presets");
     assert!(
-        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
-        "library persists across restart: {resp}"
+        json_body(&resp).contains("\"name\":\"renamed\""),
+        "presets persist across restart: {resp}"
     );
 
     // 削除できる / 以後は 404
-    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
-    assert_eq!(status_code(&resp), Some(200), "delete recipe: {resp}");
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.delete(&format!("/api/generate/presets/{preset_id}"));
+    assert_eq!(status_code(&resp), Some(200), "delete preset: {resp}");
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
     assert_eq!(
         status_code(&resp),
         Some(404),
-        "deleted recipe must be 404: {resp}"
+        "deleted preset must be 404: {resp}"
     );
-    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.delete(&format!("/api/generate/presets/{preset_id}"));
     assert_eq!(
         status_code(&resp),
         Some(404),
@@ -2010,14 +1998,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         "timeoutSecs": 30,
         "meta": {
             "recipeName": "txt2img",
-            "recipeId": "recipe-x",
+            "target": "recipe-x",
             "values": {"seed": 777, "prompt": "hello cat"},
-            // issue #31: ライブラリ未保存の recipe も履歴から復元できるようスナップショットを記録する
-            "recipe": {
-                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
-                "params": [{"name": "seed", "default": 777}],
-                "meta": {"name": "txt2img"}
-            },
             "primaryNode": "save", // graph の return value 由来の代表出力
         },
     })
@@ -2063,7 +2045,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(entry["recipeName"], "txt2img");
     assert_eq!(entry["values"]["seed"], 777);
     assert_eq!(entry["values"]["prompt"], "hello cat");
-    assert_eq!(entry["images"][0]["filename"], "o_00001_.png");
+    assert_eq!(entry["target"], "recipe-x");
+    assert_eq!(entry["outputs"][0]["filename"], "o_00001_.png");
     assert_eq!(
         entry["primaryNode"], "save",
         "representative node must round-trip: {entry}"
@@ -2075,36 +2058,25 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
             .is_some(),
         "history entry must persist processing time (issue #10): {entry}"
     );
-    let view_url = entry["images"][0]["url"].as_str().expect("view url");
+    let view_url = entry["outputs"][0]["url"].as_str().expect("view url");
     assert!(
         view_url.contains("/api/view?server=http%3A%2F%2F127.0.0.1%3A"),
         "history image must use server-based view url: {view_url}"
     );
-    // 一覧では prompt / recipe 全文は省略される (hasRecipe で復元可能か分かる)
+    // store v2: prompt / recipe スナップショットは持たず target + values を記録する
     assert!(entry.get("prompt").is_none(), "list omits prompt: {entry}");
-    assert!(
-        entry.get("recipe").is_none(),
-        "list omits recipe body: {entry}"
-    );
-    assert_eq!(
-        entry["hasRecipe"], true,
-        "history list must flag recipe snapshot (issue #31): {entry}"
-    );
+    assert!(entry.get("recipe").is_none(), "list omits recipe body: {entry}");
 
     // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
     let view = app.get(view_url);
     assert_eq!(status_code(&view), Some(200), "view by server: {view}");
     assert!(view.contains("PNGDATA"), "view by server body: {view}");
 
-    // 詳細取得では投入した prompt 全文が付く (input の確認用)
+    // 詳細取得では target + values が返る (復元は再 compile)
     let entry_id = entry["id"].as_str().expect("entry id");
     let resp = app.get(&format!("/api/generate/history/{entry_id}"));
     let b = json_body(&resp);
     assert_eq!(status_code(&resp), Some(200), "history detail: {resp}");
-    assert!(
-        b.contains("\"class_type\":\"SaveImage\""),
-        "prompt in detail: {b}"
-    );
     assert!(
         b.contains("\"primaryNode\":\"save\""),
         "representative node in detail: {b}"
@@ -2115,11 +2087,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     );
     let detail_json: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("detail json");
-    assert_eq!(
-        detail_json["recipe"]["meta"]["name"], "txt2img",
-        "history detail must include the recipe snapshot for restore (issue #31): {detail_json}"
-    );
-    assert_eq!(detail_json["recipe"]["params"][0]["name"], "seed");
+    assert_eq!(detail_json["target"], "recipe-x");
+    assert_eq!(detail_json["values"]["seed"], 777);
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く
     let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
@@ -2138,8 +2107,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 }
 
 #[test]
-fn app_history_recipe_snapshot_persists_in_store_file() {
-    // issue #31: 履歴の recipe スナップショットは再起動後も復元できるようディスクに残る。
+fn app_history_target_and_values_persist_in_store_file() {
+    // issue #40 (store v2): 履歴は target + values + outputs をディスクに残す。
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_data_dir(&data_dir);
     let comfy = spawn_mock_comfyui();
@@ -2149,12 +2118,8 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
         "timeoutSecs": 30,
         "meta": {
             "recipeName": "unsaved-recipe",
+            "target": "image-basic/txt2img",
             "values": {"seed": 42},
-            "recipe": {
-                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
-                "params": [{"name": "seed", "default": 42}],
-                "meta": {"name": "unsaved-recipe"}
-            },
         },
     })
     .to_string();
@@ -2179,13 +2144,15 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
     let stored = std::fs::read_to_string(data_dir.join("generate-store.json"))
         .expect("generate-store.json must exist");
     let stored: serde_json::Value = serde_json::from_str(&stored).expect("store json");
+    assert_eq!(stored["version"], 2, "store v2: {stored}");
     assert_eq!(
-        stored["history"][0]["recipe"]["meta"]["name"], "unsaved-recipe",
-        "recipe snapshot must persist in store file: {stored}"
+        stored["history"][0]["target"], "image-basic/txt2img",
+        "target must persist in store file: {stored}"
     );
+    assert_eq!(stored["history"][0]["values"]["seed"], 42);
     let entry_id = stored["history"][0]["id"].as_str().expect("history id");
 
-    // 再起動後も履歴詳細から recipe を取り出して復元できる。
+    // 再起動後も履歴詳細から target + values を取り出して再 compile できる。
     let mut app2 = App::spawn_with_data_dir(&data_dir);
     let resp = app2.get(&format!("/api/generate/history/{entry_id}"));
     assert_eq!(
@@ -2194,10 +2161,8 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
         "history detail after restart: {resp}"
     );
     let detail: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("detail json");
-    assert_eq!(
-        detail["recipe"]["meta"]["name"], "unsaved-recipe",
-        "recipe snapshot must survive restart: {detail}"
-    );
+    assert_eq!(detail["target"], "image-basic/txt2img");
+    assert_eq!(detail["values"]["seed"], 42);
     app2.stop();
 }
 
@@ -2653,7 +2618,7 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     assert_eq!(checked["hasProject"], true, "{checked}");
 
     // compile: ライブラリのノードが入り、依存モジュールが同梱される。
-    let body = serde_json::json!({ "source": entry, "workflow": true, "recipe": true }).to_string();
+    let body = serde_json::json!({ "source": entry, "workflow": true, "descriptor": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
     assert_eq!(
         status_code(&resp),
@@ -2670,9 +2635,9 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
         prompt_text.contains("app/ImageScaleBy"),
         "node ids from entry graph: {prompt_text}"
     );
-    let modules = compiled["recipe"]["source"]["modules"]
+    let modules = compiled["workflow"]["extra"]["comfyc"]["source"]["modules"]
         .as_array()
-        .expect("recipe source.modules");
+        .expect("workflow source.modules");
     assert_eq!(modules.len(), 1, "{compiled}");
     assert_eq!(modules[0]["path"], "image_ops.chanpuru");
 

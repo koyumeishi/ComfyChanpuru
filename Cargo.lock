@@ -270,7 +270,6 @@ dependencies = [
 name = "comfyc-client"
 version = "0.1.0-beta.2"
 dependencies = [
- "comfyc-graph",
  "serde_json",
  "tungstenite",
  "ureq 2.8.0",

@@ -16,7 +16,7 @@ pub(crate) struct ExtConfig {
     pub public_server: String,
     /// リクエスト指定を許可する追加サーバ (正規化済み、完全一致)。
     pub allow_servers: Vec<String>,
-    pub allow_inline_recipe: bool,
+    pub allow_inline_source: bool,
     pub record_history: bool,
     ///bind が loopback のときの Host 検証用ホスト名一覧。
     pub allowed_hosts: Vec<String>,
@@ -145,7 +145,7 @@ impl ExtConfig {
             server,
             public_server,
             allow_servers,
-            allow_inline_recipe: args.allow_inline_recipe,
+            allow_inline_source: args.allow_inline_source,
             record_history: args.record_history,
             allowed_hosts,
             bind_is_loopback: loopback,

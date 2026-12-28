@@ -374,7 +374,18 @@ fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
             // 生の出力型 (例: "IMAGE" / "VIDEO" / "INT") も残し、kind の対応表に
             // 無い型でも消費側が判別できるようにする。
             let ty = ns.and_then(|s| s.outputs.first().cloned());
-            json!({ "node": id, "kind": kind, "type": ty, "json_id": id })
+            let class = graph.node(id).map(|n| n.class.as_str()).unwrap_or("");
+            let (sink, persistent) = if class.starts_with("Preview") {
+                ("preview", false)
+            } else if class.contains("Save") {
+                ("save", true)
+            } else {
+                ("other", false)
+            };
+            json!({
+                "node": id, "kind": kind, "type": ty, "json_id": id,
+                "sink": sink, "persistent": persistent,
+            })
         })
         .collect()
 }

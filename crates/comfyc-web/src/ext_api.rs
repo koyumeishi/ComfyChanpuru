@@ -14,7 +14,7 @@
 //! - [`lifecycle`] / [`outputs`]: ジョブ待機と temp 後片付け / ジョブ取得・出力・キャンセル
 
 use super::*;
-use crate::compile::{compile_source, current_schema, ProjectContext};
+use crate::compile::{compile_source_with_values, current_schema, ProjectContext};
 use crate::generate_api::invalidate_object_info;
 use crate::http::{
     content_type_for, percent_decode, read_bytes, request_header, respond_empty, respond_json,
@@ -22,10 +22,9 @@ use crate::http::{
 };
 use crate::jobs::{images_from_entry, prune_jobs, spawn_run_job};
 use crate::recipes::{
-    compile_recipe_entry, discover_recipes, find_recipe_dir, recipe_lib_paths,
-    sanitize_recipe_segment,
+    compile_recipe_entry_descriptor, discover_recipes, find_recipe_dir, load_recipe_entry_source,
+    recipe_lib_paths, sanitize_recipe_segment,
 };
-use crate::store::validate_recipe;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -57,9 +56,7 @@ pub(crate) use config::{
     env_nonempty, host_part, is_loopback_host, ExtConfig, ExtJobMeta, UploadReg,
 };
 pub(crate) use create::handle_create;
-pub(crate) use handlers::{
-    handle_descriptor_library, handle_descriptor_tree, handle_health, handle_recipes, handle_upload,
-};
+pub(crate) use handlers::{handle_descriptor_tree, handle_health, handle_recipes, handle_upload};
 pub(crate) use outputs::{handle_cancel, handle_get_generation};
 
 #[cfg(test)]

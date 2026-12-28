@@ -113,7 +113,7 @@ __COMFYC_CSS__
       <div id="recipeInfo" class="muted"></div>
     </details>
     <details class="sbGroup" open>
-      <summary data-i18n="library">Library</summary>
+      <summary data-i18n="presets">Presets</summary>
       <div id="savedList"></div>
       <button id="deleteRecipeBtn" class="secondary" type="button" disabled data-i18n="deleteSelected">Delete selected</button>
     </details>
@@ -121,24 +121,11 @@ __COMFYC_CSS__
       <summary data-i18n="saveAs">Save as</summary>
       <div class="bannerSave">
         <div>
-          <label for="saveName" data-i18n="saveAs">Save as</label>
-          <input type="text" id="saveName" data-i18n-placeholder="recipeNamePlaceholder" placeholder="(recipe name)" spellcheck="false">
+          <label for="saveName" data-i18n="presetName">Preset name</label>
+          <input type="text" id="saveName" data-i18n-placeholder="presetNamePlaceholder" placeholder="(preset name)" spellcheck="false">
         </div>
-        <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save to library</button>
+        <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save preset</button>
       </div>
-    </details>
-    <details class="sbGroup">
-      <summary data-i18n="openPaste">Open / paste</summary>
-      <div class="recipeTopField">
-        <label for="recipeFile" data-i18n="recipeFile">Recipe file (.recipe.json)</label>
-        <input type="file" id="recipeFile" accept=".json,application/json">
-      </div>
-      <details class="recipePasteDetails">
-        <summary data-i18n="pasteRecipeJson">Paste recipe JSON</summary>
-        <label for="recipePaste" data-i18n="recipeJsonLabel">Recipe JSON (or a prompt JSON)</label>
-        <textarea id="recipePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
-        <button id="loadPasteBtn" class="secondary" data-i18n="loadPastedRecipe">Load pasted recipe</button>
-      </details>
     </details>
   </aside>
 

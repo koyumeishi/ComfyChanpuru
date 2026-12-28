@@ -1,4 +1,7 @@
-let recipe = null;
+let recipe = null; // descriptor (params + outputs + meta)
+let currentSource = null; // handoff 由来の .chanpuru 本文
+let currentGraph = null; // 選択中の graph 名
+let currentProjectDir = null; // handoff 由来のプロジェクトディレクトリ
 let currentLibraryId = null;
 let currentRecipeLabel = '';
 let libraryCache = [];
@@ -51,13 +54,11 @@ const COMFYC_I18N = {
     saveToOutputs: 'Save to outputs', savedToOutputs: 'Saved to outputs: {path}', saveOutputFailed: 'Save failed: {msg}',
     inputAssets: 'Input assets', useAsset: 'Use asset', noInputAssets: 'No input assets yet — put frequently used images in the inputs directory (Settings → Open)',
     done: 'Done', recipeSummaryTitle: 'Select, save, and load recipes (click to expand/collapse)',
-    bannerNote: 'Pick a recipe in the sidebar — or open a .recipe.json file / paste JSON.',
-    saveAs: 'Save as', recipeNamePlaceholder: '(recipe name)', saveToLibrary: 'Save to library',
-    recipeLibrary: 'Recipe library', foldSidebar: 'Fold sidebar',
+    bannerNote: 'Pick a .chanpuru recipe in the sidebar, or hand one off from the Editor.',
+    saveAs: 'Save as', presetNamePlaceholder: '(preset name)', saveToLibrary: 'Save preset',
+    recipeLibrary: 'Presets', foldSidebar: 'Fold sidebar',
     recipeSearchPlaceholder: 'Search recipes… (name / folder)', loadingRecipes: 'Loading recipes…',
-    library: 'Library', deleteSelected: 'Delete selected', openPaste: 'Open / paste',
-    recipeFile: 'Recipe file (.recipe.json)', pasteRecipeJson: 'Paste recipe JSON',
-    recipeJsonLabel: 'Recipe JSON (or a prompt JSON)', loadPastedRecipe: 'Load pasted recipe',
+    presets: 'Presets', deleteSelected: 'Delete selected',
     parameters: 'Parameters', generateBtn: '▶ Generate', resetToDefaults: 'Reset to defaults',
     genRunning: 'Generating…', genEnqueueCount: 'Enqueue ({count})',
     genEnqueueTitle: 'Generation is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
@@ -150,13 +151,11 @@ const COMFYC_I18N = {
     saveToOutputs: '出力先へ保存', savedToOutputs: '出力先へ保存しました: {path}', saveOutputFailed: '保存に失敗しました: {msg}',
     inputAssets: '入力アセット', useAsset: 'アセットを使う', noInputAssets: '入力アセットはまだありません — よく使う画像を inputs ディレクトリへ置いてください (Settings → Open)',
     done: '閉じる', recipeSummaryTitle: 'Recipe の選択・保存・読み込み (クリックで開閉)',
-    bannerNote: 'サイドバーでレシピを選ぶか、.recipe.json ファイルを開く / JSON を貼り付けてください。',
-    saveAs: '名前を付けて保存', recipeNamePlaceholder: '(レシピ名)', saveToLibrary: 'ライブラリへ保存',
-    recipeLibrary: 'レシピライブラリ', foldSidebar: 'サイドバーを折りたたむ',
+    bannerNote: 'サイドバーで .chanpuru レシピを選ぶか、Editor から引き継いでください。',
+    saveAs: '名前を付けて保存', presetNamePlaceholder: '(プリセット名)', saveToLibrary: 'プリセットを保存',
+    recipeLibrary: 'プリセット', foldSidebar: 'サイドバーを折りたたむ',
     recipeSearchPlaceholder: 'レシピを検索… (名前 / フォルダ)', loadingRecipes: 'レシピ読み込み中…',
-    library: 'ライブラリ', deleteSelected: '選択項目を削除', openPaste: '開く / 貼り付け',
-    recipeFile: 'レシピファイル (.recipe.json)', pasteRecipeJson: 'レシピ JSON を貼り付け',
-    recipeJsonLabel: 'レシピ JSON (または prompt JSON)', loadPastedRecipe: '貼り付けたレシピを読み込む',
+    presets: 'プリセット', deleteSelected: '選択項目を削除',
     parameters: 'パラメータ', generateBtn: '▶ 生成', resetToDefaults: '既定値に戻す',
     genRunning: '生成中…', genEnqueueCount: 'キューに追加 ({count})',
     genEnqueueTitle: '生成中です — 押すと別の生成をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
@@ -882,22 +881,26 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('genSettingsModal').classList.contains('hidden')) setGenSettingsOpen(false);
 });
 
-// ---------- recipe loading ----------
+// ---------- recipe loading (descriptor + compile-per-run target) ----------
 function normalizeRecipe(obj) {
-  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+  if (obj && typeof obj === 'object' && !Array.isArray(obj) && Array.isArray(obj.params)) {
     // issue #40: descriptor = params + outputs + meta (graph は含まない)。
-    if (Array.isArray(obj.params)) return obj;
-    // prompt JSON (ノード id → {class_type, inputs}) として扱う (旧互換)
-    const vals = Object.values(obj);
-    if (vals.length && vals.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
-      return {graph: obj, params: [], outputs: [], meta: {name: 'pasted prompt'}};
-    }
+    return obj;
   }
   throw new Error('not a descriptor — expected {"params": [...], "outputs": [...], "meta": {...}}');
 }
 
+function activeTarget() {
+  return {
+    recipeId: currentEntryId || null,
+    source: currentSource || null,
+    graph: currentGraph || null,
+    projectDir: currentProjectDir || null,
+  };
+}
+
 function recipeValuesKey() {
-  if (currentLibraryId) return 'lib:' + currentLibraryId;
+  if (currentLibraryId) return 'preset:' + currentLibraryId;
   // transient な recipe は内容の簡易ハッシュでキーを作る (再読込時の値復元用)
   let h = 5381;
   const s = JSON.stringify(recipe || {});
@@ -918,10 +921,13 @@ function scheduleStoreValues() {
   persistTimer = setTimeout(() => { if (recipe) storeValues(collectRawValues()); }, 300);
 }
 
-function loadRecipeObject(obj, sourceLabel, libraryId) {
+function loadRecipeObject(obj, sourceLabel, presetId) {
   recipe = normalizeRecipe(obj);
-  currentLibraryId = libraryId || null;
+  currentLibraryId = presetId || null;
   currentEntryId = null;
+  currentSource = null;
+  currentGraph = null;
+  currentProjectDir = null;
   currentRecipeLabel = (recipe.meta && recipe.meta.name) || '';
   buildForm(loadStoredValues());
   updateGenerateButton();
@@ -931,16 +937,29 @@ function loadRecipeObject(obj, sourceLabel, libraryId) {
   $('saveRecipeBtn').disabled = false;
   if (!currentRecipeLabel) currentRecipeLabel = sourceLabel;
   $('saveName').value = currentRecipeLabel;
-  // 生成例は Recipe 由来のときだけ残す (renderRecipeExamples が後から埋める)。
+  // バンドル済み preset は tree recipe 由来のときだけ残す。
   if (!String(sourceLabel).startsWith('recipe:')) clearRecipeExamples();
-  if (libraryId) {
-    try { localStorage.setItem('comfyc-generate-last-recipe-id', libraryId); } catch (e) {}
+  if (currentEntryId) {
+    try { localStorage.setItem('comfyc-generate-last-recipe-id', currentEntryId); } catch (e) {}
   }
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
   status('recipe loaded (' + sourceLabel + ')');
   // フォームの描画を先に終えてからファイル候補の取得 (サーバ往復) を始める。
   setTimeout(() => { if (recipe) populateFileSelects(); }, 0);
+}
+
+/// `/api/generate/run` へ渡す共通 body 断片 (tree recipe または handoff source)。
+function targetBody() {
+  const t = activeTarget();
+  const body = {};
+  if (t.recipeId) body.recipeId = t.recipeId;
+  if (t.source) {
+    body.source = t.source;
+    if (t.projectDir) body.projectDir = t.projectDir;
+    if (t.graph) body.graph = t.graph;
+  }
+  return body;
 }
 
 // ---------- recipe sidebar (foldable) ----------
@@ -1196,33 +1215,8 @@ function hasPaths() { return true; }
 function hasAnyPaths() { return true; }
 function isToggleParam() { return false; }
 
-function parseRecipeText(text, sourceLabel, libraryId) {
-  const obj = JSON.parse(text);
-  loadRecipeObject(obj, sourceLabel, libraryId || null);
-}
-
-$('recipeFile').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    parseRecipeText(await file.text(), 'file: ' + file.name, null);
-  } catch (err) {
-    status('error: failed to load recipe file ' + file.name + ': ' + err.message);
-  }
-});
-
-$('loadPasteBtn').addEventListener('click', () => {
-  const text = $('recipePaste').value.trim();
-  if (!text) { status('error: paste area is empty'); return; }
-  try {
-    parseRecipeText(text, 'paste', null);
-  } catch (err) {
-    status('error: failed to parse pasted recipe: ' + err.message);
-  }
-});
-
-// ページ上ならどこに貼っても recipe として読み込む (入力欄への貼り付けは通常動作)
 // メディアファイルが貼られた場合はファイルパラメータへのアップロードとして扱う。
+// (issue #40: recipe JSON の読み込みは廃止。正本は .chanpuru のみ。)
 document.addEventListener('paste', async (e) => {
   const file = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0];
   if (file && fileMatchesMediaKind(file, null)) {
@@ -1238,17 +1232,9 @@ document.addEventListener('paste', async (e) => {
       return;
     }
   }
-  const tag = ((e.target && e.target.tagName) || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-  const text = e.clipboardData && e.clipboardData.getData('text');
-  if (!text || !text.trim().startsWith('{')) return;
-  try {
-    parseRecipeText(text, 'paste', null);
-    e.preventDefault();
-  } catch (err) { /* recipe でなければ無視する */ }
 });
 
-// .json ファイルのドラッグ&ドロップ (メディアファイルはファイルパラメータへ)
+// メディアファイルのドラッグ&ドロップ (ファイルパラメータへ)
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
@@ -1264,50 +1250,45 @@ window.addEventListener('drop', async (e) => {
     status('error: load a recipe with a media file parameter first, then drop a media file onto it');
     return;
   }
-  try {
-    parseRecipeText(await file.text(), 'drop: ' + file.name, null);
-  } catch (err) {
-    status('error: failed to load dropped file ' + file.name + ': ' + err.message);
-  }
 });
 
-// ---------- library ----------
+// ---------- user presets (store v2: {target, source?, values}) ----------
 async function loadLibrary(selectId) {
   let data;
   try {
-    const resp = await fetch('/api/generate/library');
+    const resp = await fetch('/api/generate/presets');
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     data = await resp.json();
   } catch (e) {
-    status('error: failed to load recipe library: ' + e.message);
+    status('error: failed to load presets: ' + e.message);
     return;
   }
-  libraryCache = data.recipes || [];
+  libraryCache = data.presets || [];
   renderSavedList(selectId);
 }
 
-// 保存済みライブラリをサイドバーに一覧表示する (クリックで読み込み)。
+// 保存済み preset をサイドバーに一覧表示する (クリックで target を開いて値を流し込む)。
 function renderSavedList(selectId) {
   const box = $('savedList');
   if (!box) return;
   const activeId = selectId || selectedSavedId;
   box.innerHTML = '';
   if (!libraryCache.length) {
-    box.innerHTML = '<div class="muted">No saved recipes yet</div>';
+    box.innerHTML = '<div class="muted">No saved presets yet</div>';
     $('deleteRecipeBtn').disabled = true;
     return;
   }
   const q = recipeSearchQuery;
   const items = q ? libraryCache.filter(b => (b.name || '').toLowerCase().includes(q)) : libraryCache;
   if (q && !items.length) {
-    box.innerHTML = '<div class="muted">No saved recipes match "' + q + '"</div>';
+    box.innerHTML = '<div class="muted">No saved presets match "' + q + '"</div>';
     return;
   }
   for (const b of items) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'secondary savedItem' + (b.id === activeId ? ' active' : '');
-    btn.textContent = b.name + ' (' + (b.paramCount || 0) + ')';
+    btn.textContent = b.name + (b.target ? ' · ' + b.target.split('/').pop() : '');
     btn.title = b.name + (b.updatedAt ? ' · ' + fmtDate(b.updatedAt) : '');
     btn.addEventListener('click', async () => {
       selectedSavedId = b.id;
@@ -1316,7 +1297,7 @@ function renderSavedList(selectId) {
       try {
         await loadLibraryRecipe(b.id);
       } catch (err) {
-        status('error: failed to load saved recipe: ' + err.message);
+        status('error: failed to load preset: ' + err.message);
       }
     });
     box.appendChild(btn);
@@ -1325,13 +1306,28 @@ function renderSavedList(selectId) {
 }
 
 async function loadLibraryRecipe(id) {
-  const resp = await fetch('/api/generate/library/' + encodeURIComponent(id));
+  const resp = await fetch('/api/generate/presets/' + encodeURIComponent(id));
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   const data = await resp.json();
-  loadRecipeObject(data.recipe, 'library: ' + data.name, data.id);
+  const target = data.target || '';
+  if (data.source) {
+    const desc = await compileSourceDescriptor(data.source, null, null);
+    loadRecipeObject(desc, 'preset: ' + data.name, data.id);
+    currentSource = data.source;
+    currentRecipeLabel = data.name;
+  } else if (target) {
+    const dresp = await fetch('/api/generate/recipes/' + encodeURIComponent(target));
+    if (!dresp.ok) throw new Error('target recipe not found: HTTP ' + dresp.status);
+    const d = await dresp.json();
+    loadRecipeObject(d.descriptor || d.recipe, 'recipe: ' + target, data.id);
+    currentEntryId = target;
+  } else {
+    throw new Error('preset has no target');
+  }
+  applyValues(data.values || {});
+  storeValues(collectRawValues());
   $('saveName').value = data.name;
-  currentRecipeLabel = data.name;
-  updateBanner('library: ' + data.name);
+  updateBanner('preset: ' + data.name);
   selectedSavedId = data.id;
   renderSavedList(data.id);
   $('deleteRecipeBtn').disabled = false;
@@ -1340,13 +1336,18 @@ async function loadLibraryRecipe(id) {
 $('saveRecipeBtn').addEventListener('click', async () => {
   if (!recipe) return;
   const name = $('saveName').value.trim();
-  const body = {recipe};
+  const t = activeTarget();
+  const body = {
+    target: t.recipeId || ('source:' + currentRecipeLabel),
+    source: t.source || null,
+    values: collectValues(),
+  };
   if (currentLibraryId) body.id = currentLibraryId;
   if (name) body.name = name;
   const btn = $('saveRecipeBtn');
   btn.disabled = true;
   try {
-    const resp = await fetch('/api/generate/library', {
+    const resp = await fetch('/api/generate/presets', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body),
@@ -1357,13 +1358,13 @@ $('saveRecipeBtn').addEventListener('click', async () => {
     selectedSavedId = data.id;
     currentRecipeLabel = data.name || currentRecipeLabel;
     await loadLibrary(data.id);
-    $('saveRecipeBtn').textContent = 'Update in library';
-    updateBanner('library: ' + currentRecipeLabel);
+    $('saveRecipeBtn').textContent = 'Update preset';
+    updateBanner('preset: ' + currentRecipeLabel);
     $('deleteRecipeBtn').disabled = false;
     storeValues(collectRawValues());
-    status('saved to library: ' + (data.name || data.id));
+    status('saved preset: ' + (data.name || data.id));
   } catch (err) {
-    status('error: failed to save recipe: ' + err.message);
+    status('error: failed to save preset: ' + err.message);
   } finally {
     btn.disabled = false;
   }
@@ -1373,17 +1374,17 @@ $('deleteRecipeBtn').addEventListener('click', async () => {
   const id = selectedSavedId || currentLibraryId;
   if (!id) return;
   const entry = libraryCache.find(b => b.id === id);
-  if (!confirm('Delete saved recipe "' + (entry ? entry.name : id) + '" from the library?')) return;
+  if (!confirm('Delete preset "' + (entry ? entry.name : id) + '"?')) return;
   try {
-    const resp = await fetch('/api/generate/library/' + encodeURIComponent(id), {method: 'DELETE'});
+    const resp = await fetch('/api/generate/presets/' + encodeURIComponent(id), {method: 'DELETE'});
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
     if (currentLibraryId === id) currentLibraryId = null;
     selectedSavedId = null;
     await loadLibrary();
-    status('deleted saved recipe: ' + (entry ? entry.name : id));
+    status('deleted preset: ' + (entry ? entry.name : id));
   } catch (err) {
-    status('error: failed to delete recipe: ' + err.message);
+    status('error: failed to delete preset: ' + err.message);
   }
 });
 
@@ -1447,8 +1448,11 @@ async function loadRecipeEntry(entry) {
     const resp = await fetch('/api/generate/recipes/' + encodeURIComponent(entry.id));
     if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + (await resp.text()));
     const data = await resp.json();
-    loadRecipeObject(data.recipe, 'recipe: ' + data.id, null);
+    loadRecipeObject(data.descriptor || data.recipe, 'recipe: ' + data.id, null);
     currentEntryId = entry.id;
+    currentSource = null;
+    currentGraph = null;
+    currentProjectDir = null;
     renderRecipeTree(recipesCache);
     currentRecipeLabel = data.name || currentRecipeLabel;
     $('saveName').value = currentRecipeLabel;
@@ -3138,37 +3142,44 @@ function setProgress(pct, show) {
   if (pctEl) pctEl.textContent = show ? clamped + '%' : '';
 }
 
-async function patchPromptForRecipe(rec, values) {
-  const resp = await fetch('/api/patch', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({recipe: rec, values}),
-  });
-  if (!resp.ok) throw new Error('patch failed: ' + (await resp.text()));
-  return resp.json();
+// issue #40: 全経路が .chanpuru の値つき再 compile (`/api/generate/run`) を使う。
+function compileRunTarget(snapshot) {
+  return snapshot ? (snapshot.target || {}) : activeTarget();
 }
 
-// issue #40: tree recipe は .chanpuru を values で毎回再 compile する。
-// library / handoff / history の旧 graph スナップショットは移行まで patch 経路を使う。
-function compileRunTarget(snapshot) {
-  const rec = snapshot ? snapshot.recipe : recipe;
-  if (rec && rec.graph) return { recipeId: null, legacyRecipe: rec };
-  return { recipeId: (snapshot ? snapshot.recipeId : currentEntryId) || null, legacyRecipe: null };
+function compileError(respText) {
+  let detail = respText;
+  try {
+    detail = (JSON.parse(respText).diagnostics || []).map(d => d.code + ': ' + d.message).join('\n') || detail;
+  } catch (e) {}
+  return new Error('compile failed: ' + detail);
 }
-async function compilePrompt(values, snapshot) {
-  const target = compileRunTarget(snapshot);
-  if (!target.recipeId) return patchPromptForRecipe(target.legacyRecipe, values);
+
+async function compileSourceDescriptor(source, graph, projectDir, values) {
   const server = $('server').value.replace(/\/+$/, '');
+  const body = { source, values: values || {}, server, preview: true };
+  if (graph) body.graph = graph;
+  if (projectDir) body.projectDir = projectDir;
   const resp = await fetch('/api/generate/run', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ recipeId: target.recipeId, values, server, preview: true }),
+    body: JSON.stringify(body),
   });
-  if (!resp.ok) {
-    let detail = await resp.text();
-    try { detail = (JSON.parse(detail).diagnostics || []).map(d => d.code + ': ' + d.message).join('\n') || detail; } catch (e) {}
-    throw new Error('compile failed: ' + detail);
-  }
+  if (!resp.ok) throw compileError(await resp.text());
+  const data = await resp.json();
+  return data.descriptor;
+}
+
+async function compilePrompt(values, snapshot) {
+  const target = compileRunTarget(snapshot);
+  const server = $('server').value.replace(/\/+$/, '');
+  const body = { ...target, values, server, preview: true };
+  const resp = await fetch('/api/generate/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) throw compileError(await resp.text());
   const data = await resp.json();
   return data.prompt;
 }
@@ -3253,10 +3264,6 @@ async function waitForJob(jobId, labelPrefix) {
 // 値つき再 compile → job 投入 → 完了待ち (issue #40)。
 async function compileAndWait(values, meta, labelPrefix, snapshot) {
   const target = compileRunTarget(snapshot);
-  if (!target.recipeId) {
-    const prompt = await patchPromptForRecipe(target.legacyRecipe, values);
-    return { ...(await submitAndWait(prompt, meta, labelPrefix)), prompt };
-  }
   const server = $('server').value.replace(/\/+$/, '');
   const prefix = labelPrefix ? labelPrefix + ' — ' : '';
   status(prefix + 'compiling with values...');
@@ -3264,18 +3271,14 @@ async function compileAndWait(values, meta, labelPrefix, snapshot) {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
-      recipeId: target.recipeId,
+      ...target,
       values,
       server,
       timeoutSecs: 600,
       meta,
     }),
   });
-  if (!resp.ok) {
-    let detail = await resp.text();
-    try { detail = (JSON.parse(detail).diagnostics || []).map(d => d.code + ': ' + d.message).join('\n') || detail; } catch (e) {}
-    throw new Error('compile failed: ' + detail);
-  }
+  if (!resp.ok) throw compileError(await resp.text());
   const data = await resp.json();
   return { ...(await waitForJob(data.jobId, labelPrefix)), prompt: data.prompt };
 }
@@ -3284,22 +3287,24 @@ async function compileAndWait(values, meta, labelPrefix, snapshot) {
 // snapshot を渡すと、キューに入れた時点の values で実行する (issue #22)。
 async function runOne(overrides, metaExtra, runLabel, snapshot) {
   const values = { ...(snapshot ? snapshot.values : collectValues()), ...(overrides || {}) };
-  const rec = snapshot ? snapshot.recipe : recipe;
   const invalid = validateValues(values);
   if (invalid) throw new Error(invalid);
   status((runLabel ? runLabel + ' — ' : '') + 'compiling params...');
+  const target = compileRunTarget(snapshot);
   const recipeName = snapshot ? snapshot.label : currentRecipeLabel;
-  const recipeId = snapshot ? snapshot.recipeId : (currentEntryId || currentLibraryId);
+  const recipeId = target.recipeId || null;
   const meta = {
     recipeName,
     recipeId,
+    target: target.recipeId || (target.source ? 'source:' + recipeName : null),
+    source: target.source || null,
+    projectDir: target.projectDir || null,
     label: recipeName,
     values,
-    primaryNode: primaryOutputNode(null, rec),
+    primaryNode: primaryOutputNode(null, recipe),
     ...(metaExtra || {}),
   };
   const result = await compileAndWait(values, meta, runLabel, snapshot);
-  const prompt = result.prompt;
   const job = result;
   if (!snapshot) {
     writeBackRandomSeeds(values);
@@ -3314,15 +3319,15 @@ async function runOne(overrides, metaExtra, runLabel, snapshot) {
       createdAt: Math.floor(Date.now() / 1000),
       server: $('server').value.replace(/\/+$/, ''),
       promptId: job.promptId || null,
-      recipeId,
+      target: meta.target,
+      source: meta.source,
       recipeName,
       label: recipeName,
       values,
-      prompt,
-      primaryNode,
+      primaryNode: meta.primaryNode,
       durationMs: job.durationMs || null,
       batch: (metaExtra && metaExtra.batch) || null,
-      images: (job.images || []).map(img => ({...img})),
+      outputs: (job.images || []).map(img => ({...img})),
     });
     latestOutputEntry = historyEntries[0];
     historyTotal = historyEntries.length;
@@ -3333,7 +3338,7 @@ async function runOne(overrides, metaExtra, runLabel, snapshot) {
   return job;
 }
 
-// enqueue した時点のフォーム値と recipe をスナップショットとして残す。
+// enqueue した時点のフォーム値と compile 対象をスナップショットとして残す。
 // 実行中にフォームを書き換えても、積んだ順にその時点の入力が走る。
 function captureGenRequest() {
   return {
@@ -3341,8 +3346,7 @@ function captureGenRequest() {
     name: currentRecipeLabel || '(recipe)',
     time: new Date().toLocaleTimeString(),
     values: collectValues(),
-    recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null,
-    recipeId: currentEntryId || currentLibraryId,
+    target: activeTarget(),
     label: currentRecipeLabel,
   };
 }
@@ -3880,7 +3884,7 @@ async function openHistoryDetail(entry) {
 function renderHistoryDetail(detail, fallbackEntry) {
   const entry = fallbackEntry || detail;
   const values = detail.values || entry.values || {};
-  const images = detail.images || entry.images || [];
+  const images = detail.outputs || entry.outputs || [];
   const recipeId = detail.recipeId || entry.recipeId || null;
   const recipeName = detail.recipeName || entry.recipeName || '';
   $('histDetailTitle').textContent = recipeName || detail.label || entry.label || '(generation)';
@@ -3948,65 +3952,48 @@ function renderHistoryDetail(detail, fallbackEntry) {
     return b;
   };
   actions.appendChild(mkDetailBtn('Copy all values (JSON)', (e) => copyInputValue(JSON.stringify(values, null, 2), 'all values', e.currentTarget)));
-  const actionEntry = Object.assign({}, entry, { recipe: detail.recipe || entry.recipe, values });
+  const actionEntry = Object.assign({}, entry, { values });
   actions.appendChild(mkDetailBtn('Reuse inputs', () => reuseEntryInputs(actionEntry), {
-    title: 'Restore the inputs of this generation (uses the library recipe, or the recipe snapshot stored in history)',
+    title: 'Restore the target .chanpuru and inputs of this generation (recompiled on Run)',
   }));
-  actions.appendChild(mkDetailBtn('Restore recipe', () => restoreHistoryRecipe(actionEntry), {
-    disabled: !actionEntry.recipe || typeof actionEntry.recipe !== 'object',
-    title: 'Restore this history entry\'s exact recipe (graph, params, variants) and its inputs — works even if the recipe was never saved to the library',
+  actions.appendChild(mkDetailBtn('Save as preset', () => saveHistoryAsPreset(actionEntry), {
+    title: 'Save these values as a preset for the target recipe',
   }));
   actions.appendChild(mkDetailBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
   const promptHost = $('histDetailPrompt');
   promptHost.innerHTML = '';
-  if (detail.prompt) {
-    const promptText = JSON.stringify(detail.prompt, null, 2);
-    const row = document.createElement('div');
-    row.className = 'histActions';
-    row.appendChild(mkDetailBtn('Copy submitted prompt JSON', (e) => copyInputValue(promptText, 'submitted prompt JSON', e.currentTarget)));
-    promptHost.appendChild(row);
-    const det = document.createElement('details');
-    const sum = document.createElement('summary');
-    sum.textContent = 'submitted prompt JSON';
-    const pre = document.createElement('pre');
-    pre.className = 'prompt';
-    pre.textContent = promptText;
-    det.appendChild(sum); det.appendChild(pre);
-    promptHost.appendChild(det);
-  } else {
-    const note = document.createElement('div');
-    note.className = 'muted';
-    note.style.marginTop = '.5rem';
-    note.textContent = '(prompt not stored for this entry)';
-    promptHost.appendChild(note);
-  }
+  const note = document.createElement('div');
+  note.className = 'muted';
+  note.style.marginTop = '.5rem';
+  note.textContent = 'Run recompiles .chanpuru from the recorded target + values (prompt JSON is not stored).';
+  promptHost.appendChild(note);
 }
 
 // history エントリ共通の操作 (カードと詳細ビューから使う)
-// 同じ prompt をそのまま再実行する機能は廃止 (seed も変わらないため)。
-// 入力を戻して Generate し直すのは reuseEntryInputs / restoreHistoryRecipe で行う。
-// 履歴には生成時の recipe スナップショットを保存しているので、ライブラリ未保存の
-// recipe でも復元できる (issue #31)。
-async function historyRecipeSnapshot(entry) {
-  if (entry.recipe && typeof entry.recipe === 'object') return entry.recipe;
-  const detail = await fetchHistoryDetail(entry);
-  if (detail.recipe && typeof detail.recipe === 'object') {
-    entry.recipe = detail.recipe;
-    return detail.recipe;
+// 復元 = target (tree recipe id または handoff source) + values の再 compile。
+async function loadEntryTarget(entry) {
+  const target = entry.target || entry.recipeId || '';
+  if (entry.source) {
+    const desc = await compileSourceDescriptor(entry.source, null, entry.projectDir || null, {});
+    loadRecipeObject(desc, 'history: ' + (entry.recipeName || 'generation'), null);
+    currentSource = entry.source;
+    currentProjectDir = entry.projectDir || null;
+    currentRecipeLabel = entry.recipeName || currentRecipeLabel;
+    return;
   }
-  throw new Error('this history entry has no recipe snapshot');
+  if (!target) throw new Error('this history entry has no target to recompile');
+  const resp = await fetch('/api/generate/recipes/' + encodeURIComponent(target));
+  if (!resp.ok) throw new Error('target recipe not found: HTTP ' + resp.status);
+  const d = await resp.json();
+  loadRecipeObject(d.descriptor || d.recipe, 'recipe: ' + target, null);
+  currentEntryId = target;
 }
+
 async function reuseEntryInputs(entry) {
   closeHistoryDetail();
   try {
-    const inLibrary = entry.recipeId && libraryCache.some(b => b.id === entry.recipeId);
-    if (inLibrary) {
-      await loadLibraryRecipe(entry.recipeId);
-    } else {
-      const rec = await historyRecipeSnapshot(entry);
-      loadRecipeObject(rec, 'history: ' + (entry.recipeName || 'generation'), null);
-    }
+    await loadEntryTarget(entry);
     applyValues(entry.values || {});
     storeValues(collectRawValues());
     status('restored inputs from ' + fmtDate(entry.createdAt) + ' (' + (entry.recipeName || 'generation') + ')');
@@ -4015,18 +4002,26 @@ async function reuseEntryInputs(entry) {
     status('error: failed to reuse inputs: ' + e.message);
   }
 }
-// recipe 自体 (graph / params / variants) を履歴のスナップショットから復元する (issue #31)。
-async function restoreHistoryRecipe(entry) {
+
+async function saveHistoryAsPreset(entry) {
   closeHistoryDetail();
   try {
-    const rec = await historyRecipeSnapshot(entry);
-    loadRecipeObject(rec, 'history: ' + (entry.recipeName || 'generation'), null);
-    applyValues(entry.values || {});
-    storeValues(collectRawValues());
-    status('restored recipe from ' + fmtDate(entry.createdAt) + ' (' + (entry.recipeName || 'generation') + ')');
-    window.scrollTo({top: 0, behavior: 'smooth'});
+    const target = entry.target || entry.recipeId || ('source:' + (entry.recipeName || 'preset'));
+    const resp = await fetch('/api/generate/presets', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        name: (entry.recipeName || 'preset') + ' · ' + fmtDate(entry.createdAt),
+        target,
+        source: entry.source || null,
+        values: entry.values || {},
+      }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    await loadLibrary();
+    status('saved history values as preset');
   } catch (e) {
-    status('error: failed to restore recipe: ' + e.message);
+    status('error: failed to save preset: ' + e.message);
   }
 }
 async function deleteEntry(entry) {
@@ -4060,7 +4055,7 @@ function primaryOutputNode(prompt, rec) {
 
 // 履歴エントリの代表画像 index (primaryNode が無い / 見つからない場合は先頭)。
 function representativeImageIndex(entry) {
-  const imgs = (entry && entry.images) || [];
+  const imgs = (entry && entry.outputs) || [];
   if (!imgs.length) return -1;
   const primary = entry.primaryNode;
   if (primary) {
@@ -4093,7 +4088,7 @@ function renderHistory() {
     const hay = [
       entry.recipeName, entry.label, entry.promptId, entry.server,
       JSON.stringify(entry.values || {}),
-      (entry.images || []).map(i => i.filename).join(' '),
+      (entry.outputs || []).map(i => i.filename).join(' '),
     ].join(' ').toLowerCase();
     return tokens.every(t => hay.includes(t));
   });
@@ -4113,7 +4108,7 @@ function renderHistory() {
 
     const thumbs = document.createElement('div');
     thumbs.className = 'histThumbs';
-    const imgs = entry.images || [];
+    const imgs = entry.outputs || [];
     // compact: 代表 (return value 由来) だけを大きく表示。他は Details で参照する。
     const shown = historyCompact && imgs.length
       ? [representativeImageIndex(entry)] : imgs.map((_, i) => i);
@@ -4169,12 +4164,12 @@ function renderHistory() {
       return b;
     };
 
-    if ((entry.images || []).length) {
+    if ((entry.outputs || []).length) {
       // 拡大はサムネイルをクリックすれば lightbox が開くため専用ボタンは不要。
       // 出力→入力のチェーンは file param の「Use latest output」に集約する。
       const repIdx = Math.max(0, representativeImageIndex(entry));
       actions.appendChild(mkBtn('Download', () => {
-        const img = entry.images[repIdx] || entry.images[0];
+        const img = entry.outputs[repIdx] || entry.outputs[0];
         const a = document.createElement('a');
         a.href = img.url;
         a.download = img.filename;
@@ -4211,11 +4206,7 @@ function renderHistory() {
     actions.appendChild(detailsBtn);
 
     actions.appendChild(mkBtn('Reuse inputs', () => reuseEntryInputs(entry),
-      {title: 'Restore the inputs of this generation (library recipe or history recipe snapshot)'}));
-    actions.appendChild(mkBtn('Restore recipe', () => restoreHistoryRecipe(entry), {
-      disabled: !entry.hasRecipe && !(entry.recipe && typeof entry.recipe === 'object'),
-      title: 'Restore this entry\'s exact recipe (graph / params / variants) and inputs',
-    }));
+      {title: 'Restore the target .chanpuru and inputs of this generation'}));
 
     actions.appendChild(mkBtn('Delete', () => deleteEntry(entry), {danger: true}));
 
@@ -4239,7 +4230,7 @@ function renderLastOutput() {
   }
   host.className = '';
   host.innerHTML = '';
-  const imgs = entry.images || [];
+  const imgs = entry.outputs || [];
   const repIdx = representativeImageIndex(entry);
   // 代表出力 (graph の return value 由来) をペインいっぱいに大きく表示する (issue #16)。
   if (repIdx >= 0 && imgs[repIdx]) {
@@ -4305,7 +4296,7 @@ async function refreshHistory(page) {
     historyTotal = data.total !== undefined ? data.total : historyEntries.length;
     historyTotalPages = data.totalPages || 1;
     if (historyPage === 1) {
-      latestOutputEntry = (historyEntries || []).find(e => (e.images || []).length) || null;
+      latestOutputEntry = (historyEntries || []).find(e => (e.outputs || []).length) || null;
     }
     detailCache = {};
     renderHistory();
@@ -4415,9 +4406,9 @@ function openLightbox(entryId, imgIdx) {
   flatImages = [];
   let start = -1;
   for (const e of historyEntries) {
-    for (let i = 0; i < (e.images || []).length; i++) {
+    for (let i = 0; i < (e.outputs || []).length; i++) {
       if (e.id === entryId && start < 0) start = flatImages.length + imgIdx;
-      flatImages.push({img: e.images[i], entry: e});
+      flatImages.push({img: e.outputs[i], entry: e});
     }
   }
   if (!flatImages.length) return;
@@ -4495,10 +4486,9 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '0') setLightboxZoom(1);
 });
 
-// ---------- init: handoff (?handoff=) / direct (?recipe=) / last library recipe ----------
-// handoff の Recipe 表示を最優先する。ライブラリ/ツリー/履歴の読み込みは
-// フォーム表示をブロックしないよう裏で走らせる (従来はツリー探索のコンパイル
-// 完了まで数秒フォームが出なかった)。
+// ---------- init: handoff (?handoff=) / direct (?recipe=) / last tree recipe ----------
+// handoff の `.chanpuru` を最優先する。preset / ツリー / 履歴の読み込みは
+// フォーム表示をブロックしないよう裏で走らせる。
 (async function init() {
   applyUiLang();
   const langSel = document.getElementById('uiLangSelect');
@@ -4526,10 +4516,15 @@ document.addEventListener('keydown', (e) => {
         $('server').value = data.server;
         pollBackendStatus();
       }
-      loadRecipeObject(data.recipe, 'editor', null);
-      if (data.name) { currentRecipeLabel = data.name; $('saveName').value = data.name; updateBanner('editor'); }
+      const descriptor = await compileSourceDescriptor(data.source, data.graph, data.projectDir, {});
+      loadRecipeObject(descriptor, 'editor', null);
+      currentSource = data.source;
+      currentGraph = data.graph || null;
+      currentProjectDir = data.projectDir || null;
+      $('saveName').value = currentRecipeLabel;
+      updateBanner('editor');
     } catch (e) {
-      status('error: failed to receive recipe from the editor: ' + e.message);
+      status('error: failed to receive source from the editor: ' + e.message);
     }
     history.replaceState(null, '', location.pathname);
     await Promise.allSettled(bg);
@@ -4541,9 +4536,10 @@ document.addEventListener('keydown', (e) => {
     try { targetId = localStorage.getItem('comfyc-generate-last-recipe-id'); } catch (e) {}
   }
   if (targetId) {
-    await loadLibrary();
-    if (libraryCache.some(b => b.id === targetId)) {
-      try { await loadLibraryRecipe(targetId); } catch (e) { /* fall through with an empty form */ }
+    await Promise.allSettled([loadRecipes(), loadLibrary()]);
+    const entry = recipesCache.find(r => r.id === targetId);
+    if (entry) {
+      try { await loadRecipeEntry(entry); } catch (e) { /* fall through with an empty form */ }
     }
   }
   await Promise.allSettled(bg);

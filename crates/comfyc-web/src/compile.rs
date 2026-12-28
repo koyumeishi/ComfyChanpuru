@@ -436,7 +436,6 @@ pub(crate) fn has_errors(diags: &[comfyc_syntax::Diagnostic]) -> bool {
 pub(crate) struct CompileOk {
     pub(crate) prompt: Value,
     pub(crate) workflow: Option<Value>,
-    pub(crate) recipe: Option<Value>,
     /// issue #40: graph を含まない form 定義 (recipe.json の後継)。
     pub(crate) descriptor: Option<Value>,
     pub(crate) graph_name: String,
@@ -451,7 +450,7 @@ pub(crate) fn compile_source(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_recipe: bool,
+    want_descriptor: bool,
     ctx: &ProjectContext,
 ) -> Result<CompileOk, Vec<WebDiag>> {
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
@@ -467,13 +466,13 @@ pub(crate) fn compile_source(
                 schema,
                 graph_name,
                 want_workflow,
-                want_recipe,
+                want_descriptor,
                 ctx,
                 dir,
             );
         }
     }
-    compile_source_single(source, schema, graph_name, want_workflow, want_recipe)
+    compile_source_single(source, schema, graph_name, want_workflow, want_descriptor)
 }
 
 /// 編集バッファをエントリとして依存モジュールを読み込みコンパイルする。
@@ -484,7 +483,7 @@ pub(crate) fn compile_project(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_recipe: bool,
+    want_descriptor: bool,
     ctx: &ProjectContext,
     dir: &std::path::Path,
 ) -> Result<CompileOk, Vec<WebDiag>> {
@@ -551,29 +550,22 @@ pub(crate) fn compile_project(
     } else {
         None
     };
-    let (recipe, descriptor) = if want_recipe {
-        let descriptor = comfyc_emit::to_descriptor_with_source(
-            &graph,
-            schema,
-            &decl_name,
-            Some(embed.clone()),
+    let descriptor = if want_descriptor {
+        Some(
+            comfyc_emit::to_descriptor_with_source(
+                &graph,
+                schema,
+                &decl_name,
+                Some(embed.clone()),
+            )
+            .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?,
         )
-        .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?;
-        let recipe = comfyc_emit::to_recipe_json_with_source(
-            &graph,
-            schema,
-            &decl_name,
-            Some(embed),
-        )
-        .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?;
-        (Some(recipe), Some(descriptor))
     } else {
-        (None, None)
+        None
     };
     Ok(CompileOk {
         prompt,
         workflow,
-        recipe,
         descriptor,
         graph_name: decl_name,
         warnings: lower_web,
@@ -585,7 +577,7 @@ pub(crate) fn compile_source_single(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_recipe: bool,
+    want_descriptor: bool,
 ) -> Result<CompileOk, Vec<WebDiag>> {
     let (ast, parse_diags) = comfyc_syntax::parse_source(source);
     let parse_diags = prepare_diags(parse_diags);
@@ -642,30 +634,23 @@ pub(crate) fn compile_source_single(
         None
     };
 
-    let (recipe, descriptor) = if want_recipe {
-        let descriptor = comfyc_emit::to_descriptor_with_source(
-            &graph,
-            schema,
-            &decl_name,
-            Some(embed.clone()),
+    let descriptor = if want_descriptor {
+        Some(
+            comfyc_emit::to_descriptor_with_source(
+                &graph,
+                schema,
+                &decl_name,
+                Some(embed.clone()),
+            )
+            .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?,
         )
-        .map_err(|e| vec![emit_web_diag(format!("descriptor emit failed: {e}"), source)])?;
-        let recipe = comfyc_emit::to_recipe_json_with_source(
-            &graph,
-            schema,
-            &decl_name,
-            Some(embed),
-        )
-        .map_err(|e| vec![emit_web_diag(format!("recipe emit failed: {e}"), source)])?;
-        (Some(recipe), Some(descriptor))
     } else {
-        (None, None)
+        None
     };
 
     Ok(CompileOk {
         prompt,
         workflow,
-        recipe,
         descriptor,
         graph_name: decl_name,
         warnings: buffer_diags(&lower_diags, source),
@@ -683,6 +668,14 @@ pub(crate) fn compile_source_descriptor(
         .descriptor
         .ok_or_else(|| vec![emit_web_diag("descriptor emit produced nothing".into(), source)])?;
     Ok((ok.graph_name, descriptor))
+}
+
+/// `control: "randomize"` 相当の seed param (既定値なし、または `= random`)。
+pub(crate) fn is_randomize_seed(p: &comfyc_syntax::ast::Param) -> bool {
+    matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
+        && p.default.as_ref().is_none_or(|e| {
+            matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random")
+        })
 }
 
 /// `.chanpuru` ソースを values で既定値置換して compile する (issue #40)。
@@ -749,10 +742,7 @@ pub(crate) fn compile_source_with_values(
             continue;
         }
         for p in &decl.params {
-            if !values.contains_key(&p.name)
-                && p.default.is_none()
-                && matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
-            {
+            if !values.contains_key(&p.name) && is_randomize_seed(p) {
                 values.insert(p.name.clone(), json!(crate::jobs::random_seed()));
             }
         }
@@ -884,7 +874,7 @@ fn compile_cache_key(
     source: &str,
     graph_name: Option<&str>,
     want_workflow: bool,
-    want_recipe: bool,
+    want_descriptor: bool,
     ctx: &ProjectContext,
     schema_fingerprint: &str,
 ) -> Option<String> {
@@ -893,7 +883,7 @@ fn compile_cache_key(
     source.hash(&mut hasher);
     graph_name.hash(&mut hasher);
     want_workflow.hash(&mut hasher);
-    want_recipe.hash(&mut hasher);
+    want_descriptor.hash(&mut hasher);
     schema_fingerprint.hash(&mut hasher);
     let mut dirs: Vec<&std::path::Path> = Vec::new();
     if let Some(d) = &ctx.dir {
@@ -922,8 +912,8 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
         .get("workflow")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let want_recipe = parsed
-        .get("recipe")
+    let want_descriptor = parsed
+        .get("descriptor")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
@@ -945,7 +935,7 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
         source,
         graph_name,
         want_workflow,
-        want_recipe,
+        want_descriptor,
         &ctx,
         &schema.fingerprint(),
     );
@@ -961,7 +951,7 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
         &schema,
         graph_name,
         want_workflow,
-        want_recipe,
+        want_descriptor,
         &ctx,
     ) {
         Ok(ok) => {
@@ -973,8 +963,8 @@ pub(crate) fn handle_compile(mut request: Request, state: &State) {
             if let Some(w) = ok.workflow {
                 body["workflow"] = w;
             }
-            if let Some(b) = ok.recipe {
-                body["recipe"] = b;
+            if let Some(d) = ok.descriptor {
+                body["descriptor"] = d;
             }
             if let Some(key) = &cache_key {
                 let mut cache = state.compile_cache.lock().unwrap();

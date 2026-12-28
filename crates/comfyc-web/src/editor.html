@@ -34,11 +34,11 @@ __COMFYC_CSS__
     <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 4.5v15l13-7.5z"/></svg>
     <span data-i18n="run">Run</span>
   </button>
-  <button id="buildBtn" class="ghostBtn" data-i18n-title="buildTitle" title="Build only: produce prompt.json / workflow.json / recipe.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.">
+  <button id="buildBtn" class="ghostBtn" data-i18n-title="buildTitle" title="Build only: produce prompt.json / workflow.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
     <span data-i18n="build">Build</span>
   </button>
-  <button id="compileBtn" class="primaryBtn" data-i18n-title="buildOpenTitle" title="Build Recipe from the DSL and open it in Generate mode (skips the rebuild when nothing changed)">
+  <button id="compileBtn" class="primaryBtn" data-i18n-title="buildOpenTitle" title="Open the .chanpuru in Generate mode (always hands off the latest source)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/></svg>
     <span class="buildLabel" data-i18n="buildOpen">Build &amp; Open in Generate</span>
   </button>
@@ -83,7 +83,6 @@ __COMFYC_CSS__
       <select id="sampleSelect" data-i18n-title="sampleSelectTitle" title="Load a sample file (replaces the editor content)"><option value="" data-i18n="samplesPlaceholder">Samples…</option></select>
       <div class="sideSectionLabel" data-i18n="artifacts">Artifacts</div>
       <div id="expArtifacts">
-        <button class="expArtifact" data-art="recipe">recipe.json <span class="artSize" id="expSize-recipe">—</span></button>
         <button class="expArtifact" data-art="prompt">prompt.json <span class="artSize" id="expSize-prompt">—</span></button>
         <button class="expArtifact" data-art="workflow">workflow.json <span class="artSize" id="expSize-workflow">—</span></button>
       </div>
@@ -151,13 +150,12 @@ __COMFYC_CSS__
       <div class="panelpage hidden" id="tab-artifacts">
         <div class="artLayout">
           <div id="artifactList">
-            <button class="artifactItem" data-out="recipe"><span class="artName">recipe.json</span><span class="artSize" id="artSize-recipe">—</span></button>
             <button class="artifactItem" data-out="prompt"><span class="artName">prompt.json</span><span class="artSize" id="artSize-prompt">—</span></button>
             <button class="artifactItem" data-out="workflow"><span class="artName">workflow.json</span><span class="artSize" id="artSize-workflow">—</span></button>
           </div>
           <div class="artMain">
             <div class="outtools">
-              <span id="artifactTitle" class="artifactTitle">recipe.json</span>
+              <span id="artifactTitle" class="artifactTitle">prompt.json</span>
               <span class="spacer"></span>
               <button id="copyOutBtn" data-i18n="copy">Copy</button>
               <button id="downloadOutBtn" data-i18n="download">Download</button>

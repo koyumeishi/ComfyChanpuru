@@ -3,26 +3,33 @@ use crate::http::percent_encode;
 use serde_json::{json, Value};
 
 // ---------------------------------------------------------------------------
-// generate ストア: recipe ライブラリ + 生成履歴 (JSON ファイルへ永続化)
+// generate ストア v2: user preset + 生成履歴 (JSON ファイルへ永続化)
 // ---------------------------------------------------------------------------
 //
-// 画像の実バイト列は保持しない。履歴は「どの ComfyUI サーバの・どのファイルが・
-// どんな入力で生まれたか」のメタデータだけを残し、画像は表示時に
-// `/api/view?server=...` プロキシ経由で ComfyUI へ取りに行く。
+// recipe の正本は `.chanpuru` ファイルのみ。store は
+// 「recipe に対する名前つき入力値セット (preset)」と「run 記録 (target + values + outputs)」
+// だけを持つ (設計書 13 §7.1)。画像の実バイト列は保持しない。履歴は
+// 「どの ComfyUI サーバの・どのファイルが・どんな入力で生まれたか」のメタデータ
+// だけを残し、画像は表示時に `/api/view?server=...` プロキシ経由で
+// ComfyUI へ取りに行く。
 
-/// 保存できる recipe の上限件数 (超過時は更新の古いものから間引く)。
-pub(crate) const MAX_RECIPES: usize = 100;
+/// 保存できる preset の上限件数 (超過時は更新の古いものから間引く)。
+pub(crate) const MAX_PRESETS: usize = 100;
 /// 保持する生成履歴の上限件数 (超過時は古いものから間引き、メモリから破棄する: issue #45)。
 pub(crate) const MAX_HISTORY: usize = 100;
-/// 1 recipe あたりの JSON サイズ上限 (およその上限として文字列長で測る)。
-pub(crate) const MAX_RECIPE_BYTES: usize = 2_000_000;
+/// 1 preset あたりの values JSON サイズ上限。
+pub(crate) const MAX_PRESET_BYTES: usize = 512_000;
 /// 同時に保持する handoff (editor → generate の受け渡し) の上限。
 pub(crate) const MAX_HANDOFFS: usize = 20;
 
-pub(crate) struct SavedRecipe {
+pub(crate) struct Preset {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) recipe: Value,
+    /// tree recipe id、または handoff 由来の `"source:<graph>"`.
+    pub(crate) target: String,
+    /// handoff 由来の場合のみ `.chanpuru` 本文 (再 compile 用)。
+    pub(crate) source: Option<String>,
+    pub(crate) values: Value,
     pub(crate) created_at: u64,
     pub(crate) updated_at: u64,
 }
@@ -32,15 +39,15 @@ pub(crate) struct HistoryEntry {
     pub(crate) created_at: u64,
     pub(crate) server: String,
     pub(crate) prompt_id: Option<String>,
-    pub(crate) recipe_id: Option<String>,
+    /// tree recipe id、または handoff 由来の `"source:<graph>"`.
+    pub(crate) target: Option<String>,
+    /// handoff 由来の場合のみ `.chanpuru` 本文 (再 compile 用)。
+    pub(crate) source: Option<String>,
     pub(crate) recipe_name: String,
     pub(crate) label: String,
     pub(crate) values: Value,
-    /// 生成時の recipe スナップショット (issue #31: ライブラリ未保存でも復元できるようにする)
-    pub(crate) recipe: Value,
-    pub(crate) prompt: Value,
     /// [{filename, subfolder, type, node}] — url は返却時に組み立てる。
-    pub(crate) images: Vec<Value>,
+    pub(crate) outputs: Vec<Value>,
     /// 代表として表示する出力 node id (graph の return value 由来の出力)。
     pub(crate) primary_node: Option<String>,
     /// batch 実行時の情報 ({id, index, total, label})。単発生成では None。
@@ -51,42 +58,37 @@ pub(crate) struct HistoryEntry {
 
 #[derive(Default)]
 pub(crate) struct GenerateStore {
-    pub(crate) recipes: Vec<SavedRecipe>,
+    pub(crate) presets: Vec<Preset>,
     pub(crate) history: Vec<HistoryEntry>,
 }
 
 impl GenerateStore {
-    pub(crate) fn recipe_to_json(b: &SavedRecipe) -> Value {
+    pub(crate) fn preset_to_json(b: &Preset) -> Value {
         json!({
             "id": b.id,
             "name": b.name,
-            "recipe": b.recipe,
+            "target": b.target,
+            "source": b.source,
+            "values": b.values,
             "createdAt": b.created_at,
             "updatedAt": b.updated_at,
         })
     }
 
-    pub(crate) fn recipe_summary_json(b: &SavedRecipe) -> Value {
-        let param_count = b
-            .recipe
-            .get("params")
-            .and_then(Value::as_array)
-            .map(|a| a.len())
-            .unwrap_or(0);
+    pub(crate) fn preset_summary_json(b: &Preset) -> Value {
         json!({
             "id": b.id,
             "name": b.name,
+            "target": b.target,
             "createdAt": b.created_at,
             "updatedAt": b.updated_at,
-            "paramCount": param_count,
-            "metaName": b.recipe.get("meta").and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or(""),
         })
     }
 
-    /// 履歴1件の JSON。`include_prompt` の時だけ重い prompt 全文を付ける (一覧では省略)。
-    pub(crate) fn history_to_json(h: &HistoryEntry, include_prompt: bool) -> Value {
-        let images: Vec<Value> = h
-            .images
+    /// 履歴1件の JSON。
+    pub(crate) fn history_to_json(h: &HistoryEntry) -> Value {
+        let outputs: Vec<Value> = h
+            .outputs
             .iter()
             .map(|img| {
                 let filename = img.get("filename").and_then(Value::as_str).unwrap_or("");
@@ -106,22 +108,17 @@ impl GenerateStore {
             "createdAt": h.created_at,
             "server": h.server,
             "promptId": h.prompt_id,
-            "recipeId": h.recipe_id,
+            "target": h.target,
+            "source": h.source,
             "recipeName": h.recipe_name,
             "label": h.label,
             "values": h.values,
-            "images": images,
+            "outputs": outputs,
             "primaryNode": h.primary_node,
-            "hasPrompt": !h.prompt.is_null(),
-            "hasRecipe": !h.recipe.is_null(),
             "durationMs": h.duration_ms,
         });
         if let Some(batch) = &h.batch {
             v["batch"] = batch.clone();
-        }
-        if include_prompt {
-            v["prompt"] = h.prompt.clone();
-            v["recipe"] = h.recipe.clone();
         }
         v
     }
@@ -132,13 +129,12 @@ impl GenerateStore {
             "createdAt": h.created_at,
             "server": h.server,
             "promptId": h.prompt_id,
-            "recipeId": h.recipe_id,
+            "target": h.target,
+            "source": h.source,
             "recipeName": h.recipe_name,
             "label": h.label,
             "values": h.values,
-            "recipe": h.recipe,
-            "prompt": h.prompt,
-            "images": h.images,
+            "outputs": h.outputs,
             "primaryNode": h.primary_node,
             "batch": h.batch.clone().unwrap_or(Value::Null),
             "durationMs": h.duration_ms,
@@ -147,8 +143,9 @@ impl GenerateStore {
 
     pub(crate) fn history_from_json(v: &Value) -> Option<HistoryEntry> {
         let id = v.get("id")?.as_str()?.to_owned();
-        let images = v
-            .get("images")
+        let outputs = v
+            .get("outputs")
+            .or_else(|| v.get("images"))
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default()
@@ -172,7 +169,8 @@ impl GenerateStore {
                 .unwrap_or("")
                 .to_owned(),
             prompt_id: v.get("promptId").and_then(Value::as_str).map(str::to_owned),
-            recipe_id: v.get("recipeId").and_then(Value::as_str).map(str::to_owned),
+            target: v.get("target").and_then(Value::as_str).map(str::to_owned),
+            source: v.get("source").and_then(Value::as_str).map(str::to_owned),
             recipe_name: v
                 .get("recipeName")
                 .and_then(Value::as_str)
@@ -184,9 +182,7 @@ impl GenerateStore {
                 .unwrap_or("")
                 .to_owned(),
             values: v.get("values").cloned().unwrap_or(json!({})),
-            recipe: v.get("recipe").cloned().unwrap_or(Value::Null),
-            prompt: v.get("prompt").cloned().unwrap_or(Value::Null),
-            images,
+            outputs,
             primary_node: v
                 .get("primaryNode")
                 .and_then(Value::as_str)
@@ -202,52 +198,61 @@ impl GenerateStore {
         self.history.truncate(MAX_HISTORY);
     }
 
-    /// recipe を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
-    /// 追加/更新後のエントリ (コピー) を返す。
-    pub(crate) fn upsert_recipe(
+    /// preset を追加/更新する。id が既存なら更新し、新規なら追加して上限分間引く。
+    pub(crate) fn upsert_preset(
         &mut self,
         id: String,
         name: String,
-        recipe: Value,
+        target: String,
+        source: Option<String>,
+        values: Value,
         now: u64,
-    ) -> SavedRecipe {
-        if let Some(existing) = self.recipes.iter_mut().find(|b| b.id == id) {
+    ) -> Preset {
+        if let Some(existing) = self.presets.iter_mut().find(|b| b.id == id) {
             existing.name = name;
-            existing.recipe = recipe;
+            existing.target = target;
+            existing.source = source;
+            existing.values = values;
             existing.updated_at = now;
         } else {
-            self.recipes.push(SavedRecipe {
+            self.presets.push(Preset {
                 id: id.clone(),
                 name,
-                recipe,
+                target,
+                source,
+                values,
                 created_at: now,
                 updated_at: now,
             });
-            while self.recipes.len() > MAX_RECIPES {
+            while self.presets.len() > MAX_PRESETS {
                 let pos = self
-                    .recipes
+                    .presets
                     .iter()
                     .enumerate()
                     .min_by_key(|(_, b)| b.updated_at)
                     .map(|(i, _)| i)
                     .unwrap_or(0);
-                self.recipes.remove(pos);
+                self.presets.remove(pos);
             }
         }
-        self.recipes
+        self.presets
             .iter()
             .find(|b| b.id == id)
-            .map(|b| SavedRecipe {
+            .map(|b| Preset {
                 id: b.id.clone(),
                 name: b.name.clone(),
-                recipe: b.recipe.clone(),
+                target: b.target.clone(),
+                source: b.source.clone(),
+                values: b.values.clone(),
                 created_at: b.created_at,
                 updated_at: b.updated_at,
             })
-            .unwrap_or_else(|| SavedRecipe {
+            .unwrap_or_else(|| Preset {
                 id,
                 name: String::new(),
-                recipe: Value::Null,
+                target: String::new(),
+                source: None,
+                values: json!({}),
                 created_at: now,
                 updated_at: now,
             })
@@ -266,24 +271,19 @@ pub(crate) fn load_store(path: &std::path::Path) -> GenerateStore {
         return GenerateStore::default();
     };
     let mut store = GenerateStore::default();
-    if let Some(recipes) = v.get("recipes").and_then(Value::as_array) {
-        for b in recipes {
-            let (Some(id), Some(recipe)) = (
-                b.get("id").and_then(Value::as_str),
-                b.get("recipe").cloned(),
-            ) else {
+    if let Some(presets) = v.get("presets").and_then(Value::as_array) {
+        for p in presets {
+            let Some(id) = p.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            store.recipes.push(SavedRecipe {
+            store.presets.push(Preset {
                 id: id.to_owned(),
-                name: b
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                recipe,
-                created_at: b.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
-                updated_at: b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
+                name: p.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                target: p.get("target").and_then(Value::as_str).unwrap_or("").to_owned(),
+                source: p.get("source").and_then(Value::as_str).map(str::to_owned),
+                values: p.get("values").cloned().unwrap_or(json!({})),
+                created_at: p.get("createdAt").and_then(Value::as_u64).unwrap_or(0),
+                updated_at: p.get("updatedAt").and_then(Value::as_u64).unwrap_or(0),
             });
         }
     }
@@ -305,8 +305,8 @@ pub(crate) fn load_store(path: &std::path::Path) -> GenerateStore {
 /// ストアをファイルへ保存する (一時ファイル + rename、失敗時はベストエフォートで諦める)。
 pub(crate) fn save_store(path: &std::path::Path, store: &GenerateStore) {
     let value = json!({
-        "version": 1,
-        "recipes": store.recipes.iter().map(GenerateStore::recipe_to_json).collect::<Vec<_>>(),
+        "version": 2,
+        "presets": store.presets.iter().map(GenerateStore::preset_to_json).collect::<Vec<_>>(),
         "history": store.history.iter().map(GenerateStore::history_to_stored_json).collect::<Vec<_>>(),
     });
     if let Some(parent) = path.parent() {
@@ -325,52 +325,17 @@ pub(crate) fn save_store_locked(state: &State, store: &GenerateStore) {
     save_store(&state.store_path, store);
 }
 
-/// recipe の形を検証し、正規化して返す (保存・handoff 共用)。
-/// `graph` (非空のオブジェクト) が必須で、`params` が無ければ空配列を補う。
-pub(crate) fn validate_recipe(recipe: &Value) -> Result<Value, String> {
-    let obj = recipe
-        .as_object()
-        .ok_or_else(|| "recipe must be a JSON object".to_owned())?;
-    let graph = obj
-        .get("graph")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "recipe has no `graph` object (expected a .recipe.json)".to_owned())?;
-    if graph.is_empty() {
-        return Err("recipe `graph` is empty".to_owned());
+/// preset の values を検証し、正規化して返す。
+pub(crate) fn validate_preset_values(values: &Value) -> Result<Value, String> {
+    if !values.is_object() {
+        return Err("preset `values` must be a JSON object".to_owned());
     }
-    if let Some(params) = obj.get("params") {
-        if !params.is_array() {
-            return Err("recipe `params` must be an array".to_owned());
-        }
-    }
-    if recipe.to_string().len() > MAX_RECIPE_BYTES {
+    if values.to_string().len() > MAX_PRESET_BYTES {
         return Err(format!(
-            "recipe is too large (max {MAX_RECIPE_BYTES} bytes)"
+            "preset values are too large (max {MAX_PRESET_BYTES} bytes)"
         ));
     }
-    let mut normalized = recipe.clone();
-    if normalized.get("params").is_none() {
-        normalized["params"] = json!([]);
-    }
-    Ok(normalized)
-}
-
-/// ライブラリ名の決定: 明示指定 (保存時に入力した名前) があればそれを最優先し、
-/// 無ければ recipe の meta.name、最後に既定の名前を使う。
-pub(crate) fn recipe_display_name(recipe: &Value, explicit: &str) -> String {
-    if !explicit.trim().is_empty() {
-        return explicit.trim().to_owned();
-    }
-    let name = recipe
-        .get("meta")
-        .and_then(|m| m.get("name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    match name {
-        Some(n) => n.to_owned(),
-        None => "unnamed recipe".to_owned(),
-    }
+    Ok(values.clone())
 }
 
 /// ComfyUI 本体から画像を取るプロキシ URL (サーバ URL を直接指定する形)。
@@ -382,7 +347,7 @@ pub(crate) fn view_url_for_server(
 ) -> String {
     format!(
         "/api/view?server={}&filename={}&subfolder={}&type={}",
-        percent_encode(server.trim_end_matches('/')),
+        percent_encode(server),
         percent_encode(filename),
         percent_encode(subfolder),
         percent_encode(ty),

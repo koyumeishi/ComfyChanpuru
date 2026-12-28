@@ -151,21 +151,19 @@ pub fn source_sha256(text: &str) -> String {
     out
 }
 
-/// workflow.json / recipe.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
+/// workflow.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
 ///
-/// 優先順位: recipe の `source` → workflow の `extra.comfyc.source` →
+/// 優先順位: workflow の `extra.comfyc.source` →
 /// `properties.comfyc_source` を持つ `Note`/`MarkdownNote` ノードのウィジェット値 →
 /// `pub graph` を含む `Note`/`MarkdownNote` がちょうど1件だけある場合のウィジェット値
 /// (GUI 経由で保存され `extra` が落ちたファイルからの復旧口)。
+/// (issue #40: recipe.json の `source` 経路は廃止。正本は `.chanpuru` のみ。)
 /// 戻り値は `text` を必ず含む正規化済みオブジェクト。見つからなければ `None`。
 pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     let is_embed = |v: &Value| {
         v.get("format").and_then(Value::as_str) == Some(SOURCE_FORMAT)
             && v.get("text").and_then(Value::as_str).is_some()
     };
-    if let Some(src) = root.get("source").filter(|s| is_embed(s)) {
-        return Some(src.clone());
-    }
     if let Some(src) = root.pointer("/extra/comfyc/source").filter(|s| is_embed(s)) {
         return Some(src.clone());
     }

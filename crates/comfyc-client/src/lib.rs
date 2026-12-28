@@ -48,6 +48,27 @@ fn io_err(e: ureq::Error) -> ClientError {
     ClientError::Http(e.to_string())
 }
 
+/// 実行ごとに異なる seed を作る (Math.random() に依存しない採番)。
+/// compile-per-run (issue #40) で既定値なし seed param に値として渡す。
+/// xorshift64* (2^48 未満に丸めて ComfyUI の seed 範囲に収める)。
+pub fn random_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut x = nanos
+        ^ (std::process::id() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    x.wrapping_mul(0x2545_f491_4f6c_dd1d) % (1u64 << 48)
+}
+
 /// 同期 ComfyUI クライアント。
 pub struct Client {
     base: String,
@@ -449,194 +470,6 @@ pub fn sanitize_upload_filename(name: &str) -> String {
         "upload.png".to_owned()
     } else {
         cleaned
-    }
-}
-
-/// recipe のトグルバリアント選択。
-///
-/// `variants` (bool param の `if` 条件に対する代替グラフ) がある場合、
-/// `when` の全エントリが現在の値 (渡された値、無ければ param 既定値) と
-/// 一致するバリアントを選ぶ。一致しなければトップレベルの既定グラフを使う。
-/// 戻り値は (選ばれたグラフ, そのグラフ用の params)。
-fn select_recipe_variant(
-    recipe: &Value,
-    values: &serde_json::Map<String, Value>,
-) -> Result<(Value, Vec<Value>), String> {
-    let graph = recipe
-        .get("graph")
-        .cloned()
-        .ok_or_else(|| "recipe has no `graph`".to_owned())?;
-    let params = recipe
-        .get("params")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "recipe has no `params`".to_owned())?
-        .clone();
-
-    let Some(variants) = recipe.get("variants").and_then(Value::as_array) else {
-        return Ok((graph, params));
-    };
-    if variants.is_empty() {
-        return Ok((graph, params));
-    }
-    let resolve_bool = |name: &str| -> Option<bool> {
-        match values.get(name) {
-            Some(Value::Bool(b)) => Some(*b),
-            Some(Value::String(s)) => Some(s == "true" || s == "on"),
-            _ => params
-                .iter()
-                .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
-                .and_then(|p| p.get("default"))
-                .and_then(Value::as_bool),
-        }
-    };
-    for variant in variants {
-        let Some(when) = variant.get("when").and_then(Value::as_object) else {
-            continue;
-        };
-        let matches = when.iter().all(|(name, want)| {
-            want.as_bool()
-                .is_some_and(|want| resolve_bool(name) == Some(want))
-        });
-        if matches {
-            if let Some(variant_graph) = variant.get("graph").cloned() {
-                let variant_params = variant
-                    .get("params")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_else(|| params.clone());
-                return Ok((variant_graph, variant_params));
-            }
-        }
-    }
-    Ok((graph, params))
-}
-
-/// recipe にパラメータ値 (名前→JSON値) を適用した prompt JSON を返す。
-///
-/// 各 param の `json_paths` (無ければ `json_path`) の各パスへ値をセットする。
-/// パスは prompt ルートからのキー列 (例: `["<node>", "inputs", "<name>"]`)。
-/// 値が渡されない param はグラフ既定値のまま残る。
-/// recipe に `variants` がある場合、bool トグル値に一致する
-/// バリアントグラフへパッチする ([`select_recipe_variant`])。
-pub fn apply_params(
-    recipe: &Value,
-    values: &serde_json::Map<String, Value>,
-) -> Result<Value, String> {
-    let (mut prompt, selected_params) = select_recipe_variant(recipe, values)?;
-    let params: &[Value] = &selected_params;
-    for param in params {
-        let Some(name) = param.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(raw_value) = values.get(name) else {
-            continue;
-        };
-        // generate の widget 値 → prompt の値形式への変換
-        // (08-generate-widgets.md §3):
-        // - bool-enum widget の checkbox 値は descriptor の on/off 文字列にする
-        // - list 値は {"__value__": [...]} で包む (素の配列はリンクと解釈される)
-        let ty = param.get("type");
-        let value_holder;
-        let value: &Value = match raw_value {
-            Value::Bool(b)
-                if ty
-                    .and_then(|t| t.get("on"))
-                    .and_then(Value::as_str)
-                    .is_some() =>
-            {
-                let on = ty.expect("checked above")["on"]
-                    .as_str()
-                    .expect("on is str");
-                let off = ty.expect("checked above")["off"].as_str().unwrap_or("");
-                value_holder = if *b { json!(on) } else { json!(off) };
-                &value_holder
-            }
-            Value::String(s)
-                if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("color") =>
-            {
-                // color param の出力形式は descriptor の format が決める
-                // (`.to_str(fmt = ...)` / `.to_int(fmt = ...)` の指定。widget 側の自動変換ではない)。
-                let fmt = ty
-                    .and_then(|t| t.get("format"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("hex");
-                if fmt.starts_with("int:") {
-                    match comfyc_graph::format_color_int_value(s, fmt) {
-                        Some(n) => {
-                            value_holder = json!(n);
-                            &value_holder
-                        }
-                        None => {
-                            return Err(format!("invalid color value `{s}` for format `{fmt}`"))
-                        }
-                    }
-                } else {
-                    match comfyc_graph::format_color_value(s, fmt) {
-                        Some(out) => {
-                            value_holder = json!(out);
-                            &value_holder
-                        }
-                        None => {
-                            return Err(format!("invalid color value `{s}` for format `{fmt}`"))
-                        }
-                    }
-                }
-            }
-            Value::Array(_)
-                if ty.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("list") =>
-            {
-                value_holder = json!({ "__value__": raw_value.clone() });
-                &value_holder
-            }
-            other => other,
-        };
-        let paths: Vec<Value> = match param.get("json_paths") {
-            Some(Value::Array(a)) => a.clone(),
-            _ => match param.get("json_path") {
-                Some(p) => vec![p.clone()],
-                None => Vec::new(),
-            },
-        };
-        for path in &paths {
-            let Some(segments) = path.as_array() else {
-                continue;
-            };
-            set_at_path(&mut prompt, segments, value.clone())?;
-        }
-    }
-    Ok(prompt)
-}
-
-fn set_at_path(root: &mut Value, segments: &[Value], value: Value) -> Result<(), String> {
-    if segments.is_empty() {
-        return Err("empty json_path".to_owned());
-    }
-    let mut cur = root;
-    for seg in &segments[..segments.len() - 1] {
-        let key = seg
-            .as_str()
-            .ok_or_else(|| format!("json_path segment must be a string: {seg}"))?;
-        cur = cur
-            .get_mut(key)
-            .ok_or_else(|| format!("json_path not found at `{key}`"))?;
-    }
-    let last = segments[segments.len() - 1]
-        .as_str()
-        .ok_or_else(|| "json_path last segment must be a string".to_owned())?;
-    match cur.get_mut(last) {
-        Some(slot) => {
-            *slot = value;
-            Ok(())
-        }
-        // 既定値の無い宣言パラメータは emit 時に graph から省略されるため、
-        // 親オブジェクトが在ればキーを挿入する (例: CLIPTextEncode.text)。
-        None => match cur.as_object_mut() {
-            Some(map) => {
-                map.insert(last.to_owned(), value);
-                Ok(())
-            }
-            None => Err(format!("json_path target not found: `{last}`")),
-        },
     }
 }
 

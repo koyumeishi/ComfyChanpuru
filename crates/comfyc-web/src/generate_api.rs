@@ -6,8 +6,7 @@ use crate::http::{
 };
 use crate::recipes::upload_extension_ok;
 use crate::store::{
-    recipe_display_name, save_store_locked, validate_recipe, GenerateStore, MAX_HANDOFFS,
-    MAX_HISTORY,
+    save_store_locked, validate_preset_values, GenerateStore, MAX_HANDOFFS, MAX_HISTORY,
 };
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
@@ -62,33 +61,6 @@ fn fetch_object_info_cached(
         cache.insert(key, (Instant::now(), value.clone()));
     }
     Ok(value)
-}
-
-// ---------------------------------------------------------------------------
-// 既存 API: recipe への param 適用
-// ---------------------------------------------------------------------------
-
-pub(crate) fn handle_patch(mut request: Request) {
-    let parsed = match read_json(&mut request) {
-        Ok(v) => v,
-        Err(e) => {
-            respond_json(request, 400, json!({"error": e}));
-            return;
-        }
-    };
-    let Some(recipe) = parsed.get("recipe") else {
-        respond_json(request, 400, json!({"error": "missing `recipe`"}));
-        return;
-    };
-    let empty = serde_json::Map::new();
-    let values = parsed
-        .get("values")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    match comfyc_client::apply_params(recipe, values) {
-        Ok(prompt) => respond_json(request, 200, prompt),
-        Err(msg) => respond_json(request, 400, json!({"error": msg})),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -172,14 +144,8 @@ pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
             }
         }
     } else if let Some(source) = parsed.get("source").and_then(Value::as_str) {
-        if !state.ext.allow_inline_recipe {
-            respond_json(
-                request,
-                403,
-                json!({"error": "inline `source` is disabled (pass --allow-inline-recipe)", "diagnostics": []}),
-            );
-            return;
-        }
+        // generate UI の handoff 由来ソースは local trusted なので flag gate は
+        // ext API 側だけに適用する (設計書 13 §8)。
         let ctx = crate::compile::ProjectContext::from_request(&parsed, state);
         match crate::compile::compile_source_with_values(source, &schema, None, &ctx, &values) {
             Ok((prompt, descriptor)) => (prompt, descriptor, Vec::new()),
@@ -233,25 +199,25 @@ pub(crate) fn handle_generate_run(mut request: Request, state: &State) {
 }
 
 // ---------------------------------------------------------------------------
-// API: generate の recipe ライブラリ / 履歴 / handoff
+// API: generate の user preset / 履歴 / handoff
 // ---------------------------------------------------------------------------
 
-pub(crate) fn handle_saved_recipes_list(request: Request, state: &State) {
+pub(crate) fn handle_presets_list(request: Request, state: &State) {
     let store = state.store.lock().unwrap();
-    let mut recipes: Vec<Value> = store
-        .recipes
+    let mut presets: Vec<Value> = store
+        .presets
         .iter()
-        .map(GenerateStore::recipe_summary_json)
+        .map(GenerateStore::preset_summary_json)
         .collect();
-    // 更新の新しい順 (切り替え用セレクトの既定を直近のものにする)
-    recipes.sort_by_key(|b| {
+    // 更新の新しい順
+    presets.sort_by_key(|b| {
         std::cmp::Reverse(b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
     });
-    respond_json(request, 200, json!({"recipes": recipes}));
+    respond_json(request, 200, json!({"presets": presets}));
 }
 
-/// Body: `{id?, name?, recipe}`。id が既存なら更新、無ければ新規作成。
-pub(crate) fn handle_saved_recipe_save(mut request: Request, state: &State) {
+/// Body: `{id?, name?, target, source?, values}`。id が既存なら更新、無ければ新規作成。
+pub(crate) fn handle_preset_save(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
         Err(e) => {
@@ -259,19 +225,25 @@ pub(crate) fn handle_saved_recipe_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(recipe_raw) = parsed.get("recipe") else {
-        respond_json(request, 400, json!({"error": "missing `recipe`"}));
+    let Some(target) = parsed.get("target").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+        respond_json(request, 400, json!({"error": "missing `target`"}));
         return;
     };
-    let recipe = match validate_recipe(recipe_raw) {
-        Ok(b) => b,
+    let values = match validate_preset_values(&parsed.get("values").cloned().unwrap_or(json!({}))) {
+        Ok(v) => v,
         Err(e) => {
             respond_json(request, 400, json!({"error": e}));
             return;
         }
     };
-    let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
-    let name = recipe_display_name(&recipe, name_hint);
+    let name = parsed
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| target.rsplit('/').next().unwrap_or("preset").to_owned());
+    let source = parsed.get("source").and_then(Value::as_str).map(str::to_owned);
     let now = now_unix();
     let saved = {
         let mut store = state.store.lock().unwrap();
@@ -280,10 +252,10 @@ pub(crate) fn handle_saved_recipe_save(mut request: Request, state: &State) {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
         {
-            Some(existing) if store.recipes.iter().any(|b| b.id == existing) => existing.to_owned(),
-            _ => new_id(state, "recipe"),
+            Some(existing) if store.presets.iter().any(|b| b.id == existing) => existing.to_owned(),
+            _ => new_id(state, "preset"),
         };
-        let saved = store.upsert_recipe(id, name, recipe, now);
+        let saved = store.upsert_preset(id, name, target.to_owned(), source, values, now);
         save_store_locked(state, &store);
         saved
     };
@@ -293,28 +265,30 @@ pub(crate) fn handle_saved_recipe_save(mut request: Request, state: &State) {
         json!({
             "id": saved.id,
             "name": saved.name,
+            "target": saved.target,
+            "values": saved.values,
             "createdAt": saved.created_at,
             "updatedAt": saved.updated_at,
         }),
     );
 }
 
-pub(crate) fn handle_saved_recipe_get(request: Request, state: &State, id: &str) {
+pub(crate) fn handle_preset_get(request: Request, state: &State, id: &str) {
     let id = percent_decode(id);
     let store = state.store.lock().unwrap();
-    match store.recipes.iter().find(|b| b.id == id) {
-        Some(b) => respond_json(request, 200, GenerateStore::recipe_to_json(b)),
-        None => respond_json(request, 404, json!({"error": "recipe not found"})),
+    match store.presets.iter().find(|b| b.id == id) {
+        Some(b) => respond_json(request, 200, GenerateStore::preset_to_json(b)),
+        None => respond_json(request, 404, json!({"error": "preset not found"})),
     }
 }
 
-pub(crate) fn handle_saved_recipe_delete(request: Request, state: &State, id: &str) {
+pub(crate) fn handle_preset_delete(request: Request, state: &State, id: &str) {
     let id = percent_decode(id);
     let mut store = state.store.lock().unwrap();
-    let before = store.recipes.len();
-    store.recipes.retain(|b| b.id != id);
-    if store.recipes.len() == before {
-        respond_json(request, 404, json!({"error": "recipe not found"}));
+    let before = store.presets.len();
+    store.presets.retain(|b| b.id != id);
+    if store.presets.len() == before {
+        respond_json(request, 404, json!({"error": "preset not found"}));
         return;
     }
     save_store_locked(state, &store);
@@ -335,7 +309,7 @@ pub(crate) fn handle_history_list(request: Request, query: &str, state: &State) 
         let entries: Vec<Value> = store
             .history
             .iter()
-            .map(|h| GenerateStore::history_to_json(h, false))
+            .map(|h| GenerateStore::history_to_json(h))
             .collect();
         respond_json(
             request,
@@ -362,7 +336,7 @@ pub(crate) fn handle_history_list(request: Request, query: &str, state: &State) 
         .iter()
         .skip(start)
         .take(per_page)
-        .map(|h| GenerateStore::history_to_json(h, false))
+        .map(|h| GenerateStore::history_to_json(h))
         .collect();
     respond_json(
         request,
@@ -381,7 +355,7 @@ pub(crate) fn handle_history_get(request: Request, state: &State, id: &str) {
     let id = percent_decode(id);
     let store = state.store.lock().unwrap();
     match store.history.iter().find(|h| h.id == id) {
-        Some(h) => respond_json(request, 200, GenerateStore::history_to_json(h, true)),
+        Some(h) => respond_json(request, 200, GenerateStore::history_to_json(h)),
         None => respond_json(request, 404, json!({"error": "history entry not found"})),
     }
 }
@@ -407,7 +381,7 @@ pub(crate) fn handle_history_clear(request: Request, state: &State) {
     respond_json(request, 200, json!({"cleared": cleared}));
 }
 
-/// editor → generate の引き継ぎ保存。Body: `{recipe, server?, name?}` → `{id, url}`。
+/// editor → generate の引き継ぎ保存。Body: `{source, graph?, server?}` → `{id, url}`。
 pub(crate) fn handle_handoff_save(mut request: Request, state: &State) {
     let parsed = match read_json(&mut request) {
         Ok(v) => v,
@@ -416,25 +390,20 @@ pub(crate) fn handle_handoff_save(mut request: Request, state: &State) {
             return;
         }
     };
-    let Some(recipe_raw) = parsed.get("recipe") else {
-        respond_json(request, 400, json!({"error": "missing `recipe`"}));
+    let Some(source) = parsed.get("source").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+        respond_json(request, 400, json!({"error": "missing `source`"}));
         return;
     };
-    let recipe = match validate_recipe(recipe_raw) {
-        Ok(b) => b,
-        Err(e) => {
-            respond_json(request, 400, json!({"error": e}));
-            return;
-        }
-    };
-    let name_hint = parsed.get("name").and_then(Value::as_str).unwrap_or("");
-    let name = recipe_display_name(&recipe, name_hint);
     let server = parsed
         .get("server")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim_end_matches('/')
         .to_owned();
+    let graph = parsed
+        .get("graph")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let id = new_id(state, "handoff");
     {
         let mut handoffs = state.handoffs.lock().unwrap();
@@ -450,9 +419,14 @@ pub(crate) fn handle_handoff_save(mut request: Request, state: &State) {
         handoffs.insert(
             id.clone(),
             Handoff {
-                recipe,
+                source: source.to_owned(),
+                graph,
                 server,
-                name,
+                project_dir: parsed
+                    .get("projectDir")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned),
                 created_at: now_unix(),
             },
         );
@@ -473,9 +447,10 @@ pub(crate) fn handle_handoff_get(request: Request, state: &State, id: &str) {
             request,
             200,
             json!({
-                "recipe": h.recipe,
+                "source": h.source,
+                "graph": h.graph,
                 "server": h.server,
-                "name": h.name,
+                "projectDir": h.project_dir,
                 "createdAt": h.created_at,
             }),
         ),
@@ -763,7 +738,7 @@ pub(crate) fn handle_use_as_input(mut request: Request, state: &State) {
                 respond_json(request, 404, json!({"error": "history entry not found"}));
                 return;
             };
-            let Some(img) = entry.images.get(image_index) else {
+            let Some(img) = entry.outputs.get(image_index) else {
                 respond_json(request, 404, json!({"error": "history image not found"}));
                 return;
             };

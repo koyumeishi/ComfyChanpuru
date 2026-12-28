@@ -1,5 +1,5 @@
 use super::*;
-use crate::compile::{compile_source, current_schema, ProjectContext};
+use crate::compile::{current_schema, ProjectContext};
 use crate::generate_api::media_kind_of_filename;
 use crate::http::{content_type_for, percent_decode, percent_encode, respond_json};
 use serde_json::{json, Value};
@@ -170,17 +170,6 @@ pub(crate) fn recipe_lib_paths(state: &State) -> Vec<PathBuf> {
     state.project.lock().unwrap().lib_paths.clone()
 }
 
-/// コンパイル済み Recipe のキャッシュ (キー = エントリ+依存ファイル群+スキーマの指紋)。
-/// 一覧探索のたびに全件コンパイルするとレシピ数に比例して遅くなるため、
-/// 内容が変わらないエントリは再利用する。件数超過時は全消し。
-fn recipe_compile_cache(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, Value)>> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, (String, Value)>>,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
 fn recipe_entry_cache_key(
     recipe_dir: &std::path::Path,
     stem: &str,
@@ -201,52 +190,6 @@ fn recipe_entry_cache_key(
     files_fp.hash(&mut hasher);
     schema.fingerprint().hash(&mut hasher);
     Some(format!("{:016x}", hasher.finish()))
-}
-
-/// Recipe の置き場にある1エントリ (`.chanpuru`) をコンパイルして Recipe JSON にする。
-/// モジュール解決は置き場ディレクトリ内 (と lib-path) を見る。
-pub(crate) fn compile_recipe_entry(
-    recipe_dir: &std::path::Path,
-    stem: &str,
-    schema: &comfyc_schema::SchemaSet,
-    lib_paths: &[PathBuf],
-) -> Result<(String, Value), String> {
-    let cache_key = recipe_entry_cache_key(recipe_dir, stem, schema, lib_paths);
-    if let Some(key) = &cache_key {
-        if let Ok(cache) = recipe_compile_cache().lock() {
-            if let Some(hit) = cache.get(key) {
-                return Ok(hit.clone());
-            }
-        }
-    }
-    let filename = format!("{stem}.chanpuru");
-    let entry_path = recipe_dir.join(&filename);
-    let text = std::fs::read_to_string(&entry_path)
-        .map_err(|e| format!("cannot read {}: {e}", entry_path.display()))?;
-    let ctx = ProjectContext {
-        dir: Some(recipe_dir.to_path_buf()),
-        lib_paths: lib_paths.to_vec(),
-        filename: Some(filename),
-    };
-    let ok = compile_source(&text, schema, None, false, true, &ctx).map_err(|diags| {
-        diags
-            .first()
-            .map(|d| format!("{}: {}", d.code, d.message))
-            .unwrap_or_else(|| "compile failed".to_owned())
-    })?;
-    let recipe = ok
-        .recipe
-        .ok_or_else(|| "recipe emit produced nothing".to_owned())?;
-    let result = (ok.graph_name, recipe);
-    if let Some(key) = &cache_key {
-        if let Ok(mut cache) = recipe_compile_cache().lock() {
-            if cache.len() > 256 {
-                cache.clear();
-            }
-            cache.insert(key.clone(), result.clone());
-        }
-    }
-    Ok(result)
 }
 
 /// descriptor 用の指紋キャッシュ (既定値 compile は決定的なので継続)。
@@ -297,6 +240,24 @@ pub(crate) fn compile_recipe_entry_descriptor(
         }
     }
     Ok(result)
+}
+
+/// エントリの `.chanpuru` 本文とモジュール探索コンテキストを返す (ext API/compile-per-run 用)。
+pub(crate) fn load_recipe_entry_source(
+    recipe_dir: &std::path::Path,
+    stem: &str,
+    lib_paths: &[PathBuf],
+) -> Result<(String, crate::compile::ProjectContext), String> {
+    let filename = format!("{stem}.chanpuru");
+    let entry_path = recipe_dir.join(&filename);
+    let text = std::fs::read_to_string(&entry_path)
+        .map_err(|e| format!("cannot read {}: {e}", entry_path.display()))?;
+    let ctx = crate::compile::ProjectContext {
+        dir: Some(recipe_dir.to_path_buf()),
+        lib_paths: lib_paths.to_vec(),
+        filename: Some(filename),
+    };
+    Ok((text, ctx))
 }
 
 /// 値つき再 compile の結果 (issue #40)。
@@ -357,10 +318,7 @@ pub(crate) fn compile_recipe_entry_with_values(
             continue;
         }
         for p in &decl.params {
-            if !values.contains_key(&p.name)
-                && p.default.is_none()
-                && matches!(&p.ty.kind, comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed"))
-            {
+            if !values.contains_key(&p.name) && crate::compile::is_randomize_seed(p) {
                 values.insert(p.name.clone(), json!(random_seed()));
             }
         }

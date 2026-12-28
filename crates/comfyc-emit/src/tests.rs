@@ -1061,7 +1061,7 @@ fn recipe_without_source_has_no_source_key() {
 }
 
 #[test]
-fn extract_roundtrips_workflow_and_recipe() {
+fn extract_roundtrips_workflow() {
     let schema = workflow_fixture_schema();
     let workflow = to_workflow_json_with_source(&workflow_graph(), &schema, Some(sample_embed()))
         .expect("workflow");
@@ -1070,11 +1070,15 @@ fn extract_roundtrips_workflow_and_recipe() {
     assert_eq!(got["filename"], "txt2img.chanpuru");
     assert_eq!(got["source_sha256"], source_sha256(SAMPLE_SOURCE));
 
-    let recipe =
-        to_recipe_json_with_source(&txt2img_graph(), &schema, "txt2img", Some(sample_embed()))
-            .expect("recipe");
-    let got = extract_embedded_source(&recipe).expect("extract recipe");
-    assert_eq!(got["text"], SAMPLE_SOURCE);
+    // recipe.json 経路は廃止 (issue #40)。descriptor にも source は同梱されない。
+    let descriptor = to_descriptor_with_source(
+        &txt2img_graph(),
+        &schema,
+        "txt2img",
+        Some(sample_embed()),
+    )
+    .expect("descriptor");
+    assert!(extract_embedded_source(&descriptor).is_none());
 
     // prompt.json や通常 workflow には無い。
     assert!(extract_embedded_source(&to_prompt_json(&txt2img_graph()).unwrap()).is_none());

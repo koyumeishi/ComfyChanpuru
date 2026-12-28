@@ -453,7 +453,7 @@ pub(crate) fn handle_save_output(mut request: Request, state: &State) {
                 respond_json(request, 404, json!({"error": "history entry not found"}));
                 return;
             };
-            let Some(img) = entry.images.get(image_index) else {
+            let Some(img) = entry.outputs.get(image_index) else {
                 respond_json(request, 404, json!({"error": "history image not found"}));
                 return;
             };
