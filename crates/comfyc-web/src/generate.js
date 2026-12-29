@@ -78,8 +78,13 @@ const COMFYC_I18N = {
     genDiagnostics: 'Diagnostics', genDiagnosticsLog: 'Log', genDiagnosticsClear: 'Clear', genDiagnosticsAria: 'Diagnostics log',
     generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'Open ComfyChanpuru Editor',
     outputControls: 'Output pane controls',
-    outputExpandTitle: 'Collapse / expand the output pane (dock in the right column)',
-    outputMaxTitle: 'Maximize / restore the output pane',
+    outputCycleTitle: 'Output pane: click to cycle open (dock) → maximize → close',
+    outputCycleTitleDock: 'Output pane is docked — click to maximize',
+    outputCycleTitleMax: 'Output pane is maximized — click to close',
+    outputCycleTitleCollapsed: 'Output pane is closed — click to open (dock)',
+    genQueueDetailTitle: 'Queued generation detail',
+    genQueueDetailOpen: 'Open detail for queued generation #{id} (values snapshot)',
+    historyToggleTitle: 'Show / hide generation history',
     topGenerateTitle: 'Generate (Ctrl+Enter)', recipeInfoSummary: 'Recipe info',
     commentGutterLabel: 'Line toggle gutter (click a line to enable / disable it)',
     commentLineActive: 'Active — click to disable (removed from the generated value)',
@@ -181,8 +186,13 @@ const COMFYC_I18N = {
     genDiagnostics: '診断 / ログ', genDiagnosticsLog: 'ログ', genDiagnosticsClear: 'クリア', genDiagnosticsAria: '診断ログ',
     generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'ComfyChanpuru Editor を開く',
     outputControls: '出力ペイン操作',
-    outputExpandTitle: '出力ペインの格納 / 展開 (右カラムにドック)',
-    outputMaxTitle: '出力ペインの最大化 / 復元',
+    outputCycleTitle: '出力ペイン: 開く (ドック) → 最大化 → 閉じる を順に切替',
+    outputCycleTitleDock: '出力ペインはドック表示中 — クリックで最大化',
+    outputCycleTitleMax: '出力ペインは最大化中 — クリックで閉じる',
+    outputCycleTitleCollapsed: '出力ペインは閉じています — クリックで開く (ドック)',
+    genQueueDetailTitle: '生成待ちの詳細',
+    genQueueDetailOpen: '生成待ち #{id} の詳細を開く (積んだ時点の入力値)',
+    historyToggleTitle: '生成履歴の表示 / 非表示',
     topGenerateTitle: '生成 (Ctrl+Enter)', recipeInfoSummary: 'レシピ情報',
     commentGutterLabel: '行の有効 / 無効を切替える gutter (行をクリック)',
     commentLineActive: '有効 — クリックで無効化 (生成時の値から除去)',
@@ -1208,35 +1218,51 @@ function initOutputHistorySplit() {
   });
 }
 
-// ---------- Output pane の展開 / 格納 / 最大化 ----------
-// Split / Parameters / Output の 3 モード選択に代え、Output を右カラムに
-// 格納したまま「格納 (collapse)」「展開 (dock/column)」「最大化 (maximize)」
-// を独立ボタンで切り替える。
+// ---------- Output pane の展開 / 格納 / 最大化 (単一ボタンでサイクル, issue #55) ----------
+// 1 つのボタンで「開く (dock) → 最大化 (max) → 閉じる (collapsed) → 開く …」
+// をループする。状態に応じたアイコンと title で次の遷移を示す。
 const OUT_STATE_KEY = 'comfyc-generate-out-state';
+const OUT_STATE_ORDER = ['dock', 'max', 'collapsed'];
+const OUT_STATE_ICONS = {
+  // 次の遷移先を示すアイコンに合わせて状態ごとの見た目を変える。
+  dock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
+  max: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+  collapsed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>',
+};
 let outState = 'dock'; // 'dock' | 'collapsed' | 'max'
+function refreshCommentableTextareas() {
+  // 最大化などで input 側が display:none になった間は高さ計測ができない。
+  // 再表示後に測り直す (issue #54: 再表示時に高さ 0 にならないように)。
+  document.querySelectorAll('.commentableTextarea').forEach((host) => {
+    if (host._refreshCommentable) host._refreshCommentable();
+  });
+}
 function setOutState(state) {
-  outState = ['dock', 'collapsed', 'max'].includes(state) ? state : 'dock';
+  outState = OUT_STATE_ORDER.includes(state) ? state : 'dock';
   document.body.classList.toggle('outCollapsed', outState === 'collapsed');
   document.body.classList.toggle('outMax', outState === 'max');
-  const expand = $('outputExpandBtn');
-  const max = $('outputMaxBtn');
-  if (expand) expand.setAttribute('aria-pressed', String(outState !== 'collapsed'));
-  if (max) max.setAttribute('aria-pressed', String(outState === 'max'));
+  const btn = $('outputCycleBtn');
+  if (btn) {
+    btn.innerHTML = OUT_STATE_ICONS[outState];
+    btn.setAttribute('aria-pressed', String(outState === 'max'));
+    const titleKey = 'outputCycleTitle' + (outState === 'dock' ? 'Dock' : outState === 'max' ? 'Max' : 'Collapsed');
+    btn.title = t(titleKey);
+    btn.setAttribute('aria-label', t(titleKey));
+  }
   try { localStorage.setItem(OUT_STATE_KEY, outState); } catch (e) {}
   if (typeof applySplitRatio === 'function') applySplitRatio(storedSplit);
   if (!$('historyPane').classList.contains('hidden') && typeof applyHistoryRatio === 'function') {
     applyHistoryRatio(historyRatio, false);
   }
+  requestAnimationFrame(refreshCommentableTextareas);
 }
 function initViewMode() {
   let pref = 'dock';
   try { pref = localStorage.getItem(OUT_STATE_KEY) || 'dock'; } catch (e) {}
   setOutState(pref);
-  $('outputExpandBtn').addEventListener('click', () => {
-    setOutState(outState === 'collapsed' ? 'dock' : 'collapsed');
-  });
-  $('outputMaxBtn').addEventListener('click', () => {
-    setOutState(outState === 'max' ? 'dock' : 'max');
+  $('outputCycleBtn').addEventListener('click', () => {
+    const i = OUT_STATE_ORDER.indexOf(outState);
+    setOutState(OUT_STATE_ORDER[(i + 1) % OUT_STATE_ORDER.length]);
   });
 }
 
@@ -2173,21 +2199,28 @@ function buildCommentableTextarea(p, hiddenEl) {
     });
     syncScroll();
   };
+  const COMMENT_MAX_AUTO_ROWS = 10;
   const autoSize = () => {
     // 手動で高さを決めていないときは行数 (word wrap 時は折り返し後) に
-    // 合わせて伸縮させる。手動サイズ時はその高さを維持してスクロールさせる。
+    // 合わせて伸縮させる。ただし最大 COMMENT_MAX_AUTO_ROWS 行までとし、
+    // 超えた分はスクロールで表示する (issue #54)。
+    // 手動サイズ時はその高さを維持してスクロールさせる。
     if (!ta.isConnected) return;
-    if (manualHeight !== null) {
+    // output 最大化などで非表示の間は測れない。高さ 0 を記録しない (issue #54)。
+    if (!ta.clientWidth || !ta.offsetHeight) return;
+    if (manualHeight !== null && manualHeight > 0) {
       ta.style.height = manualHeight + 'px';
       layoutLines();
       return;
     }
+    manualHeight = null;
     const cs = getComputedStyle(ta);
     const lh = parseFloat(cs.lineHeight) || 16;
     const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     const minH = Math.max(1, ta.rows) * lh + padY;
+    const maxH = COMMENT_MAX_AUTO_ROWS * lh + padY;
     ta.style.height = 'auto';
-    const contentH = Math.max(minH, ta.scrollHeight);
+    const contentH = Math.min(maxH, Math.max(minH, ta.scrollHeight));
     ta.style.height = contentH + 'px';
     // 横スクロールバーが出るときはその分も高さに含める (最終行の欠け防止)。
     const extra = ta.offsetHeight - ta.clientHeight;
@@ -2259,11 +2292,32 @@ function buildCommentableTextarea(p, hiddenEl) {
     if (!row || !gutter.contains(row)) return;
     const idx = parseInt(row.dataset.commentLine, 10);
     if (!(idx >= 0 && idx < active.length)) return;
+    // line toggle で表示位置が text cursor へ飛ばないように、今の
+    // scroll・選択範囲を保持してから同期する (issue #54)。
+    const scrollTop = ta.scrollTop;
+    const scrollLeft = ta.scrollLeft;
+    const wasFocused = document.activeElement === ta;
+    const selStart = ta.selectionStart;
+    const selEnd = ta.selectionEnd;
     active[idx] = !active[idx];
     syncGutter();
     syncHidden();
-    ta.focus(); // gutter 操作後もそのままテキスト入力を続けられるようにする
+    if (wasFocused) {
+      ta.focus({ preventScroll: true });
+      try { ta.setSelectionRange(selStart, selEnd); } catch (err) {}
+    } else {
+      // gutter 操作後もそのままテキスト入力を続けられるようにする。
+      // preventScroll で textarea 自身のスクロールを巻き込まない。
+      ta.focus({ preventScroll: true });
+    }
+    ta.scrollTop = scrollTop;
+    ta.scrollLeft = scrollLeft;
   });
+  host._refreshCommentable = () => {
+    // output 最大化などで隠れていた後に再表示されたときの再計測用 (issue #54)。
+    if (manualHeight !== null && manualHeight <= 0) manualHeight = null;
+    autoSize();
+  };
   host._syncCommentable = () => {
     // applyValues などで隠し入力が外から書き換わったら全行有効として復元する。
     const next = String(hiddenEl.value || '');
@@ -2293,6 +2347,9 @@ function buildCommentableTextarea(p, hiddenEl) {
         if (!ta.isConnected) return;
         const w = ta.clientWidth;
         const h = ta.offsetHeight;
+        // 非表示中 (output 最大化など) の 0 サイズは手動サイズとして
+        // 記録しない。再表示時に高さ 0 で潰れるのを防ぐ (issue #54)。
+        if (!w || !h) return;
         if (w === lastW && h === lastH) return;
         const widthChanged = w !== lastW;
         lastW = w;
@@ -3456,10 +3513,39 @@ function updateGenerateButton() {
 // 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
 // パネルは既定で閉じ、トグルで必要なときだけ開く (issue #27: 先頭 widget を隠さない)。
 let queuePanelOpen = false;
+let genQueueDetailId = null;
+function openGenQueueDetail(id) {
+  const req = genQueue.find(r => r.id === id);
+  if (!req) return;
+  genQueueDetailId = id;
+  const overlay = $('genQueueDetail');
+  if (!overlay) return;
+  $('genQueueDetailMeta').textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+  $('genQueueDetailValues').textContent = JSON.stringify(req.values || {}, null, 2);
+  const cancel = $('genQueueDetailCancel');
+  cancel.textContent = t('genQueueCancel');
+  cancel.title = t('genQueueCancelTitle', { id: req.id });
+  cancel.setAttribute('aria-label', cancel.title);
+  cancel.onclick = () => cancelQueuedGen(req.id);
+  overlay.classList.remove('hidden');
+}
+function closeGenQueueDetail() {
+  genQueueDetailId = null;
+  const overlay = $('genQueueDetail');
+  if (overlay) overlay.classList.add('hidden');
+}
+$('genQueueDetailClose').addEventListener('click', closeGenQueueDetail);
+$('genQueueDetail').addEventListener('click', (e) => {
+  if (e.target === $('genQueueDetail')) closeGenQueueDetail();
+});
 function renderGenQueue() {
   const panel = $('genQueuePanel');
   if (!panel) return;
   if (genQueue.length === 0) queuePanelOpen = false;
+  // 詳細表示中の項目が実行開始 / キャンセルされたら詳細も閉じる (issue #57)。
+  if (genQueueDetailId !== null && !genQueue.some(r => r.id === genQueueDetailId)) {
+    closeGenQueueDetail();
+  }
   panel.classList.toggle('hidden', !queuePanelOpen || genQueue.length === 0);
   const toggle = $('genQueueToggle');
   if (toggle) {
@@ -3475,9 +3561,14 @@ function renderGenQueue() {
   for (const req of genQueue) {
     const row = document.createElement('div');
     row.className = 'genQueueItem';
-    const label = document.createElement('span');
-    label.className = 'genQueueLabel';
-    label.title = label.textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+    // ラベルをクリックすると積んだ時点の入力値の詳細が開く (issue #57)。
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'genQueueLabel genQueueLabelBtn';
+    label.textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+    label.title = t('genQueueDetailOpen', { id: req.id });
+    label.setAttribute('aria-label', label.title);
+    label.addEventListener('click', () => openGenQueueDetail(req.id));
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'secondary small genQueueCancel';
@@ -3498,6 +3589,10 @@ $('genQueueToggle').addEventListener('click', () => {
   renderGenQueue();
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && genQueueDetailId !== null) {
+    closeGenQueueDetail();
+    return;
+  }
   if (e.key === 'Escape' && queuePanelOpen) {
     queuePanelOpen = false;
     renderGenQueue();
@@ -4414,10 +4509,13 @@ function setHistoryPaneOpen(open) {
   const split = $('outputHistorySplit');
   if (split) split.classList.toggle('hidden', !open);
   if (open && typeof applyHistoryRatio === 'function') applyHistoryRatio(historyRatio, false);
-  const label = open ? 'Hide history' : 'History';
-  for (const id of ['historyToggle', 'topHistoryToggle']) {
-    const btn = $(id);
-    if (btn) btn.textContent = label;
+  // toggle は Last output 側の固定サイズ・アイコンボタンだけ (issue #55)。
+  // 文字が変わるボタンは置かず、開閉状態は aria-pressed で示す。
+  const btn = $('historyToggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(!!open));
+    btn.title = t('historyToggleTitle');
+    btn.setAttribute('aria-label', t('historyToggleTitle'));
   }
   try { localStorage.setItem('comfyc-generate-history-open', open ? '1' : '0'); } catch (e) {}
 }
@@ -4425,13 +4523,10 @@ function historyPaneOpen() {
   // 既定は閉じて Last output を大きく見せる (保存されていればそれに従う)。
   try { return localStorage.getItem('comfyc-generate-history-open') === '1'; } catch (e) { return false; }
 }
-for (const id of ['historyToggle', 'topHistoryToggle']) {
-  $(id).addEventListener('click', () => {
-    const pane = $('historyPane');
-    setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
-  });
-}
-$('historyClose').addEventListener('click', () => setHistoryPaneOpen(false));
+$('historyToggle').addEventListener('click', () => {
+  const pane = $('historyPane');
+  setHistoryPaneOpen(!!(pane && pane.classList.contains('hidden')));
+});
 $('historyCompactBtn').addEventListener('click', () => setHistoryCompact(!historyCompact));
 
 // ---------- history detail view の閉じ操作 ----------

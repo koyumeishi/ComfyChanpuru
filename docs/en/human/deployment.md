@@ -16,11 +16,26 @@ at the OS-standard per-user location by default:
 | macOS | `~/Library/Application Support/ComfyChanpuru` |
 | Linux | `$XDG_CONFIG_HOME/ComfyChanpuru`, else `~/.config/ComfyChanpuru` |
 
-Inside it:
+**On Linux**, following the XDG Base Directory Specification, only
+configuration lives in that directory; everything else defaults to the
+XDG data home (`$XDG_DATA_HOME/ComfyChanpuru`, else
+`~/.local/share/ComfyChanpuru`). So `.config` ends up holding just
+`config.json` and `object_info.json`. If `--user-dir` / `$COMFYC_USER_DIR`
+is given explicitly, the old single-tree layout under it is kept, and a
+legacy `<userDir>/data/generate-store.json` still takes priority as the
+default data directory so history is not lost in migration.
+
+The user (config) directory:
 
 ```text
 config.json        Settings (directory overrides live here too)
 object_info.json   Node schema imported via Sync nodes / upload
+```
+
+The data directories (under the user directory, or the XDG data home on
+Linux by default):
+
+```text
 data/              Generate store (recipe library + history)
 projects/          Default project directory (.chanpuru sources)
 lib/               User library modules (.chanpuru) — searched by default
@@ -46,7 +61,8 @@ Every directory can be moved. Resolution order, highest first:
    in Docker, where there may be no editable config file.
 3. **`config.json`** in the user directory — keys `projectDir`, `dataDir`,
    `libDir`, `recipesDir`, `inputsDir`, `outputsDir`.
-4. **Default** — `<userDir>/<name>` as above.
+4. **Default** — `<userDir>/<name>` as above (the data directories default
+   to the XDG data home on Linux when `userDir` itself is the OS default).
 
 Notes:
 

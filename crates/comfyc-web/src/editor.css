@@ -370,7 +370,11 @@
   .runQueueHead { font-size: .8rem; color: var(--muted); margin-bottom: .25rem; }
   .runQueueItem { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .15rem 0; }
   .runQueueLabel { font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .runQueueLabelBtn { flex: 1; min-width: 120px; text-align: left; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
   .runQueueCancel { flex: none; }
+  .runQueueDetail { margin-top: .5rem; border-top: 1px solid var(--border); padding-top: .4rem; }
+  .runQueueDetail.hidden { display: none; }
+  .runQueueDetailSource { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; font-size: .78rem; margin: .3rem 0 0; }
   /* session 中の Run 履歴 (issue #23) */
   #runHistorySection { margin-top: .6rem; border-top: 1px solid var(--border-soft); padding-top: .45rem; }
   .runHistoryHead { display: flex; align-items: center; gap: .4rem; font-size: .8rem; font-weight: 600; color: var(--accent-hover); }

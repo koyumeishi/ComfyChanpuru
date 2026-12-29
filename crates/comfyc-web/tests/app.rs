@@ -545,7 +545,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"historyToggle\"",
         "id=\"historyPane\"",
         "histOverlay",
-        "id=\"historyClose\"",
         "id=\"historyDetail\"",
         "id=\"histDetailClose\"",
         "id=\"histDetailInputs\"",
@@ -959,10 +958,13 @@ fn app_generate_view_modes_and_docked_history() {
     // output の展開・格納・最大化 + diagnostics bar サイズ変更
     for needle in [
         "id=\"topGenerateBtn\"",
-        "id=\"topHistoryToggle\"",
-        "id=\"outputExpandBtn\"",
-        "id=\"outputMaxBtn\"",
+        // issue #55: output は単一ボタンで dock → max → collapsed をサイクルし、
+        // history toggle は Last output 側だけ (固定サイズのアイコン)。
+        "id=\"outputCycleBtn\"",
+        "const OUT_STATE_ORDER = ['dock', 'max', 'collapsed']",
         "function setOutState(state)",
+        "#outputCycleBtn { width: 2rem; height: 2rem; flex: none; padding: 0; }",
+        "#historyToggle { width: 2rem; height: 2rem; flex: none; padding: 0;",
         "body.outCollapsed .genMain { grid-template-columns: 1fr !important; }",
         "body.outMax .genMain { grid-template-columns: 1fr !important; }",
         "id=\"genDiagResize\"",
@@ -973,11 +975,10 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"navEditor\"",
         "id=\"genSettingsBtn\"",
         ".histOverlay { flex: none; height: var(--hist-height, 45vh); min-height: 120px; max-height: 95vh;",
-        "for (const id of ['historyToggle', 'topHistoryToggle'])",
         "class=\"sbGroup\"",
         "id=\"recipeSummaryName\"",
         // Parameters 見出しは sticky でなく widget と一緒にスクロール
-        ".paramHead { display: flex; justify-content: space-between;",
+        ".paramHead { position: relative; display: flex; justify-content: space-between;",
     ] {
         assert!(
             generate.contains(needle),
@@ -989,6 +990,11 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"recipeBanner\"",
         "id=\"bannerSource\"",
         "initRecipePanel",
+        // issue #55 で廃止した二重ボタンと重複 history toggle
+        "id=\"topHistoryToggle\"",
+        "id=\"outputExpandBtn\"",
+        "id=\"outputMaxBtn\"",
+        "id=\"historyClose\"",
         "id=\"viewModeSelect\"",
         "function setViewMode(mode)",
         "position: sticky; top: 0; z-index: 5; background: var(--panel); display: flex; justify-content: space-between",
@@ -1007,6 +1013,47 @@ fn app_generate_view_modes_and_docked_history() {
     assert!(!page.contains("$('meta')"));
     assert!(!page.contains("setRecipePanelOpen"));
     assert!(!page.contains("id=\"recipeBanner\""));
+    app.stop();
+}
+
+#[test]
+fn app_commentable_textarea_and_queue_detail_issues_54_57() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200), "generate: {generate}");
+    // issue #54: 自動高さは最大 10 行、非表示中の 0 サイズを記録せず、
+    // line toggle は scroll / 選択を保持して focus し直す。
+    for needle in [
+        "const COMMENT_MAX_AUTO_ROWS = 10;",
+        "const maxH = COMMENT_MAX_AUTO_ROWS * lh + padY;",
+        "if (!w || !h) return;",
+        "host._refreshCommentable = () => {",
+        "function refreshCommentableTextareas()",
+        "ta.focus({ preventScroll: true })",
+        "ta.scrollTop = scrollTop;",
+        // issue #57: queue panel は paramHead を基準に絶対配置され、
+        // 行ラベルから入力値スナップショットの詳細が開く。
+        ".paramHead { position: relative;",
+        "function openGenQueueDetail(id)",
+        "label.addEventListener('click', () => openGenQueueDetail(req.id))",
+        "id=\"genQueueDetail\"",
+        "id=\"genQueueDetailCancel\"",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must handle issues #54/#57 ({needle})"
+        );
+    }
+    // Editor 側の実行待ちもラベルから詳細 (ソース) が開く。
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200), "editor: {editor}");
+    for needle in [
+        "function openRunQueueDetail(id)",
+        "id=\"runQueueDetail\"",
+        "label.addEventListener('click', () => openRunQueueDetail(req.id))",
+    ] {
+        assert!(editor.contains(needle), "editor queue detail ({needle})");
+    }
     app.stop();
 }
 
@@ -2712,10 +2759,12 @@ fn user_dir_default_project_and_config_persistence() {
     let mut app = App::spawn_with_data_dir(&data_dir);
     let user_dir = app.user_dir.clone();
 
-    // 起動時点でレイアウトが用意されている。
-    for sub in ["data", "projects", "recipes"] {
+    // 起動時点でレイアウトが用意されている。data は --data-dir の別場所に
+    // あるので user dir 配下には作られない (issue #56)。
+    for sub in ["projects", "recipes"] {
         assert!(user_dir.join(sub).is_dir(), "{sub} created under user dir");
     }
+    assert!(data_dir.is_dir(), "data created at --data-dir");
     let resp = app.get("/api/project");
     let proj_json: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("project json");

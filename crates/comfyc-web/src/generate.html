@@ -18,10 +18,8 @@ __COMFYC_CSS__
   </div>
   <div class="serverBox">
     <button id="topGenerateBtn" class="small" type="button" data-i18n-title="topGenerateTitle" title="Generate (Ctrl+Enter)" data-i18n="generateBtn">▶ Generate</button>
-    <button id="topHistoryToggle" class="secondary small" type="button" data-i18n="history">History</button>
     <div id="outputControls" class="outputControls" role="group" data-i18n-aria="outputControls" aria-label="Output pane controls">
-      <button id="outputExpandBtn" class="secondary small iconBtn" type="button" aria-pressed="true" data-i18n-title="outputExpandTitle" title="Collapse / expand output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
-      <button id="outputMaxBtn" class="secondary small iconBtn" type="button" aria-pressed="false" data-i18n-title="outputMaxTitle" title="Maximize / restore output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+      <button id="outputCycleBtn" class="secondary small iconBtn" type="button" aria-pressed="false" data-i18n-title="outputCycleTitle" title="Output pane: cycle open → maximize → close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
     </div>
     <button id="backendStatus" class="backendStatus" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings">Checking…</button>
     <button id="genSettingsBtn" class="iconBtn" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings" data-i18n-aria="settings" aria-label="Settings">
@@ -295,7 +293,7 @@ __COMFYC_CSS__
     <section class="card" id="lastOutputCard">
       <div class="cardHeadRow">
         <h2 data-i18n="lastOutput">Last output</h2>
-        <button id="historyToggle" class="secondary small" type="button" data-i18n="history">History</button>
+        <button id="historyToggle" class="secondary small iconBtn" type="button" aria-pressed="false" aria-controls="historyPane" data-i18n-title="historyToggleTitle" title="Show / hide generation history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
       </div>
       <div id="lastOutput" class="muted" data-i18n="noOutputYet">No output yet — generated images will appear here (they also land in History).</div>
     </section>
@@ -303,7 +301,6 @@ __COMFYC_CSS__
     <div id="historyPane" class="histOverlay hidden" data-i18n-aria="history" aria-label="history">
       <div class="cardHeadRow">
         <h2 data-i18n="history">History</h2>
-        <button id="historyClose" class="secondary small" type="button" data-i18n="close">Close</button>
       </div>
       <div class="histTools" style="margin-top:.6rem">
         <div>
@@ -340,6 +337,21 @@ __COMFYC_CSS__
     <div id="histDetailInputs" class="muted">…</div>
     <div id="histDetailActions" class="histActions"></div>
     <div id="histDetailPrompt"></div>
+  </div>
+</div>
+
+<!-- queued generation detail (issue #57): 積んだ時点の入力値とキャンセル -->
+<div id="genQueueDetail" class="genQueueDetailOverlay hidden" role="dialog" aria-modal="true">
+  <div class="genQueueDetailBox card">
+    <div class="cardHeadRow">
+      <h2 data-i18n="genQueueDetailTitle">Queued generation detail</h2>
+      <button id="genQueueDetailClose" class="secondary small" type="button" data-i18n="closeEsc">Close (Esc)</button>
+    </div>
+    <div id="genQueueDetailMeta" class="muted" style="margin-top:.3rem"></div>
+    <div id="genQueueDetailValues" class="genQueueDetailValues"></div>
+    <div class="histActions">
+      <button id="genQueueDetailCancel" class="secondary small danger" type="button"></button>
+    </div>
   </div>
 </div>
 

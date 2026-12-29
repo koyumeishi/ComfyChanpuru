@@ -625,13 +625,12 @@ fn maybe_mxc_wrap(args: &Args, dirs: &comfyc_dirs::Dirs) {
     }
 }
 
-/// ユーザー directory 配下の基本レイアウトを用意する (失敗は無視)。
+/// ユーザー (設定) directory を用意する (失敗は無視)。
 /// 本体は `Dirs::ensure_all` を使うが、テスト用の薄い互換ラッパとして残す。
+/// データ類のレイアウトは設定ディレクトリ配下に広げない (issue #56)。
 #[allow(dead_code)]
 fn ensure_user_dirs(user_dir: &std::path::Path) {
-    for sub in ["data", "projects", "recipes"] {
-        let _ = std::fs::create_dir_all(user_dir.join(sub));
-    }
+    let _ = std::fs::create_dir_all(user_dir);
 }
 
 fn user_config_path(user_dir: &std::path::Path) -> PathBuf {
@@ -882,7 +881,8 @@ fn resolve_project_dir(
             .get("projectsDir")
             .is_some_and(|s| *s == comfyc_dirs::DirSource::Config);
         if from_config && !dirs.projects_dir.is_dir() {
-            return Some(dir.join("projects"));
+            // 既定レイアウトへ戻す (Linux ではデータ側の projects/)。
+            return Some(dirs.projects_dir.clone());
         }
         return Some(dirs.projects_dir.clone());
     }
@@ -1191,14 +1191,18 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("create temp user dir");
-        // 既定レイアウトが作れること。
+        // 設定ディレクトリ自体だけを用意し、データ類のレイアウトを
+        // 配下に広げない (issue #56)。
         ensure_user_dirs(&dir);
-        for sub in ["data", "projects", "recipes"] {
-            assert!(dir.join(sub).is_dir(), "{sub} should exist");
-        }
+        assert!(dir.is_dir(), "user dir should exist");
+        assert!(
+            !dir.join("data").exists(),
+            "data must not be created under config dir"
+        );
         // 未設定なら None、保存すれば読み戻せる。
         assert_eq!(config_project_dir(&dir), None);
         let proj = dir.join("projects");
+        std::fs::create_dir_all(&proj).expect("create projects dir");
         store_config_project_dir(&dir, Some(&proj));
         assert_eq!(config_project_dir(&dir), Some(proj.clone()));
         // 存在しないディレクトリは config にあっても採用しない。

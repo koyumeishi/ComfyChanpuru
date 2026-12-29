@@ -203,6 +203,11 @@
   .genQueueLabel { flex: 1; min-width: 120px; font-size: .8rem; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .genQueueCancel { margin-top: 0; }
   #genQueuePanel.hidden { display: none; }
+  .genQueueLabelBtn { flex: 1; min-width: 120px; text-align: left; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .genQueueDetailOverlay { position: fixed; inset: 0; background: rgba(8,9,12,.85); z-index: 90; display: flex; align-items: flex-start; justify-content: center; padding: 1rem; overflow: auto; }
+  .genQueueDetailOverlay.hidden { display: none; }
+  .genQueueDetailBox { width: min(640px, 100%); margin: 2rem 0; }
+  .genQueueDetailValues { white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow: auto; font-family: var(--font-mono); font-size: .8rem; background: var(--panel-deep); border: 1px solid var(--border-soft); border-radius: 6px; padding: .6rem; margin-top: .5rem; }
   /* ---------- history detail view: history -> detail -> 各 input の一覧 + 個別 copy ---------- */
   .histDetailOverlay { position: fixed; inset: 0; background: rgba(8,9,12,.85); z-index: 90; display: flex; align-items: flex-start; justify-content: center; padding: 1rem; overflow: auto; }
   .histDetailOverlay.hidden { display: none; }
@@ -345,7 +350,15 @@
   body.outMax #recipeSidebar, body.outMax .colMain, body.outMax #splitHandle { display: none; }
   body.outMax .genMain { grid-template-columns: 1fr !important; }
   body.outMax .colOutput { width: 100%; }
-  #outputExpandBtn[aria-pressed="false"], #outputMaxBtn[aria-pressed="true"] {
+  /* 単一サイクルボタン (issue #55): ラベルや状態でサイズが変わらない固定サイズ */
+  #outputCycleBtn { width: 2rem; height: 2rem; flex: none; padding: 0; }
+  #outputCycleBtn[aria-pressed="true"] {
+    background: var(--selected); border-color: var(--accent); color: var(--accent-hover);
+  }
+  /* history toggle は Last output 側だけ・固定サイズのアイコンボタン (issue #55) */
+  #historyToggle { width: 2rem; height: 2rem; flex: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  #historyToggle svg { width: 15px; height: 15px; flex: none; }
+  #historyToggle[aria-pressed="true"] {
     background: var(--selected); border-color: var(--accent); color: var(--accent-hover);
   }
   .paramCard { border: 1px solid var(--border-soft); border-radius: 6px; padding: .45rem .65rem; background: var(--panel-deep); }
@@ -384,7 +397,7 @@
   /* ---------- 独立スクロール pane (左 input / 右 output) ---------- */
   /* Parameters 見出しは sticky にせず、widget と一緒にスクロールさせる。
      高さも 1 行分だけに抑える (ヘッダが邪魔にならないように)。 */
-  .paramHead { display: flex; justify-content: space-between; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; margin: -.3rem -.4rem .35rem; padding: .15rem .3rem .3rem; border-bottom: 1px solid var(--border-soft); }
+  .paramHead { position: relative; display: flex; justify-content: space-between; align-items: center; gap: .35rem .6rem; flex-wrap: wrap; margin: -.3rem -.4rem .35rem; padding: .15rem .3rem .3rem; border-bottom: 1px solid var(--border-soft); }
   .paramHead h2 { margin: 0; font-size: .95rem; }
   .paramHead .genBar { margin-top: 0; }
   .paramHead #progressWrap { flex-basis: 100%; margin-top: .2rem; }

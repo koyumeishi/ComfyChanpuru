@@ -17,6 +17,7 @@ const COMFYC_I18N = {
     runQueueTitle: 'Queued runs (waiting)',
     runQueueItem: '#{id} — {name} · {time}',
     runQueueCancel: '✕ Cancel',
+    runQueueDetailTitle: 'Queued run detail (source snapshot)',
     runQueueCancelTitle: 'Cancel queued run #{id} (only waiting runs can be cancelled)',
     runQueueCancelled: 'Queued run #{id} cancelled',
     runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
@@ -97,6 +98,7 @@ const COMFYC_I18N = {
     runQueueTitle: '実行待ちキュー',
     runQueueItem: '#{id} — {name} · {time}',
     runQueueCancel: '✕ キャンセル',
+    runQueueDetailTitle: '実行待ちの詳細 (ソースのスナップショット)',
     runQueueCancelTitle: '実行待ち # {id} をキャンセル (実行中のものはキャンセルできません)',
     runQueueCancelled: '実行待ち # {id} をキャンセルしました',
     runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
@@ -1190,10 +1192,38 @@ function updateRunButton() {
   btn.setAttribute('aria-label', title);
 }
 
+let runQueueDetailId = null;
+function openRunQueueDetail(id) {
+  const req = runQueue.find(r => r.id === id);
+  if (!req) return;
+  runQueueDetailId = id;
+  showTab('results');
+  const host = $('runQueueDetail');
+  if (host) {
+    host.classList.remove('hidden');
+    $('runQueueDetailTitle').textContent =
+      t('runQueueDetailTitle') + ' — ' + t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    $('runQueueDetailSource').textContent = req.source || '';
+    const cancel = $('runQueueDetailCancel');
+    cancel.textContent = t('runQueueCancel');
+    cancel.title = t('runQueueCancelTitle', { id: req.id });
+    cancel.onclick = () => cancelQueuedRun(req.id);
+  }
+}
+$('runQueueDetailClose').addEventListener('click', closeRunQueueDetail);
+function closeRunQueueDetail() {
+  runQueueDetailId = null;
+  const host = $('runQueueDetail');
+  if (host) host.classList.add('hidden');
+}
+
 // 実行待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
 function renderRunQueue() {
   const panel = $('runQueuePanel');
   if (!panel) return;
+  if (runQueueDetailId !== null && !runQueue.some(r => r.id === runQueueDetailId)) {
+    closeRunQueueDetail();
+  }
   panel.classList.toggle('hidden', runQueue.length === 0);
   const list = $('runQueueList');
   if (!list) return;
@@ -1201,9 +1231,13 @@ function renderRunQueue() {
   for (const req of runQueue) {
     const row = document.createElement('div');
     row.className = 'runQueueItem';
-    const label = document.createElement('span');
-    label.className = 'runQueueLabel';
-    label.title = label.textContent = t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    // ラベルをクリックするとキュー詳細 (積んだ時点のソース) を開く (issue #57)。
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'runQueueLabel runQueueLabelBtn';
+    label.textContent = t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    label.title = label.textContent;
+    label.addEventListener('click', () => openRunQueueDetail(req.id));
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'ghostBtn small runQueueCancel';

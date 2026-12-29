@@ -11,6 +11,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Generate commentable textarea / output pane / queue UX (#54, #55, #57)**:
+  `@ui(commentable_textarea)` auto-height is capped at 10 rows (further lines
+  scroll), a gutter line toggle no longer jumps the view to the text cursor,
+  and re-showing the input pane after maximizing the output no longer
+  collapses the widget to height 0. The output pane now cycles
+  dock → maximize → close from a single fixed-size button, and the history
+  toggle lives only on Last output as a fixed-size icon button (the header
+  toggle and the history-pane Close button are removed). The Generate queue
+  panel is now anchored to the Parameters header (it previously positioned
+  against the document and could open off-screen), and clicking a queued
+  item opens its detail (values snapshot) with a Cancel action; the Editor
+  run queue got the same clickable detail.
+
+- **Linux directory layout (#56)**: following the XDG Base Directory
+  Specification, only configuration (`config.json`, `object_info.json`)
+  stays under the config directory on Linux; `data/`, `projects/`, `lib/`,
+  `recipes/`, `inputs/` and `outputs/` default to
+  `$XDG_DATA_HOME/ComfyChanpuru` (else `~/.local/share/ComfyChanpuru`).
+  Explicit `--user-dir` / `$COMFYC_USER_DIR` keeps the single-tree layout,
+  and a legacy `<userDir>/data/generate-store.json` remains the default
+  data directory so existing history is not lost.
+
 - **Generate seed controls and direct `.chanpuru` input**: the Generate sidebar can open a `.chanpuru` file or accept pasted/edited source (optional graph and project directory) and build its parameter form. Seed widgets have **Random each run / Fixed / Increment each run** modes; the mode defaults to the source declaration (`random`, `fixed(...)`, or `increment(...)`). Random rerolls and reflects the used seed after a foreground Run; Increment advances the displayed value after a successful run. Seed mode preferences are stored locally per form while presets/history continue to store the actual numeric seed in the shared values format.
 
 - **Compile-per-run, recipe.json retirement, and preset management (#40)** (breaking):

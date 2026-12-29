@@ -9,6 +9,19 @@
 //!                                Linux $XDG_CONFIG_HOME/ComfyChanpuru 等)
 //!   config.json                 設定 (別ディレクトリ指定の上書き先)
 //!   object_info.json            nodes sync で取り込んだスキーマ
+//! ```
+//!
+//! Linux では XDG BASE DIRECTORY SPEC に従い、設定以外 (data / projects /
+//! lib / recipes / inputs / outputs) は `<data_dir>` 配下に置く
+//! (既定 `$XDG_DATA_HOME/ComfyChanpuru`、無ければ `~/.local/share/…`)。
+//! つまり `.config` には `config.json` と `object_info.json` だけが残る。
+//! `user_dir` を引数 / 環境変数で明示した場合は従来どおりその配下を既定とし、
+//! 旧レイアウト (`<user_dir>/data/generate-store.json`) が残っていれば
+//! data dir の既定として優先される (履歴を失わない移行用)。
+//!
+//! ```text
+//! <data base>/                  (user_dir 明示時は <user_dir>、
+//!                                Linux の OS 既定時は $XDG_DATA_HOME/ComfyChanpuru 等)
 //!   data/generate-store.json    generate の recipe ライブラリ + 履歴
 //!   projects/                   基本 (既定) プロジェクト (.chanpuru)
 //!   lib/                        ユーザー library モジュール (.chanpuru)
@@ -115,7 +128,39 @@ fn env_nonempty(name: &str) -> Option<PathBuf> {
     }
 }
 
-/// OS 標準のユーザー領域 (`<base>/ComfyChanpuru`)。
+/// XDG data home (`<base>/ComfyChanpuru`)。Linux の既定 data 配置先。
+/// `$XDG_DATA_HOME` が絶対パスであればそれを、無ければ
+/// `~/.local/share/ComfyChanpuru` を返す。
+#[allow(dead_code)] // 非 Linux ではテストからのみ参照される
+fn xdg_data_home(xdg_data: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
+    if let Some(v) = xdg_data {
+        let p = PathBuf::from(v.trim());
+        if p.is_absolute() {
+            return Some(p.join("ComfyChanpuru"));
+        }
+    }
+    home.map(|h| h.join(".local").join("share").join("ComfyChanpuru"))
+}
+
+/// 設定以外 (data 等) の既定配置先。Linux では XDG data home、それ以外では
+/// 設定と同じユーザー領域 (`os_user_dir`)。
+pub fn os_data_dir() -> Option<PathBuf> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return xdg_data_home(
+            std::env::var("XDG_DATA_HOME").ok().as_deref(),
+            std::env::var_os("HOME").as_deref().map(Path::new),
+        );
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        return os_user_dir();
+    }
+}
+
+/// OS 標準のユーザー (**設定**) 領域 (`<base>/ComfyChanpuru`)。
+/// Linux では `$XDG_CONFIG_HOME/ComfyChanpuru` 等で、`config.json` と
+/// `object_info.json` の置き場。データ類は [`os_data_dir`] 参照。
 pub fn os_user_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -190,6 +235,21 @@ impl Dirs {
             DirSource::Default
         };
         let base = user_dir.clone().unwrap_or_else(|| PathBuf::from(".comfyc"));
+        // 設定以外の既定配置先: user_dir を明示指定した場合は従来どおりその配下、
+        // OS 既定 (Linux) の場合は XDG data home。それ以外は base と同じ。
+        let data_base = if user_source == DirSource::Default {
+            os_data_dir().unwrap_or_else(|| base.clone())
+        } else {
+            base.clone()
+        };
+        // 旧レイアウト (<config>/data/generate-store.json) が残っていれば
+        // 既定 data dir として優先し、移行で履歴を失わないようにする。
+        let legacy_config_data =
+            if data_base != base && base.join("data").join("generate-store.json").is_file() {
+                Some(base.join("data"))
+            } else {
+                None
+            };
         let cfg = user_dir.as_deref().map(read_config).unwrap_or(Value::Null);
 
         let mut sources: std::collections::HashMap<String, DirSource> =
@@ -202,7 +262,7 @@ impl Dirs {
                     env_name: &str,
                     cfg_key: &str,
                     legacy: Option<PathBuf>,
-                    default_sub: &str,
+                    default_path: PathBuf,
                     sources: &mut std::collections::HashMap<String, DirSource>|
          -> PathBuf {
             if let Some(p) = arg {
@@ -227,15 +287,15 @@ impl Dirs {
                 return p;
             }
             sources.insert(key.to_owned(), DirSource::Default);
-            base.join(default_sub)
+            default_path
         };
         let data_dir = pick(
             "dataDir",
             &overrides.data_dir,
             ENV_DATA_DIR,
             "dataDir",
-            overrides.data_dir_legacy.clone(),
-            "data",
+            overrides.data_dir_legacy.clone().or(legacy_config_data),
+            data_base.join("data"),
             &mut sources,
         );
         let projects_dir = pick(
@@ -244,7 +304,7 @@ impl Dirs {
             ENV_PROJECT_DIR,
             "projectDir",
             None,
-            "projects",
+            data_base.join("projects"),
             &mut sources,
         );
         let lib_dir = pick(
@@ -253,7 +313,7 @@ impl Dirs {
             ENV_LIB_DIR,
             "libDir",
             None,
-            "lib",
+            data_base.join("lib"),
             &mut sources,
         );
         let recipes_dir = pick(
@@ -262,7 +322,7 @@ impl Dirs {
             ENV_RECIPES_DIR,
             "recipesDir",
             None,
-            "recipes",
+            data_base.join("recipes"),
             &mut sources,
         );
         let inputs_dir = pick(
@@ -271,7 +331,7 @@ impl Dirs {
             ENV_INPUTS_DIR,
             "inputsDir",
             None,
-            "inputs",
+            data_base.join("inputs"),
             &mut sources,
         );
         let outputs_dir = pick(
@@ -280,7 +340,7 @@ impl Dirs {
             ENV_OUTPUTS_DIR,
             "outputsDir",
             None,
-            "outputs",
+            data_base.join("outputs"),
             &mut sources,
         );
         Dirs {
@@ -301,9 +361,9 @@ impl Dirs {
     }
 
     /// 基本レイアウトのディレクトリを用意する (失敗は無視)。
-    /// 解決済みディレクトリ一式に加え、`user_dir` 配下の既定レイアウト
-    /// (`data/` 等) も常に作る (旧来の挙動を保ち、別場所へ上書きした
-    /// 場合でも user_dir の中身が揃うようにする)。
+    /// 解決済みディレクトリ一式と `user_dir` 本体だけを作る。Linux の既定では
+    /// データ類が XDG data home にあるため、設定ディレクトリ配下には
+    /// レイアウトを勝手に広げない (`.config` を汚さない)。
     pub fn ensure_all(&self) {
         let mut dirs: Vec<PathBuf> = vec![
             self.data_dir.clone(),
@@ -315,9 +375,6 @@ impl Dirs {
         ];
         if let Some(u) = &self.user_dir {
             dirs.push(u.clone());
-            for sub in ["data", "projects", "lib", "recipes", "inputs", "outputs"] {
-                dirs.push(u.join(sub));
-            }
         }
         for d in dirs {
             let _ = std::fs::create_dir_all(d);
@@ -785,6 +842,24 @@ mod tests {
         assert!(policy.check_server("http://192.168.1.11:8188").is_err());
         assert!(policy.check_server("https://example.com").is_err());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn xdg_data_home_resolution() {
+        // issue #56: Linux では設定 (.config) とデータを分ける。
+        let abs = std::env::temp_dir().join("xdg-data");
+        assert_eq!(
+            xdg_data_home(abs.to_str(), Some(Path::new("/home/u"))),
+            Some(abs.join("ComfyChanpuru"))
+        );
+        // XDG_DATA_HOME 未設定 / 相対パスは ~/.local/share へ落ちる。
+        let fallback = Some(PathBuf::from("/home/u/.local/share/ComfyChanpuru"));
+        assert_eq!(xdg_data_home(None, Some(Path::new("/home/u"))), fallback);
+        assert_eq!(
+            xdg_data_home(Some("relative/data"), Some(Path::new("/home/u"))),
+            fallback
+        );
+        assert_eq!(xdg_data_home(None, None), None);
     }
 
     #[test]
