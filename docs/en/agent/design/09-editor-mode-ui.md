@@ -23,7 +23,7 @@ The implementation is `crates/comfyc-web/src/editor.html` / `editor.css` / `edit
 │ ◨  │ API Reference │  1  let model = ...                             │
 │    │               │                                                  │
 ├────┴───────────────┴──────────────────────────────────────────────────┤
-│ Problems  Console  Artifacts  Results                [⌄]     │
+│ Problems  Console  Artifacts  Results                [⛶] [⌄] │
 ├──────────────────────────────────────────────────────────────────────┤
 │ LSP Ready · ComfyUI Connected                     Ln 28, Col 12│
 └──────────────────────────────────────────────────────────────────────┘
@@ -34,7 +34,7 @@ The implementation is `crates/comfyc-web/src/editor.html` / `editor.css` / `edit
 | Header / Toolbar | Project information and primary operations | Always |
 | Activity Bar + Left Sidebar | Explorer / API Reference | API Reference shown (switchable / collapsible) |
 | Main Editor | DSL editing (largest area; multiple files edited simultaneously in tabs; tabs increase when a file is opened / a sample is loaded) | Always |
-| Bottom Panel | Problems / Console / Artifacts / Results | Hidden (height draggable) |
+| Bottom Panel | Problems / Console / Artifacts / Results | Hidden (height draggable; Results maximizable) |
 | Status Bar | DSL / LSP / Backend status, cursor position | Always |
 
 ## Meaning of operations
@@ -51,6 +51,15 @@ The implementation is `crates/comfyc-web/src/editor.html` / `editor.css` / `edit
 Checking the exposed input form is done in Generate mode itself, so there is no
 Recipe Preview (right Inspector) inside the Editor. Artifacts shows `prompt.json` and
 `workflow.json` only; the recipe JSON tab is removed (issue #40).
+
+The Results tab follows Generate's output pane composition (issue #46): progress /
+status / queue at the top, a **Last output** card showing the selected run's
+representative output scaled to fit (with metadata and per-output save), and the
+session **Run history** below it — toggleable from a fixed-size icon button,
+resizable by dragging the boundary (ratio persisted, double-click to reset),
+text-filterable, and paginated. The panel can be maximized over the editor area
+from the tab bar, mirroring Generate's output maximize, and the result lightbox
+supports screen-edge page navigation and a zoom-percentage meta line.
 
 ## Backend placement
 

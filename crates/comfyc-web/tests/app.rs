@@ -3480,6 +3480,74 @@ fn app_lightbox_zoom_pan_and_topbar_progress() {
 }
 
 #[test]
+fn app_editor_results_adopts_generate_output_history_ui() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200), "editor response: {editor}");
+
+    // issue #46: Results タブを generate の Last output / History 構成にする。
+    // lastOutputCard → outputHistorySplit → runHistorySection の順に並ぶ。
+    let last_card = editor
+        .find("id=\"lastOutputCard\"")
+        .expect("lastOutputCard");
+    let split = editor
+        .find("id=\"outputHistorySplit\"")
+        .expect("outputHistorySplit");
+    let section = editor
+        .find("id=\"runHistorySection\"")
+        .expect("runHistorySection");
+    assert!(
+        last_card < split && split < section,
+        "output/history split must sit between Last output and Run history"
+    );
+
+    for needle in [
+        "id=\"lastOutput\"",
+        "id=\"gallery\"",
+        "id=\"historyToggle\"",
+        "id=\"runHistorySearch\"",
+        "id=\"runHistoryPager\"",
+        "id=\"runHistoryPrevPage\"",
+        "id=\"runHistoryNextPage\"",
+        "id=\"runHistoryPageInfo\"",
+        "id=\"panelMaxBtn\"",
+        "id=\"resultLbEdgePrev\"",
+        "id=\"resultLbEdgeNext\"",
+        "id=\"resultLightboxMeta\"",
+        "function applyRunHistoryRatio",
+        "function initRunHistorySplit",
+        "function renderLastOutput(entry)",
+        "function representativeImageIndex(entry)",
+        "function resetLastOutput()",
+        "function makeSaveButton(entry, img)",
+        "function runHistoryFiltered()",
+        "const RUN_HISTORY_PER_PAGE = 10",
+        "function setPanelMaximized(on)",
+        "comfyc-editor-history-ratio",
+        "comfyc-editor-history-open",
+        "comfyc-editor-panel-max",
+        ".lastThumbs img, .lastThumbs video",
+        ".outputHistorySplit { flex: none; height: 9px; cursor: ns-resize;",
+        "#runHistorySection { flex: none; height: var(--hist-height, 240px);",
+        "#centerColumn.panelMaximized #bottomPanel",
+        ".resultLbEdge { position: absolute; top: 0; bottom: 0; width: clamp(44px, 9vw, 120px);",
+        "Math.round(resultZoom * 100) + '%'",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor results UI must follow the generate output/history layout ({needle})"
+        );
+    }
+
+    // generate 専用の操作 (履歴の compact 切替) は editor 側には持ち込まない。
+    assert!(
+        !editor.contains("id=\"historyCompactBtn\""),
+        "compact toggle is generate-only"
+    );
+    app.stop();
+}
+
+#[test]
 fn app_image_drop_loads_recipe_from_metadata() {
     let mut app = App::spawn();
     let generate = app.get("/generate");

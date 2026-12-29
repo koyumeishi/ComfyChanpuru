@@ -23,7 +23,7 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 │ ◨  │ API Reference │  1  let model = ...                             │
 │    │               │                                                  │
 ├────┴───────────────┴──────────────────────────────────────────────────┤
-│ Problems  Console  Artifacts  Results                [⌄]     │
+│ Problems  Console  Artifacts  Results                [⛶] [⌄] │
 ├──────────────────────────────────────────────────────────────────────┤
 │ LSP Ready · ComfyUI Connected                     Ln 28, Col 12│
 └──────────────────────────────────────────────────────────────────────┘
@@ -34,7 +34,7 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 | Header / Toolbar | プロジェクト情報と主要操作 | 常時 |
 | Activity Bar + Left Sidebar | Explorer / API Reference | API Reference を表示（切替・折畳み可） |
 | Main Editor | DSL 編集（最大領域、複数ファイルをタブで同時編集。ファイルオープン／サンプル読込でタブが増える） | 常時 |
-| Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可） |
+| Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可・Results は最大化可） |
 | Status Bar | DSL / LSP / Backend 状態、カーソル位置 | 常時 |
 
 ## 操作の意味
@@ -51,6 +51,15 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 公開される入力フォームの確認は Generate mode 自体で行うため、Editor 内に
 Recipe Preview（右 Inspector）は置かない。Artifacts には `prompt.json` と
 `workflow.json` だけを出し、recipe JSON タブは削除した (issue #40)。
+
+Results タブは Generate の出力ペイン構成に合わせた (issue #46)。上段に
+進捗 / ステータス / キュー、**Last output** カードに選択中 run の代表出力を
+領域に収まる大きさで表示（メタ情報と出力ごとの保存ボタン付き）、下段に
+セッションの **Run history** を置く — 固定サイズのアイコンボタンで開閉、
+境界ドラッグで比率変更（保存・ダブルクリックでリセット）、テキスト絞り込み、
+ページ送りに対応する。タブバーのボタンでパネル全体をエディタ領域いっぱいに
+最大化でき（Generate の出力最大化に対応）、結果の拡大表示は画面端クリックの
+ページ移動と zoom 率表示の meta 行に対応する。
 
 ## Backend の配置
 

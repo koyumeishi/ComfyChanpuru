@@ -11,6 +11,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Editor Results pane adopts the Generate output/history UI (#46)**: the
+  Editor's Results tab is now laid out like Generate's output pane — a
+  **Last output** card shows the selected run's representative output scaled
+  to fit, with metadata (file · time · duration · prompt id) and a per-output
+  Save button; the session **Run history** below it is toggleable from a
+  fixed-size icon button, resizable by dragging its boundary (ratio persisted,
+  double-click to reset), filterable by text (name / output filename / status /
+  #id), and paginated (10 per page with Prev/Next controls). The bottom panel
+  gained a maximize button that expands it over the editor area (persisted),
+  mirroring Generate's output maximize, and the result lightbox gained the
+  left/right screen-edge page navigation and a zoom-percentage meta line.
+
 - **Generate commentable textarea / output pane / queue UX (#54, #55, #57)**:
   `@ui(commentable_textarea)` auto-height is capped at 10 rows (further lines
   scroll), a gutter line toggle no longer jumps the view to the text cursor,

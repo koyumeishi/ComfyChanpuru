@@ -23,6 +23,14 @@ const COMFYC_I18N = {
     runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
     runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed',
     runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
+    lastOutput: 'Last output', noOutputYet: 'No output yet — run outputs will appear here (they also land in Run history).',
+    historyToggleTitle: 'Show / hide run history',
+    resizeOutputHistory: 'Resize output / history panes', resizeOutputHistoryTitle: 'Drag to resize output / history (double-click to reset)',
+    filterRunHistory: 'Filter history', runHistorySearchPlaceholder: 'file name / outputs / #id…',
+    runHistoryPrevPage: '← Prev page', runHistoryNextPage: 'Next page →',
+    runHistoryPageInfo: 'Page {page} / {totalPages} ({total} runs)', runHistoryEmpty: 'No runs match the filter.',
+    panelMaxTitle: 'Maximize panel', panelRestoreTitle: 'Restore panel (dock)',
+    lbEdgePrev: 'Previous output', lbEdgeNext: 'Next output',
     resultViewer: 'Result detail viewer', prev: '← Prev', next: 'Next →', closeEsc: 'Close (Esc)',
     runCompiling: 'compiling…', runCompileFailed: 'compile failed — see Problems panel',
     build: 'Build', buildTitle: 'Build only: produce prompt.json / workflow.json into Artifacts (no ComfyUI execution, no navigation). Skipped when nothing changed since the last build.',
@@ -104,6 +112,14 @@ const COMFYC_I18N = {
     runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
     runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗',
     runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
+    lastOutput: '最後の出力', noOutputYet: '出力はまだありません — 実行結果がここに表示されます (実行履歴にも残ります)。',
+    historyToggleTitle: '実行履歴の表示 / 非表示',
+    resizeOutputHistory: '出力 / 履歴ペインのリサイズ', resizeOutputHistoryTitle: 'ドラッグで出力 / 履歴の比率を変更 (ダブルクリックでリセット)',
+    filterRunHistory: '履歴を絞り込み', runHistorySearchPlaceholder: 'ファイル名 / 出力 / #id…',
+    runHistoryPrevPage: '← 前ページ', runHistoryNextPage: '次ページ →',
+    runHistoryPageInfo: '{page} / {totalPages} ページ ({total} 件)', runHistoryEmpty: '絞り込みに合う実行はありません。',
+    panelMaxTitle: 'パネルを最大化', panelRestoreTitle: 'パネルを元に戻す (ドック)',
+    lbEdgePrev: '前の出力', lbEdgeNext: '次の出力',
     resultViewer: '結果の詳細表示', prev: '← 前へ', next: '次へ →', closeEsc: '閉じる (Esc)',
     runCompiling: 'コンパイル中…', runCompileFailed: 'コンパイル失敗 — Problems を確認してください',
     build: 'ビルド', buildTitle: 'ビルドのみ: prompt.json / workflow.json を Artifacts に生成します (ComfyUI での実行も画面遷移もなし)。前回のビルドから変更がなければ再ビルドをスキップします。',
@@ -187,6 +203,8 @@ function applyUiLang(lang) {
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
   if (typeof updateRunButton === 'function') updateRunButton();
   if (typeof renderRunQueue === 'function') renderRunQueue();
+  if (typeof refreshHistoryPaneChrome === 'function') refreshHistoryPaneChrome();
+  if (typeof refreshPanelMaxChrome === 'function') refreshPanelMaxChrome();
   const sel = $('uiLangSelect');
   if (sel) sel.value = uiLang;
 }
@@ -237,6 +255,14 @@ let runSeq = 0;
 const runHistory = [];
 const RUN_HISTORY_MAX = 50;
 let selectedRunId = null;
+// issue #46: generate の履歴ページャ / フィルタ / 非表示トグルを session 履歴へも適用する。
+const RUN_HISTORY_PER_PAGE = 10;
+let runHistoryPage = 1;
+let runHistoryFilter = '';
+let runHistoryPaneOpen = true;
+try { runHistoryPaneOpen = localStorage.getItem('comfyc-editor-history-open') !== '0'; } catch (e) {}
+let resultLightboxEntry = null;
+let resultLightboxMetaBase = '';
 let currentFileName = 'workflow.chanpuru';
 // 結果の詳細 (拡大) 表示用 (issue #30)
 let resultLightboxItems = [];
@@ -1085,12 +1111,100 @@ function showTab(name) {
   for (const t of ['problems', 'console', 'artifacts', 'results']) {
     $('tab-' + t).classList.toggle('hidden', t !== name);
   }
+  // Results を開いたときにレイアウトが確定してから履歴ペインの高さを再計算する
+  // (隠れている間は clientHeight が取れないため。issue #46)。
+  if (name === 'results') syncRunHistoryPane();
 }
 document.querySelectorAll('.panelTabs button[data-panel]').forEach(b => {
   b.addEventListener('click', () => showTab(b.dataset.panel));
 });
 $('panelCloseBtn').addEventListener('click', () => setBottomPanelOpen(false));
 $('diagSummary').addEventListener('click', () => showTab('problems'));
+
+// ---------- panel maximize (issue #46: generate の出力最大化に対応) ----------
+let panelMaximized = false;
+try { panelMaximized = localStorage.getItem('comfyc-editor-panel-max') === '1'; } catch (e) {}
+function refreshPanelMaxChrome() {
+  const btn = $('panelMaxBtn');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(panelMaximized));
+  btn.title = t(panelMaximized ? 'panelRestoreTitle' : 'panelMaxTitle');
+  btn.setAttribute('aria-label', btn.title);
+}
+function setPanelMaximized(on) {
+  panelMaximized = !!on;
+  $('centerColumn').classList.toggle('panelMaximized', panelMaximized);
+  try { localStorage.setItem('comfyc-editor-panel-max', panelMaximized ? '1' : '0'); } catch (e) {}
+  refreshPanelMaxChrome();
+  // 最大化で基準高さが変わるため履歴ペインの比率を反映し直す。
+  applyRunHistoryRatio(runHistoryRatio, false);
+}
+$('panelMaxBtn').addEventListener('click', () => setPanelMaximized(!panelMaximized));
+
+// ---------- Last output / 履歴の境界ドラッグ (issue #41 相当を editor へ) ----------
+const RUN_HISTORY_RATIO_KEY = 'comfyc-editor-history-ratio';
+const DEFAULT_RUN_HISTORY_RATIO = 0.38;
+let runHistoryRatio = DEFAULT_RUN_HISTORY_RATIO;
+function clampRunHistoryRatio(r) { return Math.max(0.12, Math.min(0.85, r)); }
+function applyRunHistoryRatio(ratio, persist) {
+  runHistoryRatio = clampRunHistoryRatio(ratio);
+  const section = $('runHistorySection');
+  const split = $('outputHistorySplit');
+  const layout = $('resultsLayout');
+  if (section && layout && !section.classList.contains('hidden')) {
+    const avail = Math.max(1, layout.clientHeight - (split ? split.offsetHeight : 0));
+    const h = Math.max(120, Math.round(avail * runHistoryRatio));
+    section.style.setProperty('--hist-height', h + 'px');
+  }
+  if (split) split.setAttribute('aria-valuenow', String(Math.round(runHistoryRatio * 100)));
+  if (persist) {
+    try { localStorage.setItem(RUN_HISTORY_RATIO_KEY, String(runHistoryRatio)); } catch (e) {}
+  }
+}
+function initRunHistorySplit() {
+  const handle = $('outputHistorySplit');
+  if (!handle) return;
+  try {
+    const saved = parseFloat(localStorage.getItem(RUN_HISTORY_RATIO_KEY) || '');
+    if (Number.isFinite(saved)) runHistoryRatio = clampRunHistoryRatio(saved);
+  } catch (e) {}
+  window.addEventListener('resize', () => applyRunHistoryRatio(runHistoryRatio, false));
+  let startY = 0, startH = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    const section = $('runHistorySection');
+    if (!section || section.classList.contains('hidden')) return;
+    startY = e.clientY;
+    startH = section.getBoundingClientRect().height;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('dragging');
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.classList.contains('dragging')) return;
+    const layout = $('resultsLayout');
+    if (!layout) return;
+    const availH = Math.max(1, layout.clientHeight - handle.offsetHeight);
+    const minH = 120;
+    const maxH = Math.max(minH, availH - minH);
+    const h = Math.max(minH, Math.min(maxH, startH - (e.clientY - startY)));
+    applyRunHistoryRatio(h / availH, false);
+  });
+  const endDrag = () => {
+    if (!handle.classList.contains('dragging')) return;
+    handle.classList.remove('dragging');
+    applyRunHistoryRatio(runHistoryRatio, true);
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('dblclick', () => applyRunHistoryRatio(DEFAULT_RUN_HISTORY_RATIO, true));
+  handle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 0.1 : 0.04;
+    if (e.key === 'ArrowUp') { applyRunHistoryRatio(runHistoryRatio + step, true); e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { applyRunHistoryRatio(runHistoryRatio - step, true); e.preventDefault(); }
+  });
+}
+initRunHistorySplit();
+setPanelMaximized(panelMaximized);
 
 function fmtSize(v) {
   if (!v) return '—';
@@ -1267,41 +1381,110 @@ function cancelQueuedRun(id) {
   logConsole(t('runQueueCancelled', { id: removed.id }));
 }
 
-// ---------- session-only run history (issue #23) ----------
-function renderRunHistory() {
+// ---------- session-only run history (issue #23, #46) ----------
+// issue #46: generate の履歴 UI (フィルタ・ページ送り・開閉・比率リサイズ) を適用。
+function runHistoryMatches(entry, tokens) {
+  if (!tokens.length) return true;
+  const outputs = (entry.images || []).map(im => im.filename || '').join(' ');
+  const hay = ['#' + entry.id, entry.name, entry.time, entry.status, entry.statusText || '',
+    entry.error || '', outputs].join(' ').toLowerCase();
+  return tokens.every(tok => hay.includes(tok));
+}
+function runHistoryFiltered() {
+  const tokens = (runHistoryFilter || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return runHistory.filter(entry => runHistoryMatches(entry, tokens));
+}
+// 出力ペイン (Last output) と履歴ペインの表示を同期する。
+// 空のときはトグルも splitter も出さない (generate の histOverlay と同じ)。
+function syncRunHistoryPane() {
+  const show = runHistory.length > 0 && runHistoryPaneOpen;
   const section = $('runHistorySection');
+  const split = $('outputHistorySplit');
+  if (section) section.classList.toggle('hidden', !show);
+  if (split) split.classList.toggle('hidden', !show);
+  if (show) applyRunHistoryRatio(runHistoryRatio, false);
+  refreshHistoryPaneChrome();
+}
+function refreshHistoryPaneChrome() {
+  const btn = $('historyToggle');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(runHistoryPaneOpen));
+  btn.title = t('historyToggleTitle');
+  btn.setAttribute('aria-label', t('historyToggleTitle'));
+}
+function setRunHistoryPaneOpen(open) {
+  runHistoryPaneOpen = !!open;
+  syncRunHistoryPane();
+  try { localStorage.setItem('comfyc-editor-history-open', runHistoryPaneOpen ? '1' : '0'); } catch (e) {}
+}
+$('historyToggle').addEventListener('click', () => setRunHistoryPaneOpen(!runHistoryPaneOpen));
+$('runHistorySearch').addEventListener('input', (e) => {
+  runHistoryFilter = e.target.value || '';
+  runHistoryPage = 1;
+  renderRunHistory();
+});
+$('runHistoryPrevPage').addEventListener('click', () => { runHistoryPage--; renderRunHistory(); });
+$('runHistoryNextPage').addEventListener('click', () => { runHistoryPage++; renderRunHistory(); });
+
+function renderRunHistory() {
   const list = $('runHistoryList');
-  if (!section || !list) return;
-  section.classList.toggle('hidden', runHistory.length === 0);
+  if (!list) return;
+  syncRunHistoryPane();
+  const filtered = runHistoryFiltered();
   const count = $('runHistoryCount');
-  if (count) count.textContent = '(' + runHistory.length + ')';
+  if (count) count.textContent = runHistoryFilter
+    ? '(' + filtered.length + '/' + runHistory.length + ')'
+    : '(' + runHistory.length + ')';
+  const totalPages = Math.max(1, Math.ceil(filtered.length / RUN_HISTORY_PER_PAGE));
+  if (runHistoryPage > totalPages) runHistoryPage = totalPages;
+  if (runHistoryPage < 1) runHistoryPage = 1;
   list.innerHTML = '';
-  for (const entry of runHistory) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'runHistoryItem' + (entry.id === selectedRunId ? ' active' : '');
-    btn.setAttribute('aria-pressed', entry.id === selectedRunId ? 'true' : 'false');
-    const idEl = document.createElement('span');
-    idEl.className = 'runHistoryId';
-    idEl.textContent = '#' + entry.id;
-    const nameEl = document.createElement('span');
-    nameEl.className = 'runHistoryName';
-    nameEl.textContent = entry.name;
-    nameEl.title = entry.name + ' · ' + entry.time;
-    const metaEl = document.createElement('span');
-    metaEl.className = 'runHistoryMeta';
-    const outputs = (entry.images || []).length;
-    const took = fmtDuration(entry.durationMs);
-    metaEl.textContent = entry.time + (took ? ' · ' + took : '') + ' · '
-      + (outputs ? t('runHistoryImages', { count: outputs }) : t('runHistoryNoOutputs'));
-    const statusEl = document.createElement('span');
-    statusEl.className = 'runHistoryStatus ' + (entry.status === 'succeeded' ? 'ok'
-      : entry.status === 'failed' ? 'err' : 'running');
-    statusEl.textContent = entry.status === 'succeeded' ? t('runHistorySucceeded')
-      : entry.status === 'failed' ? t('runHistoryFailed') : t('runHistoryRunning');
-    btn.append(idEl, nameEl, metaEl, statusEl);
-    btn.addEventListener('click', () => selectRunHistory(entry.id));
-    list.appendChild(btn);
+  if (!filtered.length) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'muted';
+    emptyEl.textContent = t('runHistoryEmpty');
+    list.appendChild(emptyEl);
+  } else {
+    const start = (runHistoryPage - 1) * RUN_HISTORY_PER_PAGE;
+    for (const entry of filtered.slice(start, start + RUN_HISTORY_PER_PAGE)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'runHistoryItem' + (entry.id === selectedRunId ? ' active' : '');
+      btn.setAttribute('aria-pressed', entry.id === selectedRunId ? 'true' : 'false');
+      const idEl = document.createElement('span');
+      idEl.className = 'runHistoryId';
+      idEl.textContent = '#' + entry.id;
+      const nameEl = document.createElement('span');
+      nameEl.className = 'runHistoryName';
+      nameEl.textContent = entry.name;
+      nameEl.title = entry.name + ' · ' + entry.time;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'runHistoryMeta';
+      const outputs = (entry.images || []).length;
+      const took = fmtDuration(entry.durationMs);
+      metaEl.textContent = entry.time + (took ? ' · ' + took : '') + ' · '
+        + (outputs ? t('runHistoryImages', { count: outputs }) : t('runHistoryNoOutputs'));
+      const statusEl = document.createElement('span');
+      statusEl.className = 'runHistoryStatus ' + (entry.status === 'succeeded' ? 'ok'
+        : entry.status === 'failed' ? 'err' : 'running');
+      statusEl.textContent = entry.status === 'succeeded' ? t('runHistorySucceeded')
+        : entry.status === 'failed' ? t('runHistoryFailed') : t('runHistoryRunning');
+      btn.append(idEl, nameEl, metaEl, statusEl);
+      btn.addEventListener('click', () => selectRunHistory(entry.id));
+      list.appendChild(btn);
+    }
+  }
+  const pager = $('runHistoryPager');
+  if (pager) {
+    pager.classList.toggle('hidden', totalPages <= 1);
+    const info = $('runHistoryPageInfo');
+    if (info) info.textContent = t('runHistoryPageInfo', {
+      page: runHistoryPage, totalPages, total: filtered.length,
+    });
+    const prev = $('runHistoryPrevPage');
+    const next = $('runHistoryNextPage');
+    if (prev) prev.disabled = runHistoryPage <= 1;
+    if (next) next.disabled = runHistoryPage >= totalPages;
   }
 }
 
@@ -1310,13 +1493,139 @@ function selectRunHistory(id) {
   if (!entry) return;
   selectedRunId = id;
   closeResultLightbox();
+  // フィルタ後に選択した run が別ページでも、そのページへ移動して選択を見せる。
+  const idx = runHistoryFiltered().indexOf(entry);
+  if (idx >= 0) runHistoryPage = Math.floor(idx / RUN_HISTORY_PER_PAGE) + 1;
   renderRunHistory();
   renderResultGallery(entry);
+  renderLastOutput(entry);
   const detail = $('runHistorySelected');
   if (detail) {
     detail.textContent = (entry.statusText || '') + (entry.error ? '\n' + entry.error : '');
     detail.classList.toggle('logErr', !!entry.error);
   }
+}
+
+// 出力 1 件の要素 (動画 / 音声 / テキストリンク / 画像) を作る。
+function makeOutputElement(img) {
+  let el;
+  if (img.kind === 'video') {
+    el = document.createElement('video');
+    el.src = img.url; el.controls = true; el.preload = 'metadata';
+  } else if (img.kind === 'audio') {
+    el = document.createElement('audio');
+    el.src = img.url; el.controls = true;
+  } else if (img.kind === 'text' || img.kind === 'file') {
+    el = document.createElement('a');
+    el.href = img.url; el.download = img.filename;
+    el.textContent = '📄 ' + img.filename;
+  } else {
+    el = document.createElement('img');
+    el.src = img.url; el.alt = img.filename;
+    el.loading = 'lazy';
+    el.addEventListener('error', () => el.classList.add('broken'));
+  }
+  el.title = img.filename;
+  return el;
+}
+
+// 「出力先へ保存」ボタン (Last output とギャラリーで共有)。
+function makeSaveButton(entry, img) {
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'resultSaveBtn secondary small';
+  saveBtn.textContent = t('saveOutput');
+  saveBtn.title = t('saveOutput');
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    saveBtn.textContent = t('savingOutput');
+    try {
+      const resp = await fetch('/api/outputs/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          server: entry.server,
+          filename: img.filename,
+          subfolder: img.subfolder || '',
+          type: img.type || 'output',
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+      saveBtn.textContent = t('savedOutput');
+      if (data.path) saveBtn.title = data.path;
+    } catch (e) {
+      saveBtn.textContent = t('saveOutput');
+      saveBtn.disabled = false;
+      logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
+    }
+  });
+  return saveBtn;
+}
+
+// issue #16 と同じ方針: 代表出力 (primaryNode → 先頭の画像/動画) を大きく表示する。
+function representativeImageIndex(entry) {
+  const imgs = (entry && entry.images) || [];
+  if (!imgs.length) return -1;
+  if (entry.primaryNode) {
+    const i = imgs.findIndex(im => im.node === entry.primaryNode);
+    if (i >= 0) return i;
+  }
+  const media = imgs.findIndex(im => !im.kind || im.kind === 'image' || im.kind === 'video');
+  return media >= 0 ? media : 0;
+}
+
+function resetLastOutput() {
+  const host = $('lastOutput');
+  if (host) { host.className = 'muted'; host.textContent = t('noOutputYet'); }
+  const gallery = $('gallery');
+  if (gallery) gallery.innerHTML = '';
+  resultLightboxEntry = null;
+}
+
+// issue #46: 選択した run の代表出力をペインいっぱいに表示 (generate の Last output 相当)。
+function renderLastOutput(entry) {
+  const host = $('lastOutput');
+  if (!host) return;
+  const imgs = (entry && entry.images) || [];
+  if (!imgs.length) { resetLastOutput(); return; }
+  host.className = '';
+  host.innerHTML = '';
+  resultLightboxEntry = entry;
+  const repIdx = representativeImageIndex(entry);
+  if (repIdx >= 0 && imgs[repIdx]) {
+    const thumbs = document.createElement('div');
+    thumbs.className = 'lastThumbs';
+    const lbIdx = resultLightboxItems.findIndex(x => x.idx === repIdx);
+    const el = makeOutputElement(imgs[repIdx]);
+    if (lbIdx >= 0) {
+      el.title = imgs[repIdx].filename + ' — click to enlarge';
+      el.addEventListener('click', () => openResultLightbox(lbIdx));
+    }
+    thumbs.appendChild(el);
+    host.appendChild(thumbs);
+  }
+  const meta = document.createElement('div');
+  meta.className = 'lastMeta';
+  meta.textContent = [entry.name, entry.time, fmtDuration(entry.durationMs),
+    entry.promptId ? 'prompt ' + entry.promptId : ''].filter(Boolean).join(' · ');
+  meta.title = meta.textContent;
+  host.appendChild(meta);
+  const row = document.createElement('div');
+  row.className = 'lastOutputActions';
+  if (repIdx >= 0 && imgs[repIdx]) row.appendChild(makeSaveButton(entry, imgs[repIdx]));
+  if (imgs.length > 1) {
+    const more = document.createElement('span');
+    more.className = 'muted lastMoreLabel';
+    more.textContent = t('runHistoryImages', { count: imgs.length });
+    more.style.cursor = 'pointer';
+    more.addEventListener('click', () => {
+      const g = $('gallery');
+      if (g) g.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    row.appendChild(more);
+  }
+  host.appendChild(row);
 }
 
 function renderResultGallery(entry) {
@@ -1328,22 +1637,7 @@ function renderResultGallery(entry) {
     .filter(x => x.img.kind === 'image' || x.img.kind === 'video' || !x.img.kind);
   const lbIndexFor = (origIdx) => resultLightboxItems.findIndex(x => x.idx === origIdx);
   (entry.images || []).forEach((img, origIdx) => {
-    let el;
-    if (img.kind === 'video') {
-      el = document.createElement('video');
-      el.src = img.url; el.controls = true; el.preload = 'metadata';
-    } else if (img.kind === 'audio') {
-      el = document.createElement('audio');
-      el.src = img.url; el.controls = true;
-    } else if (img.kind === 'text' || img.kind === 'file') {
-      el = document.createElement('a');
-      el.href = img.url; el.download = img.filename;
-      el.textContent = '📄 ' + img.filename;
-    } else {
-      el = document.createElement('img');
-      el.src = img.url; el.alt = img.filename;
-    }
-    el.title = img.filename;
+    const el = makeOutputElement(img);
     const lbIdx = lbIndexFor(origIdx);
     if (lbIdx >= 0) {
       el.title = img.filename + ' — click to enlarge';
@@ -1352,36 +1646,7 @@ function renderResultGallery(entry) {
     const item = document.createElement('div');
     item.className = 'resultItem';
     item.appendChild(el);
-    const saveBtn = document.createElement('button');
-    saveBtn.type = 'button';
-    saveBtn.className = 'resultSaveBtn secondary';
-    saveBtn.textContent = t('saveOutput');
-    saveBtn.title = t('saveOutput');
-    saveBtn.addEventListener('click', async () => {
-      saveBtn.disabled = true;
-      saveBtn.textContent = t('savingOutput');
-      try {
-        const resp = await fetch('/api/outputs/save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            server: entry.server,
-            filename: img.filename,
-            subfolder: img.subfolder || '',
-            type: img.type || 'output',
-          }),
-        });
-        const data = await resp.json().catch(() => null);
-        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
-        saveBtn.textContent = t('savedOutput');
-        if (data.path) saveBtn.title = data.path;
-      } catch (e) {
-        saveBtn.textContent = t('saveOutput');
-        saveBtn.disabled = false;
-        logConsole(t('saveOutputFailed', { msg: e.message }), 'logErr');
-      }
-    });
-    item.appendChild(saveBtn);
+    item.appendChild(makeSaveButton(entry, img));
     gallery.prepend(item);
   });
 }
@@ -1404,6 +1669,10 @@ function clampResultPan() {
 function applyResultZoom() {
   const stage = $('resultLightboxStage');
   const el = $('resultLightboxImg');
+  // zoom 率は meta 行にも出す (generate lightbox と同じ表示)。
+  const metaEl = $('resultLightboxMeta');
+  if (metaEl) metaEl.textContent = resultLightboxMetaBase
+    + (resultZoom !== 1 ? ' · ' + Math.round(resultZoom * 100) + '%' : '');
   if (!stage || !el || el.tagName !== 'IMG') return;
   clampResultPan();
   el.style.transform = resultZoom === 1 ? '' :
@@ -1479,10 +1748,19 @@ function showResultLightbox(idx) {
     image.style.transform = '';
   }
   $('resultLightboxCaption').textContent = img.filename + '  (' + (resultLightboxIdx + 1) + '/' + n + ')';
+  // meta 行: run 名・処理時間・prompt id (issue #44 相当を editor にも適用)。
+  resultLightboxMetaBase = [resultLightboxEntry ? resultLightboxEntry.name : '',
+    resultLightboxEntry ? fmtDuration(resultLightboxEntry.durationMs) : '',
+    (resultLightboxEntry && resultLightboxEntry.promptId) ? 'prompt ' + resultLightboxEntry.promptId : '']
+    .filter(Boolean).join(' · ');
+  applyResultZoom();
   $('resultLbDownload').href = img.url;
   $('resultLbDownload').download = img.filename;
 }
 $('resultLbClose').addEventListener('click', closeResultLightbox);
+// 端クリックでページ移動 (issue #44 相当)。stage のクリック閉じと干渉しないよう伝播を止める。
+$('resultLbEdgePrev').addEventListener('click', (e) => { e.stopPropagation(); showResultLightbox(resultLightboxIdx - 1); });
+$('resultLbEdgeNext').addEventListener('click', (e) => { e.stopPropagation(); showResultLightbox(resultLightboxIdx + 1); });
 $('resultLightbox').addEventListener('click', (e) => {
   if (resultDragMoved) { resultDragMoved = false; return; }
   // 画像でない位置 (stage を含む) のクリックで閉じる (issue #58)。
@@ -1560,8 +1838,9 @@ document.addEventListener('keydown', (e) => {
 $('runHistoryClearBtn').addEventListener('click', () => {
   runHistory.length = 0;
   selectedRunId = null;
+  runHistoryPage = 1;
   closeResultLightbox();
-  $('gallery').innerHTML = '';
+  resetLastOutput();
   const detail = $('runHistorySelected');
   if (detail) { detail.textContent = ''; detail.classList.remove('logErr'); }
   renderRunHistory();
@@ -1625,7 +1904,7 @@ async function runOne(req) {
   selectedRunId = entry.id;
   showTab('results');
   renderRunHistory();
-  $('gallery').innerHTML = '';
+  resetLastOutput();
   const selected = $('runHistorySelected');
   if (selected) { selected.textContent = ''; selected.classList.remove('logErr'); }
   if (!server) {
@@ -3088,6 +3367,8 @@ initDragResizer($('sidebarResizer'), (e) => {
 initDragResizer($('panelResizer'), (e) => {
   const h = Math.max(140, Math.min(Math.round(document.body.clientHeight * .65), document.body.clientHeight - e.clientY - 26));
   document.documentElement.style.setProperty('--panel-h', h + 'px');
+  // パネル高さが変わると Results 内の出力 / 履歴の px 計算も変わるので反映する (issue #46)。
+  applyRunHistoryRatio(runHistoryRatio, false);
 }, 'comfyc-editor-panel-h');
 function restoreLayoutSizes() {
   try {
