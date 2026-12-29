@@ -3480,6 +3480,33 @@ fn app_lightbox_zoom_pan_and_topbar_progress() {
 }
 
 #[test]
+fn app_image_drop_loads_recipe_from_metadata() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    // 画像を topbar / recipe 領域へドロップ → PNG metadata の comfyc-source/1 から recipe ロード
+    for needle in [
+        "async function parsePngTexts(buf)",
+        "async function extractChanpuruFromImageFile(file)",
+        "function extractEmbeddedSourceFromWorkflow(root)",
+        "'comfyc-source/1'",
+        "async function loadRecipeFromDroppedImage(dt)",
+        "await loadChanpuruSource();",
+        "document.querySelector('.topbar')",
+        "$('recipeSidebar')",
+        "zone.addEventListener('drop'",
+        ".topbar.dropRecipeHover, #recipeSidebar.dropRecipeHover",
+        "data-i18n=\"dropImageRecipeHint\"",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "image-drop recipe load must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
 fn app_history_limit_100_and_pagination() {
     let data_dir = unique_data_dir();
     std::fs::create_dir_all(&data_dir).expect("create data dir");

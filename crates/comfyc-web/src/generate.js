@@ -62,6 +62,10 @@ const COMFYC_I18N = {
     sourceGraphOptional: 'Graph name (optional)', sourceProjectDirOptional: 'Project directory (for imports, optional)',
     sourceText: 'Paste or edit .chanpuru', sourcePlaceholder: 'use comfy.nodes as n; …',
     loadChanpuru: 'Load source into Generate', seedMode: 'Seed mode',
+    dropImageRecipeHint: 'Drop an image here (or on the top bar) to load the recipe embedded in its metadata',
+    dropImageRecipeLoaded: 'recipe loaded from image metadata ({name})',
+    dropImageRecipeNone: 'error: no .chanpuru source found in the dropped image metadata',
+    dropImageRecipeFailed: 'error loading recipe from dropped image: {msg}',
     seedModeRandom: 'Random each run', seedModeFixed: 'Fixed', seedModeIncrement: 'Increment each run',
     rollFixedSeed: 'Roll a value and switch this seed to Fixed',
     saveAs: 'Save as', presetNamePlaceholder: '(preset name)', saveToLibrary: 'Save preset',
@@ -170,6 +174,10 @@ const COMFYC_I18N = {
     sourceGraphOptional: 'graph 名 (省略可)', sourceProjectDirOptional: 'Project directory (import 用、任意)',
     sourceText: '.chanpuru を貼り付け・編集', sourcePlaceholder: 'use comfy.nodes as n; …',
     loadChanpuru: 'ソースを Generate に読み込む', seedMode: 'Seed モード',
+    dropImageRecipeHint: '画像をここ (または上部バー) にドロップすると、metadata に埋め込まれた recipe を読み込みます',
+    dropImageRecipeLoaded: '画像の metadata から recipe を読み込みました ({name})',
+    dropImageRecipeNone: 'error: ドロップした画像の metadata に .chanpuru ソースが見つかりません',
+    dropImageRecipeFailed: 'ドロップした画像からの recipe 読み込みに失敗しました: {msg}',
     seedModeRandom: '毎回ランダム', seedModeFixed: '固定', seedModeIncrement: '毎回 increment',
     rollFixedSeed: '値を振り、seed モードを固定にする',
     saveAs: '名前を付けて保存', presetNamePlaceholder: '(プリセット名)', saveToLibrary: 'プリセットを保存',
@@ -3317,6 +3325,152 @@ $('sourceFileInput').addEventListener('change', async (e) => {
     e.target.value = '';
   }
 });
+
+// ---------- 画像を topbar / recipe 領域へドロップして metadata から recipe を読む ----------
+// PNG の tEXt/zTXt/iTXt チャンク (ComfyUI は "workflow"/"prompt" キー) から workflow JSON を取り出し、
+// Rust 側 extract_embedded_source と同じ優先順位で同梱ソース (comfyc-source/1) を抽出する。
+async function inflatePngBytes(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+function pngChunkText(keyword, payload, isCompressed) {
+  return isCompressed ? inflatePngBytes(payload) : Promise.resolve(payload);
+}
+async function parsePngTexts(buf) {
+  const bytes = new Uint8Array(buf);
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length < 8 || !sig.every((b, i) => bytes[i] === b)) return null;
+  const dec = new TextDecoder('utf-8');
+  const texts = {};
+  let off = 8;
+  while (off + 8 <= bytes.length) {
+    const len = (bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3];
+    const type = dec.decode(bytes.slice(off + 4, off + 8));
+    const dataStart = off + 8;
+    const data = bytes.slice(dataStart, dataStart + len);
+    if (type === 'IEND') break;
+    if (type === 'tEXt' || type === 'zTXt' || type === 'iTXt') {
+      const nul = data.indexOf(0);
+      if (nul > 0) {
+        const keyword = dec.decode(data.slice(0, nul));
+        let payload = data.slice(nul + 1);
+        let compressed = false;
+        if (type === 'zTXt') { compressed = payload[0] === 0; payload = payload.slice(1); }
+        if (type === 'iTXt') {
+          compressed = payload[0] === 1;
+          payload = payload.slice(2);
+          const langEnd = payload.indexOf(0);
+          if (langEnd >= 0) {
+            const rest = payload.slice(langEnd + 1);
+            const transEnd = rest.indexOf(0);
+            payload = transEnd >= 0 ? rest.slice(transEnd + 1) : rest;
+          }
+        }
+        texts[keyword] = dec.decode(await pngChunkText(keyword, payload, compressed));
+      }
+    }
+    off = dataStart + len + 4;
+  }
+  return texts;
+}
+// Rust extract_embedded_source (comfyc-emit) と同じ優先順位・条件で {text, graph, filename} を返す。
+function extractEmbeddedSourceFromWorkflow(root) {
+  if (!root || typeof root !== 'object') return null;
+  const isSourceText = (v) => typeof v === 'string' && v.trim();
+  const pick = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    const text = isSourceText(obj.text);
+    if (!text) return null;
+    return {text, graph: obj.graph || null, filename: obj.filename || null};
+  };
+  const extra = pick((((root.extra || {}).comfyc || {}).source));
+  if (extra && ((root.extra.comfyc.source.format || '') === 'comfyc-source/1')) return extra;
+  const nodes = Array.isArray(root.nodes) ? root.nodes : [];
+  const noteText = (node) => {
+    if (!node || (node.type !== 'Note' && node.type !== 'MarkdownNote')) return null;
+    const v = node.widgets_values && node.widgets_values[0];
+    return isSourceText(v) ? v : null;
+  };
+  for (const node of nodes) {
+    const text = noteText(node);
+    if (!text) continue;
+    const meta = node.properties && node.properties.comfyc_source;
+    if (meta && (meta.format || '') === 'comfyc-source/1') {
+      return {text, graph: meta.graph || null, filename: meta.filename || null};
+    }
+  }
+  const chanpuruNotes = nodes.map(noteText).filter((t) => t && t.includes('pub graph'));
+  if (chanpuruNotes.length === 1) return {text: chanpuruNotes[0], graph: null, filename: null};
+  return null;
+}
+async function extractChanpuruFromImageFile(file) {
+  const buf = await file.arrayBuffer();
+  let texts = await parsePngTexts(buf);
+  if (!texts && /\.(json)$/i.test(file.name || '')) {
+    texts = {workflow: new TextDecoder('utf-8').decode(buf)};
+  }
+  if (!texts) return null;
+  for (const key of ['workflow', 'prompt']) {
+    if (!texts[key]) continue;
+    try {
+      const found = extractEmbeddedSourceFromWorkflow(JSON.parse(texts[key]));
+      if (found) return found;
+    } catch (e) { /* 次のキーへ */ }
+  }
+  return null;
+}
+async function fileFromDataTransfer(dt) {
+  if (!dt) return null;
+  if (dt.files && dt.files.length) return dt.files[0];
+  // ページ内画像 (サムネイル等) のドラッグでは File が無く URI が渡るので、同一オリジンなら取得する。
+  let uri = '';
+  try { uri = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').trim(); } catch (e) {}
+  if (!uri) return null;
+  uri = uri.split(/\r?\n/).filter((l) => l && !l.startsWith('#'))[0] || '';
+  if (!uri) return null;
+  try {
+    const url = new URL(uri, location.href);
+    if (url.origin !== location.origin) return null;
+    const resp = await fetch(url.href);
+    if (!resp.ok) return null;
+    const name = decodeURIComponent(url.pathname.split('/').pop() || 'dropped.png');
+    return new File([await resp.blob()], name);
+  } catch (e) { return null; }
+}
+async function loadRecipeFromDroppedImage(dt) {
+  const file = await fileFromDataTransfer(dt);
+  if (!file) { status(t('dropImageRecipeNone')); return; }
+  try {
+    const found = await extractChanpuruFromImageFile(file);
+    if (!found) { status(t('dropImageRecipeNone')); return; }
+    $('chanpuruSource').value = found.text;
+    $('sourceGraphInput').value = found.graph || '';
+    setSidebarFolded(false);
+    await loadChanpuruSource();
+    if (currentSource === found.text) {
+      status(t('dropImageRecipeLoaded', {name: found.filename || found.graph || file.name}));
+    }
+  } catch (e) {
+    status(t('dropImageRecipeFailed', {msg: e.message}));
+  }
+}
+(function initRecipeImageDropZones() {
+  const zones = [document.querySelector('.topbar'), $('recipeSidebar')].filter(Boolean);
+  const clearHover = () => zones.forEach((z) => z.classList.remove('dropRecipeHover'));
+  for (const zone of zones) {
+    zone.addEventListener('dragenter', (e) => { e.preventDefault(); zone.classList.add('dropRecipeHover'); });
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dropRecipeHover'); });
+    zone.addEventListener('dragleave', (e) => {
+      if (!e.relatedTarget || !zone.contains(e.relatedTarget)) zone.classList.remove('dropRecipeHover');
+    });
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearHover();
+      loadRecipeFromDroppedImage(e.dataTransfer);
+    });
+  }
+})();
 
 async function compilePrompt(values, snapshot) {
   const target = compileRunTarget(snapshot);
