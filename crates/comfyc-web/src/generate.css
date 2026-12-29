@@ -242,7 +242,9 @@
   .lbEdgeNext { right: 0; }
   #lightboxStage { flex: 1 1 auto; width: 100%; min-height: 0; max-width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; }
   /* issue #58: zoom は transform (中央基準) + ドラッグ pan。stage はスクロールさせない */
-  #lightboxStage { touch-action: none; }
+  #lightboxStage { touch-action: none; user-select: none; }
+  /* パン用のドラッグを img のネイティブドラッグ (widget へのファイル drop と誤認) にしない (issue #58) */
+  #lightboxImg { -webkit-user-drag: none; user-select: none; }
   #lightboxStage.pannable { overflow: hidden; display: flex; cursor: grab; }
   #lightboxStage.dragging { cursor: grabbing; }
   #lightboxImg { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 6px; cursor: zoom-in; display: block; transform-origin: center center; }

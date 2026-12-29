@@ -3413,6 +3413,10 @@ fn app_lightbox_zoom_pan_and_topbar_progress() {
         "setResultZoom(resultZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY)",
         "$('resultLightboxStage').addEventListener('pointerdown'",
         "$('resultLightboxStage').addEventListener('pointermove'",
+        "$('resultLightboxStage').addEventListener('dragstart', (e) => e.preventDefault());",
+        "image.draggable = false;",
+        "id=\"resultLightboxImg\" alt=\"\" draggable=\"false\"",
+        "-webkit-user-drag: none;",
         "e.target === $('resultLightboxStage')",
         "#resultLightboxStage { flex: 1 1 auto; width: 100%;",
         "transform-origin: center center;",
@@ -3434,6 +3438,11 @@ fn app_lightbox_zoom_pan_and_topbar_progress() {
         "lightboxPanX = cx - factor * (cx - lightboxPanX);",
         "$('lightboxStage').addEventListener('pointerdown'",
         "$('lightboxStage').addEventListener('pointermove'",
+        "$('lightboxStage').addEventListener('dragstart', (e) => e.preventDefault());",
+        "imageEl.draggable = false;",
+        "id=\"lightboxImg\" alt=\"\" draggable=\"false\"",
+        "-webkit-user-drag: none;",
+        "if (lb && !lb.classList.contains('hidden')) return;",
         "e.target === $('lightboxStage')",
     ] {
         assert!(

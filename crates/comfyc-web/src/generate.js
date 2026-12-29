@@ -1315,6 +1315,9 @@ document.addEventListener('paste', async (e) => {
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
+  // 拡大表示中のドラッグ/ドロップは背後の widget へのファイル drop として扱わない (issue #58)
+  const lb = $('lightbox');
+  if (lb && !lb.classList.contains('hidden')) return;
   const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
   if (!file) return;
   if (fileMatchesMediaKind(file, null)) {
@@ -4636,6 +4639,7 @@ function showLightbox(idx) {
   lightboxPanY = 0;
   lightboxDragMoved = false;
   imageEl.style.transform = '';
+  imageEl.draggable = false;
   imageEl.src = img.url;
   imageEl.alt = img.filename;
   imageEl.classList.remove('zoomed');
@@ -4675,6 +4679,7 @@ $('lightbox').addEventListener('wheel', (e) => {
 }, {passive: false});
 // 拡大中はドラッグでパンする (issue #58)。移動量が小さいクリックは従来どおりトグル/閉じる。
 let lightboxDrag = null;
+$('lightboxStage').addEventListener('dragstart', (e) => e.preventDefault());
 $('lightboxStage').addEventListener('pointerdown', (e) => {
   if ($('lightbox').classList.contains('hidden') || lightboxZoom <= 1 || e.button !== 0) return;
   lightboxDrag = {id: e.pointerId, startX: e.clientX, startY: e.clientY, panX: lightboxPanX, panY: lightboxPanY};

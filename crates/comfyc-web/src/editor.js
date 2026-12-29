@@ -1472,6 +1472,7 @@ function showResultLightbox(idx) {
       el.replaceWith(image);
     }
     const image = $('resultLightboxImg');
+    image.draggable = false;
     image.src = img.url;
     image.alt = img.filename;
     image.classList.remove('zoomed');
@@ -1498,6 +1499,7 @@ $('resultLightbox').addEventListener('wheel', (e) => {
   setResultZoom(resultZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
 }, {passive: false});
 let resultDrag = null;
+$('resultLightboxStage').addEventListener('dragstart', (e) => e.preventDefault());
 $('resultLightboxStage').addEventListener('pointerdown', (e) => {
   const el = $('resultLightboxImg');
   if (!el || el.tagName !== 'IMG' || resultZoom <= 1 || e.button !== 0) return;
