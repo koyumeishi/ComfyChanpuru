@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Builder<'a> {
     pub(super) file: &'a File,
     pub(super) schema: &'a SchemaSet,
+    /// 実行時の input values (param 名 → JSON 値)。param 表の既定値を置換する。
+    pub(super) values: &'a ParamValues,
     pub(super) decls: HashMap<String, &'a Decl>,
     /// `use` エイリアス → パス (`math` 判定用)。
     pub(super) aliases: HashMap<String, String>,
@@ -18,13 +20,8 @@ pub(super) struct Builder<'a> {
     pub(super) ctx: Vec<String>,
     pub(super) counters: HashMap<(String, String), usize>,
     pub(super) depth: usize,
-    /// バリアント生成時のトグル上書き (param index → bool 値)。
-    /// 上書き中の param は `if` 条件評価にその値で使われる。
-    pub(super) overrides: HashMap<u32, bool>,
-    /// true のとき `if` 条件の bool param を発見してバリアントを生成する。
-    pub(super) generate_variants: bool,
-    /// 発見したトグル param index (発見順、重複なし)。
-    pub(super) toggle_params: Vec<u32>,
+    /// const context の評価中は true (param 表の既定値を定数として読む)。
+    pub(super) const_param_mode: bool,
     /// ファイルスコープの `const` の評価値 (宣言順)。
     pub(super) consts: Vec<(String, Value)>,
     /// コンパイル時展開の総仕事量 (eval_expr 呼び出し回数)。
@@ -36,7 +33,7 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(file: &'a File, schema: &'a SchemaSet) -> Self {
+    pub(super) fn new(file: &'a File, schema: &'a SchemaSet, values: &'a ParamValues) -> Self {
         let mut decls = HashMap::new();
         let mut aliases = HashMap::new();
         for item in &file.items {
@@ -60,6 +57,7 @@ impl<'a> Builder<'a> {
         let mut builder = Builder {
             file,
             schema,
+            values,
             decls,
             aliases,
             nodes: Vec::new(),
@@ -72,9 +70,7 @@ impl<'a> Builder<'a> {
             ctx: Vec::new(),
             counters: HashMap::new(),
             depth: 0,
-            overrides: HashMap::new(),
-            generate_variants: true,
-            toggle_params: Vec::new(),
+            const_param_mode: false,
             consts: Vec::new(),
             expand_work: 0,
             budget_reported: false,
@@ -132,6 +128,42 @@ impl<'a> Builder<'a> {
         env
     }
 
+    /// 式を const context として評価する (issue #40)。
+    /// この間は param 表の既定値 (= 実行値で置換済み) を定数として読む。
+    pub(super) fn eval_in_const_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.const_param_mode;
+        self.const_param_mode = true;
+        let out = f(self);
+        self.const_param_mode = saved;
+        out
+    }
+
+    /// 実行中値を const context 用の定数へ解決する (param 表の既定値を参照)。
+    pub(super) fn const_of(&self, v: &Value) -> Option<ConstValue> {
+        match v {
+            Value::Const(c) => Some(c.clone()),
+            Value::Param(i) | Value::SeedParam(i) => {
+                self.params.get(*i as usize).and_then(|p| p.default.clone())
+            }
+            Value::ColorParam { index, .. } => self
+                .params
+                .get(*index as usize)
+                .and_then(|p| p.default.clone()),
+            Value::Handles(items) | Value::Tuple(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.const_of(item)?);
+                }
+                Some(ConstValue::List(out))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_const_value(&self, v: Value) -> Value {
+        self.const_of(&v).map(Value::Const).unwrap_or(v)
+    }
+
     pub(super) fn diag(&mut self, code: &str, span: Span, message: String) {
         self.diags.push(Diagnostic::error(code, span, message));
     }
@@ -163,91 +195,7 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// 既定グラフ (宣言既定値で決定的) を低下し、発見した bool トグルについて
-    /// 全組み合わせのバリアントグラフを追加する。
-    pub(super) fn run(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
-        let (mut graph, mut diags) = self.run_inner(decl);
-        if !self.generate_variants || self.toggle_params.is_empty() {
-            return (graph, diags);
-        }
-        if self.toggle_params.len() > MAX_TOGGLE_PARAMS {
-            diags.push(Diagnostic::error(
-                "CCP0314",
-                decl.name_span,
-                format!(
-                    "too many bool parameters used in `if` conditions for recipe toggle variants \
-                     (found {}, max {MAX_TOGGLE_PARAMS})",
-                    self.toggle_params.len()
-                ),
-            ));
-            return (graph, diags);
-        }
-        // トグル param の既定値 (既定値なしは各 `if` で診断済みなので生成しない)。
-        let mut toggles: Vec<u32> = self.toggle_params.clone();
-        toggles.sort_unstable();
-        let mut defaults: Vec<(u32, bool)> = Vec::new();
-        for &idx in &toggles {
-            match graph
-                .params
-                .iter()
-                .find(|p| p.index == idx)
-                .and_then(|p| p.default.as_ref())
-            {
-                Some(ConstValue::Bool(b)) => defaults.push((idx, *b)),
-                _ => return (graph, diags),
-            }
-        }
-        let mut seen: HashSet<String> = diags
-            .iter()
-            .map(|d| format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message))
-            .collect();
-        let n = toggles.len();
-        for mask in 0..(1u32 << n) {
-            let when: Vec<(u32, bool)> = toggles
-                .iter()
-                .enumerate()
-                .map(|(i, &idx)| (idx, ((mask >> i) & 1) == 1))
-                .collect();
-            if when == defaults {
-                continue;
-            }
-            let mut builder = Builder::new(self.file, self.schema);
-            builder.generate_variants = false;
-            builder.overrides = when.iter().copied().collect();
-            let (variant_graph, variant_diags) = builder.run_inner(decl);
-            for d in variant_diags {
-                let key = format!("{}:{}:{}:{}", d.code, d.span.start, d.span.end, d.message);
-                if seen.insert(key) {
-                    diags.push(d);
-                }
-            }
-            graph.variants.push(GraphVariant {
-                when,
-                graph: Box::new(variant_graph),
-            });
-        }
-        // 既定グラフで到達不能でもバリアントに現れるノードは生きているため、
-        // CCP0402 警告を取り下げる (「到達不能」という誤解を防ぐ)。
-        if !graph.variants.is_empty() {
-            let mut variant_ids: HashSet<&str> = HashSet::new();
-            for v in &graph.variants {
-                for node in &v.graph.nodes {
-                    variant_ids.insert(node.id.as_str());
-                }
-            }
-            diags.retain(|d| {
-                if d.code != "CCP0402" {
-                    return true;
-                }
-                // メッセージ `node `{id}` is not reachable ...` から id を拾う。
-                let id = d.message.split('`').nth(1).unwrap_or_default();
-                !variant_ids.contains(id)
-            });
-        }
-        (graph, diags)
-    }
-
-    fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
+    pub(super) fn run_inner(&mut self, decl: &Decl) -> (Graph, Vec<Diagnostic>) {
         self.graph_name = decl.name.clone();
         let mut env = self.const_env();
         for (i, p) in decl.params.iter().enumerate() {
@@ -260,13 +208,41 @@ impl<'a> Builder<'a> {
                 }
                 None => Value::Unit,
             };
-            let default_const = match &default_value {
+            let mut default_const = match &default_value {
                 Value::Const(v) => Some(v.clone()),
                 Value::Seed(SeedKind::Fixed(n)) => Some(ConstValue::Int(*n)),
                 Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
                 _ => None,
             };
             let (declared_min, declared_max, max_exclusive) = param_declared_range(&p.ty);
+            // issue #40: 実行値で param 表の既定値を置き換える (Value::Param の
+            // identity は保つため color / autogrow / seed の配管がそのまま動く)。
+            if let Some(raw) = self.values.get(&p.name) {
+                match const_value_from_json(raw) {
+                    Some(cv) => match validate_param_value(
+                        &p.ty,
+                        &cv,
+                        declared_min.as_ref(),
+                        declared_max.as_ref(),
+                        max_exclusive,
+                    ) {
+                        Ok(()) => default_const = Some(cv),
+                        Err(msg) => self.diag(
+                            "CCP0302",
+                            p.name_span,
+                            format!("invalid value for parameter `{}`: {msg}", p.name),
+                        ),
+                    },
+                    None => self.diag(
+                        "CCP0302",
+                        p.name_span,
+                        format!(
+                            "invalid value for parameter `{}`: expected bool, number, string or list",
+                            p.name
+                        ),
+                    ),
+                }
+            }
             let widget_kind = ui_widget_kind(&p.attrs);
             let is_color = matches!(&p.ty.kind, TypeKind::Name(n) if n == "color");
             self.params.push(Param {
@@ -292,14 +268,21 @@ impl<'a> Builder<'a> {
                         index,
                         format: None,
                     }
-                } else if let Some(&override_value) = self.overrides.get(&index) {
-                    // バリアント低下中: トグル param は上書き値の定数として束縛する
-                    // (`if` 条件もこの値で決まる)。
-                    Value::Const(ConstValue::Bool(override_value))
                 } else {
                     Value::Param(index)
                 },
             );
+        }
+
+        let declared_names: HashSet<&str> = decl.params.iter().map(|p| p.name.as_str()).collect();
+        for name in self.values.keys() {
+            if !declared_names.contains(name.as_str()) {
+                self.diag(
+                    "CCP0302",
+                    decl.name_span,
+                    format!("unknown parameter `{name}` in input values"),
+                );
+            }
         }
 
         // 本体を実行し、末尾式の値を捕捉する (自動シンク判定用)。
@@ -328,7 +311,6 @@ impl<'a> Builder<'a> {
             nodes: std::mem::take(&mut self.nodes),
             params: std::mem::take(&mut self.params),
             outputs: outputs_dedup,
-            variants: Vec::new(),
             return_outputs: std::mem::take(&mut self.return_outputs),
         };
         let graph = cse(&graph, &self.no_cse);

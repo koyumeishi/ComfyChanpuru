@@ -30,8 +30,8 @@ pub graph classical_upscale() -> Image {
 
 - **workflow をコードとして管理** — `.chanpuru` のテキストで管理して差分を小さくし、実行前に配線ミスや型エラーを検出できます。
 - **コピペを再利用ロジックで削減** — `fn` ヘルパ、コンパイル時 `for` / `if`、複数ファイルの共有ライブラリが使えます。
-- **ブラウザで編集して実行** — `comfyc-web` エディタでリアルタイム診断・補完・コンパイルから ComfyUI 実行まで行えます。`/generate` では recipe からパラメータフォームを生成できます。
-- **再利用できるフォームから生成** — `pub graph` の引数を recipe として公開すると、スライダー、画像アップロード、batch / sweep、履歴ギャラリーが使えます。
+- **ブラウザで編集して実行** — `comfyc-web` エディタでリアルタイム診断・補完・コンパイルから ComfyUI 実行まで行えます。`/generate` では `.chanpuru` の descriptor からパラメータフォームを生成します (実行ごとに再 compile)。
+- **再利用できるフォームから生成** — `pub graph` の引数を公開すると、スライダー、画像アップロード、preset、batch / sweep、履歴ギャラリーが使えます。
 - **自動化・エディタ連携** — `comfyc` CLI で check / compile / run / fmt をスクリプトや CI から実行でき、`comfyc-lsp` でエディタ連携できます。
 
 ## ローカルで試す

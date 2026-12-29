@@ -1,4 +1,4 @@
-//! descriptor 投影と recipe 参照の解決。
+//! descriptor 投影と recipe 参照の解決 (issue #40: recipe.json / library: 廃止)。
 
 use super::*;
 
@@ -6,51 +6,43 @@ use super::*;
 // descriptor 投影
 // ---------------------------------------------------------------------------
 
-pub(super) fn sink_of(recipe: &Value, node_id: &str) -> (&'static str, bool) {
-    let class = recipe
-        .pointer(&format!(
-            "/graph/{}/class_type",
-            json_pointer_escape(node_id)
-        ))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if class.starts_with("Preview") {
-        ("preview", false)
-    } else if class.contains("Save") {
-        ("save", true)
-    } else {
-        ("other", false)
-    }
-}
-
-pub(super) fn json_pointer_escape(s: &str) -> String {
-    s.replace('~', "~0").replace('/', "~1")
-}
-
-pub(super) fn project_outputs(recipe: &Value) -> Vec<Value> {
+pub(super) fn project_outputs(descriptor: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    let collect = |entry: &Value| {
-        let node = entry
-            .get("node")
-            .and_then(Value::as_str)
-            .or_else(|| entry.get("json_id").and_then(Value::as_str))
-            .unwrap_or("")
-            .to_owned();
-        let (sink, persistent) = sink_of(recipe, &node);
-        json!({
-            "node": node,
-            "kind": entry.get("kind").cloned().unwrap_or(json!("image")),
-            "sink": sink,
-            "persistent": persistent,
-        })
-    };
-    if let Some(arr) = recipe.get("outputs").and_then(Value::as_array) {
-        out.extend(arr.iter().map(&collect));
+    if let Some(arr) = descriptor.get("outputs").and_then(Value::as_array) {
+        for entry in arr {
+            let node = entry
+                .get("node")
+                .and_then(Value::as_str)
+                .or_else(|| entry.get("json_id").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_owned();
+            let (sink, persistent) = if let Some(sink) = entry.get("sink").and_then(Value::as_str) {
+                (
+                    sink.to_owned(),
+                    entry
+                        .get("persistent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                )
+            } else if node.contains("Preview") {
+                ("preview".to_owned(), false)
+            } else if node.contains("Save") {
+                ("save".to_owned(), true)
+            } else {
+                ("other".to_owned(), false)
+            };
+            out.push(json!({
+                "node": node,
+                "kind": entry.get("kind").cloned().unwrap_or(json!("image")),
+                "sink": sink,
+                "persistent": persistent,
+            }));
+        }
     }
     out
 }
 
-pub(super) fn project_params(recipe: &Value, params: &[Value]) -> Vec<Value> {
+pub(super) fn project_params(params: &[Value]) -> Vec<Value> {
     params
         .iter()
         .map(|p| {
@@ -61,9 +53,10 @@ pub(super) fn project_params(recipe: &Value, params: &[Value]) -> Vec<Value> {
                 "kind": flat("kind"),
                 "widget": flat("widget"),
                 "default": p.get("default").cloned().unwrap_or(Value::Null),
-                "required": p.get("default").is_none(),
+                "required": p.get("default").is_none() && p.get("control").is_none(),
             });
             for key in [
+                "control",
                 "media",
                 "on",
                 "off",
@@ -76,18 +69,8 @@ pub(super) fn project_params(recipe: &Value, params: &[Value]) -> Vec<Value> {
                 "element_widget",
                 "element_kind",
             ] {
-                if let Some(v) = ty.get(key) {
+                if let Some(v) = ty.get(key).or_else(|| p.get(key)) {
                     obj[key] = v.clone();
-                }
-            }
-            // 注釈なし DynamicEnum → LoadImage のような既存 recipe でも、
-            // 外部クライアントがファイル param と分かるよう media を補う。
-            if obj.get("media").is_none() {
-                if let Some(media) = media_of_usage(recipe, p) {
-                    obj["media"] = json!(media);
-                    if obj.get("widget").and_then(Value::as_str) == Some("select") {
-                        obj["widget"] = json!("file");
-                    }
                 }
             }
             obj
@@ -161,59 +144,34 @@ pub(super) fn input_schema_for(params: &[Value]) -> Value {
     })
 }
 
-pub(super) fn make_descriptor(recipe_ref: &str, name: &str, recipe: &Value) -> Value {
-    let params_arr: Vec<Value> = recipe
+pub(super) fn make_descriptor(recipe_ref: &str, name: &str, src: &Value) -> Value {
+    let params_arr: Vec<Value> = src
         .get("params")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let params = project_params(recipe, &params_arr);
-    let mut variants: Vec<Value> = Vec::new();
-    if let Some(arr) = recipe.get("variants").and_then(Value::as_array) {
-        for v in arr {
-            variants.push(json!({
-                "when": v.get("when").cloned().unwrap_or(json!({})),
-                "outputs": output_projection_of(recipe, v),
-            }));
-        }
-    }
+    let params = project_params(&params_arr);
     json!({
         "ref": recipe_ref,
         "name": name,
-        "description": recipe.pointer("/meta/description").and_then(Value::as_str).unwrap_or(""),
+        "description": src.pointer("/meta/description").and_then(Value::as_str).unwrap_or(""),
         "params": params,
-        "outputs": project_outputs(recipe),
-        "variants": variants,
+        "outputs": project_outputs(src),
         "inputSchema": input_schema_for(&params),
         "meta": {
-            "source_sha256": recipe.pointer("/meta/source_sha256").cloned().unwrap_or(Value::Null),
-            "schema_fingerprint": recipe.pointer("/meta/schema_fingerprint").cloned().unwrap_or(Value::Null),
+            "source_sha256": src.pointer("/meta/source_sha256").cloned().unwrap_or(Value::Null),
+            "schema_fingerprint": src.get("schema_fingerprint").cloned().unwrap_or(Value::Null),
         },
     })
 }
 
-pub(super) fn output_projection_of(recipe: &Value, variant: &Value) -> Vec<Value> {
-    // バリアント側の outputs を、トップレベル recipe の graph でシンク判定する。
-    let mut tmp = recipe.clone();
-    if let Some(graph) = variant.get("graph") {
-        tmp["graph"] = graph.clone();
-    }
-    if let Some(outputs) = variant.get("outputs") {
-        tmp["outputs"] = outputs.clone();
-        return project_outputs(&tmp);
-    }
-    project_outputs(recipe)
-}
-
-pub(super) fn descriptor_etag(recipe_ref: &str, recipe: &Value) -> String {
+pub(super) fn descriptor_etag(recipe_ref: &str, src: &Value) -> String {
     let material = format!(
         "{recipe_ref}:{}:{}",
-        recipe
-            .pointer("/meta/source_sha256")
+        src.pointer("/meta/source_sha256")
             .and_then(Value::as_str)
             .unwrap_or(""),
-        recipe
-            .pointer("/meta/schema_fingerprint")
+        src.get("schema_fingerprint")
             .and_then(Value::as_str)
             .unwrap_or("")
     );
@@ -221,7 +179,7 @@ pub(super) fn descriptor_etag(recipe_ref: &str, recipe: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// recipe 解決
+// recipe 解決 (tree: のみ)
 // ---------------------------------------------------------------------------
 
 pub(super) fn resolve_tree_recipe(
@@ -244,19 +202,8 @@ pub(super) fn resolve_tree_recipe(
         ));
     };
     let lib_paths = recipe_lib_paths(state);
-    compile_recipe_entry(&recipe_dir, &stem, &schema, &lib_paths)
+    compile_recipe_entry_descriptor(&recipe_dir, &stem, &schema, &lib_paths)
         .map_err(|e| problem_tuple(400, "bad_request", e))
-}
-
-pub(super) fn resolve_library_recipe(
-    state: &State,
-    id: &str,
-) -> Result<(String, Value), ProblemTuple> {
-    let store = state.store.lock().unwrap();
-    match store.recipes.iter().find(|b| b.id == id) {
-        Some(b) => Ok((b.name.clone(), b.recipe.clone())),
-        None => Err(problem_tuple(404, "not_found", "recipe not found")),
-    }
 }
 
 pub(super) fn resolve_ref(
@@ -265,13 +212,11 @@ pub(super) fn resolve_ref(
 ) -> Result<(String, Value), ProblemTuple> {
     if let Some(id) = recipe_ref.strip_prefix("tree:") {
         resolve_tree_recipe(state, id)
-    } else if let Some(id) = recipe_ref.strip_prefix("library:") {
-        resolve_library_recipe(state, id)
     } else {
         Err(problem_tuple(
             422,
             "validation_failed",
-            "recipeRef must start with `tree:` or `library:`",
+            "recipeRef must start with `tree:`",
         ))
     }
 }

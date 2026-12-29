@@ -416,7 +416,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `let` 束縛が bool トグル param へのエイリアスかどうかを追跡する。
+    /// `let` 束縛が bool param へのエイリアスかどうかを追跡する。
     /// エイリアスは param そのものの写し (`let on = flag`) のみ。複合式の
     /// 束縛は実行時 bool 演算として別途診断される (lowering と同じ制限)。
     pub(super) fn track_toggle_alias(&mut self, name: &str, value: &Expr, typed: &Typed) {
@@ -469,7 +469,7 @@ impl<'a> Checker<'a> {
         self.color_params.remove(name);
     }
 
-    /// `if` 条件が bool トグル param の論理式かどうかを判定する。
+    /// `if` 条件が bool param の論理式かどうかを判定する。
     /// 戻り値は (論理式か, 既定値の無い param 名一覧)。
     pub(super) fn toggle_formula(
         &self,

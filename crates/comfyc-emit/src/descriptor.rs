@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// `pub graph <name>` 宣言の直前にある連続コメント行 (`//` / `///`) を
-/// ドキュメントとして集める (recipe の `meta.description` 用、03 §4)。
+/// ドキュメントとして集める (descriptor の `meta.description` 用、03 §4)。
 ///
 /// 宣言までの間にある属性行 (`@...`) は読み飛ばす。空行やコード行で
 /// 連続が途切れたらそこで打ち切る (宣言と無関係なコメントを拾わない)。
@@ -48,120 +48,60 @@ pub fn graph_doc_comment(text: &str, graph: &str) -> String {
     collected.join("\n").trim().to_owned()
 }
 
-/// グラフを recipe.json (アプリ用: グラフ + param スキーマ) に変換する (03 §4)。
+/// descriptor (旧 recipe.json の後継: graph を含まない form 定義) を生成する (設計書 13 §5)。
 ///
-/// - `graph` は prompt.json と同内容 (param は宣言既定値で埋める)
-/// - 各 param の使用箇所 (widget 入力) を `json_path` / `json_paths` に記録し、
-///   アプリは JSON をパッチするだけで値を差し替えられる (再コンパイル不要)
-/// - seed 型 param は `control: "randomize"` を付け、生成時の採番をアプリ側に委ねる
-pub fn to_recipe_json(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
-    to_recipe_json_with_source(graph, schema, name, None)
+/// `params` + `outputs` + `meta` のみ。`json_path` / `variants` / `graph` /
+/// `source` は持たない。実行は常に `.chanpuru` を values で再 compile するため、
+/// グラフやパッチ先は不要である。
+pub fn to_descriptor(graph: &Graph, schema: &SchemaSet, name: &str) -> Result<Value, EmitError> {
+    to_descriptor_with_source(graph, schema, name, None)
 }
 
-/// [`to_recipe_json`] + コンパイル前ソースの同梱 (03 §4)。
-///
-/// ソースは `graph` (API 形式 prompt) には入れず、`source` フィールドと
-/// `meta` の要約 (format / filename / sha256) に入れる。実行経路
-/// (`apply_params` の graph パッチ) は `source` を無視するため影響しない。
-pub fn to_recipe_json_with_source(
+/// [`to_descriptor`] + 同梱ソースのメタ要約 (`meta.source_filename` 等)。
+/// コンパイル前ソース本文は descriptor へは同梱しない。
+pub fn to_descriptor_with_source(
     graph: &Graph,
     schema: &SchemaSet,
     name: &str,
     source: Option<SourceEmbed<'_>>,
 ) -> Result<Value, EmitError> {
-    let prompt = to_prompt_json_with_schema(graph, Some(schema))?;
-
-    // bool トグル param (バリアントの `when` に現れるもの) は params へ印を付ける。
-    let toggle_indices: std::collections::HashSet<u32> = graph
-        .variants
-        .iter()
-        .flat_map(|v| v.when.iter().map(|(index, _)| *index))
-        .collect();
-    let params = recipe_params(graph, schema, &toggle_indices);
-    let outputs = recipe_outputs(graph, schema);
-
+    let params = descriptor_params(graph, schema);
+    let outputs = descriptor_outputs(graph, schema);
     let fingerprint = schema.fingerprint();
-    // 宣言直前コメントを説明文にする (同梱しない場合は空)。
     let description = source
         .as_ref()
         .filter(|s| s.is_active())
         .map(|s| graph_doc_comment(s.text, name))
         .unwrap_or_default();
-    let embed_json = source
-        .filter(|s| s.is_active())
-        .map(|s| s.to_json(&fingerprint));
     let mut meta = json!({ "name": name, "description": description });
-    if let Some(embed) = &embed_json {
-        meta["source_format"] = json!(SOURCE_FORMAT);
-        meta["source_filename"] = embed["filename"].clone();
-        meta["source_sha256"] = embed["source_sha256"].clone();
+    if let Some(s) = source.filter(|s| s.is_active()) {
+        meta["source_filename"] = json!(source_basename(s.filename));
+        meta["source_sha256"] = json!(source_sha256(s.text));
     }
-
-    let mut recipe = json!({
+    Ok(json!({
         "comfyc_version": COMFYC_VERSION,
         "schema_fingerprint": fingerprint,
-        "graph": prompt,
+        "meta": meta,
         "params": params,
         "outputs": outputs,
-        "meta": meta,
-    });
-    // bool トグル (`if` 条件) のバリアント。同梱があるときだけ `variants` を出す:
-    // 各要素は {when: {param名: bool, ...}, graph, params, outputs} で、
-    // `when` はそのバリアントが選ばれるトグル値の全組み合わせ。
-    // 既定グラフ (トップレベル) は宣言既定値の組み合わせに対応する。
-    if !graph.variants.is_empty() {
-        let mut variant_values: Vec<Value> = Vec::new();
-        for variant in &graph.variants {
-            let variant_prompt = to_prompt_json_with_schema(&variant.graph, Some(schema))?;
-            let mut when = serde_json::Map::new();
-            for (index, value) in &variant.when {
-                if let Some(param) = graph.params.iter().find(|p| p.index == *index) {
-                    when.insert(param.name.clone(), json!(value));
-                }
-            }
-            variant_values.push(json!({
-                "when": when,
-                "graph": variant_prompt,
-                "params": recipe_params(&variant.graph, schema, &toggle_indices),
-                "outputs": recipe_outputs(&variant.graph, schema),
-            }));
-        }
-        recipe["variants"] = json!(variant_values);
-    }
-    if let Some(embed) = embed_json {
-        recipe["source"] = embed;
-    }
-    Ok(recipe)
+    }))
 }
 
-/// recipe の `params` 配列を1グラフ分作る。
+/// descriptor の `params` 配列を1グラフ分作る (設計書 13 §5)。
 ///
-/// param 使用箇所 (index → [[node_id, "inputs", input_name], ...]) を集め、
-/// `json_path` は prompt ルートからの完全パスとして記録する (patch が単純になる)。
 /// 使用先 widget の仕様は全件集める (範囲は交差させ、tooltip 等は先頭のものを採用)。
-/// widget 判定 (media 等) のためにクラス名も一緒に保持する。
-/// `toggle_indices` に含まれる param には `"toggle": true` を付ける
-/// (`if` 条件の bool param = 生成アプリでグラフ自体を切り替えるトグル)。
-fn recipe_params(
-    graph: &Graph,
-    schema: &SchemaSet,
-    toggle_indices: &std::collections::HashSet<u32>,
-) -> Vec<Value> {
-    let mut usages: HashMap<u32, Vec<Value>> = HashMap::new();
+/// `json_path` / `json_paths` / `toggle` は持たない: 実行は常に値つき再 compile のため。
+fn descriptor_params(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
     let mut usage_records: HashMap<u32, Vec<(String, String)>> = HashMap::new();
     let mut param_specs: HashMap<u32, Vec<(&str, InputSpec)>> = HashMap::new();
     for node in &graph.nodes {
         for (input_name, value) in &node.inputs {
             if let InputValue::Param { index, .. } = value {
-                usages
-                    .entry(*index)
-                    .or_default()
-                    .push(json!([node.id, "inputs", input_name]));
                 usage_records
                     .entry(*index)
                     .or_default()
                     .push((node.id.clone(), input_name.clone()));
-                if let Some(spec) = recipe_spec_for(schema, &node.class, input_name) {
+                if let Some(spec) = descriptor_spec_for(schema, &node.class, input_name) {
                     param_specs
                         .entry(*index)
                         .or_default()
@@ -175,21 +115,14 @@ fn recipe_params(
         .params
         .iter()
         .map(|p| {
-            let paths = usages.get(&p.index).cloned().unwrap_or_default();
-            let first_path = paths.first().cloned().unwrap_or_else(|| json!([]));
             let mut entry = json!({
                 "index": p.index,
                 "name": p.name,
-                "json_path": first_path,
-                "json_paths": paths,
                 "type": param_type_descriptor(p, param_specs.get(&p.index).map(Vec::as_slice).unwrap_or(&[])),
                 "default": p.default.as_ref().map(graph_const_plain).unwrap_or(Value::Null),
             });
             if p.ty.eq_ignore_ascii_case("seed") && p.default.is_none() {
                 entry["control"] = json!("randomize");
-            }
-            if toggle_indices.contains(&p.index) {
-                entry["toggle"] = json!(true);
             }
             if let Some(variant) = param_variant_condition(
                 graph,
@@ -206,9 +139,9 @@ fn recipe_params(
         .collect()
 }
 
-/// recipe 用に入力仕様を解決する。ドット名 (`size_mode.width`、
+/// descriptor 用に入力仕様を解決する。ドット名 (`size_mode.width`、
 /// `loras.0.strength`) は DYNAMICCOMBO/DYNAMICGROUP のサブ仕様を返す。
-fn recipe_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
+fn descriptor_spec_for(schema: &SchemaSet, class: &str, input_name: &str) -> Option<InputSpec> {
     let ns = schema.get(class)?;
     let direct = |name: &str| {
         ns.inputs_required
@@ -303,8 +236,8 @@ fn param_variant_condition(
     cond.map(|(param, values)| json!({"param": param, "values": values}))
 }
 
-/// recipe の `outputs` 配列を1グラフ分作る。
-fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
+/// descriptor の `outputs` 配列を1グラフ分作る。
+fn descriptor_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
     graph
         .outputs
         .iter()
@@ -316,12 +249,23 @@ fn recipe_outputs(graph: &Graph, schema: &SchemaSet) -> Vec<Value> {
             // 生の出力型 (例: "IMAGE" / "VIDEO" / "INT") も残し、kind の対応表に
             // 無い型でも消費側が判別できるようにする。
             let ty = ns.and_then(|s| s.outputs.first().cloned());
-            json!({ "node": id, "kind": kind, "type": ty, "json_id": id })
+            let class = graph.node(id).map(|n| n.class.as_str()).unwrap_or("");
+            let (sink, persistent) = if class.starts_with("Preview") {
+                ("preview", false)
+            } else if class.contains("Save") {
+                ("save", true)
+            } else {
+                ("other", false)
+            };
+            json!({
+                "node": id, "kind": kind, "type": ty, "json_id": id,
+                "sink": sink, "persistent": persistent,
+            })
         })
         .collect()
 }
 
-/// param の型記述子 (recipe の `type`)。
+/// param の型記述子 (descriptor の `type`)。
 ///
 /// enum widget へ刺さる場合は enum 記述子になる (宣言型によらない)。
 /// 数値型には使用先 widget の範囲と宣言型の絞り込みを交差させた
@@ -561,7 +505,7 @@ fn apply_explicit_widget(
         // ユーザー定義ウィジェット (10-custom-widgets.md §3/§7):
         // kind・範囲・on/off・format 等は宣言型からの写像のまま残し、
         // plugin/options だけを足す。値は宣言型のままなので prompt への
-        // 符号化 (apply_params) は従来通り kind で行われる。
+        // 符号化 (values 正規化) は従来通り kind で行われる。
         "custom" => {
             desc["widget"] = json!("custom");
             remove_media(desc);

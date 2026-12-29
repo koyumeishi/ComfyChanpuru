@@ -4,9 +4,10 @@
 > `@ui(custom, plugin = "...", ...)` + generate の JS plugin registry + sidecar 配信。
 > あわせて宣言的な新コントロール `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` を追加した。
 > plugin は利用者が plugin directory へ自分の意志でインストールしたものだけを
-> 実行する前提に固定し、recipe.json への埋め込みは却下した (§5)。
+> 実行する前提に固定し、配布成果物への埋め込みは却下した (§5。issue #40 で recipe.json は
+> 廃止し、descriptor には plugin id / options だけが載る)。
 > 前提資料: [`08-generate-widgets.md`](08-generate-widgets.md) (descriptor 仕様・
-> workflow 互換性)、[`03-json-format.md`](03-json-format.md) §4 (recipe)、
+> workflow 互換性)、[`03-json-format.md`](03-json-format.md) §4 (descriptor)、
 > 規範: [`reference/language.md`](../../reference/language.md) §7.4。
 
 ---
@@ -43,7 +44,7 @@ ComfyUI のカスタム UI は、`/extensions/<node pack>/` 配下の JS が
 
 - **実行基盤の依存**: ComfyUI フロントエンド (LiteGraph canvas・
   ノードオブジェクトのライフサイクル・`api` モジュール) が前提であり、
-  本プロジェクトの generate ページは「recipe の param 一覧を描くフォーム」
+  本プロジェクトの generate ページは「descriptor の param 一覧を描くフォーム」
   であってグラフキャンバスを持たない。流用するにはフロントエンド全体を
   埋め込むか、同等の互換層を自作する必要があり、ComfyUI のバージョン
   追随コストも発生する。
@@ -98,7 +99,7 @@ ComfycWidgets.register("xy-curve", function mount(el, ctx) {
   // el: plugin 専用のコンテナ要素 (param カード内に作られる)
   // ctx.value: 現在の値 (下記「値のドメイン」参照。読み取り専用として扱う)
   // ctx.options: @ui(custom, ...) の追加引数から合成された JSON オブジェクト
-  // ctx.descriptor: recipe の型記述子 (kind / min / max / options 等。読み取り専用)
+  // ctx.descriptor: param の型記述子 (kind / min / max / options 等。読み取り専用)
   // ctx.name: パラメータ名
   // ctx.onChange(v): 値が変わったときに呼ぶ。ホストが検証して取り込む (§3.2)
   // 戻り値: { setValue(v), destroy() } (任意だが setValue を推奨)
@@ -117,8 +118,8 @@ ComfycWidgets.register("xy-curve", function mount(el, ctx) {
 
 ### 3.1 値のドメイン = 宣言型の値
 
-plugin が扱う値は、**宣言した型の recipe レベルの値そのもの**であり、
-prompt/workflow レベルの符号化はホストと `apply_params` が従来通り行う:
+plugin が扱う値は、**宣言した型の値そのもの**であり、
+prompt/workflow レベルの符号化はホストと compile/emit 経路が従来通り行う:
 
 | 宣言型 | plugin が受け渡す値 | ホスト側の符号化 (従来通り) |
 |---|---|---|
@@ -182,7 +183,7 @@ v1 の配布単位は **sidecar JS ファイル**である:
   plugin API の上に実装する形 (値変換アダプタを plugin 側に持つ)。
   object_info の socketless widget (CURVE 等) への対応と一緒に検討する。
 
-なお **recipe.json への plugin 埋め込みは却下**である (2026-12-14 決定)。
+なお **配布成果物への plugin 埋め込みは却下**である (2026-12-14 決定。その後 issue #40 で recipe.json 自体を廃止)。
 plugin は利用者が plugin directory へインストールしたものだけを実行対象とする (§5)。
 
 ## 5. 信頼とセキュリティ
@@ -197,7 +198,7 @@ plugin は **generate ページのオリジンで、そのまま実行される*
   sidecar ファイルだけ**である (`widgets/<id>.js`。recipe-dir は
   `--recipe-dir` / `$COMFYC_RECIPE_DIR` で明示された範囲)。
   「置いた人のコード」であり、`.chanpuru` 群と同じ信頼水準として扱う。
-- **recipe.json への埋め込みは却下**する。recipe は配布・共有される成果物
+- **配布成果物への埋め込みは却下**する。`.chanpuru` recipe は配布・共有される成果物
   (値のデータ) であり、開いただけで任意 JS が実行される経路を作らない。
   plugin を必要とする recipe は、plugin 本体を利用者側のインストールに委ね、
   無い場合はフォールバック入力で動作する (§3.3) のみが互換形になる。
@@ -249,16 +250,16 @@ pub graph g(
 
 custom widget を導入しても次は変わらない:
 
-1. **prompt.json**: param は既定値で埋められ、実行時の差し替えは
-   既存の `json_paths` パッチ (`apply_params`) だけである。
+1. **prompt.json**: param は現在値で埋められ、実行時は入力値を param 表へ置換して
+   再 compile + emit する (JSON patch は無い、issue #40)。
    plugin の値は宣言型の値として入り、符号化変換は従来通り (§3.1)。
 2. **workflow.json**: `widgets_values` の要素数・順序は schema の
    `input_order` 由来であり、generate 専用の表示形式はエントリを
    増減させない (08 §4)。custom も「1 param = 1 widget 入力」の表示形式に過ぎない。
-3. **recipe.json**: 追加されるのは descriptor の
+3. **descriptor**: 追加されるのは
    `widget: "custom"` / `plugin` / `options` の3フィールドと
    新種別 (`textarea` / `radio` / `tags`) の `widget` 値だけである。
-   `kind`・既定値・`json_paths` は従来通り。
+   `kind`・既定値は従来通りで、`json_path` 系は持たない。
 4. **plugin が無い環境**: フォールバック入力 (§3.3) で
    既定値のまま生成できる。recipe を配布する側は、
    plugin を同梱できない事情がある場合でも互換性を失わない。
@@ -283,7 +284,7 @@ custom widget を導入しても次は変わらない:
 - Editor での plugin 定義の補完・hover (現状は generate 画面のみが描画する)
 - ホスト API bridge の追加メソッド (アップロード、ノード詳細など。§10 の未提供分)
 
-なお recipe.json への plugin 埋め込みは却下済み (§4/§5) で、候補には含めない。
+なお 配布成果物への plugin 埋め込みは却下済み (§4/§5) で、候補には含めない。
 
 ## 10. ホスト API bridge (`ctx.api`) 詳細
 

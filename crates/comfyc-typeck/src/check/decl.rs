@@ -18,6 +18,8 @@ impl<'a> Checker<'a> {
         self.current_decl = d.name.clone();
         self.current_kind = d.kind;
         self.output_count = 0;
+        self.param_defaults.clear();
+        self.const_param_mode = false;
         self.bool_toggle_defaults.clear();
         self.bool_toggle_missing.clear();
         self.toggle_aliases.clear();
@@ -70,7 +72,7 @@ impl<'a> Checker<'a> {
                 );
                 self.validate_ui_default(p, &ty, &typed);
             }
-            // bool param は `if` トグル判定用に記録する (graph のみ)。
+            // bool param は `if` 条件の const context 判定用に記録する (graph のみ)。
             if d.kind == DeclKind::Graph && matches!(ty.unraw(), Ty::Bool) {
                 match &default_konst {
                     Some(ConstValue::Bool(b)) => {
@@ -84,6 +86,17 @@ impl<'a> Checker<'a> {
             // color param は出力形式の競合検査用に記録する (graph のみ)。
             if d.kind == DeclKind::Graph && matches!(ty.unraw(), Ty::Color) {
                 self.color_params.insert(p.name.clone());
+            }
+            // issue #40: compile-per-run では全型の graph param が const context
+            // (if / for / 定数演算 / f-string / .len) で既定値として評価できる。
+            // 既定値は const context でのみ参照し、実行時コンテキストでは
+            // `konst: None` のままにして math ノード低下等を壊さない。
+            if d.kind == DeclKind::Graph {
+                if let Some(k) = &default_konst {
+                    self.param_defaults.insert(p.name.clone(), k.clone());
+                } else {
+                    self.param_defaults.remove(&p.name);
+                }
             }
             env.bind_current(
                 &p.name,

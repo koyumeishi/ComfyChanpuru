@@ -323,7 +323,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
     );
     // Build & Open in Generate / Run は常に最新ソースを自動コンパイルしてから
     // 送る/実行する (編集済みの古い recipe を送らない)。
-    for needle in ["await compile(false)", "sendToGenerate"] {
+    for needle in [
+        "await compile(false)",
+        "sendToGenerate",
+        "const { ok, data: handoff } = await postJson('/api/generate/handoff'",
+    ] {
         assert!(
             editor.contains(needle),
             "editor must auto-compile before run/send ({needle}): {editor}"
@@ -448,6 +452,9 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "Debug Run",
         "Backend Connected",
         "Backend Unavailable",
+        "data-art=\"recipe\"",
+        "data-out=\"recipe\"",
+        "recipe.json",
     ] {
         assert!(
             !editor.contains(absent),
@@ -455,7 +462,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         );
     }
 
-    // `/generate` は recipe 生成ページ (file / paste / library / 履歴ギャラリー)
+    // `/generate` は .chanpuru recipe + preset + 履歴ギャラリー
     let generate = app.get("/generate");
     assert_eq!(
         status_code(&generate),
@@ -463,19 +470,30 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "generate response: {generate}"
     );
     for needle in [
-        "recipeFile",       // file から開く (従来)
-        "recipePaste",      // paste で入力
-        "loadPasteBtn",     // paste 読み込みボタン
-        "recipeSidebar",    // 左サイドバー (折りたたみ式)
-        "sidebarToggle",    // サイドバー開閉ボタン
-        "topbarLeft",       // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
-        "savedList",        // 保存済みライブラリ一覧 (サイドバー内)
-        "flashCopyButton",  // コピー成否のボタン表示
-        "paramChooser",     // 画像投入先の選択ダイアログ
-        "chooseFileParam",  // 複数候補時の投入先選択
-        "recipeTree",       // Recipe ツリー (階層表示)
+        "compileSourceDescriptor", // handoff / preset source の descriptor 取得
+        "recipeSidebar",           // 左サイドバー (折りたたみ式)
+        "sidebarToggle",           // サイドバー開閉ボタン
+        "topbarLeft", // 上部一行: ボタン+タイトル+Editorリンク (ComfyUI URL は同行右端)
+        "savedList",  // 保存済みライブラリ一覧 (サイドバー内)
+        "flashCopyButton", // コピー成否のボタン表示
+        "paramChooser", // 画像投入先の選択ダイアログ
+        "chooseFileParam", // 複数候補時の投入先選択
+        "recipeTree", // Recipe ツリー (階層表示)
         "renderRecipeTree", // ツリー描画
-        "recipeExamples",   // 生成例ストリップ
+        "id=\"recipeTree\"", // Generate page recipe picker
+        "id=\"params\"", // descriptor-driven input form
+        "id=\"chanpuruSource\"", // inline .chanpuru source editor
+        "id=\"sourceFileInput\"", // direct .chanpuru file loading
+        "loadChanpuruSource", // compile inline source into a descriptor
+        "seedModeFor", // per-seed random/fixed/increment control
+        "seedModeRandom",
+        "seedModeFixed",
+        "seedModeIncrement",
+        "writeBackSeedValues",
+        "if (seedModeFor(p.name, p) === 'random')",
+        "nextSeedValue(values[p.name])",
+        "req.syncSeedWidget = true",
+        "recipeExamples", // 生成例ストリップ
         "/api/generate/recipes",
         "saveRecipeBtn",            // ライブラリへ保存
         "historySearch",            // 履歴の絞り込み
@@ -485,14 +503,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "function primaryOutputNode",
         "comfyc-generate-history-compact",
         "lightbox", // 画像拡大表示
-        "/api/generate/library",
+        "/api/generate/presets",
         "/api/generate/history",
         "/api/generate/input-files",
         "populateFileSelects",
         "isFileParam",
         // issue #18: buildForm の型ローカル変数は ty (翻訳関数 t() を隠蔽しない)
         "const ty = paramTypeOf(p)",
-        "hint.textContent = t('toggleHint'",
         // slider / 範囲 / 色pick / 画像upload・chain / batch queue / presets
         "batchMode",
         "batchRun",
@@ -519,7 +536,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "/api/generate/upload-image",
         "/api/generate/use-as-input", // file param の「Use latest output」は残す
         "/api/generate/combo-options",
-        "refreshComboOptions",
         "presetSelect",
         // sidebar の recipe 一覧 / 履歴オーバーレイ / Last output / 複数画像入力 /
         // history -> 詳細ビュー: 各 input の一覧 + 個別コピー (単一 prompt 前提の Copy prompt は無し)
@@ -529,7 +545,6 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"historyToggle\"",
         "id=\"historyPane\"",
         "histOverlay",
-        "id=\"historyClose\"",
         "id=\"historyDetail\"",
         "id=\"histDetailClose\"",
         "id=\"histDetailInputs\"",
@@ -541,7 +556,7 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "copyInputValue",
         "formatInputValue",
         "histInputTable",
-        "Copy submitted prompt JSON",
+        "Save as preset",
         "Copy all values (JSON)",
         "id=\"lastOutput\"",
         "renderLastOutput",
@@ -559,14 +574,13 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"batchModeHelp\"",
         "updateBatchModeHelp",
         "BATCH_MODE_HELP",
-        // bool トグルの sweep と、graph toggle (variants) の表示
+        // bool トグルの sweep (issue #40: 毎回 compile なので variants 区別は廃止)
         "sweepParamBool",
         "batchSweepBoolRow",
         "sweepBool",
-        "isToggleParam",
-        "hasAnyPaths",
-        "graph toggle",
-        "recipe.variants",
+        "compile-per-run",
+        "/api/generate/run",
+        "compileAndWait",
         // sidebar に recipe 名と整理されたセクションを表示 (上部バナーは廃止: #36)
         "id=\"recipeSummaryName\"",
         "class=\"sbGroup\"",
@@ -607,6 +621,11 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "id=\"lbUseInput\"",
         "useAsInputForEntry",
         "function rerunEntry",
+        // issue #40: recipe.json / patch 経路は廃止
+        "/api/patch",
+        "patchPromptForRecipe",
+        "restoreHistoryRecipe",
+        ".recipe.json",
     ] {
         assert!(
             !generate.contains(absent),
@@ -636,13 +655,12 @@ fn app_serves_editor_generate_and_patch_endpoint() {
         "unreachable backend must be disconnected: {resp}"
     );
 
-    // `/api/patch` (既存互換)
-    let body = r#"{"recipe":{"graph":{"n1":{"class_type":"KSampler","inputs":{"seed":0}}},"params":[{"name":"seed","json_path":["n1","inputs","seed"],"json_paths":[["n1","inputs","seed"]]}]},"values":{"seed":777}}"#;
-    let resp = app.post_json("/api/patch", body);
-    assert_eq!(status_code(&resp), Some(200), "patch response: {resp}");
-    assert!(
-        resp.contains("\"seed\":777"),
-        "patched prompt must contain seed: {resp}"
+    // issue #40: `/api/patch` は廃止 (常に値つき再 compile)。
+    let resp = app.post_json("/api/patch", r#"{"recipe":{},"values":{}}"#);
+    assert_eq!(
+        status_code(&resp),
+        Some(404),
+        "patch endpoint must be gone: {resp}"
     );
 
     app.stop();
@@ -699,7 +717,7 @@ fn app_generate_enqueues_while_running_fifo() {
         "const genQueue = []",
         "function captureGenRequest()",
         "values: collectValues()",
-        "recipe: recipe ? JSON.parse(JSON.stringify(recipe)) : null",
+        "target: activeTarget()",
         "genQueue.push(req)",
         "function generateNext(req)",
         "genQueue.shift()",
@@ -766,7 +784,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "#progressWrap.active { visibility: visible; }",
         "#progressPct:empty { visibility: hidden; }",
         ".paramHead #resetParamsBtn { min-width: 0; flex: none; padding: .25rem .6rem; font-size: .78rem; }",
-        "position: absolute; top: 100%; right: .7rem; z-index: 20",
+        "position: absolute; top: calc(100% + .45rem); right: 0; z-index: 60",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
         "queuePanelOpen = !queuePanelOpen && genQueue.length > 0",
@@ -787,16 +805,16 @@ fn app_generate_status_scrollable_and_header_stable() {
             "generate layout must use full browser width ({needle})"
         );
     }
-    // issue #31: 履歴から recipe 自体を復元できる
+    // issue #40: 履歴復元は target + values の再 compile で行う
     for needle in [
-        "async function restoreHistoryRecipe(entry)",
-        "async function historyRecipeSnapshot(entry)",
-        "'Restore recipe'",
-        "hasRecipe",
+        "async function loadEntryTarget(entry)",
+        "async function reuseEntryInputs(entry)",
+        "async function saveHistoryAsPreset(entry)",
+        "compileSourceDescriptor",
     ] {
         assert!(
             generate.contains(needle),
-            "generate must allow restoring recipe from history ({needle})"
+            "generate must recompile history target + values ({needle})"
         );
     }
     app.stop();
@@ -856,11 +874,11 @@ pub graph g(@ui(commentable_textarea) prompt: str = "a\nb") -> Image {
 "#;
     let resp = app.post_json(
         "/api/compile",
-        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+        &serde_json::json!({"source": src, "descriptor": true}).to_string(),
     );
     assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
-    let params = body["recipe"]["params"].as_array().expect("params");
+    let params = body["descriptor"]["params"].as_array().expect("params");
     let prompt = params
         .iter()
         .find(|p| p["name"] == "prompt")
@@ -887,11 +905,11 @@ pub graph g(@ui(slider, step = 8) count: int<1..=100> = 20) -> Image {
 "#;
     let resp = app.post_json(
         "/api/compile",
-        &serde_json::json!({"source": src, "recipe": true}).to_string(),
+        &serde_json::json!({"source": src, "descriptor": true}).to_string(),
     );
     assert_eq!(status_code(&resp), Some(200), "compile: {resp}");
     let body: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("compile json");
-    let params = body["recipe"]["params"].as_array().expect("params");
+    let params = body["descriptor"]["params"].as_array().expect("params");
     let count = params
         .iter()
         .find(|p| p["name"] == "count")
@@ -940,10 +958,13 @@ fn app_generate_view_modes_and_docked_history() {
     // output の展開・格納・最大化 + diagnostics bar サイズ変更
     for needle in [
         "id=\"topGenerateBtn\"",
-        "id=\"topHistoryToggle\"",
-        "id=\"outputExpandBtn\"",
-        "id=\"outputMaxBtn\"",
+        // issue #55: output は単一ボタンで dock → max → collapsed をサイクルし、
+        // history toggle は Last output 側だけ (固定サイズのアイコン)。
+        "id=\"outputCycleBtn\"",
+        "const OUT_STATE_ORDER = ['dock', 'max', 'collapsed']",
         "function setOutState(state)",
+        "#outputCycleBtn { width: 2rem; height: 2rem; flex: none; padding: 0; }",
+        "#historyToggle { width: 2rem; height: 2rem; flex: none; padding: 0;",
         "body.outCollapsed .genMain { grid-template-columns: 1fr !important; }",
         "body.outMax .genMain { grid-template-columns: 1fr !important; }",
         "id=\"genDiagResize\"",
@@ -954,11 +975,10 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"navEditor\"",
         "id=\"genSettingsBtn\"",
         ".histOverlay { flex: none; height: var(--hist-height, 45vh); min-height: 120px; max-height: 95vh;",
-        "for (const id of ['historyToggle', 'topHistoryToggle'])",
         "class=\"sbGroup\"",
         "id=\"recipeSummaryName\"",
         // Parameters 見出しは sticky でなく widget と一緒にスクロール
-        ".paramHead { display: flex; justify-content: space-between;",
+        ".paramHead { position: relative; display: flex; justify-content: space-between;",
     ] {
         assert!(
             generate.contains(needle),
@@ -970,6 +990,11 @@ fn app_generate_view_modes_and_docked_history() {
         "id=\"recipeBanner\"",
         "id=\"bannerSource\"",
         "initRecipePanel",
+        // issue #55 で廃止した二重ボタンと重複 history toggle
+        "id=\"topHistoryToggle\"",
+        "id=\"outputExpandBtn\"",
+        "id=\"outputMaxBtn\"",
+        "id=\"historyClose\"",
         "id=\"viewModeSelect\"",
         "function setViewMode(mode)",
         "position: sticky; top: 0; z-index: 5; background: var(--panel); display: flex; justify-content: space-between",
@@ -988,6 +1013,47 @@ fn app_generate_view_modes_and_docked_history() {
     assert!(!page.contains("$('meta')"));
     assert!(!page.contains("setRecipePanelOpen"));
     assert!(!page.contains("id=\"recipeBanner\""));
+    app.stop();
+}
+
+#[test]
+fn app_commentable_textarea_and_queue_detail_issues_54_57() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200), "generate: {generate}");
+    // issue #54: 自動高さは最大 10 行、非表示中の 0 サイズを記録せず、
+    // line toggle は scroll / 選択を保持して focus し直す。
+    for needle in [
+        "const COMMENT_MAX_AUTO_ROWS = 10;",
+        "const maxH = COMMENT_MAX_AUTO_ROWS * lh + padY;",
+        "if (!w || !h) return;",
+        "host._refreshCommentable = () => {",
+        "function refreshCommentableTextareas()",
+        "ta.focus({ preventScroll: true })",
+        "ta.scrollTop = scrollTop;",
+        // issue #57: queue panel は paramHead を基準に絶対配置され、
+        // 行ラベルから入力値スナップショットの詳細が開く。
+        ".paramHead { position: relative;",
+        "function openGenQueueDetail(id)",
+        "label.addEventListener('click', () => openGenQueueDetail(req.id))",
+        "id=\"genQueueDetail\"",
+        "id=\"genQueueDetailCancel\"",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate must handle issues #54/#57 ({needle})"
+        );
+    }
+    // Editor 側の実行待ちもラベルから詳細 (ソース) が開く。
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200), "editor: {editor}");
+    for needle in [
+        "function openRunQueueDetail(id)",
+        "id=\"runQueueDetail\"",
+        "label.addEventListener('click', () => openRunQueueDetail(req.id))",
+    ] {
+        assert!(editor.contains(needle), "editor queue detail ({needle})");
+    }
     app.stop();
 }
 
@@ -1621,7 +1687,7 @@ fn app_samples_completion_and_node_detail_endpoints() {
         let compile_body = serde_json::json!({
             "source": s["source"].as_str().unwrap(),
             "workflow": true,
-            "recipe": true,
+            "descriptor": true,
         })
         .to_string();
         let resp = app.post_json("/api/compile", &compile_body);
@@ -1755,83 +1821,77 @@ fn app_submit_endpoint_runs_prompt_without_browser_origin() {
 }
 
 /// generate 用の最小 recipe (KSampler の seed だけ param 化)。
-fn sample_recipe() -> serde_json::Value {
-    serde_json::json!({
-        "graph": {"n1": {"class_type": "KSampler", "inputs": {"seed": 0, "steps": 20}}},
-        "params": [
-            {"name": "seed", "json_path": ["n1", "inputs", "seed"],
-             "json_paths": [["n1", "inputs", "seed"]],
-             "type": {"kind": "seed"}, "default": null}
-        ],
-        "meta": {"name": "txt2img"},
-    })
-}
-
 #[test]
-fn app_generate_recipe_library_and_handoff() {
+fn app_generate_presets_and_handoff() {
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_data_dir(&data_dir);
 
-    // 初期状態: ライブラリは空
-    let resp = app.get("/api/generate/library");
-    assert_eq!(status_code(&resp), Some(200), "recipes list: {resp}");
+    // 初期状態: preset は空
+    let resp = app.get("/api/generate/presets");
+    assert_eq!(status_code(&resp), Some(200), "presets list: {resp}");
     assert!(
-        json_body(&resp).contains("\"recipes\":[]"),
+        json_body(&resp).contains("\"presets\":[]"),
         "initially empty: {resp}"
     );
 
-    // 保存 (新規)
-    let body = serde_json::json!({"name": "my txt2img", "recipe": sample_recipe()}).to_string();
-    let resp = app.post_json("/api/generate/library", &body);
-    assert_eq!(status_code(&resp), Some(200), "save recipe: {resp}");
-    let recipe_id = extract_string(json_body(&resp), "id").expect("recipe id");
+    // 保存 (新規): {target, values} のみ
+    let body = serde_json::json!({
+        "name": "my txt2img",
+        "target": "image-basic/txt2img",
+        "values": {"seed": 42},
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/presets", &body);
+    assert_eq!(status_code(&resp), Some(200), "save preset: {resp}");
+    let preset_id = extract_string(json_body(&resp), "id").expect("preset id");
     assert!(
-        recipe_id.starts_with("recipe-"),
-        "recipe id prefix: {recipe_id}"
+        preset_id.starts_with("preset-"),
+        "preset id prefix: {preset_id}"
     );
 
-    // 一覧に載る (param 件数付き)
-    let resp = app.get("/api/generate/library");
+    let resp = app.get("/api/generate/presets");
     let b = json_body(&resp);
     assert!(
         b.contains("\"name\":\"my txt2img\""),
         "saved name listed: {b}"
     );
-    assert!(b.contains("\"paramCount\":1"), "param count: {b}");
-
-    // 個別取得で recipe 本体が返る
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
-    let b = json_body(&resp);
-    assert_eq!(status_code(&resp), Some(200), "get recipe: {resp}");
     assert!(
-        b.contains("\"class_type\":\"KSampler\""),
-        "recipe graph returned: {b}"
+        b.contains("\"target\":\"image-basic/txt2img\""),
+        "target: {b}"
     );
+
+    // 個別取得で values が返る
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
+    let b = json_body(&resp);
+    assert_eq!(status_code(&resp), Some(200), "get preset: {resp}");
+    assert!(b.contains("\"seed\":42"), "preset values: {b}");
 
     // 同一 id で更新できる (名前も差し替わる)
     let body = serde_json::json!({
-        "id": recipe_id, "name": "renamed txt2img", "recipe": sample_recipe(),
+        "id": preset_id, "name": "renamed", "target": "image-basic/txt2img",
+        "values": {"seed": 99},
     })
     .to_string();
-    let resp = app.post_json("/api/generate/library", &body);
-    assert_eq!(status_code(&resp), Some(200), "update recipe: {resp}");
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.post_json("/api/generate/presets", &body);
+    assert_eq!(status_code(&resp), Some(200), "update preset: {resp}");
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
     assert!(
-        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
+        json_body(&resp).contains("\"name\":\"renamed\""),
         "updated name: {resp}"
     );
 
-    // 不正な recipe は 400
-    let resp = app.post_json("/api/generate/library", r#"{"recipe":{"nope":1}}"#);
+    // target が無いのは 400
+    let resp = app.post_json("/api/generate/presets", r#"{"values":{}}"#);
     assert_eq!(
         status_code(&resp),
         Some(400),
-        "invalid recipe must be 400: {resp}"
+        "missing target must be 400: {resp}"
     );
 
-    // editor → generate handoff: 保存 → 1回だけ取得 → 再取得は 404
+    // editor → generate handoff: {source, graph, server} → 1回だけ取得 → 再取得は 404
     let body = serde_json::json!({
-        "recipe": sample_recipe(),
+        "source": "pub graph txt2img() {}",
+        "graph": "txt2img",
         "server": "http://127.0.0.1:8188",
     })
     .to_string();
@@ -1848,31 +1908,31 @@ fn app_generate_recipe_library_and_handoff() {
         "handoff server: {b}"
     );
     assert!(
-        b.contains("\"name\":\"txt2img\""),
-        "handoff name from meta: {b}"
+        b.contains("\"source\":\"pub graph txt2img() {}\""),
+        "handoff source: {b}"
     );
     let resp = app.get(&format!("/api/generate/handoff/{handoff_id}"));
     assert_eq!(status_code(&resp), Some(404), "handoff is one-time: {resp}");
 
-    // 再起動してもライブラリが残る (ファイル永続化)
+    // 再起動しても preset が残る (ファイル永続化)
     app.stop_keep();
     let mut app = App::spawn_with_data_dir(&data_dir);
-    let resp = app.get("/api/generate/library");
+    let resp = app.get("/api/generate/presets");
     assert!(
-        json_body(&resp).contains("\"name\":\"renamed txt2img\""),
-        "library persists across restart: {resp}"
+        json_body(&resp).contains("\"name\":\"renamed\""),
+        "presets persist across restart: {resp}"
     );
 
     // 削除できる / 以後は 404
-    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
-    assert_eq!(status_code(&resp), Some(200), "delete recipe: {resp}");
-    let resp = app.get(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.delete(&format!("/api/generate/presets/{preset_id}"));
+    assert_eq!(status_code(&resp), Some(200), "delete preset: {resp}");
+    let resp = app.get(&format!("/api/generate/presets/{preset_id}"));
     assert_eq!(
         status_code(&resp),
         Some(404),
-        "deleted recipe must be 404: {resp}"
+        "deleted preset must be 404: {resp}"
     );
-    let resp = app.delete(&format!("/api/generate/library/{recipe_id}"));
+    let resp = app.delete(&format!("/api/generate/presets/{preset_id}"));
     assert_eq!(
         status_code(&resp),
         Some(404),
@@ -1888,8 +1948,8 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     // カテゴリ階層 (category/testpack) の下に置き場を作り、再帰走査を確認する。
     let recipe_root = unique_data_dir();
     let recipe_dir = recipe_root.join("category").join("testpack");
-    let examples_dir = recipe_dir.join("examples");
-    std::fs::create_dir_all(&examples_dir).expect("create recipe dirs");
+    let presets_dir = recipe_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).expect("create recipe dirs");
     std::fs::write(
         recipe_dir.join("README.md"),
         "# Test Category\n\n動画用のテストカテゴリーです。\n",
@@ -1904,14 +1964,14 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     std::fs::write(recipe_dir.join("broken.chanpuru"), "pub graph broken( {\n")
         .expect("write broken");
     std::fs::write(
-        examples_dir.join("txt2img-wide.values.json"),
+        presets_dir.join("txt2img-wide.values.json"),
         r#"{"scale": 3.0}"#,
     )
     .expect("write values");
-    std::fs::write(examples_dir.join("txt2img-wide.png"), "fake-png-bytes")
-        .expect("write example image");
-    // 別 recipe の例は混ざらない。
-    std::fs::write(examples_dir.join("other-01.values.json"), r#"{}"#).expect("write other values");
+    std::fs::write(presets_dir.join("txt2img-wide.png"), "fake-png-bytes")
+        .expect("write preset preview");
+    // 別 recipe の preset は混ざらない。
+    std::fs::write(presets_dir.join("other-01.values.json"), r#"{}"#).expect("write other values");
 
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_recipe_dir(&data_dir, &recipe_root);
@@ -1946,9 +2006,9 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
     );
     assert!(
         body.contains(
-            "/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png"
+            "/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/txt2img-wide.png"
         ),
-        "example image url: {body}"
+        "preset preview url: {body}"
     );
     assert!(
         !body.contains("other-01"),
@@ -1959,27 +2019,35 @@ fn app_generate_recipes_tree_discovery_examples_and_recipe() {
         "broken entry listed: {body}"
     );
 
-    // Recipe 本体は .chanpuru からその場でコンパイルされる。
+    // Recipe 本体は descriptor (graph を含まない)。
     let resp = app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img");
     assert_eq!(status_code(&resp), Some(200), "recipe get: {resp}");
     let body = json_body(&resp);
-    assert!(body.contains("\"graph\""), "compiled recipe graph: {body}");
+    assert!(
+        !body.contains("\"graph\""),
+        "descriptor must not carry graph: {body}"
+    );
+    assert!(
+        !body.contains("\"variants\""),
+        "descriptor must not carry variants: {body}"
+    );
+    assert!(body.contains("\"params\""), "descriptor params: {body}");
     assert!(body.contains("テスト用グラフ"), "meta description: {body}");
     assert!(
         body.contains("2行目の説明"),
         "meta description line2: {body}"
     );
 
-    // 生成例画像の配信 (拡張子ベースの Content-Type)。
+    // bundled preset preview の配信 (拡張子ベースの Content-Type)。
     let resp =
-        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/txt2img-wide.png");
-    assert_eq!(status_code(&resp), Some(200), "example image: {resp}");
-    assert!(resp.contains("image/png"), "example content type: {resp}");
-    assert!(resp.contains("fake-png-bytes"), "example bytes: {resp}");
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/txt2img-wide.png");
+    assert_eq!(status_code(&resp), Some(200), "preset preview: {resp}");
+    assert!(resp.contains("image/png"), "preset content type: {resp}");
+    assert!(resp.contains("fake-png-bytes"), "preset bytes: {resp}");
 
     // パストラバーサルや未知 stem は弾く。
     let resp =
-        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/examples/..%2Fsecret.png");
+        app.get("/api/generate/recipes/category%2Ftestpack%2Ftxt2img/presets/..%2Fsecret.png");
     assert_eq!(
         status_code(&resp),
         Some(404),
@@ -2008,14 +2076,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
         "timeoutSecs": 30,
         "meta": {
             "recipeName": "txt2img",
-            "recipeId": "recipe-x",
+            "target": "recipe-x",
             "values": {"seed": 777, "prompt": "hello cat"},
-            // issue #31: ライブラリ未保存の recipe も履歴から復元できるようスナップショットを記録する
-            "recipe": {
-                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
-                "params": [{"name": "seed", "default": 777}],
-                "meta": {"name": "txt2img"}
-            },
             "primaryNode": "save", // graph の return value 由来の代表出力
         },
     })
@@ -2061,7 +2123,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(entry["recipeName"], "txt2img");
     assert_eq!(entry["values"]["seed"], 777);
     assert_eq!(entry["values"]["prompt"], "hello cat");
-    assert_eq!(entry["images"][0]["filename"], "o_00001_.png");
+    assert_eq!(entry["target"], "recipe-x");
+    assert_eq!(entry["outputs"][0]["filename"], "o_00001_.png");
     assert_eq!(
         entry["primaryNode"], "save",
         "representative node must round-trip: {entry}"
@@ -2073,20 +2136,16 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
             .is_some(),
         "history entry must persist processing time (issue #10): {entry}"
     );
-    let view_url = entry["images"][0]["url"].as_str().expect("view url");
+    let view_url = entry["outputs"][0]["url"].as_str().expect("view url");
     assert!(
         view_url.contains("/api/view?server=http%3A%2F%2F127.0.0.1%3A"),
         "history image must use server-based view url: {view_url}"
     );
-    // 一覧では prompt / recipe 全文は省略される (hasRecipe で復元可能か分かる)
+    // store v2: prompt / recipe スナップショットは持たず target + values を記録する
     assert!(entry.get("prompt").is_none(), "list omits prompt: {entry}");
     assert!(
         entry.get("recipe").is_none(),
         "list omits recipe body: {entry}"
-    );
-    assert_eq!(
-        entry["hasRecipe"], true,
-        "history list must flag recipe snapshot (issue #31): {entry}"
     );
 
     // サーバ指定 view プロキシで実ファイルが取れる (job を経由しない)
@@ -2094,15 +2153,11 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     assert_eq!(status_code(&view), Some(200), "view by server: {view}");
     assert!(view.contains("PNGDATA"), "view by server body: {view}");
 
-    // 詳細取得では投入した prompt 全文が付く (input の確認用)
+    // 詳細取得では target + values が返る (復元は再 compile)
     let entry_id = entry["id"].as_str().expect("entry id");
     let resp = app.get(&format!("/api/generate/history/{entry_id}"));
     let b = json_body(&resp);
     assert_eq!(status_code(&resp), Some(200), "history detail: {resp}");
-    assert!(
-        b.contains("\"class_type\":\"SaveImage\""),
-        "prompt in detail: {b}"
-    );
     assert!(
         b.contains("\"primaryNode\":\"save\""),
         "representative node in detail: {b}"
@@ -2113,11 +2168,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
     );
     let detail_json: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("detail json");
-    assert_eq!(
-        detail_json["recipe"]["meta"]["name"], "txt2img",
-        "history detail must include the recipe snapshot for restore (issue #31): {detail_json}"
-    );
-    assert_eq!(detail_json["recipe"]["params"][0]["name"], "seed");
+    assert_eq!(detail_json["target"], "recipe-x");
+    assert_eq!(detail_json["values"]["seed"], 777);
 
     // 個別削除 → 一覧が空になる / 全消し API も空で効く
     let resp = app.delete(&format!("/api/generate/history/{entry_id}"));
@@ -2136,8 +2188,8 @@ fn app_submit_with_meta_records_history_and_view_by_server() {
 }
 
 #[test]
-fn app_history_recipe_snapshot_persists_in_store_file() {
-    // issue #31: 履歴の recipe スナップショットは再起動後も復元できるようディスクに残る。
+fn app_history_target_and_values_persist_in_store_file() {
+    // issue #40 (store v2): 履歴は target + values + outputs をディスクに残す。
     let data_dir = unique_data_dir();
     let mut app = App::spawn_with_data_dir(&data_dir);
     let comfy = spawn_mock_comfyui();
@@ -2147,12 +2199,8 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
         "timeoutSecs": 30,
         "meta": {
             "recipeName": "unsaved-recipe",
+            "target": "image-basic/txt2img",
             "values": {"seed": 42},
-            "recipe": {
-                "graph": {"1": {"class_type": "SaveImage", "inputs": {}}},
-                "params": [{"name": "seed", "default": 42}],
-                "meta": {"name": "unsaved-recipe"}
-            },
         },
     })
     .to_string();
@@ -2177,13 +2225,15 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
     let stored = std::fs::read_to_string(data_dir.join("generate-store.json"))
         .expect("generate-store.json must exist");
     let stored: serde_json::Value = serde_json::from_str(&stored).expect("store json");
+    assert_eq!(stored["version"], 2, "store v2: {stored}");
     assert_eq!(
-        stored["history"][0]["recipe"]["meta"]["name"], "unsaved-recipe",
-        "recipe snapshot must persist in store file: {stored}"
+        stored["history"][0]["target"], "image-basic/txt2img",
+        "target must persist in store file: {stored}"
     );
+    assert_eq!(stored["history"][0]["values"]["seed"], 42);
     let entry_id = stored["history"][0]["id"].as_str().expect("history id");
 
-    // 再起動後も履歴詳細から recipe を取り出して復元できる。
+    // 再起動後も履歴詳細から target + values を取り出して再 compile できる。
     let mut app2 = App::spawn_with_data_dir(&data_dir);
     let resp = app2.get(&format!("/api/generate/history/{entry_id}"));
     assert_eq!(
@@ -2192,10 +2242,8 @@ fn app_history_recipe_snapshot_persists_in_store_file() {
         "history detail after restart: {resp}"
     );
     let detail: serde_json::Value = serde_json::from_str(json_body(&resp)).expect("detail json");
-    assert_eq!(
-        detail["recipe"]["meta"]["name"], "unsaved-recipe",
-        "recipe snapshot must survive restart: {detail}"
-    );
+    assert_eq!(detail["target"], "image-basic/txt2img");
+    assert_eq!(detail["values"]["seed"], 42);
     app2.stop();
 }
 
@@ -2651,7 +2699,8 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
     assert_eq!(checked["hasProject"], true, "{checked}");
 
     // compile: ライブラリのノードが入り、依存モジュールが同梱される。
-    let body = serde_json::json!({ "source": entry, "workflow": true, "recipe": true }).to_string();
+    let body =
+        serde_json::json!({ "source": entry, "workflow": true, "descriptor": true }).to_string();
     let resp = app.post_json("/api/compile", &body);
     assert_eq!(
         status_code(&resp),
@@ -2668,9 +2717,9 @@ fn editor_project_dir_enables_multifile_check_and_compile() {
         prompt_text.contains("app/ImageScaleBy"),
         "node ids from entry graph: {prompt_text}"
     );
-    let modules = compiled["recipe"]["source"]["modules"]
+    let modules = compiled["workflow"]["extra"]["comfyc"]["source"]["modules"]
         .as_array()
-        .expect("recipe source.modules");
+        .expect("workflow source.modules");
     assert_eq!(modules.len(), 1, "{compiled}");
     assert_eq!(modules[0]["path"], "image_ops.chanpuru");
 
@@ -2710,10 +2759,12 @@ fn user_dir_default_project_and_config_persistence() {
     let mut app = App::spawn_with_data_dir(&data_dir);
     let user_dir = app.user_dir.clone();
 
-    // 起動時点でレイアウトが用意されている。
-    for sub in ["data", "projects", "recipes"] {
+    // 起動時点でレイアウトが用意されている。data は --data-dir の別場所に
+    // あるので user dir 配下には作られない (issue #56)。
+    for sub in ["projects", "recipes"] {
         assert!(user_dir.join(sub).is_dir(), "{sub} created under user dir");
     }
+    assert!(data_dir.is_dir(), "data created at --data-dir");
     let resp = app.get("/api/project");
     let proj_json: serde_json::Value =
         serde_json::from_str(json_body(&resp)).expect("project json");
@@ -3310,9 +3361,9 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
         "#lightbox { position: fixed; inset: 0;",
         "overflow: hidden; }\n  #lightbox.hidden",
         "#lightboxStage { flex: 1 1 auto; width: 100%; min-height: 0; max-width: 100%; overflow: hidden;",
-        "#lightboxStage.pannable { overflow: auto; display: block; }",
+        "#lightboxStage.pannable { overflow: hidden; display: flex; cursor: grab; }",
         "#lightboxImg { max-width: 100%; max-height: 100%;",
-        "stage.classList.remove('pannable')",
+        "stage.classList.toggle('pannable', lightboxZoom > 1)",
     ] {
         assert!(
             generate.contains(needle),
@@ -3332,10 +3383,10 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
         ".lbEdgeNext { right: 0; }",
         "$('lbEdgePrev').addEventListener('click'",
         "$('lbEdgeNext').addEventListener('click'",
-        "function setLightboxZoom(z)",
+        "function setLightboxZoom(z, anchorX, anchorY)",
         "function applyLightboxZoom()",
         "$('lightbox').addEventListener('wheel'",
-        "setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))",
+        "setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY)",
         "{passive: false}",
         "LIGHTBOX_ZOOM_MIN",
         "LIGHTBOX_ZOOM_MAX",
@@ -3343,6 +3394,181 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
         assert!(
             generate.contains(needle),
             "lightbox page navigation / wheel zoom must be present ({needle})"
+        );
+    }
+    app.stop();
+}
+
+#[test]
+fn app_lightbox_zoom_pan_and_topbar_progress() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200));
+    // issue #58: editor 拡大表示は wheel zoom (カーソル anchor) + ドラッグ pan、
+    // stage は残り領域いっぱいで画像でない位置のクリックで閉じる
+    for needle in [
+        "function setResultZoom(z, anchorX, anchorY)",
+        "function applyResultZoom()",
+        "$('resultLightbox').addEventListener('wheel'",
+        "setResultZoom(resultZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY)",
+        "$('resultLightboxStage').addEventListener('pointerdown'",
+        "$('resultLightboxStage').addEventListener('pointermove'",
+        "$('resultLightboxStage').addEventListener('dragstart', (e) => e.preventDefault());",
+        "image.draggable = false;",
+        "id=\"resultLightboxImg\" alt=\"\" draggable=\"false\"",
+        "-webkit-user-drag: none;",
+        "e.target === $('resultLightboxStage')",
+        "#resultLightboxStage { flex: 1 1 auto; width: 100%;",
+        "transform-origin: center center;",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor lightbox zoom/pan must be present ({needle})"
+        );
+    }
+    assert!(
+        !editor.contains("max-height: calc(100vh - 170px)"),
+        "editor lightbox must not use fixed vh sizing"
+    );
+
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    // issue #58: generate lightbox も transform anchor + ドラッグ pan + stage クリックで閉じる
+    for needle in [
+        "lightboxPanX = cx - factor * (cx - lightboxPanX);",
+        "$('lightboxStage').addEventListener('pointerdown'",
+        "$('lightboxStage').addEventListener('pointermove'",
+        "$('lightboxStage').addEventListener('dragstart', (e) => e.preventDefault());",
+        "imageEl.draggable = false;",
+        "id=\"lightboxImg\" alt=\"\" draggable=\"false\"",
+        "-webkit-user-drag: none;",
+        "if (lb && !lb.classList.contains('hidden')) return;",
+        "e.target === $('lightboxStage')",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate lightbox zoom/pan must be present ({needle})"
+        );
+    }
+    // issue #59: 進捗バーとキューは上部バー (Generate ボタンの近く) にあり、
+    // Parameters (paramHead) の中にはない
+    let top_progress = generate
+        .find("class=\"topProgress\"")
+        .expect("topProgress in topbar");
+    let generate_btn = generate
+        .find("id=\"topGenerateBtn\"")
+        .expect("topGenerateBtn");
+    let progress_wrap = generate.find("id=\"progressWrap\"").expect("progressWrap");
+    let param_head = generate.find("class=\"paramHead\"").expect("paramHead");
+    assert!(
+        top_progress < generate_btn,
+        "progress must sit in the topbar next to Generate"
+    );
+    assert!(
+        top_progress < progress_wrap && progress_wrap < generate_btn,
+        "progressWrap must be inside topProgress"
+    );
+    assert!(
+        progress_wrap < param_head,
+        "progressWrap must not remain in the Parameters header"
+    );
+    assert!(
+        generate.contains(".topProgress { position: relative;"),
+        "topProgress styling must be present"
+    );
+    app.stop();
+}
+
+#[test]
+fn app_editor_results_adopts_generate_output_history_ui() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200), "editor response: {editor}");
+
+    // issue #46: Results タブを generate の Last output / History 構成にする。
+    // lastOutputCard → outputHistorySplit → runHistorySection の順に並ぶ。
+    let last_card = editor
+        .find("id=\"lastOutputCard\"")
+        .expect("lastOutputCard");
+    let split = editor
+        .find("id=\"outputHistorySplit\"")
+        .expect("outputHistorySplit");
+    let section = editor
+        .find("id=\"runHistorySection\"")
+        .expect("runHistorySection");
+    assert!(
+        last_card < split && split < section,
+        "output/history split must sit between Last output and Run history"
+    );
+
+    for needle in [
+        "id=\"lastOutput\"",
+        "id=\"gallery\"",
+        "id=\"historyToggle\"",
+        "id=\"runHistorySearch\"",
+        "id=\"runHistoryPager\"",
+        "id=\"runHistoryPrevPage\"",
+        "id=\"runHistoryNextPage\"",
+        "id=\"runHistoryPageInfo\"",
+        "id=\"panelMaxBtn\"",
+        "id=\"resultLbEdgePrev\"",
+        "id=\"resultLbEdgeNext\"",
+        "id=\"resultLightboxMeta\"",
+        "function applyRunHistoryRatio",
+        "function initRunHistorySplit",
+        "function renderLastOutput(entry)",
+        "function representativeImageIndex(entry)",
+        "function resetLastOutput()",
+        "function makeSaveButton(entry, img)",
+        "function runHistoryFiltered()",
+        "const RUN_HISTORY_PER_PAGE = 10",
+        "function setPanelMaximized(on)",
+        "comfyc-editor-history-ratio",
+        "comfyc-editor-history-open",
+        "comfyc-editor-panel-max",
+        ".lastThumbs img, .lastThumbs video",
+        ".outputHistorySplit { flex: none; height: 9px; cursor: ns-resize;",
+        "#runHistorySection { flex: none; height: var(--hist-height, 240px);",
+        "#centerColumn.panelMaximized #bottomPanel",
+        ".resultLbEdge { position: absolute; top: 0; bottom: 0; width: clamp(44px, 9vw, 120px);",
+        "Math.round(resultZoom * 100) + '%'",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor results UI must follow the generate output/history layout ({needle})"
+        );
+    }
+
+    // generate 専用の操作 (履歴の compact 切替) は editor 側には持ち込まない。
+    assert!(
+        !editor.contains("id=\"historyCompactBtn\""),
+        "compact toggle is generate-only"
+    );
+    app.stop();
+}
+
+#[test]
+fn app_image_drop_loads_recipe_from_metadata() {
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    // 画像を topbar / recipe 領域へドロップ → PNG metadata の comfyc-source/1 から recipe ロード
+    for needle in [
+        "async function parsePngTexts(buf)",
+        "async function extractChanpuruFromImageFile(file)",
+        "function extractEmbeddedSourceFromWorkflow(root)",
+        "'comfyc-source/1'",
+        "async function loadRecipeFromDroppedImage(dt)",
+        "await loadChanpuruSource();",
+        "document.querySelector('.topbar')",
+        "$('recipeSidebar')",
+        "zone.addEventListener('drop'",
+        ".topbar.dropRecipeHover, #recipeSidebar.dropRecipeHover",
+        "data-i18n=\"dropImageRecipeHint\"",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "image-drop recipe load must be present ({needle})"
         );
     }
     app.stop();
@@ -3458,5 +3684,173 @@ fn app_history_limit_100_and_pagination() {
             "history pagination UI must be present ({needle})"
         );
     }
+    app.stop();
+}
+
+#[test]
+fn generate_run_recompiles_chanpuru_with_values() {
+    // issue #40: recipe.json / patch を経ず、values で毎回再 compile する。
+    let data_dir = unique_data_dir();
+    let recipe_dir = data_dir.join("recipes");
+    let entry_dir = recipe_dir.join("image");
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    let source = r#"use comfy.nodes as n;
+
+pub graph toggle(
+    width: int<64..=2048> = 512,
+    hires: bool = false,
+    random_seed: seed = random,
+    fixed_seed: seed = fixed(42),
+    increment_seed: seed = increment(100),
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    if hires {
+        latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.5);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"out_{width}");
+    image
+}
+"#;
+    std::fs::write(entry_dir.join("toggle.chanpuru"), source).unwrap();
+    let comfy = spawn_mock_comfyui();
+    let mut app = App::spawn_inner(
+        &data_dir,
+        &[
+            "--recipe-dir".to_owned(),
+            recipe_dir.to_string_lossy().into_owned(),
+            "--comfy-server".to_owned(),
+            comfy.clone(),
+        ],
+    );
+
+    // Defaults descriptor retains source seed modes for the Generate widgets.
+    let resp = app.get("/api/generate/recipes/image%2Ftoggle");
+    assert_eq!(status_code(&resp), Some(200), "descriptor: {resp}");
+    let descriptor: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let params = descriptor["descriptor"]["params"].as_array().unwrap();
+    let seed_mode = |name: &str| {
+        params
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("missing parameter {name}"))["seed_mode"]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(seed_mode("random_seed"), "random");
+    assert_eq!(seed_mode("fixed_seed"), "fixed");
+    assert_eq!(seed_mode("increment_seed"), "increment");
+
+    // 既定値 (hires=false): Upscale ノードなし、width=512。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(202), "{resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    assert!(body["jobId"].is_string(), "{body}");
+    let prompt = &body["prompt"];
+    assert!(
+        !prompt
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| k.contains("LatentUpscaleBy")),
+        "{prompt}"
+    );
+    let latent = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "EmptyLatentImage")
+        .unwrap();
+    assert_eq!(latent["inputs"]["width"], 512);
+    let save = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "SaveImage")
+        .unwrap();
+    assert_eq!(save["inputs"]["filename_prefix"], "out_512");
+    // descriptor は graph を含まない
+    assert!(body["descriptor"].get("graph").is_none());
+    assert!(body["descriptor"]["params"].is_array());
+    let params = body["descriptor"]["params"].as_array().unwrap();
+    assert_eq!(
+        params.iter().find(|p| p["name"] == "random_seed").unwrap()["seed_mode"],
+        "random"
+    );
+
+    // 実値 (hires=true, width=1024): 構造が変わり Upscale が現れる。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {"hires": true, "width": 1024},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(202), "{resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let prompt = &body["prompt"];
+    assert!(
+        prompt
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|k| k.contains("LatentUpscaleBy")),
+        "{prompt}"
+    );
+    let latent = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "EmptyLatentImage")
+        .unwrap();
+    assert_eq!(latent["inputs"]["width"], 1024);
+    let save = prompt
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|v| v["class_type"] == "SaveImage")
+        .unwrap();
+    assert_eq!(save["inputs"]["filename_prefix"], "out_1024");
+
+    // Directly entered .chanpuru source follows the same compile-per-run path and
+    // exposes its seed modes in the returned descriptor.
+    let req = serde_json::json!({
+        "source": source,
+        "graph": "toggle",
+        "preview": true,
+        "values": {},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(200), "source preview: {resp}");
+    let body: serde_json::Value = serde_json::from_str(json_body(&resp)).unwrap();
+    let params = body["descriptor"]["params"].as_array().unwrap();
+    assert_eq!(
+        params
+            .iter()
+            .find(|p| p["name"] == "increment_seed")
+            .unwrap()["seed_mode"],
+        "increment"
+    );
+
+    // 範囲違反は param 名つきで 400。
+    let req = serde_json::json!({
+        "recipeId": "image/toggle",
+        "values": {"width": 99999},
+        "server": comfy,
+    })
+    .to_string();
+    let resp = app.post_json("/api/generate/run", &req);
+    assert_eq!(status_code(&resp), Some(400), "{resp}");
+    assert!(json_body(&resp).contains("`width`"), "{resp}");
+
     app.stop();
 }

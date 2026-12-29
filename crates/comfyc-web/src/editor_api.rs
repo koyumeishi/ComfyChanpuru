@@ -339,7 +339,7 @@ pub(crate) const SAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/ui_showcase.chanpuru"),
     ),
     (
-        "bool トグル分岐 (if → recipe variants)",
+        "bool 分岐 (if → 値つき再 compile で切替)",
         "recipe_toggle.chanpuru",
         include_str!("../../../examples/recipe_toggle.chanpuru"),
     ),

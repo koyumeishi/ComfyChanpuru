@@ -5,8 +5,9 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 
 - **Editor は作る場所。Generate は使う場所。**
 - DSL Editor がワークフロー定義の中心。Node Canvas / 双方向編集は導入しない。
-- Editor の主要な成果物は Recipe（`recipe.json`）。`prompt.json` は Run 用、
-  `workflow.json` は ComfyUI Web app への手貼り用。
+- Editor の主要な成果物は `.chanpuru` そのもの (issue #40 で `recipe.json` は廃止)。
+  Generate は descriptor からフォームを作り、実行ごとにソースを再 compile する。
+  `prompt.json` は Run 用、`workflow.json` は ComfyUI Web app への手貼り用。
 - ComfyUI はバックエンドとして扱い、日常的な導線には置かない。
 
 実装は `crates/comfyc-web/src/editor.html` / `editor.css` / `editor.js`
@@ -16,13 +17,13 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ComfyChanpuru  Project / workflow.chanpuru        [Build Recipe]     │
+│ ComfyChanpuru  Project / workflow.chanpuru   [Build & Open in Generate] │
 ├────┬───────────────┬──────────────────────────────────────────────────┤
 │ ◧  │ Explorer      │  workflow.chanpuru                              │
 │ ◨  │ API Reference │  1  let model = ...                             │
 │    │               │                                                  │
 ├────┴───────────────┴──────────────────────────────────────────────────┤
-│ Problems  Console  Artifacts  Results                [⌄]     │
+│ Problems  Console  Artifacts  Results                [⛶] [⌄] │
 ├──────────────────────────────────────────────────────────────────────┤
 │ LSP Ready · ComfyUI Connected                     Ln 28, Col 12│
 └──────────────────────────────────────────────────────────────────────┘
@@ -33,22 +34,32 @@ ComfyChanpuru Editor は ComfyUI を操作するフロントエンドではな�
 | Header / Toolbar | プロジェクト情報と主要操作 | 常時 |
 | Activity Bar + Left Sidebar | Explorer / API Reference | API Reference を表示（切替・折畳み可） |
 | Main Editor | DSL 編集（最大領域、複数ファイルをタブで同時編集。ファイルオープン／サンプル読込でタブが増える） | 常時 |
-| Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可） |
+| Bottom Panel | Problems / Console / Artifacts / Results | 非表示（高さドラッグ可・Results は最大化可） |
 | Status Bar | DSL / LSP / Backend 状態、カーソル位置 | 常時 |
 
 ## 操作の意味
 
 | 操作 | 意味 |
 |---|---|
-| **Build & Open in Generate**（Primary） | 最新ソースから `recipe.json` をビルドし Generate mode で開く（Editor の作業フローはこれ1本） |
-| **Build** | `prompt.json` / `workflow.json` / `recipe.json` の生成だけを行う（実行・遷移なし）。前回ビルドから変更がなければ再ビルドしない |
+| **Build & Open in Generate**（Primary） | 最新ソース (`{source, graph, server, projectDir}`) を handoff して Generate mode で開く。Generate 側で descriptor からフォームを作り毎回再 compile する（Editor の作業フローはこれ1本） |
+| **Build** | `prompt.json` / `workflow.json` の生成だけを行う（実行・遷移なし）。前回ビルドから変更がなければ再ビルドしない |
 | **Run**（Secondary） | DSL をコンパイルして `prompt.json` を ComfyUI API へ POST し `.chanpuru` の動作確認をする |
 | **Copy Workflow** | `workflow.json` を Clipboard へコピー |
 | **Open in ComfyUI** | `workflow.json` をコピーしてから ComfyUI Web app を開く（貼り付けはユーザー側） |
 | Format / Check | 編集補助（LSP 診断は Problems パネルへ） |
 
 公開される入力フォームの確認は Generate mode 自体で行うため、Editor 内に
-Recipe Preview（右 Inspector）は置かない。`recipe.json` の中身は Artifacts で確認できる。
+Recipe Preview（右 Inspector）は置かない。Artifacts には `prompt.json` と
+`workflow.json` だけを出し、recipe JSON タブは削除した (issue #40)。
+
+Results タブは Generate の出力ペイン構成に合わせた (issue #46)。上段に
+進捗 / ステータス / キュー、**Last output** カードに選択中 run の代表出力を
+領域に収まる大きさで表示（メタ情報と出力ごとの保存ボタン付き）、下段に
+セッションの **Run history** を置く — 固定サイズのアイコンボタンで開閉、
+境界ドラッグで比率変更（保存・ダブルクリックでリセット）、テキスト絞り込み、
+ページ送りに対応する。タブバーのボタンでパネル全体をエディタ領域いっぱいに
+最大化でき（Generate の出力最大化に対応）、結果の拡大表示は画面端クリックの
+ページ移動と zoom 率表示の meta 行に対応する。
 
 ## Backend の配置
 
@@ -63,7 +74,7 @@ Problems パネルに表示される（握りつぶさない）。「Open in Com
 
 ## Recipe の description（doc comment）
 
-`pub graph` の直前にある連続したコメント行は、生成される Recipe の
+`pub graph` の直前にある連続したコメント行は、descriptor の
 `meta.description` になり、Generate mode の画面に説明として表示されます。
 doc comment として `///` を推奨します（Rust の慣習に合わせたもの）。
 互換のため `//` で始まるコメント行も同じように拾われます。
@@ -90,6 +101,6 @@ Primary Text `#DCE3ED`。角丸は 4–6px、UI フォントは Inter 系、
   Bottom Panel、Backend 設定を Settings へ移動。
 - **Phase 2**（Recipe 中心の開発体験）: 「Build & Open in Generate」を主導線に
   一本化（フィードバックにより右 Inspector の Recipe Preview は置かない）、
-  Artifacts 内での生成物切替（recipe / prompt / workflow）。
+  Artifacts 内での生成物切替（prompt / workflow）。
 - **Phase 3**（IDE 体験）: LSP Hover/Completion/Diagnostics は従来どおり
   エディタ内＋Problems、サイドバー / パネルのリサイズと状態保存。

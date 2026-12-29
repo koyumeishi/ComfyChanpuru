@@ -6,10 +6,13 @@ use super::*;
 // 生成: 検証と束縛
 // ---------------------------------------------------------------------------
 
+/// descriptor の param は flag 化済み (`type` 入れ子を持たない) ので自身を返す。
+/// 互換のため入れ子 `type` を持つ場合も扱う。
 pub(super) fn param_type(p: &Value) -> Value {
-    p.get("type").cloned().unwrap_or_else(|| json!({}))
+    p.get("type").cloned().unwrap_or_else(|| p.clone())
 }
 
+/// ファイル param か (descriptor の widget / media 指定による)。
 pub(super) fn is_file_param(p: &Value) -> bool {
     let ty = param_type(p);
     ty.get("widget").and_then(Value::as_str) == Some("file")
@@ -18,137 +21,20 @@ pub(super) fn is_file_param(p: &Value) -> bool {
         || ty.get("element_widget").and_then(Value::as_str) == Some("file")
 }
 
-/// param の使用先ノードのクラス名一覧 (`json_path(s)` の先頭セグメントから引く)。
-pub(super) fn param_usage_classes(recipe: &Value, p: &Value) -> Vec<String> {
-    let mut paths: Vec<Value> = Vec::new();
-    if let Some(Value::Array(arr)) = p.get("json_paths") {
-        paths.extend(arr.iter().cloned());
-    } else if let Some(path) = p.get("json_path") {
-        paths.push(path.clone());
-    }
-    let mut classes = Vec::new();
-    for path in &paths {
-        let Some(node_id) = path
-            .as_array()
-            .and_then(|a| a.first())
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        if let Some(class) = recipe
-            .pointer(&format!(
-                "/graph/{}/class_type",
-                json_pointer_escape(node_id)
-            ))
-            .and_then(Value::as_str)
-        {
-            classes.push(class.to_owned());
-        }
-    }
-    classes
-}
-
-/// ファイル param か。descriptor 明示指定に加え、使用先が Load 系ノードの場合も
-/// ファイルとして扱う (注釈なし DynamicEnum → LoadImage の既存 recipe 互換)。
-pub(super) fn is_file_param_for(recipe: &Value, p: &Value) -> bool {
-    if is_file_param(p) {
-        return true;
-    }
-    param_usage_classes(recipe, p)
-        .iter()
-        .any(|c| c.starts_with("Load"))
-}
-
-/// 使用先 Load 系クラスからメディア種別を推定する (descriptor に media が無い場合用)。
-pub(super) fn media_of_usage(recipe: &Value, p: &Value) -> Option<&'static str> {
-    for class in param_usage_classes(recipe, p) {
-        if class.starts_with("LoadImage") {
-            return Some("image");
-        }
-        if class.starts_with("LoadAudio") {
-            return Some("audio");
-        }
-        if class.starts_with("LoadVideo") {
-            return Some("video");
-        }
-    }
-    None
-}
-
-/// bool トグルによるバリアント選択 (`comfyc-client::select_recipe_variant` と同じ規則)。
-pub(super) fn select_params(recipe: &Value, values: &Map<String, Value>) -> Vec<Value> {
-    let top: Vec<Value> = recipe
-        .get("params")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let Some(variants) = recipe.get("variants").and_then(Value::as_array) else {
-        return top;
-    };
-    let resolve_bool = |name: &str| -> Option<bool> {
-        match values.get(name) {
-            Some(Value::Bool(b)) => Some(*b),
-            Some(Value::String(s)) => Some(s == "true" || s == "on"),
-            _ => top
-                .iter()
-                .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
-                .and_then(|p| p.get("default"))
-                .and_then(Value::as_bool),
-        }
-    };
-    for variant in variants {
-        let Some(when) = variant.get("when").and_then(Value::as_object) else {
-            continue;
-        };
-        if when.iter().all(|(name, want)| {
-            want.as_bool()
-                .is_some_and(|w| resolve_bool(name) == Some(w))
-        }) {
-            if let Some(params) = variant.get("params").and_then(Value::as_array) {
-                return params.clone();
-            }
-        }
-    }
-    top
-}
-
-pub(super) fn all_param_names(recipe: &Value) -> Vec<Value> {
-    // 検証用の和集合: トップレベル params を正とし、バリアント固有 param は追加する
-    // (バリアント選択前の名前判定に使う。型検証は選択後の params で行う)。
-    let mut out: Vec<Value> = recipe
-        .get("params")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if let Some(variants) = recipe.get("variants").and_then(Value::as_array) {
-        for v in variants {
-            if let Some(params) = v.get("params").and_then(Value::as_array) {
-                for p in params {
-                    let name = p.get("name").and_then(Value::as_str).unwrap_or("");
-                    if !out
-                        .iter()
-                        .any(|q| q.get("name").and_then(Value::as_str) == Some(name))
-                    {
-                        out.push(p.clone());
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 pub(super) fn validate_static(
-    recipe: &Value,
+    descriptor: &Value,
     values: &Map<String, Value>,
     inputs: &Map<String, Value>,
 ) -> Result<Vec<Value>, Map<String, Value>> {
-    let union_params = all_param_names(recipe);
-    let union_names: std::collections::HashSet<String> = union_params
+    let selected: Vec<Value> = descriptor
+        .get("params")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let union_names: std::collections::HashSet<String> = selected
         .iter()
         .filter_map(|p| p.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
-    let selected = select_params(recipe, values);
     let selected_by_name: HashMap<String, Value> = selected
         .iter()
         .filter_map(|p| {
@@ -157,14 +43,7 @@ pub(super) fn validate_static(
                 .map(|n| (n.to_owned(), p.clone()))
         })
         .collect();
-    let lookup = |name: &str| -> Option<Value> {
-        selected_by_name.get(name).cloned().or_else(|| {
-            union_params
-                .iter()
-                .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
-                .cloned()
-        })
-    };
+    let lookup = |name: &str| -> Option<Value> { selected_by_name.get(name).cloned() };
 
     let mut errors = Map::new();
     let mut err = |name: &str, msg: &str| {
@@ -180,7 +59,7 @@ pub(super) fn validate_static(
         match lookup(key) {
             None => err(key, "unknown param"),
             Some(p) => {
-                if !is_file_param_for(recipe, &p) {
+                if !is_file_param(&p) {
                     err(key, "not a file param");
                 }
             }
@@ -191,7 +70,7 @@ pub(super) fn validate_static(
         let Some(p) = lookup(name) else { continue };
         let ty = param_type(&p);
         let kind = ty.get("kind").and_then(Value::as_str).unwrap_or("str");
-        if is_file_param_for(recipe, &p) {
+        if is_file_param(&p) {
             if !value.is_string() {
                 err(name, "file param must be a filename string in `values`");
             }
@@ -309,7 +188,7 @@ pub(super) fn validate_static(
                 }
             }
             _ => {
-                // 宣言型不明の場合は通す (apply_params と ComfyUI 側に委ねる)。
+                // 宣言型不明の場合は通す (compile 側の最終検証に委ねる)。
                 if value.is_array() {
                     err(name, "array value only allowed for list params");
                 }
@@ -440,7 +319,6 @@ impl CloneReg for Option<&UploadReg> {
 pub(super) fn bind_inputs(
     state: &State,
     server: &str,
-    recipe: &Value,
     selected: &[Value],
     inputs: &Map<String, Value>,
     fingerprint: &str,
@@ -453,7 +331,6 @@ pub(super) fn bind_inputs(
             .iter()
             .find(|p| p.get("name").and_then(Value::as_str) == Some(name.as_str()))
         else {
-            let _ = recipe;
             return Err(problem_tuple(
                 422,
                 "validation_failed",

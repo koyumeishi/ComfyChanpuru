@@ -318,8 +318,9 @@ pub graph txt2img(
   Socket types, records, and tuples cannot be declared (CCP0315).
   To bring a socket value such as an image in at the entry point,
   make it an `fn` argument or load it with a node such as `LoadImage`.
-- Arguments with defaults are recorded in recipe.json as params, and
-  the generated app auto-generates a form and substitutes values (no recompilation needed).
+- Arguments with defaults are exposed as params in the descriptor, and
+  the generated app auto-generates a form. Each run substitutes the values and recompiles
+  the `.chanpuru` (issue #40; recipe.json was retired).
 - For the `seed` type you can specify `random` / `fixed(42)` / `increment(0)`.
   A `random` seed is left unset in `prompt.json` at compile time; Generate mode and
   Editor Run fill in a concrete value immediately before execution. To fix the value
@@ -457,7 +458,7 @@ The plugin lives at `widgets/<id>.js` under comfyc-web's recipe-dir
 the shapes of prompt.json / workflow.json do not change. If no plugin is found,
 it falls back to an input field where the value can be edited directly.
 Plugins execute only what the user intentionally installed into the plugin directory;
-they are never embedded in recipe.json (so opening a shared recipe cannot execute JS).
+they are never embedded in a recipe artifact (so opening a shared recipe cannot execute JS).
 The color picker is also a bundled plugin.
 There are also built-in new kinds `@ui(textarea)` / `@ui(radio)` / `@ui(tags)`.
 For the design and plugin API, see [10-custom-widgets.md](../agent/design/10-custom-widgets.md);

@@ -16,12 +16,21 @@ __COMFYC_CSS__
     <button id="sidebarToggle" class="secondary small" type="button" data-i18n-title="sidebarToggleTitle" title="Toggle recipe sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m14 9 3 3-3 3"/></svg><span data-i18n="recipes">Recipes</span></button>
     <a id="navEditor" class="navLink" href="/" data-i18n-title="navEditorTitle" title="Open ComfyChanpuru Editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span data-i18n="navEditor">Editor</span></a>
   </div>
+  <!-- 進捗バーと生成待ちキューはスクロール位置に依存せず見えるよう上部バーへ (issue #59) -->
+  <div class="topProgress">
+    <div id="progressWrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="generationProgress" aria-label="generation progress"><div id="progressBar"></div></div>
+    <div class="progressRow"><span id="progressPct"></span>
+      <button id="genQueueToggle" class="secondary small hidden" type="button" aria-expanded="false" aria-controls="genQueuePanel" data-i18n-title="genQueueToggleTitle" title="Show / hide queued generations"><span data-i18n="genQueueToggle">Queue</span> (<span id="genQueueToggleCount">0</span>)</button>
+    </div>
+    <div id="genQueuePanel" class="hidden">
+      <div class="genQueueHead"><span data-i18n="genQueueTitle">Queued generations (waiting)</span> <span id="genQueueCount">0</span></div>
+      <div id="genQueueList"></div>
+    </div>
+  </div>
   <div class="serverBox">
     <button id="topGenerateBtn" class="small" type="button" data-i18n-title="topGenerateTitle" title="Generate (Ctrl+Enter)" data-i18n="generateBtn">▶ Generate</button>
-    <button id="topHistoryToggle" class="secondary small" type="button" data-i18n="history">History</button>
     <div id="outputControls" class="outputControls" role="group" data-i18n-aria="outputControls" aria-label="Output pane controls">
-      <button id="outputExpandBtn" class="secondary small iconBtn" type="button" aria-pressed="true" data-i18n-title="outputExpandTitle" title="Collapse / expand output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
-      <button id="outputMaxBtn" class="secondary small iconBtn" type="button" aria-pressed="false" data-i18n-title="outputMaxTitle" title="Maximize / restore output pane"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+      <button id="outputCycleBtn" class="secondary small iconBtn" type="button" aria-pressed="false" data-i18n-title="outputCycleTitle" title="Output pane: cycle open → maximize → close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
     </div>
     <button id="backendStatus" class="backendStatus" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings">Checking…</button>
     <button id="genSettingsBtn" class="iconBtn" type="button" data-i18n-title="comfyuiServerSettings" title="ComfyUI server settings" data-i18n-aria="settings" aria-label="Settings">
@@ -102,6 +111,19 @@ __COMFYC_CSS__
 <div class="genLayout">
   <aside id="recipeSidebar" data-i18n-aria="recipeLibrary" aria-label="Recipe library">
     <div class="sbHead"><span data-i18n="recipes">Recipes</span><button id="sidebarFold" class="miniBtn" type="button" data-i18n-title="foldSidebar" title="Fold sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg></button></div>
+    <div class="muted sbDropHint" data-i18n="dropImageRecipeHint">Drop an image here (or on the top bar) to load the recipe embedded in its metadata</div>
+    <details class="sbGroup">
+      <summary data-i18n="openChanpuruSource">Open .chanpuru source</summary>
+      <label for="sourceFileInput" data-i18n="sourceFile">Choose a .chanpuru file</label>
+      <input id="sourceFileInput" type="file" accept=".chanpuru,text/plain">
+      <label for="sourceGraphInput" data-i18n="sourceGraphOptional">Graph name (optional)</label>
+      <input id="sourceGraphInput" type="text" spellcheck="false">
+      <label for="sourceProjectDirInput" data-i18n="sourceProjectDirOptional">Project directory (for imports, optional)</label>
+      <input id="sourceProjectDirInput" type="text" spellcheck="false">
+      <label for="chanpuruSource" data-i18n="sourceText">Paste or edit .chanpuru</label>
+      <textarea id="chanpuruSource" rows="9" spellcheck="false" data-i18n-placeholder="sourcePlaceholder" placeholder="use comfy.nodes as n; …"></textarea>
+      <button id="loadChanpuruBtn" class="secondary" type="button" data-i18n="loadChanpuru">Load source into Generate</button>
+    </details>
     <div id="recipeSummaryName" class="sbCurrent">No recipe loaded</div>
     <div id="recipeSummaryMeta" class="muted sbCurrentMeta"></div>
     <details class="sbGroup" open>
@@ -113,7 +135,7 @@ __COMFYC_CSS__
       <div id="recipeInfo" class="muted"></div>
     </details>
     <details class="sbGroup" open>
-      <summary data-i18n="library">Library</summary>
+      <summary data-i18n="presets">Presets</summary>
       <div id="savedList"></div>
       <button id="deleteRecipeBtn" class="secondary" type="button" disabled data-i18n="deleteSelected">Delete selected</button>
     </details>
@@ -121,24 +143,11 @@ __COMFYC_CSS__
       <summary data-i18n="saveAs">Save as</summary>
       <div class="bannerSave">
         <div>
-          <label for="saveName" data-i18n="saveAs">Save as</label>
-          <input type="text" id="saveName" data-i18n-placeholder="recipeNamePlaceholder" placeholder="(recipe name)" spellcheck="false">
+          <label for="saveName" data-i18n="presetName">Preset name</label>
+          <input type="text" id="saveName" data-i18n-placeholder="presetNamePlaceholder" placeholder="(preset name)" spellcheck="false">
         </div>
-        <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save to library</button>
+        <button id="saveRecipeBtn" class="secondary" disabled data-i18n="saveToLibrary">Save preset</button>
       </div>
-    </details>
-    <details class="sbGroup">
-      <summary data-i18n="openPaste">Open / paste</summary>
-      <div class="recipeTopField">
-        <label for="recipeFile" data-i18n="recipeFile">Recipe file (.recipe.json)</label>
-        <input type="file" id="recipeFile" accept=".json,application/json">
-      </div>
-      <details class="recipePasteDetails">
-        <summary data-i18n="pasteRecipeJson">Paste recipe JSON</summary>
-        <label for="recipePaste" data-i18n="recipeJsonLabel">Recipe JSON (or a prompt JSON)</label>
-        <textarea id="recipePaste" rows="3" spellcheck="false" placeholder='{"graph": {...}, "params": [...], "meta": {"name": "..."}}'></textarea>
-        <button id="loadPasteBtn" class="secondary" data-i18n="loadPastedRecipe">Load pasted recipe</button>
-      </details>
     </details>
   </aside>
 
@@ -150,14 +159,6 @@ __COMFYC_CSS__
         <h2 data-i18n="parameters">Parameters</h2>
         <div class="genBar">
           <button id="resetParamsBtn" class="secondary" disabled data-i18n="resetToDefaults">Reset to defaults</button>
-        </div>
-        <div id="progressWrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="generationProgress" aria-label="generation progress"><div id="progressBar"></div></div>
-        <div class="progressRow"><span id="progressPct"></span>
-          <button id="genQueueToggle" class="secondary small hidden" type="button" aria-expanded="false" aria-controls="genQueuePanel" data-i18n-title="genQueueToggleTitle" title="Show / hide queued generations"><span data-i18n="genQueueToggle">Queue</span> (<span id="genQueueToggleCount">0</span>)</button>
-        </div>
-        <div id="genQueuePanel" class="hidden">
-          <div class="genQueueHead"><span data-i18n="genQueueTitle">Queued generations (waiting)</span> <span id="genQueueCount">0</span></div>
-          <div id="genQueueList"></div>
         </div>
       </div>
       <div id="recipeExamples"></div>
@@ -171,7 +172,7 @@ __COMFYC_CSS__
             <option value="sweepNumeric" data-i18n="batchOptSweepNumeric">Sweep one numeric parameter</option>
             <option value="sweepEnum" data-i18n="batchOptSweepEnum">Sweep enum options</option>
             <option value="sweepList" data-i18n="batchOptSweepList">Sweep string/file values (one per line)</option>
-            <option value="sweepBool" data-i18n="batchOptSweepBool">Sweep bool on/off (incl. graph toggles)</option>
+            <option value="sweepBool" data-i18n="batchOptSweepBool">Sweep bool on/off</option>
             <option value="auto" data-i18n="batchOptAuto">Auto-generate (until Stop)</option>
           </select>
           <p id="batchModeHelp" class="batchHelp"></p>
@@ -236,7 +237,7 @@ __COMFYC_CSS__
               <label for="sweepParamBool" data-i18n="parameter">Parameter</label>
               <select id="sweepParamBool"></select>
             </div>
-            <div class="muted" style="align-self:center" data-i18n="sweepBoolNote">Runs ON, then OFF. For a graph toggle this also switches the graph variant.</div>
+            <div class="muted" style="align-self:center" data-i18n="sweepBoolNote">Runs ON, then OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.</div>
           </div>
           <div id="batchAutoRow" class="batchRow" hidden>
             <div>
@@ -261,10 +262,10 @@ __COMFYC_CSS__
               <li><b>Sweep numeric</b><span data-i18n="batchHelpSweepNumeric"> — replaces only the selected numeric param and runs once per value. Values can be listed explicitly (comma-separated) or taken from a From→To range divided into Steps.</span></li>
               <li><b>Sweep enum</b><span data-i18n="batchHelpSweepEnum"> — runs once per option of the selected enum param (handy for comparing checkpoints, etc.).</span></li>
               <li><b>Sweep string/file</b><span data-i18n="batchHelpSweepList"> — replaces the selected string/file param with each listed value (one per line) and runs once per value (e.g. enumerating image file names).</span></li>
-              <li><b>Sweep bool</b><span data-i18n="batchHelpSweepBool"> — runs the selected bool param once with ON and once with OFF. For a graph-toggle param, ON/OFF also switches the graph itself.</span></li>
+              <li><b>Sweep bool</b><span data-i18n="batchHelpSweepBool"> — runs the selected bool param once with ON and once with OFF. Every run recompiles with the current values, so a bool used in `if` re-shapes the graph too.</span></li>
               <li><b>Auto-generate</b><span data-i18n="batchHelpAuto"> — keeps generating with the current inputs until you press "Stop after current". Interval is the gap in seconds between a finished run and the next (0 = back-to-back); Max runs is the runaway safety cap. With "Stop on error" ON, the batch stops automatically on error.</span></li>
             </ul>
-            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool toggles, …) use the current form values for every run in the batch (bool toggles also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.</p>
+            <p data-i18n="batchHelpOutro">All other params (images, strings, seed, bool params, …) use the current form values for every run in the batch (bool params also keep their current ON/OFF for all runs except in Sweep bool). History holds at most 100 entries and drops the oldest, so an N-run batch uses N slots.</p>
           </div>
         </div>
       </details>
@@ -296,7 +297,7 @@ __COMFYC_CSS__
     <section class="card" id="lastOutputCard">
       <div class="cardHeadRow">
         <h2 data-i18n="lastOutput">Last output</h2>
-        <button id="historyToggle" class="secondary small" type="button" data-i18n="history">History</button>
+        <button id="historyToggle" class="secondary small iconBtn" type="button" aria-pressed="false" aria-controls="historyPane" data-i18n-title="historyToggleTitle" title="Show / hide generation history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
       </div>
       <div id="lastOutput" class="muted" data-i18n="noOutputYet">No output yet — generated images will appear here (they also land in History).</div>
     </section>
@@ -304,7 +305,6 @@ __COMFYC_CSS__
     <div id="historyPane" class="histOverlay hidden" data-i18n-aria="history" aria-label="history">
       <div class="cardHeadRow">
         <h2 data-i18n="history">History</h2>
-        <button id="historyClose" class="secondary small" type="button" data-i18n="close">Close</button>
       </div>
       <div class="histTools" style="margin-top:.6rem">
         <div>
@@ -344,6 +344,21 @@ __COMFYC_CSS__
   </div>
 </div>
 
+<!-- queued generation detail (issue #57): 積んだ時点の入力値とキャンセル -->
+<div id="genQueueDetail" class="genQueueDetailOverlay hidden" role="dialog" aria-modal="true">
+  <div class="genQueueDetailBox card">
+    <div class="cardHeadRow">
+      <h2 data-i18n="genQueueDetailTitle">Queued generation detail</h2>
+      <button id="genQueueDetailClose" class="secondary small" type="button" data-i18n="closeEsc">Close (Esc)</button>
+    </div>
+    <div id="genQueueDetailMeta" class="muted" style="margin-top:.3rem"></div>
+    <div id="genQueueDetailValues" class="genQueueDetailValues"></div>
+    <div class="histActions">
+      <button id="genQueueDetailCancel" class="secondary small danger" type="button"></button>
+    </div>
+  </div>
+</div>
+
 <div id="paramChooser" class="hidden" role="dialog" data-i18n-aria="chooseParam" aria-label="choose target parameter">
   <div class="paramChooserCard">
     <div id="paramChooserTitle" data-i18n="sendToWhichParam">Send to which parameter?</div>
@@ -355,7 +370,7 @@ __COMFYC_CSS__
 <div id="lightbox" class="hidden" role="dialog" data-i18n-aria="imageViewer" aria-label="image viewer">
   <button id="lbEdgePrev" class="lbEdge lbEdgePrev" type="button" data-i18n-aria="lbEdgePrev" aria-label="Previous output"><span aria-hidden="true">‹</span></button>
   <button id="lbEdgeNext" class="lbEdge lbEdgeNext" type="button" data-i18n-aria="lbEdgeNext" aria-label="Next output"><span aria-hidden="true">›</span></button>
-  <div id="lightboxStage"><img id="lightboxImg" alt=""></div>
+  <div id="lightboxStage"><img id="lightboxImg" alt="" draggable="false"></div>
   <div id="lightboxCaption"></div>
   <div id="lightboxMeta"></div>
   <div class="lbTools">

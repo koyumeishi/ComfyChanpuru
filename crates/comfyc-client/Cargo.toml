@@ -6,7 +6,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-comfyc-graph = { path = "../comfyc-graph" }
 serde_json.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true

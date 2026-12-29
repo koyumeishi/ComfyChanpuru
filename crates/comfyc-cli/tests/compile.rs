@@ -724,33 +724,6 @@ pub graph sub(steps: int = 20) -> Latent {
 }
 
 #[test]
-fn compile_recipe_writes_params() {
-    let dir = test_dir("recipe");
-    let schema = write(&dir, "object_info.json", SCHEMA_JSON);
-    let src = VALID_SOURCE.replace(
-        "pub graph txt2img()",
-        "pub graph txt2img(prompt: str, seed: seed = random)",
-    );
-    let source = write(&dir, "txt2img.chanpuru", &src);
-    let out_dir = dir.join("out");
-
-    let (code, _stdout, stderr) =
-        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--recipe"]));
-    assert_eq!(code, 0, "stderr={stderr}");
-    let recipe_path = out_dir.join("txt2img.recipe.json");
-    assert!(recipe_path.exists(), "recipe.json must be written");
-    let recipe: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&recipe_path).unwrap()).unwrap();
-    assert!(recipe["schema_fingerprint"].as_str().is_some());
-    let params = recipe["params"].as_array().expect("params");
-    assert_eq!(params.len(), 2, "params: {params:?}");
-    assert_eq!(params[0]["name"], "prompt");
-    assert_eq!(params[1]["name"], "seed");
-    assert_eq!(params[1]["type"]["kind"], "seed");
-    assert_eq!(params[1]["control"], "randomize");
-}
-
-#[test]
 fn compile_classical_upscale_example_matches_committed_outputs() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = manifest_dir.join("../../examples/classical_upscale.chanpuru");
@@ -799,18 +772,14 @@ fn compile_classical_upscale_example_matches_committed_outputs() {
 }
 
 #[test]
-fn compile_embeds_source_in_workflow_and_recipe_not_prompt() {
+fn compile_embeds_source_in_workflow_not_prompt() {
     let dir = test_dir("embed-source");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(
-        &source,
-        &schema,
-        &out_dir,
-        &["--workflow", "--recipe"],
-    ));
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     // prompt.json には同梱しない (実行純度)。
@@ -856,19 +825,6 @@ fn compile_embeds_source_in_workflow_and_recipe_not_prompt() {
         Some(nodes.len() as i64),
         "last_node_id must include the Note node"
     );
-
-    // recipe.json: source フィールド + meta 要約。graph 本体は prompt と同一。
-    let recipe: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out_dir.join("txt2img.recipe.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(recipe["source"]["text"].as_str(), Some(VALID_SOURCE));
-    assert_eq!(recipe["meta"]["source_filename"], "txt2img.chanpuru");
-    assert_eq!(recipe["meta"]["source_format"], "comfyc-source/1");
-    assert_eq!(
-        recipe["graph"], prompt,
-        "recipe graph must stay prompt-pure"
-    );
 }
 
 #[test]
@@ -882,7 +838,7 @@ fn compile_no_embed_source_omits_everywhere() {
         &source,
         &schema,
         &out_dir,
-        &["--workflow", "--recipe", "--no-embed-source"],
+        &["--workflow", "--no-embed-source"],
     ));
     assert_eq!(code, 0, "stderr={stderr}");
 
@@ -899,29 +855,17 @@ fn compile_no_embed_source_omits_everywhere() {
         "no Note node without embedding"
     );
     assert_eq!(workflow["extra"], serde_json::json!({}));
-    let recipe: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(out_dir.join("txt2img.recipe.json")).unwrap(),
-    )
-    .unwrap();
-    assert!(
-        recipe.get("source").is_none(),
-        "recipe must have no source: {recipe}"
-    );
 }
 
 #[test]
-fn extract_restores_chanpuru_from_workflow_and_recipe() {
+fn extract_restores_chanpuru_from_workflow() {
     let dir = test_dir("extract");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);
     let source = write(&dir, "txt2img.chanpuru", VALID_SOURCE);
     let out_dir = dir.join("out");
 
-    let (code, _stdout, stderr) = run_comfyc(&compile_args(
-        &source,
-        &schema,
-        &out_dir,
-        &["--workflow", "--recipe"],
-    ));
+    let (code, _stdout, stderr) =
+        run_comfyc(&compile_args(&source, &schema, &out_dir, &["--workflow"]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     // workflow から --out 指定で復元 (byte 単位で元ソースと一致)。
@@ -935,10 +879,10 @@ fn extract_restores_chanpuru_from_workflow_and_recipe() {
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert_eq!(std::fs::read_to_string(&restored).unwrap(), VALID_SOURCE);
 
-    // recipe からは既定名 (メタの filename) で出力先ディレクトリに復元される。
+    // workflow からは既定名 (メタの filename) で出力先ディレクトリに復元される。
     let (code, _stdout, stderr) = run_comfyc(&[
         "extract".to_owned(),
-        out_dir.join("txt2img.recipe.json").display().to_string(),
+        out_dir.join("txt2img.workflow.json").display().to_string(),
     ]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(

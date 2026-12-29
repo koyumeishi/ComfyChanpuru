@@ -1,14 +1,15 @@
 //! `comfyc-web`: ComfyChanpuru の Web アプリ。
 //!
 //! - `/` — ComfyChanpuru Editor: `.chanpuru` を編集し、サーバ側で検査・コンパイルして
-//!   prompt/workflow/recipe JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
-//! - `/generate` — recipe.json の param フォームから生成するアプリ。
-//!   よく使う recipe をライブラリとして保存して切り替えられ (file / paste /
-//!   editor からの handoff で投入)、生成履歴はギャラリーとして振り返れる。
+//!   prompt/workflow JSON を表示、ComfyUI へ投入・実行できる小型エディタ。
+//! - `/generate` — `.chanpuru` の descriptor から作る param フォームで生成するアプリ
+//!   (issue #40: 実行は入力値で既定値を置換した再 compile)。
+//!   presets を保存して切り替えられ (file / paste / editor からの handoff で投入)、
+//!   生成履歴はギャラリーとして振り返れる。
 //!   画像の実ファイルは保持せず、ComfyUI サーバの `/view` を都度プロキシ取得する。
 //!   また `--recipe-dir` / `$COMFYC_RECIPE_DIR` (既定 `./recipes`) 配下の
-//!   recipe ツリー (階層フォルダ＋説明＋生成例) からも recipe を選んで
-//!   生成できる (design/03 §4.1)。
+//!   recipe ツリー (階層フォルダ＋説明＋presets) からも recipe を選んで
+//!   生成できる (design/13 §7)。
 //!
 //! 実行はサーバ側 (`comfyc-client`) 経由で行うためブラウザの CORS に依存しない。
 //! 投入はジョブとして別スレッドで実行し、`GET /api/jobs/<id>` で進捗を引く。
@@ -132,9 +133,9 @@ struct Args {
     /// 外部 API の Host 検証で許可するホスト名 (複数指定可)。省略時は bind から導出。
     #[arg(long = "allowed-host")]
     allowed_host: Vec<String>,
-    /// 外部 API でインライン recipe / `.chanpuru` ソース指定を許可する (危険)。
-    #[arg(long = "allow-inline-recipe")]
-    allow_inline_recipe: bool,
+    /// 外部 API でインライン `.chanpuru` ソース指定を許可する (危険)。
+    #[arg(long = "allow-inline-source")]
+    allow_inline_source: bool,
     /// 外部 API の生成を generate UI の履歴にも記録する (既定は記録しない)。
     #[arg(long = "record-history")]
     record_history: bool,
@@ -253,12 +254,13 @@ struct Job {
     duration_ms: Option<u64>,
 }
 
-/// editor から generate へ渡す recipe (リダイレクト直後に1回だけ取得できる)。
+/// editor から generate へ渡す `.chanpuru` ソース (リダイレクト直後に1回だけ取得できる)。
 #[derive(Clone)]
 struct Handoff {
-    recipe: Value,
+    source: String,
+    graph: Option<String>,
     server: String,
-    name: String,
+    project_dir: Option<String>,
     created_at: u64,
 }
 
@@ -414,9 +416,9 @@ fn main() {
             let store = state.store.lock().unwrap();
             let _ = writeln!(
                 out,
-                "  generate store: {} ({} recipes, {} history entries)",
+                "  generate store: {} ({} presets, {} history entries)",
                 state.store_path.display(),
-                store.recipes.len(),
+                store.presets.len(),
                 store.history.len()
             );
         }
@@ -623,13 +625,12 @@ fn maybe_mxc_wrap(args: &Args, dirs: &comfyc_dirs::Dirs) {
     }
 }
 
-/// ユーザー directory 配下の基本レイアウトを用意する (失敗は無視)。
+/// ユーザー (設定) directory を用意する (失敗は無視)。
 /// 本体は `Dirs::ensure_all` を使うが、テスト用の薄い互換ラッパとして残す。
+/// データ類のレイアウトは設定ディレクトリ配下に広げない (issue #56)。
 #[allow(dead_code)]
 fn ensure_user_dirs(user_dir: &std::path::Path) {
-    for sub in ["data", "projects", "recipes"] {
-        let _ = std::fs::create_dir_all(user_dir.join(sub));
-    }
+    let _ = std::fs::create_dir_all(user_dir);
 }
 
 fn user_config_path(user_dir: &std::path::Path) -> PathBuf {
@@ -880,7 +881,8 @@ fn resolve_project_dir(
             .get("projectsDir")
             .is_some_and(|s| *s == comfyc_dirs::DirSource::Config);
         if from_config && !dirs.projects_dir.is_dir() {
-            return Some(dir.join("projects"));
+            // 既定レイアウトへ戻す (Linux ではデータ側の projects/)。
+            return Some(dirs.projects_dir.clone());
         }
         return Some(dirs.projects_dir.clone());
     }
@@ -1035,7 +1037,7 @@ fn handle(request: Request, state: &State) {
         (Method::Get, "/healthz") => {
             respond_text(request, 200, "text/plain; charset=utf-8", "ok");
         }
-        (Method::Post, "/api/patch") => generate_api::handle_patch(request),
+        (Method::Post, "/api/generate/run") => generate_api::handle_generate_run(request, state),
         (Method::Post, "/api/check") => compile::handle_check(request, state),
         (Method::Post, "/api/compile") => compile::handle_compile(request, state),
         (Method::Post, "/api/format") => compile::handle_format(request),
@@ -1081,12 +1083,8 @@ fn handle(request: Request, state: &State) {
         }
         (Method::Post, "/api/outputs/save") => dirs_api::handle_save_output(request, state),
         (Method::Get, "/api/generate/recipes") => recipes::handle_recipes_list(request, state),
-        (Method::Get, "/api/generate/library") => {
-            generate_api::handle_saved_recipes_list(request, state)
-        }
-        (Method::Post, "/api/generate/library") => {
-            generate_api::handle_saved_recipe_save(request, state)
-        }
+        (Method::Get, "/api/generate/presets") => generate_api::handle_presets_list(request, state),
+        (Method::Post, "/api/generate/presets") => generate_api::handle_preset_save(request, state),
         (Method::Get, p) if p.starts_with("/api/generate/recipes/") => {
             recipes::handle_recipe_subpath(request, state, &p["/api/generate/recipes/".len()..]);
         }
@@ -1106,18 +1104,14 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/generate/handoff") => {
             generate_api::handle_handoff_save(request, state)
         }
-        (Method::Get, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_get(
-                request,
-                state,
-                &p["/api/generate/library/".len()..],
-            );
+        (Method::Get, p) if p.starts_with("/api/generate/presets/") => {
+            generate_api::handle_preset_get(request, state, &p["/api/generate/presets/".len()..]);
         }
-        (Method::Delete, p) if p.starts_with("/api/generate/library/") => {
-            generate_api::handle_saved_recipe_delete(
+        (Method::Delete, p) if p.starts_with("/api/generate/presets/") => {
+            generate_api::handle_preset_delete(
                 request,
                 state,
-                &p["/api/generate/library/".len()..],
+                &p["/api/generate/presets/".len()..],
             );
         }
         (Method::Get, p) if p.starts_with("/api/generate/history/") => {
@@ -1139,13 +1133,6 @@ fn handle(request: Request, state: &State) {
         (Method::Post, "/api/ext/v1/generations") => ext_api::handle_create(request, state, &query),
         (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/tree/") => {
             ext_api::handle_descriptor_tree(request, state, &p["/api/ext/v1/recipes/tree/".len()..])
-        }
-        (Method::Get, p) if p.starts_with("/api/ext/v1/recipes/library/") => {
-            ext_api::handle_descriptor_library(
-                request,
-                state,
-                &p["/api/ext/v1/recipes/library/".len()..],
-            )
         }
         (Method::Get, p) if p.starts_with("/api/ext/v1/generations/") => {
             ext_api::handle_get_generation(
@@ -1204,14 +1191,18 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).expect("create temp user dir");
-        // 既定レイアウトが作れること。
+        // 設定ディレクトリ自体だけを用意し、データ類のレイアウトを
+        // 配下に広げない (issue #56)。
         ensure_user_dirs(&dir);
-        for sub in ["data", "projects", "recipes"] {
-            assert!(dir.join(sub).is_dir(), "{sub} should exist");
-        }
+        assert!(dir.is_dir(), "user dir should exist");
+        assert!(
+            !dir.join("data").exists(),
+            "data must not be created under config dir"
+        );
         // 未設定なら None、保存すれば読み戻せる。
         assert_eq!(config_project_dir(&dir), None);
         let proj = dir.join("projects");
+        std::fs::create_dir_all(&proj).expect("create projects dir");
         store_config_project_dir(&dir, Some(&proj));
         assert_eq!(config_project_dir(&dir), Some(proj.clone()));
         // 存在しないディレクトリは config にあっても採用しない。

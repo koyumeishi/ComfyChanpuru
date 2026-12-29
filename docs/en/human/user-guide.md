@@ -19,7 +19,7 @@ ComfyChanpuru offers three ways to use it.
 |---|---|---|
 | CLI (`comfyc`) | Command line to check, compile, and run `.chanpuru` | Scripting, CI, batch-processing existing files |
 | Web editor (`comfyc-web` at `/`) | Edit in the browser and check type-checking and compile results on the spot | Learning and prototyping while seeing errors as you write |
-| Generate (`comfyc-web` at `/generate`) | Generates images with a form auto-built from a recipe's parameters | Repeated generation while varying the prompt and seed |
+| Generate (`comfyc-web` at `/generate`) | Generates images with a form auto-built from a `.chanpuru` descriptor | Repeated generation while varying the prompt and seed |
 
 The processing flow is consistently this single pipeline.
 
@@ -27,7 +27,7 @@ The processing flow is consistently this single pipeline.
 .chanpuru source
   └─ check (type-checking, diagnostics) → compile ─┬─ *.prompt.json   (ComfyUI API format. Can be POSTed to /prompt as-is)
                                        ├─ *.workflow.json (ComfyUI GUI format that can be opened in the GUI)
-                                       └─ *.recipe.json   (Generate page form definition)
+                                       └─ descriptor     (Generate page form definition, compiled per run)
   └─ run (compile, execute on the ComfyUI server, download the output)
 ```
 
@@ -124,7 +124,7 @@ On error, a diagnostic code (CCP0xxx) and a line/column position are shown (Sect
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples\classical_upscale.chanpuru `
-  --schema docs\research\fixtures\object_info.json --workflow --recipe
+  --schema docs\research\fixtures\object_info.json --workflow
 ```
 
 Output is created in the same directory as the source (changeable with `--out-dir`).
@@ -133,7 +133,7 @@ Output is created in the same directory as the source (changeable with `--out-di
 |---|---|
 | `*.prompt.json` | ComfyUI API format. Can be sent to `POST /prompt` as-is |
 | `*.workflow.json` | UI format that can be opened in the ComfyUI GUI (with `--workflow`) |
-| `*.recipe.json` | For the Generate page (graph + parameter definitions, with `--recipe`) |
+| (descriptor) | For the Generate page: returned by `GET /api/generate/recipes/<id>` from a defaults compile; no file is written (issue #40) |
 
 The contents of `prompt.json` are just chains of nodes. Node ids are
 generated deterministically in the form `<graph name>/<Class>#<number>`, and links become
@@ -159,8 +159,8 @@ two-element arrays `[<id>, <output slot number>]`.
 }
 ```
 
-With `--workflow` / `--recipe`, the `.chanpuru` source compiled from is
-bundled into the artifact by default (next section). Use `--no-embed-source` to omit it.
+With `--workflow`, the `.chanpuru` source compiled from is
+bundled into the workflow artifact by default (next section). Use `--no-embed-source` to omit it.
 
 ### 3.3 Run in ComfyUI
 
@@ -196,13 +196,12 @@ The generated `workflow.json` can also be dragged and dropped onto the ComfyUI s
 
 ### 3.4 Extract the source from the bundled artifact
 
-`--workflow` / `--recipe` artifacts bundle the full `.chanpuru` text and
+`--workflow` artifacts bundle the full `.chanpuru` text and
 metadata (filename, graph name, schema fingerprint, sha256 of the full text)
-(not included in `prompt.json`). You can restore the source from a distributed artifact.
+(not included in `prompt.json`). You can restore the source from a distributed workflow.
 
 ```powershell
 cargo run -p comfyc-cli -- extract examples\classical_upscale.workflow.json
-cargo run -p comfyc-cli -- extract examples\classical_upscale.recipe.json --out restored.chanpuru
 ```
 
 The output destination is `--out`, or the filename from the bundled metadata if omitted. Existing files are not overwritten without
@@ -240,8 +239,9 @@ cargo run -p comfyc-web -- --schema docs\research\fixtures\object_info.json
 
 ![The Web editor's Artifacts panel](../../assets/user-guide/web-editor-build.png)
 
-*Figure 4: The editor after Build. The Artifacts panel at lower left lists `recipe.json` / `prompt.json` /
-`workflow.json`, and the selected artifact is previewed (Copy / Download available).*
+*Figure 4: The editor after Build. The Artifacts panel at lower left lists `prompt.json` /
+`workflow.json`, and the selected artifact is previewed (Copy / Download available).
+(The recipe JSON tab was removed in issue #40; Generate builds its form from the descriptor.)*
 
 The main elements of the screen are as follows (corresponding to Figures 1 and 4).
 
@@ -252,8 +252,8 @@ The main elements of the screen are as follows (corresponding to Figures 1 and 4
   (Category / Provider / Flat). Selecting one shows its input/output details,
   and "Insert call" inserts `n.<Class>(` at the cursor position
 - **Top buttons** … Format (formatting), Check (type-checking), Run (compile and execute in ComfyUI),
-  Build (generate prompt/workflow/recipe and preview them in Artifacts),
-  Build & Open in Generate (build and hand off to the Generate page),
+  Build (generate prompt/workflow and preview them in Artifacts),
+  Build & Open in Generate (hand off the source and open the Generate page),
   ComfyUI (open the ComfyUI server in a separate tab)
 - **Status bar** … LSP state, ComfyUI connection state, number of schema classes, number of diagnostics
 
@@ -268,16 +268,17 @@ For a multi-file project, specifying the project directory on the server in the 
 
 ## 5. Generating on the Generate page
 
-The `pub graph` declaration parameters are recorded at compile time as a recipe's `params`, and
-the Generate page (`/generate`) auto-generates a form from them.
+The `pub graph` declaration parameters are exposed through the descriptor's `params`, and
+the Generate page (`/generate`) auto-generates a form from them. Every run substitutes the
+form values into the param table and recompiles the `.chanpuru` before submitting to ComfyUI.
 In the txt2img sample, `prompt` / `negative_prompt` / `steps` / `cfg` / `seed` become the form.
 
 ![Result of running txt2img on the Generate page](../../assets/user-guide/web-generate-result.png)
 
 *Figure 5: The Generate page. `image-basic/txt2img` was selected from Recipes in the left sidebar,
-a prompt was entered, and Generate was run. In the center is the parameter form
-(with badges such as the consuming `CLIPTextEncode.text` / `KSampler.steps`),
-and on the right is Last output. Generation conditions at capture time are in Section 9.*
+a prompt was entered, and Generate was run. In the center is the parameter form,
+and on the right is Last output. Generation conditions at capture time are in Section 9.
+(Descriptor-based forms no longer show per-param usage badges.)*
 
 ![The image actually generated](../../assets/user-guide/example-txt2img-output.png)
 
@@ -286,15 +287,18 @@ and on the right is Last output. Generation conditions at capture time are in Se
 The form details are as follows.
 
 - **Numeric parameters** … become a slider + numeric input from the intersection of the widget range and the declared refined type
-- **seed** … if there is no default value, it comes with a randomize checkbox. A new seed is assigned on each
-  generation and written back to the form after the run, so runs are reproducible. The 🎲 button re-rolls it on the spot
-- **Enum (COMBO) parameters** … a pull-down. Choices are refreshed from the ComfyUI server when displayed
+- **seed** … the widget switches between **Random each run**, **Fixed**, and **Increment each run**.
+  Its initial mode follows `random`, `fixed(...)`, or `increment(...)` in the source. Random writes the
+  used seed back after Run; Increment advances the displayed value after a successful run. The 🎲 button
+  rolls a value and switches the widget to Fixed
+- **Enum (COMBO) parameters** … a pull-down populated from the descriptor's compile-time options (the value is revalidated against the schema when the run recompiles)
 - **Image file parameters** … thumbnail display and Upload (file picker / drag & drop /
   paste), uploaded directly into ComfyUI's input folder
 
-Also supported: saving and switching recipe libraries, input-value presets, the history gallery
-(Expand zoom, Inputs inspection, Reuse inputs to regenerate), and batch generation such as repeating the same input or
+Also supported: saving and switching presets, the history gallery
+(zoom, Inputs inspection, Reuse inputs to regenerate), and batch generation such as repeating the same input or
 sweeping numeric and enum values.
+You can open a `.chanpuru` file or paste/edit source directly in the Generate sidebar, then load it to build the form.
 For the full feature list and "the conditions for becoming a form," see the Web UI section of the [full feature reference](../README.full.md).
 
 > **Note on model names:** The txt2img sample assumes `v1-5-pruned-emaonly.safetensors`.
@@ -329,7 +333,7 @@ pub graph txt2img(
 ```
 
 - The arguments of `pub graph` are "holes that can be swapped in later." Arguments with default values
-  become recipe parameters and Generate-page form fields
+  become descriptor parameters and Generate-page form fields
 - Only primitives, `seed`, `color`, `DynamicEnum`, `list<T>`, refined types, and the like can be declared.
   Socket types (an image itself, such as `IMAGE`) cannot be declared (CCP0315).
   To take an image as input, accept a filename and read it with `LoadImage`

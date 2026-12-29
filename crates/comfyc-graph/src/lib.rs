@@ -1196,9 +1196,9 @@ pub enum InputValue {
     Const(ConstValue),
     /// 別ノードの出力へのリンク (slot は出力インデックス)。
     Link { node: NodeId, slot: u32 },
-    /// アプリ側パラメータの穴 (recipe.json で差し替えられる)。
+    /// アプリ側パラメータの穴 (実行時は入力値で既定値を置換して再 compile する)。
     /// `format` は color param の `.to_str(fmt = ...)` による出力形式指定
-    /// (emit / apply_params が正規化済み hex から変換する)。通常は None。
+    /// (emit が正規化済み hex から変換する)。通常は None。
     Param {
         index: u32,
         #[serde(default)]
@@ -1238,8 +1238,8 @@ pub struct Param {
     pub name: String,
     /// 型の文字列表現 (基本名。`int<64..=2048>` の絞り込みは下記 min/max へ)。
     pub ty: String,
-    /// prompt.json への暫定値。None の場合は入力自体を出力しない
-    /// (recipe 化時に json_path で解決するため、M0 では未使用を許容)。
+    /// prompt.json / descriptor に埋める既定値。None の場合は入力自体を
+    /// 出力しない (seed = random のように実行時に採番する param など)。
     pub default: Option<ConstValue>,
     /// 宣言型の絞り込み範囲の下限 (`int<64..=2048>` の 64)。recipe の
     /// slider 範囲として widget 側の範囲と交差させて使う。
@@ -1298,20 +1298,6 @@ pub fn valid_widget_plugin_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
-/// bool パラメータの `if` 条件で切り替わるバリアントグラフ (recipe toggle)。
-///
-/// コンパイル結果 (prompt / workflow / recipe の既定グラフ) は常に宣言の
-/// 既定値で決定的に1つだけ生成し、他の分岐はバリアントとしてここに残す。
-/// recipe 化時に各バリアントも prompt 形式へ変換され、生成アプリが
-/// トグル値に応じて選んでパラメータをパッチする。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GraphVariant {
-    /// トグル条件: (param index, そのバリアントでの bool 値) の全組み合わせ。
-    pub when: Vec<(u32, bool)>,
-    /// この組み合わせで低下したグラフ (`variants` は空)。
-    pub graph: Box<Graph>,
-}
-
 /// グラフ全体。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
@@ -1319,10 +1305,6 @@ pub struct Graph {
     pub params: Vec<Param>,
     /// 出力ノード id (暗黙ルート収集の結果)。
     pub outputs: Vec<NodeId>,
-    /// bool param の `if` 条件に対するバリアント (既定グラフ以外)。
-    /// 空 = バリアントなし (従来形式)。
-    #[serde(default)]
-    pub variants: Vec<GraphVariant>,
     /// `@subgraph` 宣言の戻り値露出 (node id, slot) (issue #33)。
     /// Run 完結形 (シンク呼び出し) を取らない function 的 graph の戻り値を
     /// workflow の出力として公開する。通常グラフでは空。

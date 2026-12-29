@@ -4,21 +4,21 @@
 > `widget.*` types but the `@ui(...)` hint + the primitive type `color`
 > (normative: [`reference/language.md`](../../reference/language.md) §7).
 > The type-constructor notation and `.get()` in §6 of this document were abolished.
-> The descriptor (recipe) format is unchanged, and the descriptor specification
-> in §1-§5 of this document remains in force as-is.
+> The descriptor format is unchanged, and the descriptor specification
+> in §1-§5 of this document remains in force as-is (issue #40 retired recipe.json; the descriptor is its successor).
 > For user-defined widgets not among the fixed kinds (`@ui(custom, ...)`) see
 > [`10-custom-widgets.md`](10-custom-widgets.md).**
 >
 > Status: Implemented (deterministic specification via explicit widget types +
 > generate support for checkbox / list / image / color / color chart. Inference removed).
-> Prerequisite materials: [`03-json-format.md`](03-json-format.md) §4 (recipe),
+> Prerequisite materials: [`03-json-format.md`](03-json-format.md) §4 (descriptor),
 > [`02-architecture.md`](02-architecture.md) §7.2 (param is the sole source of information for UI generation).
 
 ---
 
 ## 1. Background and issues
 
-The `/generate` page automatically generates a form from the recipe's `params`. Previously,
+The `/generate` page automatically generates a form from the descriptor's `params`. Previously,
 JS inferred the widget from `type.kind` (str / int / enum / ...), and for colors and images
 it relied on **heuristics based on parameter names, default values, and consuming input names**
 (for colors, parsing names and default values; for images, extensions, class names, and input names).
@@ -27,8 +27,8 @@ Problems:
 1. **Inference depends on names** — a field that should really be a color, such as
    `bg: str = "#000000"` (whose consuming widget is a COLOR widget), does not become a color UI
    unless its name contains `color`.
-2. **The prompt shape for checkbox / list breaks** — even if the recipe's `graph` default value is
-   correct, when `apply_params` patches in a raw value:
+2. **The prompt shape for checkbox / list breaks** — even if a compiled default value is
+   correct, when a raw input value is patched in without conversion:
    - list: in the ComfyUI API a raw array means a "link `[id, slot]`", so a
      literal list must be wrapped as `{"__value__": [...]}` (03 §2.2-7).
      If JS patches the collected array as-is, runtime validation rejects it.
@@ -45,7 +45,7 @@ Problems:
 
 Inference from names, default values, consuming class names, etc. was removed. The control kind is
 decided by (a) the explicit widget type (§6) taking top priority, and (b) otherwise solely by
-the mapping from the declared type (kind). The recipe param `type` descriptor conveys exactly that:
+the mapping from the declared type (kind). The descriptor param `type` conveys exactly that:
 
 | Field | Meaning |
 |---|---|
@@ -95,13 +95,15 @@ JS displays based only on the descriptor's `widget` / `media` / `element_widget`
 Responsibility for conversion to prompt:
 
 - **At compile time** (`comfyc-emit`): the schema-bearing emit path
-  (`to_prompt_json_with_schema` / recipe generation) looks at the consuming widget's
-  `bool_map` and converts param default values to on/off strings. Lists are wrapped with
-  `__value__` as before.
-- **At generate runtime** (`comfyc-client::apply_params`): if the descriptor has
-  `on`/`off`, bool values are converted to strings; array values with `kind:"list"` are
-  wrapped in `{"__value__": [...]}` (not double-wrapped if already wrapped); and
-  values with `kind:"color"` are converted to the descriptor's `format`.
+  (`to_prompt_json_with_schema`) looks at the consuming widget's `bool_map` and
+  converts param values (defaults or substituted input values) to on/off strings.
+  Lists are wrapped with `__value__` as before. Because every run recompiles with
+  input values (issue #40), the same path handles both the defaults compile and runs.
+- **Values normalization** (`comfyc-graph::lower::parse_param_values` + the web run
+  path): input values are validated against declared types/ranges; color values are
+  normalized to hex, list values become element sequences, and seed
+  `control:"randomize"` is rolled by the server. Conversions are then applied by the
+  compile path above according to the descriptor (no JSON patching).
 
 ## 4. Problems and countermeasures for workflow.json compatibility
 
@@ -193,7 +195,7 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
   (`Param.format`). Using the same parameter in different formats is
   CCP0317 (ambiguous declarations are not allowed).
 - The generate color picker only edits normalized hex; conversion is performed by
-  emit (recipe default values) and `apply_params` (runtime values) according to the descriptor's
+  emit (both defaults and values compiles) according to the descriptor's
   `format` (deterministic conversion derived from the declaration).
 - workflow.json `widgets_values` contains the normalized hex expected by the frontend COLOR widget
   (the `.to_str` format is prompt-only).
@@ -205,6 +207,7 @@ let overlay = n.TextOverlay(color = tint.get().to_str(fmt = "0x"), ...)
 | `comfyc-graph` | Color parsing/formatting, lowering of explicit widget types (`.get()` / `.to_str()`) |
 | `comfyc-typeck` | `Ty::Widget` / `Ty::Color`, CCP0317 validation, type checking of `.to_str()` |
 | `comfyc-emit` | Descriptor `widget` / `on` / `off` / `media` / `element_widget` / `format`, schema-bearing prompt emit |
-| `comfyc-client` | `apply_params` on/off conversion, `__value__` wrapping, color format conversion |
+| `comfyc-client` | HTTP/WS client only (JSON patching removed by issue #40) |
+| `comfyc-graph` | values parsing/validation (`parse_param_values`), default substitution (`lower_file_with_values`) |
 | `comfyc-web` (`generate.html`) | Display exactly as in the descriptor, color chart swatches, list bool checkboxes, bool labels, color picker |
 | `comfyc-cli` / `comfyc-web` (`main.rs`) | Use of schema-bearing prompt emit |

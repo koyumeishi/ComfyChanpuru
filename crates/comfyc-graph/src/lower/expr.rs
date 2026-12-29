@@ -26,7 +26,7 @@ impl Builder<'_> {
                 // 条件の確定 (定数 / bool トグル param) は文 `if` と共通。
                 let taken = match self.bool_formula_branch(cond, env) {
                     Some((take_then, _)) => Some(take_then),
-                    None => match self.eval_expr(cond, env, None) {
+                    None => match self.eval_in_const_context(|b| b.eval_expr(cond, env, None)) {
                         Value::Const(ConstValue::Bool(b)) => Some(b),
                         _ => {
                             self.diag(
@@ -56,6 +56,8 @@ impl Builder<'_> {
                 }
             }
             ExprKind::Ident(name) => match env.lookup(name) {
+                // const context では param 表の既定値 (= 実値置換後) を返す。
+                Some(v) if self.const_param_mode => self.as_const_value(v),
                 Some(v) => v,
                 None if name == "random" => Value::Seed(SeedKind::Random),
                 None => {
@@ -68,7 +70,11 @@ impl Builder<'_> {
                 name,
                 name_span,
             } => {
-                let bv = self.eval_expr(base, env, None);
+                let bv = if name == "len" {
+                    self.eval_in_const_context(|b| b.eval_expr(base, env, None))
+                } else {
+                    self.eval_expr(base, env, None)
+                };
                 match bv {
                     // `.len`: 定数リスト/文字列とリテラル長 (Handles) のみ。
                     Value::Const(ConstValue::List(items)) if name == "len" => {
@@ -187,7 +193,7 @@ impl Builder<'_> {
             }
             ExprKind::Index { base, index } => {
                 let bv = self.eval_expr(base, env, None);
-                let iv = self.eval_expr(index, env, None);
+                let iv = self.eval_in_const_context(|b| b.eval_expr(index, env, None));
                 let pos = match &iv {
                     Value::Const(ConstValue::Int(i)) => Some(*i),
                     _ => None,
@@ -254,7 +260,11 @@ impl Builder<'_> {
                 }
             }
             ExprKind::Unary { op, expr: inner } => {
-                let v = self.eval_expr(inner, env, None);
+                let v = if *op == UnOp::Not {
+                    self.eval_in_const_context(|b| b.eval_expr(inner, env, None))
+                } else {
+                    self.eval_expr(inner, env, None)
+                };
                 match v {
                     Value::Const(c) => match crate::eval_unary_const(*op, &c) {
                         Ok(cv) => Value::Const(cv),
@@ -280,8 +290,30 @@ impl Builder<'_> {
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                let l = self.eval_expr(lhs, env, None);
-                let r = self.eval_expr(rhs, env, None);
+                // 定数専用演算子はオペランドを const context で評価する。
+                let const_only = matches!(
+                    op,
+                    BinOp::And
+                        | BinOp::Or
+                        | BinOp::Eq
+                        | BinOp::Ne
+                        | BinOp::Lt
+                        | BinOp::Le
+                        | BinOp::Gt
+                        | BinOp::Ge
+                );
+                let (l, r) = if const_only {
+                    self.eval_in_const_context(|b| {
+                        let l = b.eval_expr(lhs, env, None);
+                        let r = b.eval_expr(rhs, env, None);
+                        (l, r)
+                    })
+                } else {
+                    (
+                        self.eval_expr(lhs, env, None),
+                        self.eval_expr(rhs, env, None),
+                    )
+                };
                 fn list_items_of(v: &Value) -> Option<Vec<Value>> {
                     match v {
                         Value::Const(ConstValue::List(items)) => {
@@ -358,8 +390,11 @@ impl Builder<'_> {
                 end,
                 inclusive,
             } => {
-                let sv = self.eval_expr(start, env, None);
-                let ev = self.eval_expr(end, env, None);
+                let (sv, ev) = self.eval_in_const_context(|b| {
+                    let sv = b.eval_expr(start, env, None);
+                    let ev = b.eval_expr(end, env, None);
+                    (sv, ev)
+                });
                 match (sv, ev) {
                     (Value::Const(ConstValue::Int(lo)), Value::Const(ConstValue::Int(hi))) => {
                         let hi_eff = if *inclusive {
@@ -412,7 +447,9 @@ impl Builder<'_> {
                     Some(rel) => {
                         let inner = raw[i + 1..i + 1 + rel].trim();
                         match parse_inner_expr(inner) {
-                            Some(e) => match self.eval_expr(&e, env, None) {
+                            Some(e) => match self
+                                .eval_in_const_context(|b| b.eval_expr(&e, env, None))
+                            {
                                 Value::Const(ConstValue::Str(s)) => out.push_str(&s),
                                 Value::Const(ConstValue::Int(n)) => out.push_str(&n.to_string()),
                                 Value::Const(ConstValue::Float(f)) => out.push_str(&fmt_float(f)),

@@ -16,11 +16,25 @@ ComfyChanpuru がプロジェクト・ライブラリ・レシピ・入力アセ
 | macOS | `~/Library/Application Support/ComfyChanpuru` |
 | Linux | `$XDG_CONFIG_HOME/ComfyChanpuru`、無ければ `~/.config/ComfyChanpuru` |
 
-その中身:
+**Linux では** XDG Base Directory Specification に従い、この directory に
+置くのは設定だけとし、それ以外は XDG data home
+(`$XDG_DATA_HOME/ComfyChanpuru`、無ければ `~/.local/share/ComfyChanpuru`) を
+既定にする。つまり `.config` には `config.json` と
+`object_info.json` だけが残る。`--user-dir` / `$COMFYC_USER_DIR` を明示した
+場合は従来どおりその配下が既定となり、旧レイアウトの
+`<userDir>/data/generate-store.json` が残っていれば既定の data directory
+として優先される (移行時に履歴を失わないため)。
+
+設定 directory の中身:
 
 ```text
 config.json        設定 (ディレクトリの上書き先もここ)
 object_info.json   Sync nodes / upload で取り込んだノードスキーマ
+```
+
+データ類の directory (ユーザー directory 配下。Linux の既定では XDG data home 配下):
+
+```text
 data/              生成ストア (recipe ライブラリ + 履歴)
 projects/          既定プロジェクト directory (.chanpuru ソース)
 lib/               ユーザー library モジュール (.chanpuru) — 既定で探索される
@@ -46,7 +60,8 @@ outputs/           Editor / Generate から保存した run 結果
    ファイルが無いコンテナではこちらが推奨。
 3. **ユーザー directory の `config.json`** — キーは `projectDir`、
    `dataDir`、`libDir`、`recipesDir`、`inputsDir`、`outputsDir`。
-4. **既定** — 上記のとおり `<userDir>/<name>`。
+4. **既定** — 上記のとおり `<userDir>/<name>` (Linux で
+   `userDir` 自体が OS 既定の場合はデータ類が XDG data home 配下)。
 
 補足:
 

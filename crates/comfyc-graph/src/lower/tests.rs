@@ -1044,11 +1044,14 @@ fn runtime_operator_emits_math_node() {
 
 #[test]
 fn runtime_compare_in_lowering_is_ccp0314() {
-    // 比較演算子は定数専用のまま (const 文脈でなくても CCP0314)。
-    let src = MATH_RUNTIME_SRC.replace(
-        "let wide = math.add(a = width, b = 768)",
-        "let wide = width;\n    let flag = width > 0",
-    );
+    // 既定値の無い param / ノード出力との比較は定数専用のまま (CCP0314)。
+    // 既定値つき param は issue #40 で const context に限り許可される。
+    let src = MATH_RUNTIME_SRC
+        .replace("width: int = 512", "width: int")
+        .replace(
+            "let wide = math.add(a = width, b = 768)",
+            "let wide = width;\n    let flag = width > 0",
+        );
     let (_graph, diags) = lower(&src);
     assert!(
         diags.iter().any(|d| d.code == "CCP0314"),
@@ -1576,8 +1579,9 @@ fn color_to_int_records_int_format_and_folds_const() {
 }
 
 #[test]
-fn bool_param_if_uses_default_for_compile_and_records_variant() {
-    // `if` 条件の bool param は既定値で決定的に低下し、逆の値のバリアントが残る。
+fn bool_param_if_uses_default_and_values_switch_branch() {
+    // issue #40: `if` 条件の bool param は既定値で決定的に低下し、
+    // 実行時は入力値で置換して再 compile すると枝が切り替わる。
     let src = TXT2IMG.replace(
             "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
             "pub graph txt2img(prompt: str, seed: seed = random, hires: bool = true) -> Image {",
@@ -1599,13 +1603,17 @@ fn bool_param_if_uses_default_for_compile_and_records_variant() {
         .find(|p| p.name == "hires")
         .expect("hires param");
     assert_eq!(hires.default, Some(ConstValue::Bool(true)));
-    // バリアントは hires=false の1件で、Sharpen が無い。
-    assert_eq!(graph.variants.len(), 1);
-    let variant = &graph.variants[0];
-    assert_eq!(variant.when, vec![(hires.index, false)]);
-    assert!(nodes_of(&variant.graph, "ImageSharpen").is_empty());
-    // バリアントでも param 一覧は同じ (index が安定している)。
-    assert_eq!(variant.graph.params.len(), graph.params.len());
+    // 実値 hires=false で再 compile すると Sharpen が無くなり、
+    // param 一覧と index は安定したまま (emit が置換後の既定値を埋める)。
+    let (file, parse_diags) = comfyc_syntax::parse_source(&src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let values = parse_param_values(&json!({ "hires": false })).expect("values");
+    let (graph, diags) = lower_file_with_values(&file, &test_schema(), None, &values);
+    assert!(diags.is_empty(), "{diags:?}");
+    let graph = graph.expect("graph");
+    assert!(nodes_of(&graph, "ImageSharpen").is_empty());
+    assert_eq!(graph.params.len(), 3);
+    assert_eq!(graph.param_default(2), Some(&ConstValue::Bool(false)));
 }
 
 #[test]
@@ -1629,7 +1637,7 @@ fn bool_param_if_without_default_is_ccp0314() {
 
 #[test]
 fn bool_param_if_compound_condition_and_alias() {
-    // `!param` と `&&`、let エイリアスでもトグルとして決まる。
+    // `!param` と `&&`、let エイリアスでも const context で決まる。
     let src = TXT2IMG.replace(
             "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
             "pub graph txt2img(prompt: str, seed: seed = random, hires: bool = false, extra: bool = true) -> Image {",
@@ -1645,20 +1653,17 @@ fn bool_param_if_compound_condition_and_alias() {
     );
     // 既定: false && !true = false → Sharpen なし。
     assert!(nodes_of(&graph, "ImageSharpen").is_empty());
-    // トグル2つの全組み合わせから既定を除いた3バリアント。
-    assert_eq!(graph.variants.len(), 3);
-    // hires=true かつ extra=false の組み合わせでのみ Sharpen がある。
-    let on_variant = graph
-        .variants
-        .iter()
-        .find(|v| {
-            v.when.iter().all(|(idx, val)| {
-                let name = graph.params[*idx as usize].name.as_str();
-                (name == "hires" && *val) || (name == "extra" && !*val)
-            })
-        })
-        .expect("hires=true, extra=false variant");
-    assert_eq!(nodes_of(&on_variant.graph, "ImageSharpen").len(), 1);
+    // hires=true かつ extra=false の値で再 compile したときだけ Sharpen がある。
+    let (file, parse_diags) = comfyc_syntax::parse_source(&src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let on_values = parse_param_values(&json!({ "hires": true, "extra": false })).unwrap();
+    let (on_graph, on_diags) = lower_file_with_values(&file, &test_schema(), None, &on_values);
+    assert!(on_diags.is_empty(), "{on_diags:?}");
+    assert_eq!(nodes_of(&on_graph.expect("graph"), "ImageSharpen").len(), 1);
+    let off_values = parse_param_values(&json!({ "hires": true, "extra": true })).unwrap();
+    let (off_graph, off_diags) = lower_file_with_values(&file, &test_schema(), None, &off_values);
+    assert!(off_diags.is_empty(), "{off_diags:?}");
+    assert!(nodes_of(&off_graph.expect("graph"), "ImageSharpen").is_empty());
 }
 
 #[test]
@@ -1925,4 +1930,99 @@ pub graph g() {
         Some(InputValue::Const(ConstValue::Bool(false)))
     ));
     assert!(node.inputs.contains_key("model"));
+}
+
+#[test]
+fn compile_per_run_substitutes_values_and_changes_structure() {
+    // issue #40: 実行値で param 表を置換し、if / for / f-string / .len を再展開する。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(width: int<16..=2048> = 512, count: int = 1, tag: str = "a", sizes: list<int> = [64]) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = sizes.len);
+    if count > 2 {
+        for i in 0 .. count {
+            latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = 1.25);
+        }
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"out_{tag}_{width}");
+    image
+}
+"#;
+    let (file, parse_diags) = comfyc_syntax::parse_source(src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let schema = test_schema();
+
+    // 既定値: count=1 → if 枝なし / upscale 0 件
+    let (g0, diags0) = lower_file(&file, &schema, None);
+    assert!(diags0.is_empty(), "{diags0:?}");
+    let g0 = g0.expect("graph");
+    assert_eq!(nodes_of(&g0, "LatentUpscaleBy").len(), 0);
+    assert_eq!(g0.param_default(0), Some(&ConstValue::Int(512)));
+    match &node(&g0, "EmptyLatentImage").inputs["width"] {
+        InputValue::Param { index, .. } => assert_eq!(*index, 0),
+        other => panic!("param identity must be preserved: {other:?}"),
+    }
+
+    // 実値: count=3, width=1024, tag="hi", sizes=[64,128] → upscale 3 件
+    let values = parse_param_values(&json!({
+        "width": 1024,
+        "count": 3,
+        "tag": "hi",
+        "sizes": [64, 128]
+    }))
+    .expect("values");
+    let (g1, diags1) = lower_file_with_values(&file, &schema, None, &values);
+    assert!(diags1.is_empty(), "{diags1:?}");
+    let g1 = g1.expect("graph");
+    assert_eq!(nodes_of(&g1, "LatentUpscaleBy").len(), 3);
+    assert_eq!(g1.param_default(0), Some(&ConstValue::Int(1024)));
+    assert_eq!(
+        g1.param_default(3),
+        Some(&ConstValue::List(vec![
+            ConstValue::Int(64),
+            ConstValue::Int(128)
+        ]))
+    );
+    // param identity は変わらず、emit が置換後の既定値を埋める
+    assert_eq!(
+        node(&g1, "EmptyLatentImage").inputs["width"],
+        InputValue::Param {
+            index: 0,
+            format: None
+        }
+    );
+    assert_eq!(
+        node(&g1, "EmptyLatentImage").inputs["batch_size"],
+        InputValue::Const(ConstValue::Int(2))
+    );
+    assert_eq!(
+        node(&g1, "SaveImage").inputs["filename_prefix"],
+        InputValue::Const(ConstValue::Str("out_hi_1024".into()))
+    );
+}
+
+#[test]
+fn compile_per_run_rejects_invalid_values_with_param_name() {
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(width: int<64..=2048> = 512, flag: bool = true) -> Image {
+    let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors").vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    let (file, parse_diags) = comfyc_syntax::parse_source(src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let schema = test_schema();
+
+    let values = parse_param_values(&json!({ "width": 4096, "flag": "yes", "extra": 1 })).unwrap();
+    let (_, diags) = lower_file_with_values(&file, &schema, None, &values);
+    let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert!(diags.iter().all(|d| d.code == "CCP0302"), "{diags:?}");
+    assert!(msgs.iter().any(|m| m.contains("`width`")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("`flag`")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("`extra`")), "{msgs:?}");
 }

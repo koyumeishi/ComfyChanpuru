@@ -5,14 +5,13 @@
 //! - リテラルの list 値は `{"__value__": [...]}` で包む (素の配列はリンクを意味するため)
 //! - `Defaulted` 入力は出力しない (サーバ側デフォルトが使われる)
 //! - Param 入力は宣言済み既定値があればそれを、無ければ省略する
-//!   (recipe.json での差し替えは M5。M0 では既定値省略を許容する)
+//!   (issue #40: 実行時は入力値で既定値を置換して再 compile する)
 //! - hidden 入力は IR に存在しない前提 (正規化時に除外済み) ため自動的に出ない
 //! - コンパイル前ソース (`.chanpuru`) の同梱は workflow.json (フロントエンド専用
-//!   `Note` ノード + `extra`) と recipe.json (`source` フィールド) のみ。
-//!   prompt.json には **入れない** (未知クラスはサーバ検証で落ちるため)。
-//!   詳細は `docs/en/agent/design/03-json-format.md` §3.3/§4。
+//!   `Note` ノード + `extra`) のみ。prompt.json / descriptor には **入れない**。
+//!   詳細は `docs/en/agent/design/03-json-format.md` §3.3 と 13 §5。
 
-// サブモジュール (prompt/workflow/recipe) が glob 経由で使うため残す。
+// サブモジュール (prompt/workflow/descriptor) が glob 経由で使うため残す。
 #[allow(unused_imports)]
 use std::collections::{HashMap, HashSet};
 
@@ -59,12 +58,12 @@ impl From<CycleError> for EmitError {
 }
 
 /// 同梱ソース形式の識別子。workflow の `extra.comfyc.source` / `Note` ノードの
-/// `properties.comfyc_source`、recipe の `source` で共通に使う。
+/// `properties.comfyc_source` で使う (issue #40: recipe.json 廃止)。
 pub const SOURCE_FORMAT: &str = "comfyc-source/1";
 
-/// recipe の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
+/// 生成物 (descriptor) の `comfyc_version` 値 (同梱メタにも同じ版表記を載せる)。
 ///
-/// これは生成物 (recipe / workflow) の**フォーマット版**であり、バイナリの
+/// これは生成物 (descriptor / workflow) の**フォーマット版**であり、バイナリの
 /// リリース版 (workspace package version、例: `0.1.0-beta.2`) とは独立。
 /// フォーマット互換性が変わるときにだけ上げること (版表記だけ変えても
 /// 消費者には意味が無いため、リリースのたびに追随させない)。
@@ -151,21 +150,19 @@ pub fn source_sha256(text: &str) -> String {
     out
 }
 
-/// workflow.json / recipe.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
+/// workflow.json から同梱ソース (`comfyc-source/1` オブジェクト) を取り出す。
 ///
-/// 優先順位: recipe の `source` → workflow の `extra.comfyc.source` →
+/// 優先順位: workflow の `extra.comfyc.source` →
 /// `properties.comfyc_source` を持つ `Note`/`MarkdownNote` ノードのウィジェット値 →
 /// `pub graph` を含む `Note`/`MarkdownNote` がちょうど1件だけある場合のウィジェット値
 /// (GUI 経由で保存され `extra` が落ちたファイルからの復旧口)。
+/// (issue #40: recipe.json の `source` 経路は廃止。正本は `.chanpuru` のみ。)
 /// 戻り値は `text` を必ず含む正規化済みオブジェクト。見つからなければ `None`。
 pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     let is_embed = |v: &Value| {
         v.get("format").and_then(Value::as_str) == Some(SOURCE_FORMAT)
             && v.get("text").and_then(Value::as_str).is_some()
     };
-    if let Some(src) = root.get("source").filter(|s| is_embed(s)) {
-        return Some(src.clone());
-    }
     if let Some(src) = root.pointer("/extra/comfyc/source").filter(|s| is_embed(s)) {
         return Some(src.clone());
     }
@@ -207,12 +204,12 @@ pub fn extract_embedded_source(root: &Value) -> Option<Value> {
     None
 }
 
+mod descriptor;
 mod prompt;
-mod recipe;
 mod workflow;
 
+pub use descriptor::{graph_doc_comment, to_descriptor, to_descriptor_with_source};
 pub use prompt::{to_prompt_json, to_prompt_json_with_schema};
-pub use recipe::{graph_doc_comment, to_recipe_json, to_recipe_json_with_source};
 pub use workflow::{to_workflow_json, to_workflow_json_with_source};
 
 pub(crate) fn number_json(v: f64, as_int: bool) -> Value {
@@ -245,7 +242,7 @@ pub(crate) fn output_kind(outputs: &[String]) -> String {
     "value".to_owned()
 }
 
-/// recipe の出力種別。出力型から決めるが、SaveImage のような出力型なしの
+/// descriptor の出力種別。出力型から決めるが、SaveImage のような出力型なしの
 /// 出力ノードは入力ソケットから推定する。
 pub(crate) fn node_output_kind(ns: &NodeSchema) -> String {
     let kind = output_kind(&ns.outputs);

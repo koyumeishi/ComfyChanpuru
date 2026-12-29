@@ -1,6 +1,7 @@
 # 13. 値つき再 compile・recipe.json 廃止・preset 管理 (Issue #40)
 
-> 本書は 2026-12-27 の設計判断の記録。**実装は未着手**。Issue #40「設計の見直し」
+> 本書は 2026-12-27 の設計判断の記録。**実装済み** (2026-12-27/28 の step 1–6、
+> recipe.json / variants の残存整理とドキュメント更新まで完了)。Issue #40「設計の見直し」
 > (recipe を compile 済みで渡すのをやめ、`.chanpuru` のまま毎回 compile する)
 > を、pre-release のため破壊的変更を許容した上で全面的に採用する。
 >
@@ -281,7 +282,7 @@ ComfyUI への間接投入は現行のまま。
 
 ## 15. 残る未決点 (実装時に軽く決める)
 
-- media 単独の旧「生成例」エントリを presets 一覧に残すか (§7.1)
-- ext API に `preset:` ref を公開するか (values は直接渡せるので Optional)
-- editor から recipe ディレクトリへの `.chanpuru` 保存導線 (将来項目)
-- preset の import/export UI (ファイル形式は共通のため transfer 自体は自明)
+- ~~media 単独の旧「生成例」エントリを presets 一覧に残すか (§7.1)~~ — 実装済み: media 単独も values 単独も preset として一覧に出す
+- ext API に `preset:` ref を公開するか (values は直接渡せるので Optional) — 未実装 (open)
+- editor から recipe ディレクトリへの `.chanpuru` 保存導線 (将来項目) — open
+- preset の import/export UI (ファイル形式は共通のため transfer 自体は自明) — open

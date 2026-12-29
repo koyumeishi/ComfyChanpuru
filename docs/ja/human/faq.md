@@ -320,8 +320,9 @@ pub graph txt2img(
   ソケット型・レコード・タプルは宣言できません（CCP0315）。
   画像のようなソケット値を入口にしたい場合は、
   `fn` の引数にするか `LoadImage` のようなノードで読み込んでください。
-- 既定値のある引数は recipe.json に param として記録され、
-  生成アプリがフォームを自動生成して値を差し替えます（再コンパイル不要）。
+- 既定値のある引数は descriptor に param として公開され、
+  生成アプリがフォームを自動生成します。実行のたびに値を差し替えて
+  `.chanpuru` を再 compile します（issue #40 で recipe.json は廃止）。
 - `seed` 型は `random` / `fixed(42)` / `increment(0)` を指定できます。
 - 宣言できる型と `/generate` のフォーム対応の一覧は README の
   「generate ページで入力フォームになる条件」の表を参照してください。
@@ -455,7 +456,7 @@ plugin の実体は comfyc-web の recipe-dir 配下の `widgets/<id>.js`
 prompt.json / workflow.json の形は変わりません。plugin が見つからない
 場合は値を直接編集できる入力欄にフォールバックします。
 plugin は利用者が plugin directory へ自分の意志でインストールしたものだけを
-実行し、recipe.json への埋め込みはしません（共有される recipe を開いただけで
+実行し、配布成果物への埋め込みはしません（共有される recipe を開いただけで
 JS が実行される経路を作らないため）。色ピッカーも同梱 plugin です。
 組み込みの新しい種別として `@ui(textarea)` / `@ui(radio)` / `@ui(tags)` もあります。
 設計と plugin API は [10-custom-widgets.md](../agent/design/10-custom-widgets.md)、

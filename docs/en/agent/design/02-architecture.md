@@ -29,7 +29,7 @@
                                   │
                     ┌─────────────┴─────────────┐
                     ▼                           ▼
-          prompt.json (API)            recipe.json (for apps)
+          prompt.json (API)            descriptor (form definition, no graph)
                     │
                     ▼
           ComfyUI HTTP API  (/prompt, /ws, /history)
@@ -46,12 +46,12 @@
 | `comfyc-hir` | AST → HIR (name-resolved, type-annotated) | syntax, schema |
 | `comfyc-typeck` | Type checking, constant evaluation (const-eval), diagnostics | hir, schema |
 | `comfyc-graph` | HIR → graph IR (nodes/edges/parameter holes), topological ordering, id determination | typeck |
-| `comfyc-emit` | Graph IR → prompt.json / workflow.json / recipe.json | graph |
+| `comfyc-emit` | Graph IR → prompt.json / workflow.json / descriptor (params + outputs + meta) | graph |
 | `comfyc-fmt` | Formatter | syntax |
 | `comfyc-cli` | `comfyc` (`compile` / `check` / `fmt` / `run` / `nodes sync`) | All |
 | `comfyc-lsp` | LSP server | All of analyzer |
 | `comfyc-client` | ComfyUI HTTP/WS client (queue, progress, history, image fetching) | graph |
-| `comfyc-web` | Generation app (UI + comfyc-client + recipe execution) | client |
+| `comfyc-web` | Generation app (UI + comfyc-client + compile-per-run execution) | client |
 
 **Design principle**: make the `comfyc-analyzer` family **pure libraries with no I/O**.
 Then the same code goes into (a) the CLI, (b) the LSP, (c) WASM in the browser, and (d) the app.
@@ -79,7 +79,7 @@ HIR
 THIR (typed, constants folded)
   │ graph build (node emission, DCE, topological ordering)
   ▼
-GraphIR  ──► emit ──► prompt.json / workflow.json / recipe.json
+GraphIR  ──► emit ──► prompt.json / workflow.json / descriptor
 ```
 
 ### 3.1 Why separate CST and AST
@@ -165,7 +165,7 @@ Normalization rules (verified against the ComfyUI master source — details in
   `auth_token_comfy_org`, `api_key_comfy_org`, `comfy_usage_source`, `execution_list`)
   cannot be set from the language (auto-injected). Never emit it, regardless of whether it is declared.
 - `input_order` is the authoritative source of widget output order (read with `preserve_order`).
-- `control_after_generate: true` → the recipe param's `control` (not exposed in the API).
+- `control_after_generate: true` → the descriptor param's `control` (not exposed in the API).
 - `tooltip` (per input) / `DESCRIPTION` / `OUTPUT_TOOLTIPS` → LSP hover.
 - `DEPRECATED: true` → CCP06xx warning when used.
 - v3 API nodes are also **returned in v1 form** via `GET_NODE_INFO_V1()`, so
@@ -184,7 +184,7 @@ In the future, provide a file-reference literal such as `image = @input.foo.png`
 
 ### 4.4 Schema version and compatibility
 
-- Embed `schema_fingerprint` in the recipe.
+- Embed `schema_fingerprint` in the descriptor.
 - At startup, the app compares it with the server's fingerprint, and on mismatch warns + prompts to recompile.
 - To detect deletion or renaming of custom nodes, output the **set difference of class names** to diagnostics.
 
@@ -306,13 +306,13 @@ When `--server` is specified at LSP startup:
 ```
 ┌────────────────────────────────────────────┐
 │ UI (Web / Tauri / egui)                    │
-│  ├ parameter panel  ← recipe.params (auto-generated from types) │
+│  ├ parameter panel  ← descriptor.params (auto-generated from types) │
 │  ├ preview / gallery ← /view, /history       │
 │  ├ queue status       ← /ws (progress, executed)     │
 │  └ source editor (optional) ← comfyc-lsp (WASM or separate process)│
 ├────────────────────────────────────────────┤
 │ comfyc-runtime                                 │
-│  ├ recipe loading → fill params with actual values → prompt.json │
+│  ├ values → substitute defaults → recompile .chanpuru → prompt.json │
 │  ├ POST /prompt (client_id)                 │
 │  ├ WS subscription → progress to UI                      │
 │  └ fetch results (/history, /view)               │
@@ -322,7 +322,7 @@ When `--server` is specified at LSP startup:
 ### 7.2 The meaning of "not graph mode"
 
 The user does not touch nodes. What they touch is **only the parameters the recipe exposes**.
-Therefore the recipe's `params` schema is the sole source of information for UI generation:
+Therefore the descriptor's `params` schema is the sole source of information for UI generation:
 
 ```json
 {

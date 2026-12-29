@@ -1,6 +1,6 @@
 # ComfyChanpuru 進捗まとめ
 
-> 最終更新: 2026-12-16（固定ディレクトリ＋アクセス制限/MXC＋Docker/GHCR＋GitHub Pages WASM エディタ。旧称ComfyFlow / `.cfl` / `cfl`）
+> 最終更新: 2026-12-28（issue #40 値つき再 compile・recipe.json 廃止・preset 管理。旧称ComfyFlow / `.cfl` / `cfl`）
 > 規範となる言語仕様は [`../reference/`](../reference/README.md)、
 > v1 の設計履歴は [`design/01-language.md`](design/01-language.md)、
 > ロードマップは [`design/07-roadmap.md`](design/07-roadmap.md) を参照。
@@ -9,7 +9,7 @@
 
 ComfyUI のノードグラフ（workflow.json）を、型付きプログラミング言語 `.chanpuru`
 で記述し、LSP で型検査しながら `prompt.json` / `workflow.json` /
-`recipe.json` へコンパイルするツールチェーン。
+`prompt.json` / `workflow.json` と、生成アプリ用の descriptor へコンパイルするツールチェーン (issue #40)。
 
 - 言語名: **ComfyChanpuru**、拡張子 `.chanpuru`、CLI `comfyc`
   （2026-12-10 改名。旧 ComfyFlow / `.cfl` / `cfl`。LSP は `comfyc-lsp`、
@@ -32,7 +32,7 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
 | `comfyc-syntax` | lexer / rowan CST / AST 低下、範囲式 `a..b`、raw string |
 | `comfyc-typeck` | 型検査＋定数評価（単一パス）、診断コード CCP0xxx |
 | `comfyc-graph` | AST → GraphIR 低下（CSE、到達不能剪定）、autogrow 展開 |
-| `comfyc-emit` | prompt.json / workflow.json / recipe.json 出力 |
+| `comfyc-emit` | prompt.json / workflow.json / descriptor 出力 |
 | `comfyc-fmt` | AST プリンタによる整形（冪等） |
 | `comfyc-cli` | `comfyc` バイナリ（check/compile/run/fmt/nodes sync） |
 | `comfyc-lsp` | LSP サーバ（診断・補完・hover・定義ジャンプ・整形） |
@@ -58,6 +58,34 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
   32×32 出力と workflow.json 形状の完全一致を確認（ブロッカー A 解消）。
 - `comfyc run` の WebSocket 進捗表示を実サーバで確認（接続失敗時は履歴ポーリングへフォールバック）。
 - ワークスペース全体テストが通過する（`cargo test --workspace`、0.1.0-beta.1 フリーズ時点で 369 テスト。`test result` 行から再集計可能）。
+
+## 値つき再 compile・recipe.json 廃止・preset 管理 (Issue #40、2026-12-27/28)
+
+設計記録: [`design/13-compile-per-run.md`](design/13-compile-per-run.md)。
+
+- **言語**: `lower_file_with_values` / `lower_decl_with_values` /
+  `parse_param_values` が入力値を param 表へ置換しつつ `Value::Param` identity を維持する
+  (color の `.to_str`、autogrow、seed)。const context (`if` / `for` / 範囲 / 定数演算 /
+  f-string / `.len` / index) への param 参照を bool 限定から全型へ一般化 (既定値つきのみ、
+  既定値なしは CCP0314)。bool トグルの `variants` 機構 (`GraphVariant` / `variants` /
+  `generate_variants` / `overrides` / `MAX_TOGGLE_PARAMS`) は撤去した。
+- **emit**: `recipe.rs` を `descriptor.rs` に改名し、`to_descriptor` は
+  `params` + `outputs` + `meta` のみを返す (graph・`json_path`・`variants`・ソース本文なし)。
+  `to_recipe_json*` は削除。`comfyc-client` は HTTP/WS クライアントに縮小。
+- **web**: `POST /api/generate/run` が値で既定値を置換して毎回再 compile する
+  (preview は compile のみ)。`GET /api/generate/recipes/<id>` は descriptor を返し、
+  `examples/` は `presets/` に改名、`POST /api/patch` と recipe JSON 経路は削除。
+  store v2 は `{version: 2, presets, history}`、library CRUD は
+  `/api/generate/presets` に改名、history は `{target, values, outputs}` を記録し復元は
+  再 compile。handoff は `{source, graph, server, projectDir}`、Editor Artifacts の
+  recipe タブは削除、Generate のフォームは descriptor から作り構造 param を区別しない。
+- **ext API**: `library:` と inline recipe JSON を廃止。`recipeRef` は `tree:` のみ、
+  inline `source` は `--allow-inline-source` gate、prompt 生成は同じ値置換→再 compile 経路。
+- **CLI**: `compile --recipe` を削除し、`run --set name=value` (反復可) と
+  `run --values <file>` を追加。`comfyc extract` は workflow.json のみ。
+- **docs/examples**: repo 内の `*.recipe.json` と `examples/` presets を整理し、
+  設計書 00/01/02/03/05/07/08/09/10/11/13 とユーザー文書を descriptor / preset モデルへ更新。
+  残る未決点は設計書 13 §15 に記載。
 
 ## 固定ディレクトリ・アクセス制限・コンテナ・WASM エディタ（2026-12-16）
 

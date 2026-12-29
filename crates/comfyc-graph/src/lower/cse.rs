@@ -72,7 +72,6 @@ pub fn cse(graph: &Graph, no_cse: &HashSet<String>) -> Graph {
         nodes,
         params: graph.params.clone(),
         outputs: outputs_dedup,
-        variants: graph.variants.clone(),
         return_outputs: graph
             .return_outputs
             .iter()
@@ -166,7 +165,6 @@ pub fn prune_unreachable(graph: &Graph) -> (Graph, Vec<String>) {
             nodes,
             params: graph.params.clone(),
             outputs: graph.outputs.clone(),
-            variants: graph.variants.clone(),
             return_outputs: graph.return_outputs.clone(),
         },
         removed,

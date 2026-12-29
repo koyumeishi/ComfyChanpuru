@@ -112,7 +112,7 @@ Typing 中に 100ms 以内に診断が出ること。
 
 ## M5: recipe と生成アプリ (2〜3 週間相当)
 
-- [x] `comfyc-emit`: recipe.json (params + json_path + outputs)
+- [x] `comfyc-emit`: descriptor (params + outputs + meta。issue #40 で recipe.json は廃止)
 - [x] `comfyc-client`: `/prompt`, `/history`, `/view` のクライアント
 - [x] アプリ: recipe からパラメータフォーム自動生成 (`comfyc-web` Web版 v0)
 - [x] アプリ: 進捗表示 (WS の `executing` 等。`comfyc run` に実装、未接続時はポーリングへフォールバック)

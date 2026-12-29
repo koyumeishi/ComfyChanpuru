@@ -127,7 +127,6 @@ fn compile_multifile_transitive_embeds_modules() {
         "--out-dir",
         out_dir.to_str().unwrap(),
         "--workflow",
-        "--recipe",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
 
@@ -155,13 +154,14 @@ fn compile_multifile_transitive_embeds_modules() {
         );
     }
 
-    // recipe: 依存モジュールが相対パス付きで同梱される。
-    let recipe: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.recipe.json")).unwrap())
+    // workflow: 依存モジュールが相対パス付きで同梱される。
+    let workflow: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.workflow.json")).unwrap())
             .unwrap();
-    let modules = recipe["source"]["modules"]
+    let modules = workflow["extra"]["comfyc"]["source"]["modules"]
         .as_array()
-        .expect("source.modules");
+        .expect("workflow source.modules");
+    assert_eq!(modules.len(), 2);
     let paths: Vec<&str> = modules.iter().filter_map(|m| m["path"].as_str()).collect();
     assert!(paths.contains(&"image_ops.chanpuru"), "{paths:?}");
     assert!(paths.contains(&"pipeline.chanpuru"), "{paths:?}");
@@ -171,19 +171,6 @@ fn compile_multifile_transitive_embeds_modules() {
         .and_then(|m| m["text"].as_str())
         .expect("image_ops text");
     assert_eq!(image_ops_text, IMAGE_OPS);
-    // エントリの params は従来どおり recipe に載る。
-    let params = recipe["params"].as_array().expect("params");
-    let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
-    assert_eq!(names, ["path", "factor"]);
-
-    // workflow の extra にもモジュールが入る。
-    let workflow: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(out_dir.join("app.workflow.json")).unwrap())
-            .unwrap();
-    let wmodules = workflow["extra"]["comfyc"]["source"]["modules"]
-        .as_array()
-        .expect("workflow source.modules");
-    assert_eq!(wmodules.len(), 2);
 }
 
 #[test]
@@ -199,14 +186,14 @@ fn extract_restores_tree_and_recompiles() {
         schema.to_str().unwrap(),
         "--out-dir",
         out_dir.to_str().unwrap(),
-        "--recipe",
+        "--workflow",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
 
     let restored_entry = dir.join("restored/app.chanpuru");
     let (code, _stdout, stderr) = run_comfyc(&args_of(&[
         "extract",
-        out_dir.join("app.recipe.json").to_str().unwrap(),
+        out_dir.join("app.workflow.json").to_str().unwrap(),
         "--out",
         restored_entry.to_str().unwrap(),
     ]));
@@ -414,6 +401,8 @@ pub graph derived_const(prompt: str = derived_prompt, factor: float = derived_fa
     );
     let out_dir = dir.join("out");
 
+    // 既定値は prompt の対応ノードに入る (compile-per-run で descriptor の
+    // 代わりに CLI が確認できる実値出力)。
     let compile_graph = |graph: &str| {
         let (code, _stdout, stderr) = run_comfyc(&args_of(&[
             "compile",
@@ -424,55 +413,46 @@ pub graph derived_const(prompt: str = derived_prompt, factor: float = derived_fa
             schema.to_str().unwrap(),
             "--out-dir",
             out_dir.to_str().unwrap(),
-            "--recipe",
         ]));
         assert_eq!(code, 0, "graph={graph} stderr={stderr}");
-        let recipe: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(out_dir.join("app.recipe.json")).unwrap(),
+        let prompt: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(out_dir.join("app.prompt.json")).unwrap(),
         )
         .unwrap();
-        recipe["params"].clone()
+        let find_input = |class_type: &str, key: &str| -> serde_json::Value {
+            prompt
+                .as_object()
+                .unwrap()
+                .values()
+                .find(|n| n["class_type"] == class_type)
+                .unwrap_or_else(|| panic!("no {class_type} node in {prompt}"))["inputs"][key]
+                .clone()
+        };
+        (
+            find_input("SaveImage", "filename_prefix"),
+            find_input("ImageScaleBy", "scale_by"),
+        )
     };
 
-    let local = compile_graph("local_const");
-    let local_defaults: Vec<&str> = local
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["default"].as_str().unwrap())
-        .collect();
-    assert_eq!(local_defaults, ["\nvery long text\nover multiple lines\n"]);
-
-    let imported = compile_graph("imported_const");
-    let imported_defaults: Vec<serde_json::Value> = imported
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["default"].clone())
-        .collect();
+    let (local_prompt, _) = compile_graph("local_const");
     assert_eq!(
-        imported_defaults,
-        [
-            serde_json::json!("masterpiece, best quality"),
-            serde_json::json!(1.5),
-            serde_json::json!(1234)
-        ]
+        local_prompt,
+        serde_json::json!("\nvery long text\nover multiple lines\n")
     );
 
-    let derived = compile_graph("derived_const");
-    let derived_defaults: Vec<serde_json::Value> = derived
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["default"].clone())
-        .collect();
+    let (imported_prompt, imported_factor) = compile_graph("imported_const");
     assert_eq!(
-        derived_defaults,
-        [
-            serde_json::json!("masterpiece, best quality, sharp focus"),
-            serde_json::json!(2.0)
-        ]
+        imported_prompt,
+        serde_json::json!("masterpiece, best quality")
     );
+    assert_eq!(imported_factor, serde_json::json!(1.5));
+
+    let (derived_prompt, derived_factor) = compile_graph("derived_const");
+    assert_eq!(
+        derived_prompt,
+        serde_json::json!("masterpiece, best quality, sharp focus")
+    );
+    assert_eq!(derived_factor, serde_json::json!(2.0));
 }
 
 #[test]
@@ -489,10 +469,10 @@ fn committed_multifile_samples_compile() {
         "--out-dir",
         dir.join("out").to_str().unwrap(),
         "--workflow",
-        "--recipe",
     ]));
     assert_eq!(code, 0, "stderr={stderr}");
     assert!(dir.join("out/app.prompt.json").exists());
+    assert!(dir.join("out/app.workflow.json").exists());
 
     // --lib-path サンプルは shared_lib を指定してコンパイルできる。
     let libpath_app = manifest_dir.join("../../examples/multi_file/libpath_app.chanpuru");

@@ -29,7 +29,7 @@
                                   │
                     ┌─────────────┴─────────────┐
                     ▼                           ▼
-          prompt.json (API)            recipe.json (アプリ用)
+          prompt.json (API)            descriptor (graph を含まないフォーム定義)
                     │
                     ▼
           ComfyUI HTTP API  (/prompt, /ws, /history)
@@ -46,12 +46,12 @@
 | `comfyc-hir` | AST → HIR (名前解決済み・型注釈付き) | syntax, schema |
 | `comfyc-typeck` | 型検査、定数評価 (const-eval)、診断 | hir, schema |
 | `comfyc-graph` | HIR → グラフ IR (ノード/エッジ/パラメータ穴)、トポロジカル整列、id 決定 | typeck |
-| `comfyc-emit` | グラフ IR → prompt.json / workflow.json / recipe.json | graph |
+| `comfyc-emit` | グラフ IR → prompt.json / workflow.json / descriptor (params + outputs + meta) | graph |
 | `comfyc-fmt` | フォーマッタ | syntax |
 | `comfyc-cli` | `comfyc` (`compile` / `check` / `fmt` / `run` / `nodes sync`) | 全部 |
 | `comfyc-lsp` | LSP サーバ | analyzer 全部 |
 | `comfyc-client` | ComfyUI HTTP/WS クライアント (queue, 進捗, 履歴, 画像取得) | graph |
-| `comfyc-web` | 生成用アプリ (UI + comfyc-client + recipe 実行) | client |
+| `comfyc-web` | 生成用アプリ (UI + comfyc-client + 値つき再 compile 実行) | client |
 
 **設計原則**: `comfyc-analyzer` 系は **I/O を持たない純粋ライブラリ**にする。
 そうすれば同じコードが (a) CLI、(b) LSP、(c) WASM でブラウザ内、(d) アプリ内に載る。
@@ -79,7 +79,7 @@ HIR
 THIR (型付き・定数畳み込み済み)
   │ graph build (ノード発行、DCE、トポロジカル整列)
   ▼
-GraphIR  ──► emit ──► prompt.json / workflow.json / recipe.json
+GraphIR  ──► emit ──► prompt.json / workflow.json / descriptor
 ```
 
 ### 3.1 なぜ CST と AST を分けるか
@@ -165,7 +165,7 @@ struct WidgetSpec {
   `auth_token_comfy_org`, `api_key_comfy_org`, `comfy_usage_source`, `execution_list`)
   は言語からは設定不可 (自動注入)。宣言有無に関わらず emit しない。
 - `input_order` は widget 出力順の権威ソース (`preserve_order` で読む)。
-- `control_after_generate: true` → recipe param の `control` へ (API には出さない)。
+- `control_after_generate: true` → descriptor param の `control` へ (API には出さない)。
 - `tooltip` (入力単位) / `DESCRIPTION` / `OUTPUT_TOOLTIPS` → LSP hover。
 - `DEPRECATED: true` → 使用時 CCP06xx 警告。
 - v3 API ノードも `GET_NODE_INFO_V1()` により **v1 形として返る** ため、
@@ -184,7 +184,7 @@ struct WidgetSpec {
 
 ### 4.4 スキーマのバージョンと互換性
 
-- recipe に `schema_fingerprint` を埋める。
+- descriptor に `schema_fingerprint` を埋める。
 - アプリは起動時にサーバの fingerprint と比較し、不一致なら警告 + 再コンパイル促し。
 - カスタムノードの削除・改名を検出するため、**クラス名の集合差分** を diagnostics に出す。
 
@@ -302,13 +302,13 @@ LSP 起動時に `--server` が指定されていれば:
 ```
 ┌────────────────────────────────────────────┐
 │ UI (Web / Tauri / egui)                    │
-│  ├ パラメータパネル  ← recipe.params (型から自動生成) │
+│  ├ パラメータパネル  ← descriptor.params (型から自動生成) │
 │  ├ プレビュー / ギャラリー ← /view, /history       │
 │  ├ キュー状態       ← /ws (progress, executed)     │
 │  └ ソースエディタ (任意) ← comfyc-lsp (WASM or 別プロセス)│
 ├────────────────────────────────────────────┤
 │ comfyc-runtime                                 │
-│  ├ recipe 読込 → param を実値で埋める → prompt.json │
+│  ├ values → 既定値を置換 → .chanpuru を再 compile → prompt.json │
 │  ├ POST /prompt (client_id)                 │
 │  ├ WS 購読 → UI へ進捗                      │
 │  └ 結果取得 (/history, /view)               │
@@ -318,7 +318,7 @@ LSP 起動時に `--server` が指定されていれば:
 ### 7.2 「graph mode ではない」の意味
 
 ユーザはノードを触らない。触るのは **recipe が公開したパラメータだけ**。
-よって recipe の `params` スキーマが UI 生成の唯一の情報源になる:
+よって descriptor の `params` スキーマが UI 生成の唯一の情報源になる:
 
 ```json
 {

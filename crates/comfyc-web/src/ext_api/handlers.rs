@@ -49,19 +49,6 @@ pub(crate) fn handle_recipes(request: Request, state: &State) {
             "error": entry.get("error").cloned().unwrap_or(Value::Null),
         }));
     }
-    {
-        let store = state.store.lock().unwrap();
-        for b in &store.recipes {
-            recipes.push(json!({
-                "ref": format!("library:{}", b.id),
-                "kind": "library",
-                "id": b.id,
-                "name": b.name,
-                "description": b.recipe.pointer("/meta/description").and_then(Value::as_str).unwrap_or(""),
-                "paramCount": b.recipe.get("params").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0),
-            }));
-        }
-    }
     respond_json(request, 200, json!({ "recipes": recipes }));
 }
 
@@ -92,14 +79,6 @@ pub(crate) fn handle_descriptor_tree(request: Request, state: &State, rest: &str
     let id = decoded.strip_suffix("/descriptor").unwrap_or(&decoded);
     let recipe_ref = format!("tree:{id}");
     let resolved = resolve_tree_recipe(state, id);
-    handle_descriptor(request, state, resolved, &recipe_ref);
-}
-
-pub(crate) fn handle_descriptor_library(request: Request, state: &State, rest: &str) {
-    let decoded = percent_decode(rest);
-    let id = decoded.strip_suffix("/descriptor").unwrap_or(&decoded);
-    let recipe_ref = format!("library:{id}");
-    let resolved = resolve_library_recipe(state, id);
     handle_descriptor(request, state, resolved, &recipe_ref);
 }
 

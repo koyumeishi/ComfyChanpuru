@@ -57,14 +57,15 @@ Compile and make it runnable:
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/classical_upscale.chanpuru `
-  --schema docs/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow
 cargo run -p comfyc-cli -- run examples/classical_upscale.chanpuru --server http://127.0.0.1:8188
 ```
 
 ## 2. Making parameters holes
 
 Arguments to `graph` are "holes that can be replaced later". Arguments with default values
-are recorded as `params` in `recipe.json`, and generation apps auto-generate forms from them.
+are exposed as `params` in the descriptor, and generation apps auto-generate forms from them
+(each run substitutes the values and recompiles the `.chanpuru`).
 
 ```chanpuru
 use comfy.nodes as n;
@@ -299,7 +300,7 @@ The complete example is [examples/recipe_widgets.chanpuru](../../../examples/rec
 
 ```powershell
 cargo run -p comfyc-cli -- fmt examples/txt2img.chanpuru
-cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/fixtures/object_info.json --recipe --debug-map
+cargo run -p comfyc-cli -- compile examples/txt2img.chanpuru --schema docs/fixtures/object_info.json --debug-map
 ```
 
 - `comfyc fmt` formats deterministically (trailing `;`, argument wrapping, comment preservation).
@@ -356,7 +357,7 @@ pub graph app(factor: float = 2.0) -> Image {
 
 ```powershell
 cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
-  --schema docs/fixtures/object_info.json --workflow --recipe
+  --schema docs/fixtures/object_info.json --workflow
 ```
 
 - Calls are only in qualified form (`ops.scale_by(...)`, arguments named).
@@ -370,7 +371,7 @@ cargo run -p comfyc-cli -- compile examples/multi_file/app.chanpuru `
   [examples/shared_lib/](../../../examples/shared_lib/).
 - A `pub graph` in a library can be called as a helper from the entry point, or
   that file can be compiled directly with `--graph <name>`.
-- `--workflow` / `--recipe` also bundle dependency modules, and
+- `--workflow` also bundles dependency modules, and
   `comfyc extract` can restore the whole file tree.
 - Even in the Web editor, modules can be read once the project directory is decided
   (write the server-side directory path in the Editor's **Project** input, or pass

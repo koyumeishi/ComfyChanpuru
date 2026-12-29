@@ -54,22 +54,14 @@ impl Builder<'_> {
                 "CCP0314",
                 cond.span,
                 format!(
-                    "bool parameter {} used in an `if` condition needs a default value: \
-                     compile is deterministic on the declared default, and the generate \
-                     toggle switches recipe variants",
+                    "parameter {} used in an `if` condition needs a default value: \
+                     compile is deterministic on the declared default",
                     names.join(", ")
                 ),
             );
             return Some((false, false));
         }
         let value = value?;
-        if self.generate_variants {
-            for idx in params {
-                if !self.toggle_params.contains(&idx) {
-                    self.toggle_params.push(idx);
-                }
-            }
-        }
         Some((value, !value))
     }
 
@@ -102,7 +94,7 @@ impl Builder<'_> {
             StmtKind::For {
                 var, iter, body, ..
             } => {
-                let iv = self.eval_expr(iter, env, None);
+                let iv = self.eval_in_const_context(|b| b.eval_expr(iter, env, None));
                 let items = match iv {
                     Value::Const(ConstValue::List(items)) => items,
                     _ => {
@@ -142,13 +134,12 @@ impl Builder<'_> {
                 then_block,
                 else_block,
             } => {
-                // bool param (既定値つき) の論理式は recipe トグルとして扱う:
-                // コンパイル (既定グラフ) の枝は宣言既定値で決定的に決め、
-                // param index を記録してバリアント生成に使う。
+                // param (既定値つき) を含む定数 bool 論理式は宣言既定値で決定的に評価する
+                // (issue #40: 実行時は値置換後に再 compile して枝が切り替わる)。
                 let (take_then, take_else) = match self.bool_formula_branch(cond, env) {
                     Some(branch) => branch,
                     None => {
-                        let cv = self.eval_expr(cond, env, None);
+                        let cv = self.eval_in_const_context(|b| b.eval_expr(cond, env, None));
                         match &cv {
                             Value::Const(ConstValue::Bool(true)) => (true, false),
                             Value::Const(ConstValue::Bool(false)) => (false, true),

@@ -67,7 +67,19 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Ident(name) => {
-                if let Some(t) = env.lookup(name) {
+                if let Some(b) = env.lookup_binding(name) {
+                    let mut t = b.typed.clone();
+                    // issue #40: const context 内では全型の graph param を
+                    // 宣言既定値の定数として評価する (compile-per-run の決定性)。
+                    if self.const_param_mode
+                        && self.in_graph()
+                        && b.what == "graph parameter"
+                        && t.konst.is_none()
+                    {
+                        if let Some(k) = self.param_defaults.get(name) {
+                            t.konst = Some(k.clone());
+                        }
+                    }
                     return t;
                 }
                 if name == "random" {
@@ -90,7 +102,11 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
             } => {
-                let bt = self.check_expr(base, env);
+                let bt = if name == "len" {
+                    self.check_in_const_context(|c| c.check_expr(base, env))
+                } else {
+                    self.check_expr(base, env)
+                };
                 match bt.ty.unraw().clone() {
                     Ty::Tuple(elems) => {
                         if name == "len" {
@@ -284,7 +300,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Index { base, index } => {
                 let bt = self.check_expr(base, env);
-                let it = self.check_expr(index, env);
+                let it = self.check_in_const_context(|c| c.check_expr(index, env));
                 let idx_const = match &it.konst {
                     Some(ConstValue::Int(i)) => Some(*i),
                     _ => None,
@@ -354,12 +370,38 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Unary { op, expr: inner } => {
-                let t = self.check_expr(inner, env);
+                let t = if *op == UnOp::Not {
+                    self.check_in_const_context(|c| c.check_expr(inner, env))
+                } else {
+                    self.check_expr(inner, env)
+                };
                 self.check_unary(*op, t, expr.span)
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                let l = self.check_expr(lhs, env);
-                let r = self.check_expr(rhs, env);
+                // 比較・論理は定数専用演算子なので、オペランドを const context
+                // として検査する (param 既定値の評価を含む)。四則演算は外側が
+                // const context のときだけ伝播し、実行時コンテキストでは
+                // math ノード低下を保つ。
+                let const_only = matches!(
+                    op,
+                    BinOp::And
+                        | BinOp::Or
+                        | BinOp::Eq
+                        | BinOp::Ne
+                        | BinOp::Lt
+                        | BinOp::Le
+                        | BinOp::Gt
+                        | BinOp::Ge
+                );
+                let (l, r) = if const_only {
+                    self.check_in_const_context(|c| {
+                        let l = c.check_expr(lhs, env);
+                        let r = c.check_expr(rhs, env);
+                        (l, r)
+                    })
+                } else {
+                    (self.check_expr(lhs, env), self.check_expr(rhs, env))
+                };
                 self.check_binary(*op, l, r, expr.span)
             }
             ExprKind::Range {
@@ -367,8 +409,11 @@ impl<'a> Checker<'a> {
                 end,
                 inclusive,
             } => {
-                let s = self.check_expr(start, env);
-                let e = self.check_expr(end, env);
+                let (s, e) = self.check_in_const_context(|c| {
+                    let s = c.check_expr(start, env);
+                    let e = c.check_expr(end, env);
+                    (s, e)
+                });
                 match (&s.konst, &e.konst) {
                     (Some(ConstValue::Int(lo)), Some(ConstValue::Int(hi))) => {
                         let hi_eff = if *inclusive {
@@ -704,7 +749,7 @@ impl<'a> Checker<'a> {
                         let inner = raw[i + 1..i + 1 + rel].trim();
                         match parse_inner_expr(inner) {
                             Some(e) => {
-                                let t = self.check_expr(&e, env);
+                                let t = self.check_in_const_context(|c| c.check_expr(&e, env));
                                 match &t.konst {
                                     Some(ConstValue::Str(s)) => out.push_str(s),
                                     Some(ConstValue::Int(n)) => out.push_str(&n.to_string()),

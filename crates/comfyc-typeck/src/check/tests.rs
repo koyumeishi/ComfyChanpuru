@@ -739,10 +739,10 @@ pub graph g(flag: bool = true) -> Image {
 
 #[test]
 fn if_expr_toggle_branch_type_mismatch_is_ccp0301() {
-    // トグル条件では両枝が実在し得るため型が合わなければ CCP0301。
+    // 既定値なしトグル条件では両枝が実在し得るため型が合わなければ CCP0301。
     let src = r#"use comfy.nodes as n;
 
-pub graph g(flag: bool = true) -> Image {
+pub graph g(flag: bool) -> Image {
     let image = n.LoadImage(image = "x.png");
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     let image = if flag {
@@ -1251,7 +1251,7 @@ pub graph g() -> Image {
 }
 "#;
     assert_clean(src);
-    // 実行時 list パラメータの `.len` は CCP0314。
+    // issue #40: 既定値つき list param の `.len` は const context で評価できる。
     let src2 = r#"use comfy.nodes as n;
 
 pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
@@ -1262,7 +1262,10 @@ pub graph g(gains: list<float> = [1.0, 0.5]) -> Image {
     image
 }
 "#;
-    assert_has(src2, "CCP0314");
+    assert_clean(src2);
+    // 既定値の無い list param の `.len` は CCP0314。
+    let src3 = src2.replace("gains: list<float> = [1.0, 0.5]", "gains: list<float>");
+    assert_has(&src3, "CCP0314");
 }
 
 #[test]
@@ -1331,10 +1334,10 @@ pub graph g(width: int = 512) -> Image {
 }
 "#;
     assert_clean(src);
-    // `!` はコンパイル時定数のみ (bool トグル条件を除く)。
+    // `!` はコンパイル時定数のみ (既定値つき param は const context で評価可)。
     let src_not = r#"use comfy.nodes as n;
 
-pub graph g(flag: bool = true) -> Image {
+pub graph g(flag: bool) -> Image {
     let b = !flag;
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     n.SaveImage(images = n.VAEDecode(samples = latent, vae = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors").vae), filename_prefix = "x");
@@ -1390,11 +1393,11 @@ fn runtime_param_operand_arithmetic_is_allowed() {
 
 #[test]
 fn runtime_arithmetic_in_const_contexts_is_ccp0314() {
-    // コンパイル時文脈 (for 反復回数・範囲・if 条件・f-string 補間) では
-    // 実行時演算の結果は使えない。
+    // 既定値の無い param はコンパイル時文脈 (for 反復回数・範囲・if 条件・
+    // f-string 補間) で使えない (issue #40 で既定値つき全型は許可される)。
     let for_src = r#"use comfy.nodes as n;
 
-pub graph g(width: int = 512) -> Image {
+pub graph g(width: int) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let latent = n.EmptyLatentImage(width = width * 2, height = 512, batch_size = 1);
     for i in 0 .. (width * 2) {
@@ -1408,7 +1411,7 @@ pub graph g(width: int = 512) -> Image {
     assert_has(for_src, "CCP0314");
     let if_src = r#"use comfy.nodes as n;
 
-pub graph g(width: int = 512) -> Image {
+pub graph g(width: int) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
     if width * 2 > 0 {
@@ -1426,7 +1429,7 @@ pub graph g(width: int = 512) -> Image {
             .replace("text = prompt", "text = f\"w{width * 2}\"")
             .replace(
                 "pub graph txt2img(prompt: str, seed: seed = random)",
-                "pub graph txt2img(prompt: str, width: int = 512, seed: seed = random)",
+                "pub graph txt2img(prompt: str, width: int, seed: seed = random)",
             ),
         "CCP0314",
     );
@@ -2270,4 +2273,30 @@ fn v2_registry_and_call_diagnostics() {
         ),
         "CCP0311",
     );
+}
+
+#[test]
+fn const_context_accepts_defaulted_params_of_all_types() {
+    // issue #40: const context への param 参照を全型へ一般化する。
+    let src = r#"use comfy.nodes as n;
+
+pub graph g(width: int = 512, count: int = 2, tag: str = "a", sizes: list<int> = [64, 128], hi: bool = true) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let w = if width > 256 && hi { width } else { 256 };
+    let mut latent = n.EmptyLatentImage(width = w, height = sizes.len * 256, batch_size = 1);
+    for i in 0 .. count {
+        let rate = 1.0 + i.to_float() * 0.1;
+        latent = n.LatentUpscaleBy(samples = latent, upscale_method = "nearest-exact", scale_by = rate);
+    }
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = f"out_{tag}_{width}");
+    image
+}
+"#;
+    assert_clean(src);
+    // 既定値が無い param は従来通り CCP0314。
+    let no_default = src
+        .replace("count: int = 2", "count: int")
+        .replace("tag: str = \"a\"", "tag: str");
+    assert_has(&no_default, "CCP0314");
 }

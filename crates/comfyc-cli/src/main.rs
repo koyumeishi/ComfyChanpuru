@@ -73,17 +73,14 @@ enum Command {
         /// UI 形式の workflow.json も出力する
         #[arg(long = "workflow")]
         workflow: bool,
-        /// recipe.json (グラフ + param スキーマ) も出力する
-        #[arg(long = "recipe")]
-        recipe: bool,
         /// 疑似 step 実行用の対応表を `<stem>.debug-map.json` に出す
         #[arg(long = "debug-map")]
         debug_map: bool,
         /// コンパイル対象の graph 名 (省略時は最初の graph 宣言)
         #[arg(long = "graph")]
         graph: Option<String>,
-        /// workflow.json / recipe.json への `.chanpuru` ソース同梱を省略する
-        /// (既定: 同梱する。prompt.json には入らない。03 §3.3/§4)
+        /// workflow.json への `.chanpuru` ソース同梱を省略する
+        /// (既定: 同梱する。prompt.json には入らない。03 §3.3)
         #[arg(long = "no-embed-source")]
         no_embed_source: bool,
         /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ
@@ -91,9 +88,9 @@ enum Command {
         #[arg(long = "lib-path")]
         lib_path: Vec<PathBuf>,
     },
-    /// workflow.json / recipe.json に同梱された `.chanpuru` ソースを取り出す
+    /// workflow.json に同梱された `.chanpuru` ソースを取り出す
     Extract {
-        /// 入力 JSON (workflow.json / recipe.json)
+        /// 入力 JSON (workflow.json)
         file: PathBuf,
         /// 出力先 `.chanpuru` (省略時は同梱メタの filename、無ければ入力名から導出)
         #[arg(long = "out")]
@@ -125,6 +122,15 @@ enum Command {
         /// 完了待ちタイムアウト (秒、既定 600)
         #[arg(long = "timeout")]
         timeout: Option<u64>,
+        /// param 値を差し込む (`--set name=value`、複数指定可)。
+        /// 値は JSON として解釈できるならその値、できなければ文字列になる。
+        /// 既定値を実値で置換して再 compile する (issue #40)。
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        set: Vec<String>,
+        /// param 値の JSON ファイル (`{"<paramName>": <value>}` 形式。
+        /// preset / history と共通形式)。`--set` と併用可 (後勝ち)。
+        #[arg(long = "values", value_name = "FILE")]
+        values: Option<PathBuf>,
         /// ユーザー モジュール (.chanpuru ライブラリ) の追加探索ディレクトリ
         /// (複数指定可。環境変数 `$COMFYC_LIB_PATH` も使う。仕様 §11)
         #[arg(long = "lib-path")]
@@ -187,7 +193,6 @@ fn main() -> ExitCode {
             schema,
             out_dir,
             workflow,
-            recipe,
             debug_map,
             graph,
             no_embed_source,
@@ -197,7 +202,6 @@ fn main() -> ExitCode {
             schema.as_deref(),
             out_dir.as_deref(),
             workflow,
-            recipe,
             debug_map,
             graph.as_deref(),
             no_embed_source,
@@ -213,6 +217,8 @@ fn main() -> ExitCode {
             out_dir,
             graph,
             timeout,
+            set,
+            values,
             lib_path,
         } => ExitCode::from(run_run(
             &file,
@@ -221,6 +227,8 @@ fn main() -> ExitCode {
             out_dir.as_deref(),
             graph.as_deref(),
             timeout,
+            &set,
+            values.as_deref(),
             &lib_path,
         )),
         Command::Fmt { file, check } => ExitCode::from(run_fmt(&file, check)),
@@ -585,18 +593,18 @@ fn collect_shifted_diags_json(
 /// プロジェクト読み込み → 型検査 → lowering の結果一式。
 struct BuiltGraph {
     graph: comfyc_graph::Graph,
-    /// 選択した graph 宣言の元の名前 (recipe meta 用)。
+    /// 選択した graph 宣言の元の名前 (descriptor / 履歴 meta 用)。
     decl_name: String,
     /// debug-map 用のソース呼び出し列。
     bindings: Vec<SourceCall>,
-    /// エントリファイルの全文 (workflow/recipe 同梱用)。
+    /// エントリファイルの全文 (workflow 同梱用)。
     source_text: String,
     /// 依存モジュール (エントリからの相対パス, 全文) の列 (同梱用)。
     modules: Vec<(String, String)>,
 }
 
 /// parse → 型検査 → lowering を一括で行い、GraphIR と graph 名、ソース全文を返す。
-/// ソース全文は workflow/recipe への同梱 (`SourceEmbed`) 用。
+/// ソース全文は workflow への同梱 (`SourceEmbed`) 用。
 /// 診断は描画済みで、エラー時は終了コードを Err で返す。
 type SourceCall = (String, Option<String>);
 
@@ -605,6 +613,20 @@ fn build_graph(
     schema: &comfyc_schema::SchemaSet,
     graph_name: Option<&str>,
     lib_paths: &[PathBuf],
+) -> Result<BuiltGraph, u8> {
+    build_graph_with_values(file, schema, graph_name, lib_paths, None)
+}
+
+/// [`build_graph`] に実行時の input values を渡す版 (issue #40)。
+/// `values` は param 表の既定値を置換して lowering に使われる。
+/// `values` が指定された場合 (run 経路)、既定値の無い seed param には
+/// 実行ごとの乱数を割り当てる (設計書 13 §6 と同じ規約)。
+fn build_graph_with_values(
+    file: &Path,
+    schema: &comfyc_schema::SchemaSet,
+    graph_name: Option<&str>,
+    lib_paths: &[PathBuf],
+    values: Option<&comfyc_graph::lower::ParamValues>,
 ) -> Result<BuiltGraph, u8> {
     let project = load_cli_project(file, lib_paths)?;
 
@@ -664,8 +686,52 @@ fn build_graph(
         .as_ref()
         .and_then(|(i, n)| project.merged_decl_name(*i, n));
 
-    let (graph, lower_diags) =
-        comfyc_graph::lower::lower_file(&project.merged, schema, merged_name.as_deref());
+    // 既定値の無い seed param への乱数割り当て (run 経路のみ: values が
+    // 渡されたとき。compile 経路は従来どおり宣言既定値で決定的)。
+    let values = match values {
+        Some(given) => {
+            let mut vals = given.clone();
+            let decl_params: Vec<&comfyc_syntax::ast::Param> = project
+                .merged
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    comfyc_syntax::ast::Item::Decl(d)
+                        if d.kind == comfyc_syntax::ast::DeclKind::Graph
+                            && merged_name.as_deref().is_none_or(|n| n == d.name) =>
+                    {
+                        Some(d)
+                    }
+                    _ => None,
+                })
+                .next()
+                .map(|d| d.params.iter().collect())
+                .unwrap_or_default();
+            for p in decl_params {
+                let randomize = matches!(
+                    &p.ty.kind,
+                    comfyc_syntax::ast::TypeKind::Name(n) if n.eq_ignore_ascii_case("seed")
+                ) && p.default.as_ref().is_none_or(
+                    |e| matches!(&e.kind, comfyc_syntax::ast::ExprKind::Ident(n) if n == "random"),
+                );
+                if !vals.contains_key(&p.name) && randomize {
+                    vals.insert(
+                        p.name.clone(),
+                        serde_json::json!(comfyc_client::random_seed()),
+                    );
+                }
+            }
+            vals
+        }
+        None => comfyc_graph::lower::ParamValues::new(),
+    };
+
+    let (graph, lower_diags) = comfyc_graph::lower::lower_file_with_values(
+        &project.merged,
+        schema,
+        merged_name.as_deref(),
+        &values,
+    );
     let lower_diags = prepare_diags(lower_diags);
     if !lower_diags.is_empty() {
         render_shifted_diags(&project, &lower_diags);
@@ -981,7 +1047,6 @@ fn run_compile(
     schema_arg: Option<&Path>,
     out_dir_arg: Option<&Path>,
     workflow: bool,
-    recipe: bool,
     debug_map: bool,
     graph_name: Option<&str>,
     no_embed_source: bool,
@@ -1002,7 +1067,7 @@ fn run_compile(
         source_text,
         modules,
     } = &built;
-    // ソース同梱 (既定): workflow/recipe にだけ入れる。prompt.json には入れない。
+    // ソース同梱 (既定): workflow にだけ入れる。prompt.json には入れない。
     // 複数ファイルプロジェクトでは依存モジュールも相対パス付きで同梱する。
     let source_filename = file
         .file_name()
@@ -1079,28 +1144,12 @@ fn run_compile(
         println!("{}", map_path.display());
         print!("{}", debug_map_text(&map));
     }
-
-    if recipe {
-        match comfyc_emit::to_recipe_json_with_source(graph, &schema, decl_name, embed) {
-            Ok(v) => {
-                let recipe_path = out_dir.join(format!("{stem}.recipe.json"));
-                if let Err(code) = write_json(&recipe_path, &v) {
-                    return code;
-                }
-                println!("{}", recipe_path.display());
-            }
-            Err(e) => {
-                eprintln!("error: recipe emit failed: {e}");
-                return 2;
-            }
-        }
-    }
     0
 }
 
-/// workflow.json / recipe.json から同梱された `.chanpuru` を取り出す。
+/// workflow.json から同梱された `.chanpuru` を取り出す。
 ///
-/// 優先順位と形式は `comfyc_emit::extract_embedded_source` (03 §3.3/§4)。
+/// 優先順位と形式は `comfyc_emit::extract_embedded_source` (03 §3.3)。
 /// 出力先は `--out`、無ければ同梱メタの filename (ベース名のみ)、
 /// それも無ければ入力ファイル名から導出して入力と同じディレクトリに置く。
 /// 既存ファイルは `--force` 無しに上書きしない。終了コードは 2 (入出力の問題)。
@@ -1122,8 +1171,8 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
     let Some(embed) = comfyc_emit::extract_embedded_source(&value) else {
         eprintln!(
             "error: no embedded ComfyChanpuru source found in {} \
-             (expected comfyc-source/1 in recipe `source`, workflow \
-             `extra.comfyc.source`, or a `Note` node)",
+             (expected comfyc-source/1 in workflow `extra.comfyc.source` \
+             or a `Note` node)",
             file.display()
         );
         return 2;
@@ -1156,10 +1205,7 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "workflow".to_owned());
-                    let stem = stem
-                        .strip_suffix(".workflow")
-                        .or_else(|| stem.strip_suffix(".recipe"))
-                        .unwrap_or(&stem);
+                    let stem = stem.strip_suffix(".workflow").unwrap_or(&stem);
                     format!("{stem}.chanpuru")
                 });
             match file.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1248,6 +1294,61 @@ fn run_extract(file: &Path, out_arg: Option<&Path>, force: bool) -> u8 {
     0
 }
 
+/// `--set name=value` の値部分の解釈: JSON として有効ならその値、
+/// 無効なら素の文字列として扱う (`--set tag=hello world` のような指定用)。
+fn parse_set_value(raw: &str) -> serde_json::Value {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_))) => v,
+        Ok(v @ serde_json::Value::Array(_)) => v,
+        _ => serde_json::Value::String(raw.to_owned()),
+    }
+}
+
+/// `--set name=value` (繰り返し可) と `--values <file>` を parse_param_values
+/// 形式へマージする (後勝ち: --values → --set)。
+fn collect_run_values(
+    sets: &[String],
+    values_file: Option<&Path>,
+) -> Result<comfyc_graph::lower::ParamValues, u8> {
+    let mut values = comfyc_graph::lower::ParamValues::new();
+    if let Some(path) = values_file {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: cannot read {}: {e}", path.display());
+                return Err(2);
+            }
+        };
+        let parsed: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("error: invalid JSON in {}: {e}", path.display());
+                return Err(2);
+            }
+        };
+        match comfyc_graph::lower::parse_param_values(&parsed) {
+            Ok(v) => values = v,
+            Err(e) => {
+                eprintln!("error: {e} (in {})", path.display());
+                return Err(2);
+            }
+        }
+    }
+    for s in sets {
+        let Some((name, value)) = s.split_once('=') else {
+            eprintln!("error: --set expects NAME=VALUE (got `{s}`)");
+            return Err(2);
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            eprintln!("error: --set expects NAME=VALUE (got `{s}`)");
+            return Err(2);
+        }
+        values.insert(name.to_owned(), parse_set_value(value));
+    }
+    Ok(values)
+}
+
 fn run_run(
     file: &Path,
     server: &str,
@@ -1255,13 +1356,19 @@ fn run_run(
     out_dir_arg: Option<&Path>,
     graph_name: Option<&str>,
     timeout_secs: Option<u64>,
+    sets: &[String],
+    values_file: Option<&Path>,
     lib_paths: &[PathBuf],
 ) -> u8 {
     let schema = match load_schema_set(schema_arg) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let built = match build_graph(file, &schema, graph_name, lib_paths) {
+    let values = match collect_run_values(sets, values_file) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let built = match build_graph_with_values(file, &schema, graph_name, lib_paths, Some(&values)) {
         Ok(v) => v,
         Err(code) => return code,
     };

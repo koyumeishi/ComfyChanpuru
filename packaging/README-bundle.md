@@ -37,7 +37,7 @@ and full third-party license texts (`THIRD_PARTY_LICENSES.txt`,
 
 ```sh
 ./comfyc check examples/classical_upscale.chanpuru
-./comfyc compile examples/classical_upscale.chanpuru --workflow --recipe
+./comfyc compile examples/classical_upscale.chanpuru --workflow
 ./comfyc run examples/classical_upscale.chanpuru --server http://127.0.0.1:8188
 ./comfyc fmt examples/classical_upscale.chanpuru
 ```

@@ -73,142 +73,129 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
         .get("recipeRef")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let inline_recipe_in = parsed.get("recipe").cloned();
     let source_in = parsed
         .get("source")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let specified = [
-        recipe_ref_in.is_some(),
-        inline_recipe_in.is_some(),
-        source_in.is_some(),
-    ]
-    .into_iter()
-    .filter(|b| *b)
-    .count();
+    let specified = [recipe_ref_in.is_some(), source_in.is_some()]
+        .into_iter()
+        .filter(|b| *b)
+        .count();
     if specified != 1 {
         return respond_problem(
             request,
             422,
             "ambiguous_recipe",
-            "exactly one of `recipeRef`, `recipe`, `source` must be given",
+            "exactly one of `recipeRef` or `source` must be given",
             false,
             None,
             None,
         );
     }
 
-    // recipe 解決。
-    let (recipe_ref_label, recipe_name, recipe): (String, String, Value) = if let Some(recipe_ref) =
-        &recipe_ref_in
-    {
-        match resolve_ref(state, recipe_ref) {
-            Ok((name, recipe)) => (recipe_ref.clone(), name, recipe),
+    let Some(schema) = current_schema(state) else {
+        return respond_problem(
+            request,
+            409,
+            "schema_not_loaded",
+            "no node schema loaded",
+            false,
+            None,
+            None,
+        );
+    };
+
+    // target 解決: descriptor (既定値 compile) + 実行用の `.chanpuru` 本文。
+    let (recipe_ref_label, recipe_name, source_text, ctx, descriptor): (
+        String,
+        String,
+        String,
+        ProjectContext,
+        Value,
+    ) = if let Some(recipe_ref) = &recipe_ref_in {
+        let Some(id) = recipe_ref.strip_prefix("tree:") else {
+            return respond_problem(
+                request,
+                422,
+                "validation_failed",
+                "recipeRef must start with `tree:`",
+                false,
+                None,
+                None,
+            );
+        };
+        let (name, descriptor) = match resolve_ref(state, recipe_ref) {
+            Ok(v) => v,
             Err(p) => return respond_problem_tuple(request, p),
-        }
-    } else if let Some(inline) = &inline_recipe_in {
-        if !state.ext.allow_inline_recipe {
+        };
+        let segs: Vec<&str> = id.split('/').collect();
+        let Some(stem) = segs.last().and_then(|s| sanitize_recipe_segment(s)) else {
             return respond_problem(
                 request,
-                403,
-                "inline_recipe_not_allowed",
-                "inline `recipe` requires --allow-inline-recipe",
+                400,
+                "bad_request",
+                "invalid recipe id",
                 false,
                 None,
                 None,
             );
-        }
-        let recipe = match validate_recipe(inline) {
-            Ok(r) => r,
-            Err(e) => {
-                return respond_problem(request, 422, "validation_failed", &e, false, None, None)
-            }
         };
-        // 全 class_type がロード済みスキーマに存在すること。
-        if let Some(schema) = current_schema(state) {
-            if let Some(graph) = recipe.get("graph").and_then(Value::as_object) {
-                for node in graph.values() {
-                    if let Some(class) = node.get("class_type").and_then(Value::as_str) {
-                        if schema.get(class).is_none() {
-                            return respond_problem(
-                                request,
-                                422,
-                                "validation_failed",
-                                &format!("unknown node class `{class}`"),
-                                false,
-                                None,
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        let name = crate::store::recipe_display_name(&recipe, "");
-        ("inline".to_owned(), name, recipe)
+        let container_rel = segs[..segs.len().saturating_sub(1)].join("/");
+        let Some(recipe_dir) = find_recipe_dir(state, &container_rel) else {
+            return respond_problem(
+                request,
+                404,
+                "not_found",
+                "recipe not found",
+                false,
+                None,
+                None,
+            );
+        };
+        let lib_paths = recipe_lib_paths(state);
+        let (text, ctx) = match load_recipe_entry_source(&recipe_dir, &stem, &lib_paths) {
+            Ok(v) => v,
+            Err(e) => return respond_problem(request, 400, "bad_request", &e, false, None, None),
+        };
+        (recipe_ref.clone(), name, text, ctx, descriptor)
     } else {
-        // source (.chanpuru) → コンパイル。
-        if !state.ext.allow_inline_recipe {
+        if !state.ext.allow_inline_source {
             return respond_problem(
                 request,
                 403,
-                "inline_recipe_not_allowed",
-                "`source` requires --allow-inline-recipe",
+                "inline_source_not_allowed",
+                "`source` requires --allow-inline-source",
                 false,
                 None,
                 None,
             );
         }
-        let Some(schema) = current_schema(state) else {
-            return respond_problem(
-                request,
-                409,
-                "schema_not_loaded",
-                "no node schema loaded",
-                false,
-                None,
-                None,
-            );
-        };
+        let text = source_in.clone().unwrap_or_default();
         let ctx = ProjectContext {
             dir: None,
             lib_paths: recipe_lib_paths(state),
             filename: None,
         };
-        match compile_source(
-            source_in.as_deref().unwrap_or(""),
-            &schema,
-            None,
-            false,
-            true,
-            &ctx,
-        ) {
-            Ok(ok) => {
-                let recipe = ok
-                    .recipe
-                    .unwrap_or_else(|| json!({"graph": ok.prompt, "params": []}));
-                (
-                    format!("source:{}", ok.graph_name),
-                    ok.graph_name.clone(),
-                    recipe,
-                )
-            }
-            Err(diags) => {
-                let diag_json: Vec<Value> = diags
-                    .iter()
-                    .map(|d| json!({"code": d.code, "message": d.message}))
-                    .collect();
-                return respond_problem(
-                    request,
-                    422,
-                    "compile_failed",
-                    "compile failed",
-                    false,
-                    None,
-                    Some(json!({"diagnostics": diag_json})),
-                );
-            }
-        }
+        let (name, descriptor) =
+            match crate::compile::compile_source_descriptor(&text, &schema, &ctx) {
+                Ok(v) => v,
+                Err(ds) => {
+                    let diag_json: Vec<Value> = ds
+                        .iter()
+                        .map(|d| json!({"code": d.code, "message": d.message}))
+                        .collect();
+                    return respond_problem(
+                        request,
+                        422,
+                        "compile_failed",
+                        "compile failed",
+                        false,
+                        None,
+                        Some(json!({"diagnostics": diag_json})),
+                    );
+                }
+            };
+        (format!("source:{name}"), name, text, ctx, descriptor)
     };
 
     let server = match resolve_server(state, parsed.get("server").and_then(Value::as_str)) {
@@ -227,7 +214,7 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
         .cloned()
         .unwrap_or_default();
 
-    let selected = match validate_static(&recipe, &values_obj, &inputs_obj) {
+    let selected = match validate_static(&descriptor, &values_obj, &inputs_obj) {
         Ok(s) => s,
         Err(errors) => {
             return respond_problem(
@@ -283,7 +270,6 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
     let (bindings, temp_subfolders) = match bind_inputs(
         state,
         &server,
-        &recipe,
         &selected,
         &inputs_obj,
         &auth.fingerprint,
@@ -297,10 +283,33 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
     for (k, v) in bindings {
         merged.insert(k, v);
     }
-    let prompt = match comfyc_client::apply_params(&recipe, &merged) {
-        Ok(p) => p,
-        Err(e) => return respond_problem(request, 422, "validation_failed", &e, false, None, None),
-    };
+    // 値つき再 compile (issue #40): 既定値を実値で置換して prompt を作る。
+    let values: comfyc_graph::lower::ParamValues =
+        merged.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let (prompt, run_descriptor) =
+        match compile_source_with_values(&source_text, &schema, None, &ctx, &values) {
+            Ok(v) => v,
+            Err(diags) => {
+                let detail = diags
+                    .iter()
+                    .filter_map(|d| d.get("message").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return respond_problem(
+                    request,
+                    422,
+                    "compile_failed",
+                    if detail.is_empty() {
+                        "compile failed"
+                    } else {
+                        &detail
+                    },
+                    false,
+                    None,
+                    Some(json!({"diagnostics": diags})),
+                );
+            }
+        };
     let timeout_secs = parsed
         .get("timeoutSecs")
         .and_then(Value::as_u64)
@@ -340,7 +349,7 @@ pub(crate) fn handle_create(mut request: Request, state: &State, query: &str) {
             server: server.clone(),
             queued,
             temp_subfolders,
-            outputs_proj: project_outputs(&recipe),
+            outputs_proj: project_outputs(&run_descriptor),
             cleaned: false,
         },
     );

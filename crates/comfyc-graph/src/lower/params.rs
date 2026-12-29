@@ -246,3 +246,122 @@ pub(super) fn param_element_ty(ty: &TypeExpr) -> Option<String> {
     }
     element_ty_name(arg)
 }
+
+/// JSON 値を [`ConstValue`] へ変換する (compile-per-run の values 入力)。
+/// 整数値の float (`512.0`) は `Int` へ正規化する。
+pub(super) fn const_value_from_json(v: &serde_json::Value) -> Option<ConstValue> {
+    match v {
+        serde_json::Value::Null | serde_json::Value::Object(_) => None,
+        serde_json::Value::Bool(b) => Some(ConstValue::Bool(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(ConstValue::Int(i))
+            } else if let Some(f) = n.as_f64() {
+                if f.is_finite() && f.fract() == 0.0 && (-9.0e18..9.0e18).contains(&f) {
+                    Some(ConstValue::Int(f as i64))
+                } else if f.is_finite() {
+                    Some(ConstValue::Float(f))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        serde_json::Value::String(s) => Some(ConstValue::Str(s.clone())),
+        serde_json::Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(const_value_from_json(item)?);
+            }
+            Some(ConstValue::List(out))
+        }
+    }
+}
+
+fn const_as_f64(v: &ConstValue) -> Option<f64> {
+    match v {
+        ConstValue::Int(n) => Some(*n as f64),
+        ConstValue::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+fn in_range(
+    v: &ConstValue,
+    min: Option<&ConstValue>,
+    max: Option<&ConstValue>,
+    excl: bool,
+) -> bool {
+    let Some(x) = const_as_f64(v) else {
+        return true;
+    };
+    if let Some(lo) = min {
+        if let Some(lo) = const_as_f64(lo) {
+            if x < lo {
+                return false;
+            }
+        }
+    }
+    if let Some(hi) = max {
+        if let Some(hi) = const_as_f64(hi) {
+            if if excl { x >= hi } else { x > hi } {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 実行値が宣言型 (基本型・絞り込み範囲・list 要素型) に適合するか検証する。
+/// 最終防線として低下時に走る (descriptor 側の検証と二重になるが許容)。
+pub(super) fn validate_param_value(
+    ty: &TypeExpr,
+    v: &ConstValue,
+    min: Option<&ConstValue>,
+    max: Option<&ConstValue>,
+    max_exclusive: bool,
+) -> Result<(), String> {
+    let base = param_ty_string(ty).to_ascii_lowercase();
+    let ok = match base.as_str() {
+        "bool" => matches!(v, ConstValue::Bool(_)),
+        "int" | "seed" => {
+            if matches!(v, ConstValue::Int(_)) {
+                in_range(v, min, max, max_exclusive)
+            } else {
+                false
+            }
+        }
+        "float" => {
+            if matches!(v, ConstValue::Int(_) | ConstValue::Float(_)) {
+                in_range(v, min, max, max_exclusive)
+            } else {
+                false
+            }
+        }
+        "str" | "color" => matches!(v, ConstValue::Str(_)),
+        "list" => {
+            let Some(elem_ty) = param_element_ty(ty) else {
+                return Err("missing list element type".to_owned());
+            };
+            let ConstValue::List(items) = v else {
+                return Err(format!("expected a list of `{elem_ty}`"));
+            };
+            let elem_ty_expr = TypeExpr {
+                span: ty.span,
+                kind: TypeKind::Name(elem_ty.clone()),
+            };
+            for item in items {
+                validate_param_value(&elem_ty_expr, item, None, None, false)?;
+            }
+            return Ok(());
+        }
+        // 列挙型 / ファイル注釈 / その他の制約は emit・server 側の検証に委ねる。
+        _ => matches!(v, ConstValue::Str(_)),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("value does not match declared type `{base}`"))
+    }
+}

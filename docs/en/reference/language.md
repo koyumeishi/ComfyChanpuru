@@ -234,8 +234,8 @@ const STEPS: int<1..=50> = 28;
 - `pub const` can be used from other modules by qualified reference
   `mod.NAME` (§11.3). A qualified reference to a non-`pub` `const` is CCP0205.
   A reference to a constant that does not exist in the module is CCP0202.
-- A `const` is invariant across variants (recipe toggles), and eliminates the
-  need to plumb it through parameters for each declaration.
+- A `const` is invariant across recompilation with runtime input values, and
+  eliminates the need to plumb it through parameters for each declaration.
 
 Long default values (e.g. prompts) can be kept in a file-scope `const` and
 referenced from graph parameter defaults; the parameter may have the same name
@@ -279,6 +279,9 @@ An expression whose value is determined at compile time is called a
   constant lists, and pure return values of an `fn` called with constant
   arguments are folded to constants.
 - Parameter references, node outputs, and field selection are not constants.
+  However, a parameter reference with a declared default may be used in a
+  constant-required context, where it is evaluated at that default (at the input
+  value at run time) (§5.2).
 - Placing a non-constant expression in a constant-required context is CCP0314.
 
 Constant arithmetic: for `int` operands, `/` is truncation toward zero and `%`
@@ -292,30 +295,33 @@ The iteration target of a `for` loop (which must be a constant list), both
 sides of a range expression, the condition of an `if`, f-string interpolation,
 string concatenation `+`, comparison and logical operations, and type range bounds.
 
-#### Exception: `bool` param in an `if` condition (recipe toggle)
+#### Parameter References in Constant-Required Contexts
 
-A `bool` graph param with a default value (and logical expressions of it) may
-be written in an `if` condition as an exception to the constant requirement.
-The compilation result (the default graph of prompt / workflow / recipe) is
-deterministically generated as exactly one graph using the declared defaults,
-and graphs for other combinations are bundled into the recipe as variants. In
-a generation app, this param becomes a toggle switch, and ON/OFF switches the
-graph itself (rather than replacing a value, it selects a variant without
-recompilation). For details, see [`agent/design/03-json-format.md`](../agent/design/03-json-format.md) §4.
+A graph param with a default value (all types) may be written in a
+constant-required context as an exception to the constant requirement (e.g.
+an `if` condition, a `for` iteration count or range, constant arithmetic,
+f-string interpolation, `.len`, indexing). Check and the editor evaluate it at
+the declared default, so compilation deterministically produces exactly one
+graph; at run time the defaults are replaced by the input `values` and the
+source is recompiled on every run, so the structure (taken branch, iteration
+count, generated strings, ...) follows the input values. The old bool-toggle
+`variants` pre-enumeration (including its combination-count limit) is retired.
+For details, see [`agent/design/13-compile-per-run.md`](../agent/design/13-compile-per-run.md) and
+[`agent/design/03-json-format.md`](../agent/design/03-json-format.md) §4.
 
 - Writable forms: `if flag`, `if !flag`, combinations of `a && b` / `||` / `==`
-  / `!=`, and a `let` alias copying the param itself. Binding a compound
-  expression to a `let` remains disallowed as a runtime bool operation
-  (CCP0314). Using an `fn` call or a node output as a condition also remains
-  disallowed as before.
-- Using a bool param without a default value as a condition is CCP0314 (it
-  prompts you to add a default value).
-- There may be at most 4 toggle params (in order to bundle all combinations).
+  / `!=`, comparisons such as `if count > 2`, and a `let` alias copying the
+  param itself. Binding a compound expression to a `let` remains disallowed
+  as a runtime operation (CCP0314). Using an `fn` call or a node output as a
+  condition also remains disallowed as before.
+- Using a param without a default value in a constant-required context is
+  CCP0314 (it prompts you to add a default value).
 - Branches are lexical scopes, and bindings inside a branch do not leak
   outside the branch (nor update an outer binding). To bring out a value
   dependent on the condition, use an `if` expression (below). Referencing a
   variable created only inside a branch after the branch is an error, because
-  in some variant it does not exist.
+  depending on the input values that branch may not be taken and the binding
+  may not exist.
 
 #### `if` Expression
 
@@ -332,9 +338,9 @@ let latent = if hires {
 ```
 
 - The condition rules are the same as for an `if` statement (a compile-time
-  constant, or the bool toggle above). With a toggle condition, both branches
-  exist in one variant or the other, so the types of both branches must be
-  unifiable.
+  constant, or a parameter reference as above). With a parameter condition,
+  which branch is taken depends on the input values, so the types of both
+  branches must be unifiable.
 - With a constant condition, the type and constness are determined from the
   taken branch (the untaken branch is also checked for diagnostics).
 - If a branch has no trailing expression, it becomes the unit type. Binding it
@@ -570,7 +576,7 @@ only for `int` / `float` parameters. Note that `@ui(slider)` requires both-end r
   a fallback input that allows direct editing of the value is used.
 - Only plugins that the user has deliberately installed into the plugin
   directory (`widgets/<id>.js`) are executed. A plugin is not embedded into
-  recipe.json.
+  a recipe artifact (issue #40 retired recipe.json).
 
 ```chanpuru
 pub graph g(
@@ -782,7 +788,7 @@ let b = lib.clamp(x = 1.0);                       // CCP0205 (private)
 - Entry selection: when omitted, the first `graph` declaration in the entry
   file. When `--graph <name>` is specified, a dependency module's `pub graph`
   can also be selected.
-- `--workflow` / `--recipe` source bundling also includes dependency modules
+- `--workflow` source bundling also includes dependency modules
   (relative path + full text). `comfyc extract` writes the entry and modules
   back in their original layout ([03-json-format.md](../agent/design/03-json-format.md) §3.3).
 - Use from IDE / Web:

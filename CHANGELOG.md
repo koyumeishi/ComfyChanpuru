@@ -11,6 +11,62 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Editor Results pane adopts the Generate output/history UI (#46)**: the
+  Editor's Results tab is now laid out like Generate's output pane — a
+  **Last output** card shows the selected run's representative output scaled
+  to fit, with metadata (file · time · duration · prompt id) and a per-output
+  Save button; the session **Run history** below it is toggleable from a
+  fixed-size icon button, resizable by dragging its boundary (ratio persisted,
+  double-click to reset), filterable by text (name / output filename / status /
+  #id), and paginated (10 per page with Prev/Next controls). The bottom panel
+  gained a maximize button that expands it over the editor area (persisted),
+  mirroring Generate's output maximize, and the result lightbox gained the
+  left/right screen-edge page navigation and a zoom-percentage meta line.
+
+- **Generate commentable textarea / output pane / queue UX (#54, #55, #57)**:
+  `@ui(commentable_textarea)` auto-height is capped at 10 rows (further lines
+  scroll), a gutter line toggle no longer jumps the view to the text cursor,
+  and re-showing the input pane after maximizing the output no longer
+  collapses the widget to height 0. The output pane now cycles
+  dock → maximize → close from a single fixed-size button, and the history
+  toggle lives only on Last output as a fixed-size icon button (the header
+  toggle and the history-pane Close button are removed). The Generate queue
+  panel is now anchored to the Parameters header (it previously positioned
+  against the document and could open off-screen), and clicking a queued
+  item opens its detail (values snapshot) with a Cancel action; the Editor
+  run queue got the same clickable detail.
+
+- **Linux directory layout (#56)**: following the XDG Base Directory
+  Specification, only configuration (`config.json`, `object_info.json`)
+  stays under the config directory on Linux; `data/`, `projects/`, `lib/`,
+  `recipes/`, `inputs/` and `outputs/` default to
+  `$XDG_DATA_HOME/ComfyChanpuru` (else `~/.local/share/ComfyChanpuru`).
+  Explicit `--user-dir` / `$COMFYC_USER_DIR` keeps the single-tree layout,
+  and a legacy `<userDir>/data/generate-store.json` remains the default
+  data directory so existing history is not lost.
+
+- **Generate seed controls and direct `.chanpuru` input**: the Generate sidebar can open a `.chanpuru` file or accept pasted/edited source (optional graph and project directory) and build its parameter form. Seed widgets have **Random each run / Fixed / Increment each run** modes; the mode defaults to the source declaration (`random`, `fixed(...)`, or `increment(...)`). Random rerolls and reflects the used seed after a foreground Run; Increment advances the displayed value after a successful run. Seed mode preferences are stored locally per form while presets/history continue to store the actual numeric seed in the shared values format.
+
+- **Compile-per-run, recipe.json retirement, and preset management (#40)** (breaking):
+  execution no longer passes a compiled recipe or patches JSON. A run substitutes
+  `values` (`{"<paramName>": <value>}`) into the param table and recompiles the
+  `.chanpuru` each time (~100ms). `recipe.json` / `to_recipe_json*` /
+  `comfyc compile --recipe` / `json_path` patching / bool-toggle `variants` and
+  `apply_params` are removed. `comfyc-emit` now emits a **descriptor** (`params` +
+  `outputs` + `meta`, no graph); Generate builds its form from it, and
+  `POST /api/generate/run` compiles with input values per run. Param references in
+  const contexts (`if` / `for` / ranges / const ops / f-string / `.len` / index) are
+  allowed for all types with declared defaults, so structural changes are no longer
+  limited to bool toggles. The store is v2 (`{version: 2, presets, history}`),
+  library CRUD became `/api/generate/presets`, recipe `examples/` became `presets/`
+  (served at `/api/generate/recipes/<id>/presets/<file>`), history stores
+  `{target, values, outputs}` and restores by recompiling, and editor handoff carries
+  `{source, graph, server, projectDir}`. External API drops `library:` and inline
+  recipe JSON (`--allow-inline-source` gates inline source). The CLI drops
+  `compile --recipe` and adds `run --set name=value` / `run --values <file>`;
+  `comfyc extract` handles workflow.json only. Committed `*.recipe.json` artifacts
+  were removed.
+
 - **Generate output / history UX (#41–#45)**: both the input/output and output/history boundaries are now drag-resizable by ratio (persisted, double-click to reset); Last output images/videos are scaled to fit inside the output pane; the enlarged output viewer (lightbox) no longer shows spurious scrollbars when the image fits, supports clicking the left/right screen edges to switch images and mouse-wheel zoom; history is capped at the 100 most recent entries (oldest discarded from memory) with paginated loading (`?page=&perPage=`) and Prev/Next page controls.
 
 - **Generate/Editor header & pane UX**: unified the common header (brand + mode badge + mode switch link + Settings gear icon) across Editor and Generate; replaced Generate's Split/Inputs/Outputs selector with output-pane collapse / dock / maximize buttons; made the expanded diagnostics log resizable by dragging its top edge (persisted); removed `position: sticky` from the Parameters header and shrank it so it scrolls with the widgets.

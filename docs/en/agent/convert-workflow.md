@@ -61,7 +61,7 @@ The pasted JSON is one of the following. Determine the format first.
 |---|---|---|
 | **API form (prompt.json)** | Top level is `{ "<id>": {"class_type": ..., "inputs": {...}}, ... }` | Easiest to convert. ComfyUI's "Save (API Format)" or Dev mode output |
 | **UI form (workflow.json)** | Has `nodes` / `links` / `last_node_id` | Requires normalization in §2.2 (widgets_values assignment, etc.) |
-| **recipe.json** | Has `graph` (API form) + `params` | Read `graph` as API form. Carry over existing params as parameters in §3 |
+| **descriptor (old recipe.json)** | Has `params` + `outputs` + `meta` (no graph; recipe.json was retired in issue #40) | Params can be carried over to §3; there is no graph to read (use the `.chanpuru` source if available) |
 
 If the whole workflow is wrapped in a subgraph in UI form
 (`definitions.subgraphs`), **expand the subgraph as an `fn`** as in §2.3
@@ -479,7 +479,7 @@ Repository environment (PowerShell, current directory is the repository root):
 cargo run -p comfyc-cli -- fmt <name>.chanpuru
 cargo run -p comfyc-cli -- check <name>.chanpuru --schema <object_info.json>
 cargo run -p comfyc-cli -- compile <name>.chanpuru `
-  --schema <object_info.json> --workflow --recipe --debug-map
+  --schema <object_info.json> --workflow --debug-map
 ```
 
 - Exit codes: `0` success (including when only warnings are present) / `1`
@@ -613,7 +613,7 @@ cargo run -p comfyc-cli -- nodes sync --server http://127.0.0.1:8188
 
 # Type check / compile / format
 cargo run -p comfyc-cli -- check <name>.chanpuru --schema docs/fixtures/object_info.json
-cargo run -p comfyc-cli -- compile <name>.chanpuru --schema docs/fixtures/object_info.json --workflow --recipe
+cargo run -p comfyc-cli -- compile <name>.chanpuru --schema docs/fixtures/object_info.json --workflow
 cargo run -p comfyc-cli -- fmt <name>.chanpuru
 ```
 
