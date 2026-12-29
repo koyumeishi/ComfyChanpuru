@@ -784,7 +784,7 @@ fn app_generate_status_scrollable_and_header_stable() {
         "#progressWrap.active { visibility: visible; }",
         "#progressPct:empty { visibility: hidden; }",
         ".paramHead #resetParamsBtn { min-width: 0; flex: none; padding: .25rem .6rem; font-size: .78rem; }",
-        "position: absolute; top: 100%; right: .7rem; z-index: 20",
+        "position: absolute; top: calc(100% + .45rem); right: 0; z-index: 60",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
         "queuePanelOpen = !queuePanelOpen && genQueue.length > 0",
@@ -3361,9 +3361,9 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
         "#lightbox { position: fixed; inset: 0;",
         "overflow: hidden; }\n  #lightbox.hidden",
         "#lightboxStage { flex: 1 1 auto; width: 100%; min-height: 0; max-width: 100%; overflow: hidden;",
-        "#lightboxStage.pannable { overflow: auto; display: block; }",
+        "#lightboxStage.pannable { overflow: hidden; display: flex; cursor: grab; }",
         "#lightboxImg { max-width: 100%; max-height: 100%;",
-        "stage.classList.remove('pannable')",
+        "stage.classList.toggle('pannable', lightboxZoom > 1)",
     ] {
         assert!(
             generate.contains(needle),
@@ -3383,10 +3383,10 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
         ".lbEdgeNext { right: 0; }",
         "$('lbEdgePrev').addEventListener('click'",
         "$('lbEdgeNext').addEventListener('click'",
-        "function setLightboxZoom(z)",
+        "function setLightboxZoom(z, anchorX, anchorY)",
         "function applyLightboxZoom()",
         "$('lightbox').addEventListener('wheel'",
-        "setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))",
+        "setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY)",
         "{passive: false}",
         "LIGHTBOX_ZOOM_MIN",
         "LIGHTBOX_ZOOM_MAX",
@@ -3396,6 +3396,77 @@ fn app_generate_output_history_resize_fit_and_lightbox_navigation() {
             "lightbox page navigation / wheel zoom must be present ({needle})"
         );
     }
+    app.stop();
+}
+
+#[test]
+fn app_lightbox_zoom_pan_and_topbar_progress() {
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    assert_eq!(status_code(&editor), Some(200));
+    // issue #58: editor 拡大表示は wheel zoom (カーソル anchor) + ドラッグ pan、
+    // stage は残り領域いっぱいで画像でない位置のクリックで閉じる
+    for needle in [
+        "function setResultZoom(z, anchorX, anchorY)",
+        "function applyResultZoom()",
+        "$('resultLightbox').addEventListener('wheel'",
+        "setResultZoom(resultZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY)",
+        "$('resultLightboxStage').addEventListener('pointerdown'",
+        "$('resultLightboxStage').addEventListener('pointermove'",
+        "e.target === $('resultLightboxStage')",
+        "#resultLightboxStage { flex: 1 1 auto; width: 100%;",
+        "transform-origin: center center;",
+    ] {
+        assert!(
+            editor.contains(needle),
+            "editor lightbox zoom/pan must be present ({needle})"
+        );
+    }
+    assert!(
+        !editor.contains("max-height: calc(100vh - 170px)"),
+        "editor lightbox must not use fixed vh sizing"
+    );
+
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200));
+    // issue #58: generate lightbox も transform anchor + ドラッグ pan + stage クリックで閉じる
+    for needle in [
+        "lightboxPanX = cx - factor * (cx - lightboxPanX);",
+        "$('lightboxStage').addEventListener('pointerdown'",
+        "$('lightboxStage').addEventListener('pointermove'",
+        "e.target === $('lightboxStage')",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate lightbox zoom/pan must be present ({needle})"
+        );
+    }
+    // issue #59: 進捗バーとキューは上部バー (Generate ボタンの近く) にあり、
+    // Parameters (paramHead) の中にはない
+    let top_progress = generate
+        .find("class=\"topProgress\"")
+        .expect("topProgress in topbar");
+    let generate_btn = generate
+        .find("id=\"topGenerateBtn\"")
+        .expect("topGenerateBtn");
+    let progress_wrap = generate.find("id=\"progressWrap\"").expect("progressWrap");
+    let param_head = generate.find("class=\"paramHead\"").expect("paramHead");
+    assert!(
+        top_progress < generate_btn,
+        "progress must sit in the topbar next to Generate"
+    );
+    assert!(
+        top_progress < progress_wrap && progress_wrap < generate_btn,
+        "progressWrap must be inside topProgress"
+    );
+    assert!(
+        progress_wrap < param_head,
+        "progressWrap must not remain in the Parameters header"
+    );
+    assert!(
+        generate.contains(".topProgress { position: relative;"),
+        "topProgress styling must be present"
+    );
     app.stop();
 }
 

@@ -241,6 +241,10 @@ let currentFileName = 'workflow.chanpuru';
 // 結果の詳細 (拡大) 表示用 (issue #30)
 let resultLightboxItems = [];
 let resultLightboxIdx = 0;
+let resultZoom = 1;
+let resultPanX = 0;
+let resultPanY = 0;
+let resultDragMoved = false;
 
 // ---------- status bar / debug console / file name ----------
 function setLspStatus(state) {
@@ -1383,9 +1387,62 @@ function renderResultGallery(entry) {
 }
 
 // ---------- result detail / enlargement (issue #30) ----------
+// zoom は transform (中央基準) + ドラッグ pan (issue #58)。画像は常に stage 中央に置かれ、
+// カーソル位置を anchor に補正するので wheel zoom しても anchor がズレない。
+const RESULT_ZOOM_MIN = 0.25;
+const RESULT_ZOOM_MAX = 8;
+function clampResultPan() {
+  const stage = $('resultLightboxStage');
+  const el = $('resultLightboxImg');
+  if (!stage || !el) return;
+  if (resultZoom === 1) { resultPanX = 0; resultPanY = 0; return; }
+  const limX = Math.max(stage.clientWidth, el.offsetWidth * resultZoom) / 2;
+  const limY = Math.max(stage.clientHeight, el.offsetHeight * resultZoom) / 2;
+  resultPanX = Math.max(-limX, Math.min(limX, resultPanX));
+  resultPanY = Math.max(-limY, Math.min(limY, resultPanY));
+}
+function applyResultZoom() {
+  const stage = $('resultLightboxStage');
+  const el = $('resultLightboxImg');
+  if (!stage || !el || el.tagName !== 'IMG') return;
+  clampResultPan();
+  el.style.transform = resultZoom === 1 ? '' :
+    'translate(' + resultPanX + 'px, ' + resultPanY + 'px) scale(' + resultZoom + ')';
+  el.classList.toggle('zoomed', resultZoom !== 1);
+  stage.classList.toggle('pannable', resultZoom > 1);
+}
+function setResultZoom(z, anchorX, anchorY) {
+  const stage = $('resultLightboxStage');
+  const next = Math.max(RESULT_ZOOM_MIN, Math.min(RESULT_ZOOM_MAX, z));
+  const factor = resultZoom > 0 ? next / resultZoom : 1;
+  if (stage && anchorX !== undefined && anchorY !== undefined) {
+    const r = stage.getBoundingClientRect();
+    const cx = anchorX - (r.left + r.width / 2);
+    const cy = anchorY - (r.top + r.height / 2);
+    resultPanX = cx - factor * (cx - resultPanX);
+    resultPanY = cy - factor * (cy - resultPanY);
+  } else {
+    resultPanX *= factor;
+    resultPanY *= factor;
+  }
+  resultZoom = next;
+  if (resultZoom === 1) { resultPanX = 0; resultPanY = 0; }
+  applyResultZoom();
+}
+function resetResultZoom() {
+  resultZoom = 1;
+  resultPanX = 0;
+  resultPanY = 0;
+  resultDragMoved = false;
+  const stage = $('resultLightboxStage');
+  if (stage) stage.classList.remove('pannable', 'dragging');
+  const el = $('resultLightboxImg');
+  if (el) { el.style.transform = ''; el.classList.remove('zoomed'); }
+}
 function closeResultLightbox() {
   const box = $('resultLightbox');
   if (box) box.classList.add('hidden');
+  resetResultZoom();
 }
 function openResultLightbox(idx) {
   if (!resultLightboxItems.length) return;
@@ -1400,12 +1457,12 @@ function showResultLightbox(idx) {
   const entry = resultLightboxItems[resultLightboxIdx];
   const img = entry.img;
   const el = $('resultLightboxImg');
+  resetResultZoom();
   if (img.kind === 'video') {
     // 動画は拡大ビューでも再生できるよう video 要素に差し替える
     const video = document.createElement('video');
     video.id = 'resultLightboxImg';
     video.src = img.url; video.controls = true; video.autoplay = true;
-    video.className = 'zoomed';
     el.replaceWith(video);
   } else {
     if (el.tagName !== 'IMG') {
@@ -1418,6 +1475,7 @@ function showResultLightbox(idx) {
     image.src = img.url;
     image.alt = img.filename;
     image.classList.remove('zoomed');
+    image.style.transform = '';
   }
   $('resultLightboxCaption').textContent = img.filename + '  (' + (resultLightboxIdx + 1) + '/' + n + ')';
   $('resultLbDownload').href = img.url;
@@ -1425,8 +1483,45 @@ function showResultLightbox(idx) {
 }
 $('resultLbClose').addEventListener('click', closeResultLightbox);
 $('resultLightbox').addEventListener('click', (e) => {
+  if (resultDragMoved) { resultDragMoved = false; return; }
+  // 画像でない位置 (stage を含む) のクリックで閉じる (issue #58)。
+  // stage は残り領域いっぱいに広がるので、画像の上下だけでなく全面が対象になる。
   if (e.target === $('resultLightbox') || e.target === $('resultLightboxStage')) closeResultLightbox();
 });
+// wheel zoom (カーソル anchor) とドラッグ pan は stage に委譲する
+// (動画⇔画像で中身の要素が差し替わっても効くように)。
+$('resultLightbox').addEventListener('wheel', (e) => {
+  if ($('resultLightbox').classList.contains('hidden')) return;
+  const el = $('resultLightboxImg');
+  if (!el || el.tagName !== 'IMG') return;
+  e.preventDefault();
+  setResultZoom(resultZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+}, {passive: false});
+let resultDrag = null;
+$('resultLightboxStage').addEventListener('pointerdown', (e) => {
+  const el = $('resultLightboxImg');
+  if (!el || el.tagName !== 'IMG' || resultZoom <= 1 || e.button !== 0) return;
+  resultDrag = {id: e.pointerId, startX: e.clientX, startY: e.clientY, panX: resultPanX, panY: resultPanY};
+  resultDragMoved = false;
+  $('resultLightboxStage').setPointerCapture(e.pointerId);
+  $('resultLightboxStage').classList.add('dragging');
+});
+$('resultLightboxStage').addEventListener('pointermove', (e) => {
+  if (!resultDrag || e.pointerId !== resultDrag.id) return;
+  const dx = e.clientX - resultDrag.startX;
+  const dy = e.clientY - resultDrag.startY;
+  if (Math.abs(dx) + Math.abs(dy) > 4) resultDragMoved = true;
+  resultPanX = resultDrag.panX + dx;
+  resultPanY = resultDrag.panY + dy;
+  applyResultZoom();
+});
+function endResultDrag(e) {
+  if (!resultDrag || (e && e.pointerId !== resultDrag.id)) return;
+  resultDrag = null;
+  $('resultLightboxStage').classList.remove('dragging');
+}
+$('resultLightboxStage').addEventListener('pointerup', endResultDrag);
+$('resultLightboxStage').addEventListener('pointercancel', endResultDrag);
 $('resultLbPrev').addEventListener('click', () => showResultLightbox(resultLightboxIdx - 1));
 $('resultLbNext').addEventListener('click', () => showResultLightbox(resultLightboxIdx + 1));
 $('resultLbDownload').addEventListener('click', (e) => {
@@ -1441,14 +1536,23 @@ $('resultLbDownload').addEventListener('click', (e) => {
   a.click();
   a.remove();
 });
-$('resultLightboxImg').addEventListener('click', (e) => {
-  e.currentTarget.classList.toggle('zoomed');
+// 画像クリックで zoom トグル (要素が差し替わっても効くよう stage へ委譲)。
+// ドラッグ後の click は pan として扱いトグルしない。
+$('resultLightboxStage').addEventListener('click', (e) => {
+  if (e.target !== $('resultLightboxImg') || resultDragMoved) return;
+  const el = $('resultLightboxImg');
+  if (!el || el.tagName !== 'IMG') return;
+  e.stopPropagation();
+  setResultZoom(resultZoom > 1 ? 1 : 2, e.clientX, e.clientY);
 });
 document.addEventListener('keydown', (e) => {
   if ($('resultLightbox').classList.contains('hidden')) return;
   if (e.key === 'Escape') { closeResultLightbox(); e.preventDefault(); }
   else if (e.key === 'ArrowLeft') { showResultLightbox(resultLightboxIdx - 1); e.preventDefault(); }
   else if (e.key === 'ArrowRight') { showResultLightbox(resultLightboxIdx + 1); e.preventDefault(); }
+  else if (e.key === '+' || e.key === '=') { setResultZoom(resultZoom * 1.2); e.preventDefault(); }
+  else if (e.key === '-') { setResultZoom(resultZoom / 1.2); e.preventDefault(); }
+  else if (e.key === '0') { setResultZoom(1); e.preventDefault(); }
 });
 
 $('runHistoryClearBtn').addEventListener('click', () => {

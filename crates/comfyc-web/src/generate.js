@@ -21,6 +21,9 @@ let detailCache = {};
 let flatImages = [];
 let lightboxIdx = 0;
 let lightboxZoom = 1;
+let lightboxPanX = 0;
+let lightboxPanY = 0;
+let lightboxDragMoved = false;
 let lightboxMetaBase = '';
 let persistTimer = null;
 let lastFileParamName = null;
@@ -4567,34 +4570,47 @@ function renderLightboxMeta() {
   $('lightboxMeta').textContent = lightboxMetaBase + suffix;
 }
 // 既定 (zoom=1) は stage の残り領域へぴったり収め、scroll bar を出さない (issue #43)。
-// zoom>1 のときだけ実寸を超えるサイズを与えて stage をスクロール可能にする (issue #44)。
+// zoom は transform で行う (issue #58): 画像の実寸を変えず中央を基準に拡大するので
+// scroll 位置に依存せず anchor がズレない。pan (ドラッグ移動) は stage 中心からの px オフセット。
+function clampLightboxPan() {
+  const stage = $('lightboxStage');
+  const img = $('lightboxImg');
+  if (!stage || !img) return;
+  if (lightboxZoom === 1) { lightboxPanX = 0; lightboxPanY = 0; return; }
+  const limX = Math.max(stage.clientWidth, img.offsetWidth * lightboxZoom) / 2;
+  const limY = Math.max(stage.clientHeight, img.offsetHeight * lightboxZoom) / 2;
+  lightboxPanX = Math.max(-limX, Math.min(limX, lightboxPanX));
+  lightboxPanY = Math.max(-limY, Math.min(limY, lightboxPanY));
+}
 function applyLightboxZoom() {
   const stage = $('lightboxStage');
   const img = $('lightboxImg');
   if (!stage || !img || $('lightbox').classList.contains('hidden')) return;
-  const sw = stage.clientWidth;
-  const sh = stage.clientHeight;
-  if (!sw || !sh) return;
-  if (lightboxZoom === 1 || !img.naturalWidth || !img.naturalHeight) {
-    img.style.width = '';
-    img.style.height = '';
-    img.classList.remove('zoomed');
-    stage.classList.remove('pannable');
-    stage.scrollTop = 0;
-    stage.scrollLeft = 0;
-  } else {
-    const fit = Math.min(sw / img.naturalWidth, sh / img.naturalHeight);
-    const w = Math.max(1, Math.round(img.naturalWidth * fit * lightboxZoom));
-    const h = Math.max(1, Math.round(img.naturalHeight * fit * lightboxZoom));
-    img.style.width = w + 'px';
-    img.style.height = h + 'px';
-    img.classList.add('zoomed');
-    stage.classList.toggle('pannable', w > sw + 1 || h > sh + 1);
-  }
+  clampLightboxPan();
+  img.style.transform = lightboxZoom === 1 ? '' :
+    'translate(' + lightboxPanX + 'px, ' + lightboxPanY + 'px) scale(' + lightboxZoom + ')';
+  img.classList.toggle('zoomed', lightboxZoom !== 1);
+  stage.classList.toggle('pannable', lightboxZoom > 1);
   renderLightboxMeta();
 }
-function setLightboxZoom(z) {
-  lightboxZoom = clampLightboxZoom(z);
+// anchorX/anchorY は client 座標 (省略時は stage 中央 = pan を比率でスケール)。
+// カーソル下の画像点が画面上で動かないよう pan を補正する (issue #58)。
+function setLightboxZoom(z, anchorX, anchorY) {
+  const stage = $('lightboxStage');
+  const next = clampLightboxZoom(z);
+  const factor = lightboxZoom > 0 ? next / lightboxZoom : 1;
+  if (stage && anchorX !== undefined && anchorY !== undefined) {
+    const r = stage.getBoundingClientRect();
+    const cx = anchorX - (r.left + r.width / 2);
+    const cy = anchorY - (r.top + r.height / 2);
+    lightboxPanX = cx - factor * (cx - lightboxPanX);
+    lightboxPanY = cy - factor * (cy - lightboxPanY);
+  } else {
+    lightboxPanX *= factor;
+    lightboxPanY *= factor;
+  }
+  lightboxZoom = next;
+  if (lightboxZoom === 1) { lightboxPanX = 0; lightboxPanY = 0; }
   applyLightboxZoom();
 }
 function openLightbox(entryId, imgIdx) {
@@ -4616,6 +4632,10 @@ function showLightbox(idx) {
   const {img, entry} = flatImages[lightboxIdx];
   const imageEl = $('lightboxImg');
   lightboxZoom = 1;
+  lightboxPanX = 0;
+  lightboxPanY = 0;
+  lightboxDragMoved = false;
+  imageEl.style.transform = '';
   imageEl.src = img.url;
   imageEl.alt = img.filename;
   imageEl.classList.remove('zoomed');
@@ -4638,6 +4658,8 @@ function closeLightbox() {
   $('lightbox').classList.add('hidden');
   $('lightboxImg').src = '';
   lightboxZoom = 1;
+  lightboxPanX = 0;
+  lightboxPanY = 0;
 }
 
 $('lbClose').addEventListener('click', closeLightbox);
@@ -4649,8 +4671,33 @@ $('lightboxImg').addEventListener('load', applyLightboxZoom);
 $('lightbox').addEventListener('wheel', (e) => {
   if ($('lightbox').classList.contains('hidden')) return;
   e.preventDefault();
-  setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
+  setLightboxZoom(lightboxZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
 }, {passive: false});
+// 拡大中はドラッグでパンする (issue #58)。移動量が小さいクリックは従来どおりトグル/閉じる。
+let lightboxDrag = null;
+$('lightboxStage').addEventListener('pointerdown', (e) => {
+  if ($('lightbox').classList.contains('hidden') || lightboxZoom <= 1 || e.button !== 0) return;
+  lightboxDrag = {id: e.pointerId, startX: e.clientX, startY: e.clientY, panX: lightboxPanX, panY: lightboxPanY};
+  lightboxDragMoved = false;
+  $('lightboxStage').setPointerCapture(e.pointerId);
+  $('lightboxStage').classList.add('dragging');
+});
+$('lightboxStage').addEventListener('pointermove', (e) => {
+  if (!lightboxDrag || e.pointerId !== lightboxDrag.id) return;
+  const dx = e.clientX - lightboxDrag.startX;
+  const dy = e.clientY - lightboxDrag.startY;
+  if (Math.abs(dx) + Math.abs(dy) > 4) lightboxDragMoved = true;
+  lightboxPanX = lightboxDrag.panX + dx;
+  lightboxPanY = lightboxDrag.panY + dy;
+  applyLightboxZoom();
+});
+function endLightboxDrag(e) {
+  if (!lightboxDrag || (e && e.pointerId !== lightboxDrag.id)) return;
+  lightboxDrag = null;
+  $('lightboxStage').classList.remove('dragging');
+}
+$('lightboxStage').addEventListener('pointerup', endLightboxDrag);
+$('lightboxStage').addEventListener('pointercancel', endLightboxDrag);
 window.addEventListener('resize', () => {
   if (!$('lightbox').classList.contains('hidden')) applyLightboxZoom();
 });
@@ -4666,10 +4713,13 @@ $('lbDownload').addEventListener('click', () => {
 });
 $('lightboxImg').addEventListener('click', (e) => {
   e.stopPropagation();
-  setLightboxZoom(lightboxZoom > 1 ? 1 : 2);
+  if (lightboxDragMoved) { lightboxDragMoved = false; return; }
+  setLightboxZoom(lightboxZoom > 1 ? 1 : 2, e.clientX, e.clientY);
 });
 $('lightbox').addEventListener('click', (e) => {
-  if (e.target === $('lightbox')) closeLightbox();
+  if (lightboxDragMoved) { lightboxDragMoved = false; return; }
+  // 画像でない位置 (stage を含む) のクリックで閉じる (issue #58)。
+  if (e.target === $('lightbox') || e.target === $('lightboxStage')) closeLightbox();
 });
 document.addEventListener('keydown', (e) => {
   if ($('lightbox').classList.contains('hidden')) return;
