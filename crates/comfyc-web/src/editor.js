@@ -14,14 +14,18 @@ const COMFYC_I18N = {
     runRunning: 'Running…', runEnqueueCount: 'Enqueue ({count})',
     runEnqueueTitle: 'Run is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
     runQueued: 'Run enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
-    runQueueTitle: 'Queued runs (waiting)',
+    runQueueTitle: 'Runs (running + queued)',
     runQueueItem: '#{id} — {name} · {time}',
     runQueueCancel: '✕ Cancel',
     runQueueDetailTitle: 'Queued run detail (source snapshot)',
-    runQueueCancelTitle: 'Cancel queued run #{id} (only waiting runs can be cancelled)',
+    runQueueCancelTitle: 'Cancel queued run #{id}',
     runQueueCancelled: 'Queued run #{id} cancelled',
+    runRunningItem: '#{id} — {name} · {time} (running)',
+    runRunningCancelTitle: 'Cancel running run #{id} (interrupts it on ComfyUI; queued runs still start afterwards)',
+    runRunningCancelling: 'Cancelling running run #{id}…',
+    runRunningCancelled: 'Running run #{id} cancelled',
     runHistoryTitle: 'Run history (this session)', runHistoryClear: 'Clear',
-    runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed',
+    runHistoryRunning: 'running', runHistorySucceeded: 'done', runHistoryFailed: 'failed', runHistoryCancelled: 'cancelled',
     runHistoryNoOutputs: '(no file outputs)', runHistoryImages: '{count} outputs',
     lastOutput: 'Last output', noOutputYet: 'No output yet — run outputs will appear here (they also land in Run history).',
     historyToggleTitle: 'Show / hide run history',
@@ -103,14 +107,18 @@ const COMFYC_I18N = {
     runRunning: '実行中…', runEnqueueCount: 'キューに追加 ({count})',
     runEnqueueTitle: '実行中です — 押すと別の実行をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
     runQueued: '実行をキューに追加しました (待ち {count} 件) — 現在の実行が終わると順に実行されます (FIFO)。',
-    runQueueTitle: '実行待ちキュー',
+    runQueueTitle: '実行・待ちキュー',
     runQueueItem: '#{id} — {name} · {time}',
     runQueueCancel: '✕ キャンセル',
     runQueueDetailTitle: '実行待ちの詳細 (ソースのスナップショット)',
-    runQueueCancelTitle: '実行待ち # {id} をキャンセル (実行中のものはキャンセルできません)',
+    runQueueCancelTitle: '実行待ち # {id} をキャンセル',
     runQueueCancelled: '実行待ち # {id} をキャンセルしました',
+    runRunningItem: '#{id} — {name} · {time} (実行中)',
+    runRunningCancelTitle: '実行中の実行 # {id} をキャンセル (ComfyUI 上で中断します。待ちキューはその後も実行されます)',
+    runRunningCancelling: '実行中の実行 # {id} をキャンセルしています…',
+    runRunningCancelled: '実行中の実行 # {id} をキャンセルしました',
     runHistoryTitle: '実行履歴 (このセッション)', runHistoryClear: 'クリア',
-    runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗',
+    runHistoryRunning: '実行中', runHistorySucceeded: '完了', runHistoryFailed: '失敗', runHistoryCancelled: 'キャンセル',
     runHistoryNoOutputs: '(ファイル出力なし)', runHistoryImages: '{count} 出力',
     lastOutput: '最後の出力', noOutputYet: '出力はまだありません — 実行結果がここに表示されます (実行履歴にも残ります)。',
     historyToggleTitle: '実行履歴の表示 / 非表示',
@@ -251,6 +259,8 @@ let running = false;
 // 各要素は id を持ち、実行待ちのものを個別にキャンセルできる。
 const runQueue = [];
 let runSeq = 0;
+// 実行中の 1 件もキュー一覧に出し、そこからキャンセルできるようにする (issue #64)。
+let runningRunRequest = null;
 // session 中の Run 履歴 (issue #23)。リロードで消えてよく、サーバには保存しない。
 const runHistory = [];
 const RUN_HISTORY_MAX = 50;
@@ -1311,21 +1321,26 @@ function updateRunButton() {
 }
 
 let runQueueDetailId = null;
+function runQueueItems() {
+  return [...(runningRunRequest ? [runningRunRequest] : []), ...runQueue];
+}
 function openRunQueueDetail(id) {
-  const req = runQueue.find(r => r.id === id);
+  const req = runQueueItems().find(r => r.id === id);
   if (!req) return;
+  const isRunning = runningRunRequest === req;
   runQueueDetailId = id;
   showTab('results');
   const host = $('runQueueDetail');
   if (host) {
     host.classList.remove('hidden');
     $('runQueueDetailTitle').textContent =
-      t('runQueueDetailTitle') + ' — ' + t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+      t('runQueueDetailTitle') + ' — ' + t(isRunning ? 'runRunningItem' : 'runQueueItem', { id: req.id, name: req.name, time: req.time });
     $('runQueueDetailSource').textContent = req.source || '';
     const cancel = $('runQueueDetailCancel');
-    cancel.textContent = t('runQueueCancel');
-    cancel.title = t('runQueueCancelTitle', { id: req.id });
-    cancel.onclick = () => cancelQueuedRun(req.id);
+    cancel.textContent = req.cancelRequested ? t('runRunningCancelling', { id: req.id }) : t('runQueueCancel');
+    cancel.disabled = !!req.cancelRequested;
+    cancel.title = t(isRunning ? 'runRunningCancelTitle' : 'runQueueCancelTitle', { id: req.id });
+    cancel.onclick = () => { if (isRunning) cancelRunningRun(req.id); else cancelQueuedRun(req.id); };
   }
 }
 $('runQueueDetailClose').addEventListener('click', closeRunQueueDetail);
@@ -1335,40 +1350,47 @@ function closeRunQueueDetail() {
   if (host) host.classList.add('hidden');
 }
 
-// 実行待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+// 実行待ちの一覧を描画する。実行中の 1 件も先頭に含め (issue #64)、
+// 待ち・実行中のどちらも各行から個別にキャンセルできる。
 function renderRunQueue() {
   const panel = $('runQueuePanel');
   if (!panel) return;
-  if (runQueueDetailId !== null && !runQueue.some(r => r.id === runQueueDetailId)) {
+  if (runQueueDetailId !== null && !runQueueItems().some(r => r.id === runQueueDetailId)) {
     closeRunQueueDetail();
   }
-  panel.classList.toggle('hidden', runQueue.length === 0);
+  panel.classList.toggle('hidden', runQueueItems().length === 0);
   const list = $('runQueueList');
   if (!list) return;
   list.innerHTML = '';
-  for (const req of runQueue) {
+  for (const req of runQueueItems()) {
+    const isRunning = runningRunRequest === req;
     const row = document.createElement('div');
     row.className = 'runQueueItem';
     // ラベルをクリックするとキュー詳細 (積んだ時点のソース) を開く (issue #57)。
     const label = document.createElement('button');
     label.type = 'button';
     label.className = 'runQueueLabel runQueueLabelBtn';
-    label.textContent = t('runQueueItem', { id: req.id, name: req.name, time: req.time });
+    label.textContent = t(isRunning ? 'runRunningItem' : 'runQueueItem', { id: req.id, name: req.name, time: req.time });
     label.title = label.textContent;
     label.addEventListener('click', () => openRunQueueDetail(req.id));
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'ghostBtn small runQueueCancel';
-    cancel.textContent = t('runQueueCancel');
-    cancel.title = t('runQueueCancelTitle', { id: req.id });
+    cancel.textContent = req.cancelRequested ? t('runRunningCancelling', { id: req.id }) : t('runQueueCancel');
+    cancel.disabled = !!req.cancelRequested;
+    cancel.title = t(isRunning ? 'runRunningCancelTitle' : 'runQueueCancelTitle', { id: req.id });
     cancel.setAttribute('aria-label', cancel.title);
-    cancel.addEventListener('click', () => cancelQueuedRun(req.id));
+    if (isRunning) {
+      cancel.addEventListener('click', () => cancelRunningRun(req.id));
+    } else {
+      cancel.addEventListener('click', () => cancelQueuedRun(req.id));
+    }
     row.appendChild(label);
     row.appendChild(cancel);
     list.appendChild(row);
   }
   const count = $('runQueueCount');
-  if (count) count.textContent = String(runQueue.length);
+  if (count) count.textContent = String(runQueueItems().length);
 }
 
 // 待ち行列から指定された 1 件だけ取り除く。実行中のジョブには影響しない。
@@ -1379,6 +1401,26 @@ function cancelQueuedRun(id) {
   updateRunButton();
   renderRunQueue();
   logConsole(t('runQueueCancelled', { id: removed.id }));
+}
+
+// 実行中の run をキャンセルする (issue #64): サーバへ /interrupt を要求し、
+// ポーリング側が cancelled を検知して次へ進む。jobId がまだ無ければ
+// runOne が投入直後にキャンセル要求を送るよう印だけ付けておく。
+async function cancelRunningRun(id) {
+  const req = runningRunRequest;
+  if (!req || req.id !== id || req.cancelRequested) return;
+  req.cancelRequested = true;
+  renderRunQueue();
+  logConsole(t('runRunningCancelling', { id: req.id }));
+  if (req.jobId) {
+    try {
+      const resp = await fetch('/api/jobs/' + encodeURIComponent(req.jobId) + '/cancel', { method: 'POST' });
+      if (!resp.ok && resp.status !== 409) throw new Error('HTTP ' + resp.status + ' ' + (await resp.text()));
+    } catch (e) {
+      logConsole(t('runRunningCancelling', { id: req.id }) + ' (' + e.message + ')', 'logErr');
+    }
+  }
+  renderRunQueue();
 }
 
 // ---------- session-only run history (issue #23, #46) ----------
@@ -1466,8 +1508,9 @@ function renderRunHistory() {
         + (outputs ? t('runHistoryImages', { count: outputs }) : t('runHistoryNoOutputs'));
       const statusEl = document.createElement('span');
       statusEl.className = 'runHistoryStatus ' + (entry.status === 'succeeded' ? 'ok'
-        : entry.status === 'failed' ? 'err' : 'running');
+        : entry.status === 'failed' || entry.status === 'cancelled' ? 'err' : 'running');
       statusEl.textContent = entry.status === 'succeeded' ? t('runHistorySucceeded')
+        : entry.status === 'cancelled' ? t('runHistoryCancelled')
         : entry.status === 'failed' ? t('runHistoryFailed') : t('runHistoryRunning');
       btn.append(idEl, nameEl, metaEl, statusEl);
       btn.addEventListener('click', () => selectRunHistory(entry.id));
@@ -1874,11 +1917,13 @@ function run() {
 // キューを FIFO で 1 件ずつ捌く。1 件が終わってから次の実行を開始する。
 async function runNext(req) {
   running = true;
+  runningRunRequest = req;
   updateRunButton();
   renderRunQueue();
   try {
     await runOne(req);
   } finally {
+    if (runningRunRequest === req) runningRunRequest = null;
     if (runQueue.length) {
       const next = runQueue.shift();
       updateRunButton();
@@ -1931,6 +1976,13 @@ async function runOne(req) {
     if (!ok || !data || !data.jobId) {
       throw new Error((data && data.error) || ('run request failed: HTTP ' + (data ? '' : 'unknown')));
     }
+    // 実行中リクエストへ jobId を登録し、キュー一覧からのキャンセルを可能にする (issue #64)。
+    req.jobId = data.jobId;
+    renderRunQueue();
+    // compile 中にキャンセルされていた場合は、投入直後に取り消す。
+    if (req.cancelRequested) {
+      try { await fetch('/api/jobs/' + encodeURIComponent(data.jobId) + '/cancel', { method: 'POST' }); } catch (e) {}
+    }
     setProgress(5, 'queued (job ' + data.jobId + ')');
     entry.statusText = $('runStatus').textContent;
     for (;;) {
@@ -1961,6 +2013,18 @@ async function runOne(req) {
         entry.images = (job.images || []).map(img => ({ ...img }));
         if (!entry.images.length) $('runStatus').textContent += ' (no file outputs)';
         entry.statusText = $('runStatus').textContent;
+        renderRunHistory();
+        selectRunHistory(entry.id);
+        break;
+      }
+      if (job.status === 'cancelled') {
+        const took = fmtDuration(job.durationMs);
+        setProgress(0, 'cancelled' + (took ? ' after ' + took : ''));
+        logConsole(t('runRunningCancelled', { id: req.id }));
+        entry.status = 'cancelled';
+        entry.durationMs = job.durationMs || null;
+        entry.statusText = $('runStatus').textContent;
+        entry.error = '';
         renderRunHistory();
         selectRunHistory(entry.id);
         break;

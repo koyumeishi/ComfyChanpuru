@@ -33,6 +33,8 @@ let batchStopRequested = false;
 // 生成中に押された ▶ Generate / Ctrl+Enter を FIFO で溜める (issue #22)。
 const genQueue = [];
 let genSeq = 0;
+// 実行中の 1 件もキュー一覧に出し、そこからキャンセルできるようにする (issue #64)。
+let runningGenRequest = null;
 
 // ---------- UI localization (default: English; Japanese optional) ----------
 // Static text is keyed from the HTML via data-i18n / data-i18n-title /
@@ -76,12 +78,16 @@ const COMFYC_I18N = {
     genRunning: 'Generating…', genEnqueueCount: 'Enqueue ({count})',
     genEnqueueTitle: 'Generation is in progress — click to enqueue another run (FIFO). Ctrl+Enter also enqueues.',
     genQueued: 'Generation enqueued ({count} waiting) — starts when the current run finishes (FIFO).',
-    genQueueTitle: 'Queued generations (waiting)',
+    genQueueTitle: 'Generations (running + queued)',
     genQueueToggle: 'Queue', genQueueToggleTitle: 'Show / hide queued generations (opens without shifting the form)',
     genQueueItem: '#{id} — {name} · {time}',
     genQueueCancel: '✕ Cancel',
-    genQueueCancelTitle: 'Cancel queued generation #{id} (only waiting runs can be cancelled)',
+    genQueueCancelTitle: 'Cancel queued generation #{id}',
     genQueueCancelled: 'Queued generation #{id} cancelled',
+    genRunningItem: '#{id} — {name} · {time} (running)',
+    genRunningCancelTitle: 'Cancel running generation #{id} (interrupts it on ComfyUI; queued runs still start afterwards)',
+    genRunningCancelling: 'Cancelling running generation #{id}…',
+    genRunningCancelled: 'Running generation #{id} cancelled',
     genDiagnostics: 'Diagnostics', genDiagnosticsLog: 'Log', genDiagnosticsClear: 'Clear', genDiagnosticsAria: 'Diagnostics log',
     generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'Open ComfyChanpuru Editor',
     outputControls: 'Output pane controls',
@@ -188,12 +194,16 @@ const COMFYC_I18N = {
     genRunning: '生成中…', genEnqueueCount: 'キューに追加 ({count})',
     genEnqueueTitle: '生成中です — 押すと別の生成をキューに追加します (FIFO)。Ctrl+Enter でも追加できます。',
     genQueued: '生成をキューに追加しました (待ち {count} 件) — 現在の生成が終わると順に実行されます (FIFO)。',
-    genQueueTitle: '生成待ちキュー',
+    genQueueTitle: '生成・待ちキュー',
     genQueueToggle: '待ちキュー', genQueueToggleTitle: '生成待ちキューを開く / 閉じる (フォームはズレません)',
     genQueueItem: '#{id} — {name} · {time}',
     genQueueCancel: '✕ キャンセル',
-    genQueueCancelTitle: '生成待ち #{id} をキャンセル (実行中のものはキャンセルできません)',
+    genQueueCancelTitle: '生成待ち #{id} をキャンセル',
     genQueueCancelled: '生成待ち #{id} をキャンセルしました',
+    genRunningItem: '#{id} — {name} · {time} (実行中)',
+    genRunningCancelTitle: '実行中の生成 #{id} をキャンセル (ComfyUI 上で中断します。待ちキューはその後も実行されます)',
+    genRunningCancelling: '実行中の生成 #{id} をキャンセルしています…',
+    genRunningCancelled: '実行中の生成 #{id} をキャンセルしました',
     genDiagnostics: '診断 / ログ', genDiagnosticsLog: 'ログ', genDiagnosticsClear: 'クリア', genDiagnosticsAria: '診断ログ',
     generateMode: 'Generate', navEditor: 'Editor', navEditorTitle: 'ComfyChanpuru Editor を開く',
     outputControls: '出力ペイン操作',
@@ -991,8 +1001,69 @@ function scheduleStoreValues() {
     if (!recipe) return;
     storeValues(collectRawValues());
     storeSeedModes(collectCurrentSeedModes());
+    storeLastSession();
   }, 300);
 }
+
+// 最後に使っていた recipe (tree / library preset / 貼り付けた source) と
+// パラメータ・widget 状態を丸ごと記憶し、再読込時に復元する (issue #65)。
+// 値そのものは recipe ごとの comfyc-generate-values:* にも入るが、
+// transient な source recipe は再読込で消えていたためセッションとして残す。
+const LAST_SESSION_KEY = 'comfyc-generate-last-session';
+function storeLastSession() {
+  if (!recipe) return;
+  const t = activeTarget();
+  if (!t.recipeId && !t.source && !currentLibraryId) return;
+  try {
+    localStorage.setItem(LAST_SESSION_KEY, JSON.stringify({
+      recipeId: t.recipeId,
+      source: t.source,
+      graph: t.graph,
+      projectDir: t.projectDir,
+      libraryId: currentLibraryId,
+      label: currentRecipeLabel,
+      values: collectRawValues(),
+      seedModes: collectCurrentSeedModes(),
+    }));
+  } catch (e) {}
+  if (t.recipeId) {
+    try { localStorage.setItem('comfyc-generate-last-recipe-id', t.recipeId); } catch (e) {}
+  }
+}
+function loadStoredSession() {
+  try {
+    const raw = localStorage.getItem(LAST_SESSION_KEY);
+    const v = raw ? JSON.parse(raw) : null;
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  } catch (e) { return null; }
+}
+function applyStoredSessionValues(session) {
+  if (!session || !recipe) return;
+  if (session.values && typeof session.values === 'object') applyValues(session.values);
+  if (session.seedModes && typeof session.seedModes === 'object') {
+    for (const [name, mode] of Object.entries(session.seedModes)) {
+      const el = $('param-' + name + '-mode');
+      if (el && ['random', 'fixed', 'increment'].includes(mode)) {
+        el.value = mode;
+        updateSeedModeControl(name);
+      }
+    }
+  }
+  scheduleStoreValues();
+}
+// debounce 中にページを閉じても最後の入力が残るよう、退場時にも即保存する。
+function flushStoredValues() {
+  if (!recipe || !persistTimer) return;
+  clearTimeout(persistTimer);
+  persistTimer = null;
+  storeValues(collectRawValues());
+  storeSeedModes(collectCurrentSeedModes());
+  storeLastSession();
+}
+window.addEventListener('pagehide', flushStoredValues);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushStoredValues();
+});
 
 function loadRecipeObject(obj, sourceLabel, presetId) {
   recipe = normalizeRecipe(obj);
@@ -1012,9 +1083,8 @@ function loadRecipeObject(obj, sourceLabel, presetId) {
   $('saveName').value = currentRecipeLabel;
   // バンドル済み preset は tree recipe 由来のときだけ残す。
   if (!String(sourceLabel).startsWith('recipe:')) clearRecipeExamples();
-  if (currentEntryId) {
-    try { localStorage.setItem('comfyc-generate-last-recipe-id', currentEntryId); } catch (e) {}
-  }
+  // last-recipe-id / last-session の記録は、呼び出し元が currentEntryId /
+  // currentSource を確定させた後に storeLastSession() で行う (issue #65)。
   $('promptPreview').hidden = true;
   updateBanner(sourceLabel);
   status('recipe loaded (' + sourceLabel + ')');
@@ -1419,6 +1489,7 @@ async function loadLibraryRecipe(id) {
   selectedSavedId = data.id;
   renderSavedList(data.id);
   $('deleteRecipeBtn').disabled = false;
+  storeLastSession();
 }
 
 $('saveRecipeBtn').addEventListener('click', async () => {
@@ -1538,6 +1609,7 @@ async function loadRecipeEntry(entry) {
     const data = await resp.json();
     loadRecipeObject(data.descriptor || data.recipe, 'recipe: ' + data.id, null);
     currentEntryId = entry.id;
+    storeLastSession();
     currentSource = null;
     currentGraph = null;
     currentProjectDir = null;
@@ -3239,6 +3311,7 @@ $('resetParamsBtn').addEventListener('click', () => {
   try { localStorage.removeItem('comfyc-generate-values:' + recipeValuesKey()); } catch (e) {}
   try { localStorage.removeItem(seedModesKey()); } catch (e) {}
   buildForm(null);
+  storeLastSession();
   status('params reset to recipe defaults');
 });
 
@@ -3304,6 +3377,7 @@ async function loadChanpuruSource() {
     currentRecipeLabel = name;
     $('saveName').value = name;
     updateBanner('source: ' + name);
+    storeLastSession();
     status('loaded .chanpuru (' + name + ')');
   } catch (e) {
     status('error loading .chanpuru: ' + e.message);
@@ -3554,6 +3628,9 @@ async function waitForJob(jobId, labelPrefix) {
       }
       continue;
     }
+    if (job.status === 'cancelled') {
+      throw new Error('cancelled');
+    }
     if (job.status !== 'succeeded') {
       throw new Error('execution failed: ' + (job.error || JSON.stringify(job.entry)));
     }
@@ -3582,12 +3659,41 @@ async function compileAndWait(values, meta, labelPrefix, snapshot) {
   });
   if (!resp.ok) throw compileError(await resp.text());
   const data = await resp.json();
+  // 実行中リクエストへ jobId を登録し、キュー一覧からのキャンセルを可能にする (issue #64)。
+  const runningReq = snapshot || runningGenRequest;
+  if (runningReq) {
+    runningReq.jobId = data.jobId;
+    renderGenQueue();
+  }
+  // compile 中にキャンセルされていた場合は、投入直後に取り消す。
+  if (runningReq && runningReq.cancelRequested) {
+    try { await fetch('/api/jobs/' + encodeURIComponent(data.jobId) + '/cancel', { method: 'POST' }); } catch (e) {}
+  }
   return { ...(await waitForJob(data.jobId, labelPrefix)), prompt: data.prompt };
 }
 
 // 1回分の生成 (compile-per-run → 履歴反映)。batch / enqueue の各回もこれを使う。
 // snapshot を渡すと、キューに入れた時点の values で実行する (issue #22)。
+// batch 等 snapshot 無しの回も実行中リクエストとして一覧に出し、キャンセルできる (issue #64)。
 async function runOne(overrides, metaExtra, runLabel, snapshot) {
+  const synthetic = snapshot ? null : {
+    id: ++genSeq,
+    name: currentRecipeLabel || '(recipe)',
+    time: new Date().toLocaleTimeString(),
+    values: collectValues(), target: activeTarget(), label: currentRecipeLabel,
+    syncSeedWidget: true,
+  };
+  if (synthetic) { runningGenRequest = synthetic; renderGenQueue(); }
+  try {
+    return await runOneInner(overrides, metaExtra, runLabel, synthetic || snapshot);
+  } finally {
+    if (synthetic && runningGenRequest === synthetic) {
+      runningGenRequest = null;
+      renderGenQueue();
+    }
+  }
+}
+async function runOneInner(overrides, metaExtra, runLabel, snapshot) {
   const values = { ...(snapshot ? snapshot.values : collectValues()), ...(overrides || {}) };
   const invalid = validateValues(values);
   if (invalid) throw new Error(invalid);
@@ -3670,23 +3776,30 @@ function updateGenerateButton() {
   top.setAttribute('aria-label', title || t('generateBtn'));
 }
 
-// 生成待ちの一覧を描画する (実行中の 1 件は対象外)。各行から個別にキャンセルできる。
+// 生成待ちの一覧を描画する。実行中の 1 件も先頭に含め (issue #64)、
+// 待ち・実行中のどちらも各行から個別にキャンセルできる。
 // パネルは既定で閉じ、トグルで必要なときだけ開く (issue #27: 先頭 widget を隠さない)。
 let queuePanelOpen = false;
 let genQueueDetailId = null;
+function genQueueItems() {
+  return [...(runningGenRequest ? [runningGenRequest] : []), ...genQueue];
+}
+function genQueueVisibleCount() { return genQueueItems().length; }
 function openGenQueueDetail(id) {
-  const req = genQueue.find(r => r.id === id);
+  const req = genQueueItems().find(r => r.id === id);
   if (!req) return;
+  const isRunning = runningGenRequest === req;
   genQueueDetailId = id;
   const overlay = $('genQueueDetail');
   if (!overlay) return;
-  $('genQueueDetailMeta').textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+  $('genQueueDetailMeta').textContent = t(isRunning ? 'genRunningItem' : 'genQueueItem', { id: req.id, name: req.name, time: req.time });
   $('genQueueDetailValues').textContent = JSON.stringify(req.values || {}, null, 2);
   const cancel = $('genQueueDetailCancel');
-  cancel.textContent = t('genQueueCancel');
-  cancel.title = t('genQueueCancelTitle', { id: req.id });
+  cancel.textContent = req.cancelRequested ? t('genRunningCancelling', { id: req.id }) : t('genQueueCancel');
+  cancel.disabled = !!req.cancelRequested;
+  cancel.title = t(isRunning ? 'genRunningCancelTitle' : 'genQueueCancelTitle', { id: req.id });
   cancel.setAttribute('aria-label', cancel.title);
-  cancel.onclick = () => cancelQueuedGen(req.id);
+  cancel.onclick = () => { if (isRunning) cancelRunningGen(req.id); else cancelQueuedGen(req.id); };
   overlay.classList.remove('hidden');
 }
 function closeGenQueueDetail() {
@@ -3701,51 +3814,57 @@ $('genQueueDetail').addEventListener('click', (e) => {
 function renderGenQueue() {
   const panel = $('genQueuePanel');
   if (!panel) return;
-  if (genQueue.length === 0) queuePanelOpen = false;
-  // 詳細表示中の項目が実行開始 / キャンセルされたら詳細も閉じる (issue #57)。
-  if (genQueueDetailId !== null && !genQueue.some(r => r.id === genQueueDetailId)) {
+  if (genQueueVisibleCount() === 0) queuePanelOpen = false;
+  // 詳細表示中の項目が終了 / キャンセルされたら詳細も閉じる (issue #57)。
+  if (genQueueDetailId !== null && !genQueueItems().some(r => r.id === genQueueDetailId)) {
     closeGenQueueDetail();
   }
-  panel.classList.toggle('hidden', !queuePanelOpen || genQueue.length === 0);
+  panel.classList.toggle('hidden', !queuePanelOpen || genQueueVisibleCount() === 0);
   const toggle = $('genQueueToggle');
   if (toggle) {
-    toggle.classList.toggle('hidden', genQueue.length === 0);
-    toggle.setAttribute('aria-expanded', String(queuePanelOpen && genQueue.length > 0));
+    toggle.classList.toggle('hidden', genQueueVisibleCount() === 0);
+    toggle.setAttribute('aria-expanded', String(queuePanelOpen && genQueueVisibleCount() > 0));
     toggle.title = t('genQueueToggleTitle');
     const countEl = $('genQueueToggleCount');
-    if (countEl) countEl.textContent = String(genQueue.length);
+    if (countEl) countEl.textContent = String(genQueueVisibleCount());
   }
   const list = $('genQueueList');
   if (!list) return;
   list.innerHTML = '';
-  for (const req of genQueue) {
+  for (const req of genQueueItems()) {
+    const isRunning = runningGenRequest === req;
     const row = document.createElement('div');
     row.className = 'genQueueItem';
     // ラベルをクリックすると積んだ時点の入力値の詳細が開く (issue #57)。
     const label = document.createElement('button');
     label.type = 'button';
     label.className = 'genQueueLabel genQueueLabelBtn';
-    label.textContent = t('genQueueItem', { id: req.id, name: req.name, time: req.time });
+    label.textContent = t(isRunning ? 'genRunningItem' : 'genQueueItem', { id: req.id, name: req.name, time: req.time });
     label.title = t('genQueueDetailOpen', { id: req.id });
     label.setAttribute('aria-label', label.title);
     label.addEventListener('click', () => openGenQueueDetail(req.id));
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'secondary small genQueueCancel';
-    cancel.textContent = t('genQueueCancel');
-    cancel.title = t('genQueueCancelTitle', { id: req.id });
+    cancel.textContent = req.cancelRequested ? t('genRunningCancelling', { id: req.id }) : t('genQueueCancel');
+    cancel.disabled = !!req.cancelRequested;
+    cancel.title = t(isRunning ? 'genRunningCancelTitle' : 'genQueueCancelTitle', { id: req.id });
     cancel.setAttribute('aria-label', cancel.title);
-    cancel.addEventListener('click', () => cancelQueuedGen(req.id));
+    if (isRunning) {
+      cancel.addEventListener('click', () => cancelRunningGen(req.id));
+    } else {
+      cancel.addEventListener('click', () => cancelQueuedGen(req.id));
+    }
     row.appendChild(label);
     row.appendChild(cancel);
     list.appendChild(row);
   }
   const count = $('genQueueCount');
-  if (count) count.textContent = String(genQueue.length);
+  if (count) count.textContent = String(genQueueVisibleCount());
 }
 
 $('genQueueToggle').addEventListener('click', () => {
-  queuePanelOpen = !queuePanelOpen && genQueue.length > 0;
+  queuePanelOpen = !queuePanelOpen && genQueueVisibleCount() > 0;
   renderGenQueue();
 });
 document.addEventListener('keydown', (e) => {
@@ -3768,17 +3887,39 @@ function cancelQueuedGen(id) {
   status(t('genQueueCancelled', { id: removed.id }));
 }
 
+// 実行中の生成をキャンセルする (issue #64): サーバへ /interrupt を要求し、
+// ポーリング側が cancelled を検知して次へ進む。jobId がまだ無ければ
+// compileAndWait が投入直後にキャンセル要求を送るよう印だけ付けておく。
+async function cancelRunningGen(id) {
+  const req = runningGenRequest;
+  if (!req || req.id !== id || req.cancelRequested) return;
+  req.cancelRequested = true;
+  renderGenQueue();
+  status(t('genRunningCancelling', { id: req.id }));
+  if (req.jobId) {
+    try {
+      const resp = await fetch('/api/jobs/' + encodeURIComponent(req.jobId) + '/cancel', { method: 'POST' });
+      if (!resp.ok && resp.status !== 409) throw new Error('HTTP ' + resp.status + ' ' + (await resp.text()));
+    } catch (e) {
+      status(t('genRunningCancelling', { id: req.id }) + ' (' + e.message + ')');
+    }
+  }
+  renderGenQueue();
+}
+
 // キューを FIFO で 1 件ずつ捌く (issue #22)。
 async function generateNext(req) {
   generating = true;
+  runningGenRequest = req;
   setProgress(2, true);
   updateGenerateButton();
   renderGenQueue();
   try {
     await runOne({}, null, null, req);
   } catch (e) {
-    status('error: ' + e.message);
+    status(e.message === 'cancelled' ? t('genRunningCancelled', { id: req.id }) : 'error: ' + e.message);
   } finally {
+    if (runningGenRequest === req) runningGenRequest = null;
     if (genQueue.length) {
       const next = genQueue.shift();
       updateGenerateButton();
@@ -4930,6 +5071,7 @@ document.addEventListener('keydown', (e) => {
       currentProjectDir = data.projectDir || null;
       $('saveName').value = currentRecipeLabel;
       updateBanner('editor');
+      storeLastSession();
     } catch (e) {
       status('error: failed to receive source from the editor: ' + e.message);
     }
@@ -4939,7 +5081,8 @@ document.addEventListener('keydown', (e) => {
   }
   const recipeId = params.get('recipe');
   let targetId = recipeId;
-  if (!targetId) {
+  const session = recipeId ? null : loadStoredSession();
+  if (!targetId && !session) {
     try { targetId = localStorage.getItem('comfyc-generate-last-recipe-id'); } catch (e) {}
   }
   if (targetId) {
@@ -4948,6 +5091,28 @@ document.addEventListener('keydown', (e) => {
     if (entry) {
       try { await loadRecipeEntry(entry); } catch (e) { /* fall through with an empty form */ }
     }
+  } else if (session) {
+    // 最後に使っていた recipe を復元する (issue #65): tree recipe / library preset /
+    // 貼り付け・handoff された source のいずれか + 保存されていたパラメータ値。
+    await Promise.allSettled([loadRecipes(), loadLibrary()]);
+    try {
+      if (session.libraryId && libraryCache.some(b => b.id === session.libraryId)) {
+        await loadLibraryRecipe(session.libraryId);
+        applyStoredSessionValues(session);
+      } else if (session.recipeId) {
+        const entry = recipesCache.find(r => r.id === session.recipeId);
+        if (entry) {
+          await loadRecipeEntry(entry);
+          applyStoredSessionValues(session);
+        }
+      } else if (session.source) {
+        $('chanpuruSource').value = session.source;
+        $('sourceGraphInput').value = session.graph || '';
+        $('sourceProjectDirInput').value = session.projectDir || '';
+        await loadChanpuruSource();
+        if (currentSource === session.source) applyStoredSessionValues(session);
+      }
+    } catch (e) { /* fall through with an empty form */ }
   }
   await Promise.allSettled(bg);
 })();

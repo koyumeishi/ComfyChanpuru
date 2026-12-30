@@ -176,14 +176,39 @@ pub(crate) fn handle_cancel(request: Request, state: &State, rest: &str) {
     if let Err(p) = authorize_or_respond(&request, state, &Method::Delete) {
         return respond_problem_tuple(request, p);
     }
-    let _ = percent_decode(rest);
-    respond_problem(
-        request,
-        501,
-        "not_implemented",
-        "cancellation is not implemented yet (ComfyUI /interrupt stops the whole queue)",
-        false,
-        None,
-        None,
-    );
+    // issue #64: 実行中ジョブをキャンセルする (ComfyUI `/interrupt`)。
+    // `/interrupt` はサーバ全体を止めるため、同一サーバの他ジョブも止まりうる (設計書 §8.3)。
+    let job_id = percent_decode(rest);
+    let job_id = job_id.split('/').next().unwrap_or(&job_id).to_owned();
+    let (status, body) = request_job_cancel(state, &job_id);
+    match status {
+        202 => respond_json(request, 202, body),
+        404 => respond_problem(
+            request,
+            404,
+            "not_found",
+            "job not found",
+            false,
+            None,
+            None,
+        ),
+        409 => respond_problem(
+            request,
+            409,
+            "conflict",
+            "job is not running",
+            false,
+            None,
+            None,
+        ),
+        _ => respond_problem(
+            request,
+            502,
+            "comfyui_unreachable",
+            &format!("interrupt failed: {body}"),
+            true,
+            None,
+            None,
+        ),
+    }
 }
