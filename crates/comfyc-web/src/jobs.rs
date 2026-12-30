@@ -311,6 +311,10 @@ pub(crate) fn run_job(
 
     let duration_ms = started.elapsed().as_millis() as u64;
 
+    // 実行中キャンセル要求 (issue #64): /interrupt の結果は失敗として届くので、
+    // cancel_requested を見て通常の失敗と区別する。成功してしまったジョブは
+    // キャンセルより前に完了したものとして succeeded のまま (履歴も記録する)。
+    let cancel_requested = job.lock().unwrap().cancel_requested;
     match entry {
         Ok(entry) => {
             // prompt_id がイベントで取れなかった場合は履歴エントリから拾う
@@ -379,11 +383,17 @@ pub(crate) fn run_job(
         }
         Err(e) => {
             set_job(&job, |j| {
-                j.status = "failed";
+                if cancel_requested {
+                    j.status = "cancelled";
+                    j.message = "cancelled".to_owned();
+                    j.error = Some("cancelled by user".to_owned());
+                } else {
+                    j.status = "failed";
+                    j.message = "failed".to_owned();
+                    j.error = Some(e.to_string());
+                }
                 j.finished_at = Some(now_unix());
                 j.duration_ms = Some(duration_ms);
-                j.message = "failed".to_owned();
-                j.error = Some(e.to_string());
             });
         }
     }
@@ -486,6 +496,7 @@ pub(crate) fn job_to_json(job_id: &str, job: &Job) -> Value {
         "createdAt": job.created_at,
         "finishedAt": job.finished_at,
         "durationMs": job.duration_ms,
+        "cancelRequested": job.cancel_requested,
     })
 }
 
@@ -530,6 +541,60 @@ pub(crate) fn handle_job(request: Request, state: &State, job_id: &str) {
         }
         None => respond_json(request, 404, json!({"error": "job not found"})),
     }
+}
+
+/// 実行中ジョブへのキャンセル要求 (issue #64): `cancel_requested` を立てて
+/// ComfyUI `/interrupt` を呼ぶ。戻り値は (HTTP ステータス, レスポンス JSON)。
+/// `/interrupt` はサーバ全体を止めるため、同一サーバで他のジョブが並行実行中の
+/// 場合はそちらも止まりうる点に注意 (通常は直列投入なので問題にならない)。
+pub(crate) fn request_job_cancel(state: &State, job_id: &str) -> (u16, Value) {
+    let found = {
+        let jobs = state.jobs.lock().unwrap();
+        jobs.get(job_id).cloned()
+    };
+    let Some(job) = found else {
+        return (404, json!({"error": "job not found"}));
+    };
+    let (server, status) = {
+        let j = job.lock().unwrap();
+        (j.server.clone(), j.status)
+    };
+    if status != "running" {
+        return (
+            409,
+            json!({"error": format!("job is not running (status: {status})")}),
+        );
+    }
+    set_job(&job, |j| {
+        j.cancel_requested = true;
+        j.message = "cancelling…".to_owned();
+    });
+    // 投入まだ (prompt_id 未確定) でも /interrupt は効く (実行中を止める) し、
+    // 投入直後のジョブはスレッド側が cancel_requested を見て cancelled に落とす。
+    let client = comfy_client(state, server);
+    match client.interrupt() {
+        Ok(()) => {
+            let j = job.lock().unwrap();
+            (202, job_to_json(job_id, &j))
+        }
+        Err(e) => {
+            // interrupt 失敗でも要求自体は記録する (スレッド完了時に cancelled へ)。
+            let j = job.lock().unwrap();
+            let mut body = job_to_json(job_id, &j);
+            body["error"] = json!(format!("interrupt failed: {e}"));
+            body["cancelRequested"] = json!(true);
+            (502, body)
+        }
+    }
+}
+
+/// `POST` / `DELETE /api/jobs/<id>/cancel` (issue #64: 実行中 run のキャンセル)。
+pub(crate) fn handle_job_cancel(request: Request, state: &State, rest: &str) {
+    let job_id = rest.trim_end_matches('/').trim_start_matches('/');
+    // `/api/jobs/<id>/cancel` から来る場合は id 部分だけを取り出す。
+    let job_id = job_id.split('/').next().unwrap_or(job_id);
+    let (status, body) = request_job_cancel(state, &percent_decode(job_id));
+    respond_json(request, status, body);
 }
 
 /// `GET /api/view?job=<id>&filename=<name>&subfolder=<sub>&type=<type>` または

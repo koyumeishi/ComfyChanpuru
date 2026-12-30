@@ -161,6 +161,25 @@ impl Client {
         }
     }
 
+    /// 実行中 (およびキュー内) の生成を中断する (`POST /interrupt`)。
+    ///
+    /// ComfyUI の `/interrupt` は現在実行中の prompt しか止められず、
+    /// キュー内の他ジョブまで個別には指定できない (全体停止)。
+    /// 同一サーバへ直列投入している comfyc-web ジョブでは、これで対象ジョブが止まる。
+    pub fn interrupt(&self) -> Result<(), ClientError> {
+        let resp = self
+            .apply_headers(ureq::post(&self.url("/interrupt")).timeout(Duration::from_secs(30)))
+            .send_string("{}");
+        match resp {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(_, resp)) => {
+                let text = resp.into_string().unwrap_or_default();
+                Err(ClientError::Http(format!("interrupt rejected: {text}")))
+            }
+            Err(e) => Err(io_err(e)),
+        }
+    }
+
     /// 履歴エントリを1件取得する (無ければ None)。
     pub fn history(&self, prompt_id: &str) -> Result<Option<Value>, ClientError> {
         let resp = self

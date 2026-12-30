@@ -252,6 +252,9 @@ struct Job {
     finished_at: Option<u64>,
     /// 投入から完了 (または失敗) までの処理時間 (ミリ秒、issue #10)。
     duration_ms: Option<u64>,
+    /// 実行中キャンセルが要求されたか (issue #64)。スレッドは完了時にこれを見て
+    /// `cancelled` ステータスへ落とす。
+    cancel_requested: bool,
 }
 
 /// editor から generate へ渡す `.chanpuru` ソース (リダイレクト直後に1回だけ取得できる)。
@@ -1145,6 +1148,12 @@ fn handle(request: Request, state: &State) {
         (Method::Delete, p) if p.starts_with("/api/ext/v1/generations/") => {
             ext_api::handle_cancel(request, state, &p["/api/ext/v1/generations/".len()..])
         }
+        (Method::Post, p) if p.starts_with("/api/jobs/") && p.ends_with("/cancel") => {
+            jobs::handle_job_cancel(request, state, &p["/api/jobs/".len()..]);
+        }
+        (Method::Delete, p) if p.starts_with("/api/jobs/") && p.ends_with("/cancel") => {
+            jobs::handle_job_cancel(request, state, &p["/api/jobs/".len()..]);
+        }
         (Method::Get, p) if p.starts_with("/api/jobs/") => {
             jobs::handle_job(request, state, &p["/api/jobs/".len()..]);
         }
@@ -1308,9 +1317,11 @@ mod tests {
             created_at: 0,
             finished_at: None,
             duration_ms: Some(1234),
+            cancel_requested: true,
         };
         let v = job_to_json("job-1", &job);
         assert_eq!(v["status"], "succeeded");
+        assert_eq!(v["cancelRequested"], true);
         assert_eq!(v["images"][0]["filename"], "a 1.png");
         assert_eq!(v["images"][0]["kind"], "image");
         assert_eq!(
@@ -1340,6 +1351,7 @@ mod tests {
             created_at: 0,
             finished_at: None,
             duration_ms: Some(1234),
+            cancel_requested: false,
         };
         let v = job_to_json("job-1", &job);
         let kinds: Vec<&str> = v["images"]

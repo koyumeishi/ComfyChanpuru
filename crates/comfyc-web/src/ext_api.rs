@@ -20,7 +20,7 @@ use crate::http::{
     content_type_for, percent_decode, read_bytes, request_header, respond_empty, respond_json,
     respond_json_headers,
 };
-use crate::jobs::{images_from_entry, prune_jobs, spawn_run_job};
+use crate::jobs::{images_from_entry, prune_jobs, request_job_cancel, spawn_run_job};
 use crate::recipes::{
     compile_recipe_entry_descriptor, discover_recipes, find_recipe_dir, load_recipe_entry_source,
     recipe_lib_paths, sanitize_recipe_segment,

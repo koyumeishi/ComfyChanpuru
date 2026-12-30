@@ -11,6 +11,22 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Cancel a running run / generation (#64)**: the running item now appears at
+  the head of the Editor run queue and the Generate queue list (including batch
+  runs), each with its own Cancel action. Cancelling calls the new
+  `POST /api/jobs/<id>/cancel` endpoint, which sets `cancelRequested` and calls
+  ComfyUI `/interrupt` (note: `/interrupt` stops the whole ComfyUI queue, so a
+  parallel job on the same server would also stop); the job then finishes as
+  `cancelled`. Cancelling while still compiling cancels right after submit.
+  The external API's `DELETE /api/ext/v1/generations/<id>` now does the same
+  instead of returning 501.
+- **Generate mode remembers the last recipe (#65)**: the last used recipe
+  (tree recipe, library preset, or pasted/handoff `.chanpuru` source with its
+  graph/project directory) plus parameter/widget values and seed modes are
+  kept in `localStorage` (`comfyc-generate-last-session`) and restored on
+  reload; pending edits are flushed when the page is hidden/closed. This also
+  fixes the last-tree-recipe id never being written.
+
 - **Editor Results pane adopts the Generate output/history UI (#46)**: the
   Editor's Results tab is now laid out like Generate's output pane — a
   **Last output** card shows the selected run's representative output scaled

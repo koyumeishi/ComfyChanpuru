@@ -787,8 +787,8 @@ fn app_generate_status_scrollable_and_header_stable() {
         "position: absolute; top: calc(100% + .45rem); right: 0; z-index: 60",
         // キューは既定で閉じ、トグル押下時だけ展開して先頭 widget を隠さない
         "id=\"genQueueToggle\"",
-        "queuePanelOpen = !queuePanelOpen && genQueue.length > 0",
-        "panel.classList.toggle('hidden', !queuePanelOpen || genQueue.length === 0)",
+        "queuePanelOpen = !queuePanelOpen && genQueueVisibleCount() > 0",
+        "panel.classList.toggle('hidden', !queuePanelOpen || genQueueVisibleCount() === 0)",
     ] {
         assert!(
             generate.contains(needle),
@@ -1545,6 +1545,220 @@ fn app_run_posts_to_comfyui_and_collects_result() {
         "view url must go through the comfyc-web proxy: {last}"
     );
 
+    app.stop();
+}
+
+/// `/interrupt` を受けるまで完了しないモック ComfyUI (issue #64)。
+/// history は中断後に error 完了を返し、実行中ジョブが cancelled へ落ちることを確認する。
+fn spawn_mock_comfyui_interruptible() -> String {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock comfyui");
+    let port = listener.local_addr().unwrap().port();
+    let interrupted = Arc::new(AtomicBool::new(false));
+    std::thread::spawn(move || loop {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+        let mut raw: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw);
+                    if let Some(he) = text.find("\r\n\r\n") {
+                        let len: usize = text[..he]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if raw.len() >= he + 4 + len {
+                            break;
+                        }
+                    }
+                    if raw.len() > 1_000_000 {
+                        break;
+                    }
+                }
+            }
+        }
+        if raw.is_empty() {
+            continue;
+        }
+        let req = String::from_utf8_lossy(&raw).into_owned();
+        let first = req.lines().next().unwrap_or("");
+        if first.contains("/ws?") || first.contains("/ws ") {
+            drop(stream);
+            continue;
+        }
+        let (status, body) = if first.starts_with("POST /prompt") {
+            (
+                200,
+                r#"{"prompt_id":"mock-cancel-1","number":0,"node_errors":{}}"#.to_owned(),
+            )
+        } else if first.starts_with("POST /interrupt") {
+            interrupted.store(true, Ordering::SeqCst);
+            (200, "{}".to_owned())
+        } else if first.starts_with("GET /history/") {
+            if interrupted.load(Ordering::SeqCst) {
+                (
+                    200,
+                    r#"{"mock-cancel-1":{"prompt":[0,"mock-cancel-1",{},""],"outputs":{},"status":{"status_str":"error","completed":true}}}"#.to_owned(),
+                )
+            } else {
+                (200, "{}".to_owned())
+            }
+        } else {
+            (404, "{}".to_owned())
+        };
+        let resp = format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn app_running_job_can_be_cancelled_via_interrupt() {
+    // issue #64: 実行中ジョブを POST /api/jobs/<id>/cancel で止めると
+    // ComfyUI /interrupt が呼ばれ、ジョブが cancelled になる。
+    let mut app = App::spawn();
+    let comfy = spawn_mock_comfyui_interruptible();
+
+    let body = format!(
+        "{{\"source\":{},\"server\":\"{}\",\"timeoutSecs\":120}}",
+        serde_json::to_string(EXAMPLE_SOURCE).unwrap(),
+        comfy
+    );
+    let resp = app.post_json("/api/run", &body);
+    assert_eq!(status_code(&resp), Some(202), "run must accept: {resp}");
+    let job_id = extract_string(json_body(&resp), "jobId").expect("jobId in response");
+
+    // 存在しないジョブへのキャンセルは 404、キャンセル要求は 202。
+    let resp = app.post_json("/api/jobs/nope/cancel", "{}");
+    assert_eq!(status_code(&resp), Some(404), "unknown job: {resp}");
+
+    let resp = app.post_json(&format!("/api/jobs/{job_id}/cancel"), "{}");
+    assert_eq!(
+        status_code(&resp),
+        Some(202),
+        "cancel of running job must be accepted: {resp}"
+    );
+    assert!(
+        resp.contains("\"cancelRequested\":true"),
+        "cancelRequested must be set: {resp}"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut last = String::new();
+    loop {
+        assert!(Instant::now() < deadline, "job did not cancel: {last}");
+        last = app.get(&format!("/api/jobs/{job_id}"));
+        if last.contains("\"status\":\"cancelled\"") {
+            break;
+        }
+        assert!(
+            !last.contains("\"status\":\"succeeded\"") && !last.contains("\"status\":\"failed\""),
+            "job must cancel, not succeed/fail: {last}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        last.contains("\"cancelRequested\":true"),
+        "cancelled job keeps cancelRequested: {last}"
+    );
+
+    // 終了済みジョブへの再キャンセルは 409。
+    let resp = app.post_json(&format!("/api/jobs/{job_id}/cancel"), "{}");
+    assert_eq!(status_code(&resp), Some(409), "finished job: {resp}");
+
+    app.stop();
+}
+
+#[test]
+fn app_running_run_shown_in_queue_and_cancellable() {
+    // issue #64: Editor / Generate とも実行中の 1 件をキュー一覧へ含め、
+    // そこから /api/jobs/<id>/cancel で止められる。
+    let mut app = App::spawn();
+    let editor = app.get("/");
+    let generate = app.get("/generate");
+    for (page, needles) in [
+        (
+            &editor,
+            &[
+                "let runningRunRequest = null",
+                "function runQueueItems()",
+                "function cancelRunningRun(id)",
+                "runRunningItem",
+                "runRunningCancelTitle",
+                "runRunningCancelling",
+                "'/cancel', { method: 'POST' }",
+                "req.jobId = data.jobId",
+                "job.status === 'cancelled'",
+                "runHistoryCancelled",
+            ][..],
+        ),
+        (
+            &generate,
+            &[
+                "let runningGenRequest = null",
+                "function genQueueItems()",
+                "function genQueueVisibleCount()",
+                "function cancelRunningGen(id)",
+                "genRunningItem",
+                "genRunningCancelTitle",
+                "genRunningCancelling",
+                "'/cancel', { method: 'POST' }",
+                "runningReq.jobId = data.jobId",
+                "job.status === 'cancelled'",
+            ][..],
+        ),
+    ] {
+        for needle in needles {
+            assert!(
+                page.contains(needle),
+                "running-cancel UI ({needle}) missing"
+            );
+        }
+    }
+    app.stop();
+}
+
+#[test]
+fn app_generate_remembers_last_recipe_in_local_storage() {
+    // issue #65: 最後に使っていた recipe (tree / preset / source) と
+    // パラメータ・widget 状態を localStorage へ保存し、再読込で復元する。
+    let mut app = App::spawn();
+    let generate = app.get("/generate");
+    assert_eq!(status_code(&generate), Some(200), "generate: {generate}");
+    for needle in [
+        "comfyc-generate-last-session",
+        "function storeLastSession()",
+        "function loadStoredSession()",
+        "function applyStoredSessionValues(session)",
+        "comfyc-generate-last-recipe-id",
+        "storeLastSession();",
+        "loadStoredSession()",
+        "applyStoredSessionValues(session)",
+        "flushStoredValues",
+        "values: collectRawValues()",
+        "seedModes: collectCurrentSeedModes()",
+        "source: t.source",
+        "$('chanpuruSource').value = session.source",
+    ] {
+        assert!(
+            generate.contains(needle),
+            "generate last-session persistence ({needle}) missing"
+        );
+    }
     app.stop();
 }
 
