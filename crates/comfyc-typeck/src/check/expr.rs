@@ -216,7 +216,7 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
-                    Ty::Str | Ty::RefinedStr { .. } if name == "len" => match &bt.konst {
+                    Ty::Str if name == "len" => match &bt.konst {
                         Some(ConstValue::Str(s)) => {
                             Typed::constant(Ty::Int, ConstValue::Int(s.chars().count() as i64))
                         }
@@ -530,8 +530,8 @@ impl<'a> Checker<'a> {
         match op {
             UnOp::Neg => {
                 let result_ty = match &ty {
-                    Ty::Int | Ty::RefinedInt { .. } => negated_refined_int(&ty),
-                    Ty::Float | Ty::RefinedFloat { .. } => negated_refined_float(&ty),
+                    Ty::Int => Ty::Int,
+                    Ty::Float => Ty::Float,
                     Ty::Unknown => Ty::Unknown,
                     _ => {
                         self.diag(
@@ -637,8 +637,8 @@ impl<'a> Checker<'a> {
                 // 等価比較は同じ族 (数値/文字列/真理値) か同一ソケット型に限る。
                 let fam = |t: &Ty| -> u8 {
                     match t {
-                        Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. } => 1,
-                        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } => 2,
+                        Ty::Int | Ty::Float => 1,
+                        Ty::Str | Ty::Enum { .. } => 2,
                         Ty::Bool => 3,
                         _ => 4,
                     }

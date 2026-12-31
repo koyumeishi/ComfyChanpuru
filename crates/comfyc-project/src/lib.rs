@@ -1087,7 +1087,6 @@ impl<'a> RewriteCtx<'a> {
                     self.rewrite_type(fty);
                 }
             }
-            _ => {}
         }
     }
 
@@ -1410,7 +1409,6 @@ fn shift_type(t: &mut TypeExpr, base: usize) {
     match &mut t.kind {
         TypeKind::Name(_) => {}
         TypeKind::Generic { arg, .. } => shift_type(arg, base),
-        TypeKind::Refined { .. } => {}
         TypeKind::Tuple(items) => {
             for it in items.iter_mut() {
                 shift_type(it, base);

@@ -54,14 +54,9 @@ impl<'a> Checker<'a> {
         // 実行時のプリミティブ値なら受け付ける。リテラル定数は従来通り警告。
         if matches!(expected, Ty::Int | Ty::Float | Ty::Str | Ty::Bool) {
             let ok = match (&expected, &actual) {
-                (Ty::Int, Ty::Int | Ty::RefinedInt { .. } | Ty::Seed) => true,
-                (
-                    Ty::Float,
-                    Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. },
-                ) => true,
-                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr) => {
-                    true
-                }
+                (Ty::Int, Ty::Int | Ty::Seed) => true,
+                (Ty::Float, Ty::Int | Ty::Float) => true,
+                (Ty::Str, Ty::Str | Ty::Enum { .. } | Ty::RemoteStr) => true,
                 (Ty::Bool, Ty::Bool) => true,
                 _ => false,
             };
@@ -169,22 +164,16 @@ impl<'a> Checker<'a> {
                 }
                 // FLOAT の autogrow は int 定数も許容する (0.5 は float、0 は int)
                 if expected_elem == Ty::Float {
-                    return matches!(
-                        e,
-                        Ty::Float | Ty::Int | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
-                    );
+                    return matches!(e, Ty::Float | Ty::Int);
                 }
                 if expected_elem == Ty::Int {
-                    return matches!(e, Ty::Int | Ty::RefinedInt { .. });
+                    return matches!(e, Ty::Int);
                 }
                 if expected_elem == Ty::Bool {
                     return matches!(e, Ty::Bool);
                 }
                 if expected_elem == Ty::Str {
-                    return matches!(
-                        e,
-                        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::Color
-                    );
+                    return matches!(e, Ty::Str | Ty::Enum { .. } | Ty::Color);
                 }
                 if matches!(&expected_elem, Ty::Socket(s) if s == "COLOR") && matches!(e, Ty::Color)
                 {
@@ -196,18 +185,10 @@ impl<'a> Checker<'a> {
                         return s.split(',').any(|p| {
                             let pt = socket_ty(p.trim());
                             match (&pt, e) {
-                                (
-                                    Ty::Float,
-                                    Ty::Int
-                                    | Ty::Float
-                                    | Ty::RefinedInt { .. }
-                                    | Ty::RefinedFloat { .. },
-                                ) => true,
-                                (Ty::Int, Ty::Int | Ty::RefinedInt { .. }) => true,
+                                (Ty::Float, Ty::Int | Ty::Float) => true,
+                                (Ty::Int, Ty::Int) => true,
                                 (Ty::Bool, Ty::Bool) => true,
-                                (Ty::Str, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. }) => {
-                                    true
-                                }
+                                (Ty::Str, Ty::Str | Ty::Enum { .. }) => true,
                                 _ => pt == *e,
                             }
                         });
@@ -294,19 +275,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                     (Ty::Int, _) => {}
-                    (Ty::RefinedInt { min, max }, _) => {
-                        if !raw && !i64_subset(*min, *max, smin, smax) {
-                            self.diag(
-                                "CCP0307",
-                                span,
-                                format!(
-                                    "{ctx}: integer range is not within {}",
-                                    fmt_range_i64(smin, smax)
-                                ),
-                            );
-                        }
-                    }
-                    (Ty::Float | Ty::RefinedFloat { .. }, _) => {
+                    (Ty::Float, _) => {
                         self.diag(
                             "CCP0308",
                             span,
@@ -348,33 +317,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                     (Ty::Float, _) => {}
-                    (Ty::RefinedFloat { min, max, .. }, _) => {
-                        if !raw && !f64_subset(*min, *max, smin, smax) {
-                            self.diag(
-                                "CCP0307",
-                                span,
-                                format!(
-                                    "{ctx}: float range is not within {}",
-                                    fmt_range_f64(smin, smax, false)
-                                ),
-                            );
-                        }
-                    }
                     (Ty::Int, _) => {}
-                    (Ty::RefinedInt { min, max }, _) => {
-                        let amin = min.map(|v| v as f64);
-                        let amax = max.map(|v| v as f64);
-                        if !raw && !f64_subset(amin, amax, smin, smax) {
-                            self.diag(
-                                "CCP0307",
-                                span,
-                                format!(
-                                    "{ctx}: integer range is not within {}",
-                                    fmt_range_f64(smin, smax, false)
-                                ),
-                            );
-                        }
-                    }
                     _ => self.diag(
                         "CCP0302",
                         span,
@@ -383,7 +326,7 @@ impl<'a> Checker<'a> {
                 }
             }
             SchemaTypeRef::Str => {
-                let ok = matches!(actual, Ty::Str | Ty::RefinedStr { .. });
+                let ok = matches!(actual, Ty::Str);
                 if !ok {
                     self.diag(
                         "CCP0302",
@@ -398,7 +341,7 @@ impl<'a> Checker<'a> {
                     span,
                     format!("{ctx} is a dynamic (remote) combo; its value is not checked"),
                 );
-                let ok = matches!(actual, Ty::Str | Ty::RefinedStr { .. });
+                let ok = matches!(actual, Ty::Str);
                 if !ok {
                     self.diag(
                         "CCP0302",
@@ -420,7 +363,7 @@ impl<'a> Checker<'a> {
                 // 候補が空の COMBO はサーバ側で動的に決まる (CustomCombo の
                 // choice、ファイル一覧が空のローダ等) ため値検査をスキップする。
                 if options.is_empty() {
-                    let ok = matches!(actual, Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. });
+                    let ok = matches!(actual, Ty::Str | Ty::Enum { .. });
                     if !ok {
                         self.diag(
                             "CCP0302",
@@ -456,7 +399,7 @@ impl<'a> Checker<'a> {
                                 .any(|w| schema_const_to_graph(o) == schema_const_to_graph(w))
                         }) => {}
                     Ty::Enum { options: ao } if same_options(ao, options) => {}
-                    Ty::Str | Ty::RefinedStr { .. } => {
+                    Ty::Str => {
                         if !raw {
                             self.diag(
                                 "CCP0302",

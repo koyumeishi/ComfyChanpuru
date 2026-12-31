@@ -212,14 +212,7 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
                         )
                     });
                 }
-                let numeric_or_seed = matches!(
-                    base_ty.unraw(),
-                    Ty::Int
-                        | Ty::RefinedInt { .. }
-                        | Ty::Float
-                        | Ty::RefinedFloat { .. }
-                        | Ty::Seed
-                );
+                let numeric_or_seed = matches!(base_ty.unraw(), Ty::Int | Ty::Float | Ty::Seed);
                 if numeric_or_seed {
                     let ret = match tok_text.as_str() {
                         "to_int" => "int",
@@ -351,7 +344,7 @@ pub fn hover_at(source: &str, offset: usize, schema: Option<&SchemaSet>) -> Opti
     None
 }
 
-/// `int<1..=50>` や `list<color>` から基底型名を取り出す。
+/// `list<color>` 等から基底型名を取り出す。
 fn base_type_name(ty: &str) -> &str {
     ty.split('<').next().unwrap_or(ty).trim()
 }

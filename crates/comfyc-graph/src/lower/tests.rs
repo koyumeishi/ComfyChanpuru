@@ -424,12 +424,13 @@ fn lowers_txt2img_shape() {
 }
 
 #[test]
-fn refined_param_range_and_list_element_are_kept() {
+fn ui_range_param_and_list_element_are_kept() {
+    // issue #60: 範囲は型ではなく @ui(range = ...) で宣言する。
     let src = r#"use comfy.nodes as n;
 
 pub graph g(
-    width: int<64..2048> = 512,
-    denoise: float<0.0..1.0> = 0.6,
+    @ui(slider, range = 64..2048) width: int = 512,
+    @ui(slider, range = 0.0..1.0) denoise: float = 0.6,
     scales: list<float>,
 ) -> Image {
     let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
@@ -443,7 +444,7 @@ pub graph g(
     let width = by_name("width");
     assert_eq!(width.ty, "int");
     assert_eq!(width.min, Some(ConstValue::Int(64)));
-    // 排他上限 ..2048 は包括的 2047 へ丸める
+    // 排他上限 ..2048 は包括的 2047 へ丸める (@ui(range = 64..2048))
     assert_eq!(width.max, Some(ConstValue::Int(2047)));
     assert!(!width.max_exclusive);
     let denoise = by_name("denoise");
@@ -1417,7 +1418,7 @@ fn ui_hint_params_record_kind_range_and_color() {
     let src = TXT2IMG
             .replace(
                 "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider) steps_w: int<1..=50> = 20, @ui(checkbox) flag: bool = true, @ui(toggle) tg: bool = false, @ui(color_chart) pal: list<color> = [\"#ff0000\"], tint: color = \"#ff0000\") -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, range = 1..=50) steps_w: int = 20, @ui(checkbox) flag: bool = true, @ui(toggle) tg: bool = false, @ui(color_chart) pal: list<color> = [\"#ff0000\"], tint: color = \"#ff0000\") -> Image {",
             )
             .replace("steps = 20", "steps = steps_w")
             .replace("text = prompt", "text = tint.to_str(fmt = \"0x\")");
@@ -1526,7 +1527,7 @@ fn ui_step_hint_records_param_step() {
     // issue #38: `@ui(step = ...)` は Param.step に記録される。
     let src = TXT2IMG.replace(
         "pub graph txt2img(prompt: str, seed: seed = random) -> Image {",
-        "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, step = 8) _a: int<1..=100> = 20, @ui(number, step = 0.1) _b: float = 0.5) -> Image {",
+        "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, step = 8, range = 1..=100) _a: int = 20, @ui(number, step = 0.1) _b: float = 0.5) -> Image {",
     );
     let (graph, diags) = lower(&src);
     assert!(
@@ -1937,7 +1938,7 @@ fn compile_per_run_substitutes_values_and_changes_structure() {
     // issue #40: 実行値で param 表を置換し、if / for / f-string / .len を再展開する。
     let src = r#"use comfy.nodes as n;
 
-pub graph g(width: int<16..=2048> = 512, count: int = 1, tag: str = "a", sizes: list<int> = [64]) -> Image {
+pub graph g(@ui(slider, range = 16..=2048) width: int = 512, count: int = 1, tag: str = "a", sizes: list<int> = [64]) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     let mut latent = n.EmptyLatentImage(width = width, height = 512, batch_size = sizes.len);
     if count > 2 {
@@ -2086,7 +2087,7 @@ pub graph g(style: Style = Style.Pop) -> Image {
 fn compile_per_run_rejects_invalid_values_with_param_name() {
     let src = r#"use comfy.nodes as n;
 
-pub graph g(width: int<64..=2048> = 512, flag: bool = true) -> Image {
+pub graph g(@ui(slider, range = 64..=2048) width: int = 512, flag: bool = true) -> Image {
     let latent = n.EmptyLatentImage(width = width, height = 512, batch_size = 1);
     let image = n.VAEDecode(samples = latent, vae = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors").vae);
     n.SaveImage(images = image, filename_prefix = "x");

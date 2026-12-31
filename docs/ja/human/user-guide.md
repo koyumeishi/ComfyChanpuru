@@ -295,7 +295,7 @@ param 表へ置換して `.chanpuru` を再 compile してから ComfyUI へ投�
 
 フォームの詳細は次のとおりです。
 
-- **数値パラメータ** … widget の範囲と宣言した絞り込み型の交差で slider＋数値入力になります
+- **数値パラメータ** … widget の範囲と `@ui(range = ...)` 宣言の交差で slider＋数値入力になります（issue #60）
 - **seed** … widget で **毎回ランダム / 固定 / 毎回 increment** を切り替えられます。
   初期モードはソースの `random` / `fixed(...)` / `increment(...)` に従います。
   ランダムは Run ごとに新しい seed を使い、実行後にフォームへ使用値を表示します。
@@ -345,7 +345,7 @@ pub graph txt2img(
 
 - `pub graph` の引数が「後から差し替えられる穴」です。既定値つきの引数は
   descriptor のパラメータになり、Generate のフォームになります
-- 宣言できるのはプリミティブ・`seed`・`color`・`DynamicEnum`・`list<T>`・絞り込み型などです。
+- 宣言できるのはプリミティブ・`seed`・`color`・`DynamicEnum`・`list<T>`・ユーザー宣言 enum 型などです。
   ソケット型（`IMAGE` 等の画像そのもの）は宣言できません（CCP0315）。
   画像を入口にする場合はファイル名を受けて `LoadImage` で読みます
 - `fn` ヘルパはコンパイル時にインライン展開されます。コンパイル時 `for` / `if` も

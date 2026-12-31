@@ -104,9 +104,6 @@ Type       := "(" [ Type { "," Type } [ "," ] ] ")"        (* タプル型。(T)
 FieldType  := Ident ":" Type
 TypeName   := Ident                                     (* 単一識別子。ドット区切りは無い *)
 TypeArg    := Type                                      (* 汎用型引数 (list / Unchecked) *)
-            | [ NumLit ] ( ".." | "..=" ) [ NumLit ]    (* 範囲絞り込み (int / float) *)
-            | "len" ( ">=" | "<=" ) NumLit              (* 長さ絞り込み (str) *)
-NumLit     := [ "-" ] ( IntLit | FloatLit )
 ```
 
 式:

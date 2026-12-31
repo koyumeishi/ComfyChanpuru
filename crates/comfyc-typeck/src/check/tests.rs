@@ -924,7 +924,7 @@ fn const_decl_is_visible_and_shadowable() {
     let src = r#"use comfy.nodes as n;
 
 const FACTOR = 1.5;
-const STEP_COUNT: int<1..=50> = 28;
+const STEP_COUNT: int = 28;
 
 pub fn scale(img: Image) -> Image {
     n.ImageScaleBy(image = img, upscale_method = "nearest-exact", scale_by = FACTOR)
@@ -973,8 +973,9 @@ fn const_decl_duplicate_and_forward_reference() {
 
 #[test]
 fn const_decl_type_annotation_is_checked() {
-    let src = "const X: int<1..=10> = 99;\npub graph g() -> int {\n    X\n}\n";
-    assert_has(src, "CCP0307");
+    // 型注釈と初期化式の型不一致は CCP0301。
+    let src = "const X: str = 99;\npub graph g() -> int {\n    1\n}\n";
+    assert_has(src, "CCP0301");
 }
 
 #[test]
@@ -2083,7 +2084,7 @@ fn ui_hints_and_color_type_are_plain_values() {
     let src = VALID
             .replace(
                 WIDGET_SIG,
-                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider) steps_w: int<1..=50> = 20, @ui(number) cfg_w: float = 8.0) -> Image {",
+                "pub graph txt2img(prompt: str, seed: seed = random, @ui(slider, range = 1..=50) steps_w: int = 20, @ui(number) cfg_w: float = 8.0) -> Image {",
             )
             .replace("steps = 20", "steps = steps_w")
             .replace("cfg = 8.0", "cfg = cfg_w");
@@ -2188,7 +2189,9 @@ fn ui_hint_mismatches_are_ccp0317() {
     // `@ui(toggle)` の肯定形 (bool のスイッチ表示)。
     assert_clean(&with_param("@ui(toggle) _tg: bool = true"));
     // `@ui(step = ...)` は int / float にだけ付けられる (issue #38)。
-    assert_clean(&with_param("@ui(slider, step = 8) _st: int<1..=100> = 20"));
+    assert_clean(&with_param(
+        "@ui(slider, step = 8, range = 1..=100) _st: int = 20",
+    ));
     assert_clean(&with_param("@ui(number, step = 0.1) _step: float = 0.5"));
     assert_has(
         &with_param("@ui(text, step = 1) bad: str = \"x\""),
@@ -2237,6 +2240,58 @@ fn ui_hint_mismatches_are_ccp0317() {
         ),
         "CCP0317",
     );
+}
+
+#[test]
+fn ui_range_argument_is_validated() {
+    // issue #60: 値域は型ではなく @ui(range = ...) で宣言する。
+    let with_param = |decl: &str| {
+        VALID.replace(
+            WIDGET_SIG,
+            &format!("pub graph txt2img(prompt: str, seed: seed = random, {decl}) -> Image {{"),
+        )
+    };
+    // 正常形: slider / number とも範囲を付けられる。
+    assert_clean(&with_param("@ui(slider, range = 1..=100) _n: int = 20"));
+    assert_clean(&with_param("@ui(number, range = 0.0..1.0) _f: float = 0.5"));
+    assert_clean(&with_param("@ui(slider, range = -10..100) _n: int = 0"));
+    // slider には range が必須 (両端)。
+    assert_has(&with_param("@ui(slider) _n: int = 20"), "CCP0317");
+    // 範囲外の既定値は CCP0307 (排他上限を含む)。
+    assert_has(
+        &with_param("@ui(slider, range = 1..=100) _n: int = 200"),
+        "CCP0307",
+    );
+    assert_has(
+        &with_param("@ui(slider, range = 1..100) _n: int = 100"),
+        "CCP0307",
+    );
+    assert_has(
+        &with_param("@ui(number, range = 0.0..=1.0) _f: float = 1.5"),
+        "CCP0307",
+    );
+    // range は数値型のパラメータにだけ付けられる。
+    assert_has(
+        &with_param("@ui(text, range = 1..=100) bad: str = \"x\""),
+        "CCP0317",
+    );
+    // 境界は数値リテラルでなければならない。
+    assert_has(
+        &with_param("@ui(slider, range = prompt..100) bad: int = 1"),
+        "CCP0317",
+    );
+    assert_has(
+        &with_param("@ui(slider, range = 100) bad: int = 1"),
+        "CCP0317",
+    );
+    // 旧絞り込み型の綴りは構文エラーになる (check() のパース前提を通らないため直接確認する)。
+    let (file, parse_diags) =
+        comfyc_syntax::parse_source(&with_param("@ui(number) bad: int<1..=100> = 1"));
+    assert!(
+        parse_diags.iter().any(|d| d.code == "CCP0101"),
+        "old refined spelling must be a syntax error: {parse_diags:?}"
+    );
+    let _ = file;
 }
 
 #[test]
@@ -2321,7 +2376,7 @@ fn ui_textarea_radio_tags_and_custom_hints() {
     );
     // `plugin` は custom 以外の種別では未知の引数であり、`media` の重複も CCP0317。
     assert_has(
-        &with_param("@ui(slider, plugin = \"x\") lv: int<1..=50> = 20"),
+        &with_param("@ui(slider, plugin = \"x\", range = 1..=50) lv: int = 20"),
         "CCP0317",
     );
     assert_has(
@@ -2367,8 +2422,8 @@ fn v2_registry_and_call_diagnostics() {
         &VALID.replace("n.CheckpointLoaderSimple", "CheckpointLoaderSimple"),
         "CCP0203",
     );
-    // 平たい int パラメータから絞り込み型注釈への代入は弾く (CCP0301)
-    assert_has(
+    // 平たい int パラメータを注釈付き let 経由で widget へ渡すのも可 (絞り込み型は廃止)
+    assert_clean(
         &VALID
             .replace(
                 "pub graph txt2img(prompt: str, seed: seed = random)",
@@ -2376,10 +2431,9 @@ fn v2_registry_and_call_diagnostics() {
             )
             .replace(
                 "let latent = n.KSampler(",
-                "let bounded: int<1..=50> = nsteps;\n    let latent = n.KSampler(",
+                "let bounded: int = nsteps;\n    let latent = n.KSampler(",
             )
             .replace("steps = 20", "steps = bounded"),
-        "CCP0301",
     );
     // ただし平たい int パラメータを直接 widget 入力へ渡すのは従来通り可
     let direct = VALID.replace(

@@ -286,7 +286,7 @@ and on the right is Last output. Generation conditions at capture time are in Se
 
 The form details are as follows.
 
-- **Numeric parameters** … become a slider + numeric input from the intersection of the widget range and the declared refined type
+- **Numeric parameters** … become a slider + numeric input from the intersection of the widget range and the `@ui(range = ...)` declaration (issue #60)
 - **seed** … the widget switches between **Random each run**, **Fixed**, and **Increment each run**.
   Its initial mode follows `random`, `fixed(...)`, or `increment(...)` in the source. Random writes the
   used seed back after Run; Increment advances the displayed value after a successful run. The 🎲 button
@@ -334,7 +334,7 @@ pub graph txt2img(
 
 - The arguments of `pub graph` are "holes that can be swapped in later." Arguments with default values
   become descriptor parameters and Generate-page form fields
-- Only primitives, `seed`, `color`, `DynamicEnum`, `list<T>`, refined types, and the like can be declared.
+- Only primitives, `seed`, `color`, `DynamicEnum`, `list<T>`, user-declared enum types, and the like can be declared.
   Socket types (an image itself, such as `IMAGE`) cannot be declared (CCP0315).
   To take an image as input, accept a filename and read it with `LoadImage`
 - `fn` helpers are inlined at compile time. Compile-time `for` / `if` are also

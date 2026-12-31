@@ -8,7 +8,7 @@ fn root(source: &str) -> (SyntaxNode, Vec<Diagnostic>) {
 const SAMPLE: &str = r#"use comfy.nodes as n;
 
 /// 2 パス txt2img
-pub graph txt2img(prompt: str, width: int<64..=2048> = 512, seed: seed = random) -> Image {
+pub graph txt2img(prompt: str, width: int = 512, seed: seed = random) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
     // hires fix
     let latent = n.KSampler(model = ckpt.model, positive = prompt, seed = seed, steps = 20);

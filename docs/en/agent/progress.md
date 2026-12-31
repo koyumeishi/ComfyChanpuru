@@ -118,6 +118,32 @@ Design record: [`design/13-compile-per-run.md`](design/13-compile-per-run.md).
   #60 (`#[...]` attributes) — v2 deliberately has the single `@attr(...)` form
   and `@ui(slider, step = 8)` + `int<1..=100>` already expresses the example.
 
+## Refined types abolished, ranges move to `@ui` (Issue #60 reopened, 2026-12-31)
+
+Supersedes the "#60 rejected" note in the previous section.
+
+- **Investigation**: refined types (`int<...>`, `float<...>`, `str<len...>`)
+  had no practical use outside `graph` parameters — shipped examples used
+  them only as widget-domain configuration, and the internal uses existed
+  only as synthetic tests (one of which actually blocked flat-`int` params
+  from flowing through annotated `let`s). So the syntax is abolished
+  outright rather than kept as an internal-only feature.
+- **Removal**: CST/AST `Refined` + `Refinement`/`NumLit`/`CmpOp`, typeck
+  `Ty::Refined*` (assignability/subset/range-check machinery), graph
+  `param_declared_range`, fmt/LSP type formatting. The old spelling is a
+  syntax error (CCP0101). Widget-schema range checks (CCP0307) are
+  unaffected.
+- **`@ui(range = min..=max)`**: new `@ui` argument parsed in typeck
+  (CCP0317 for malformed/non-numeric bounds, int/float only) and lowered in
+  comfyc-graph (`ui_param_range` → `Param.min/max/max_exclusive`, feeding
+  the existing descriptor intersection and run-value validation).
+  `@ui(slider)` now requires `range = ...`; an out-of-range default is
+  CCP0307. Examples (`recipe_params`, `ui_showcase` + regenerated workflow,
+  web/LSP/graph/typeck tests) migrated.
+- **Not adopted**: the `#[widget(...)]` spelling from #60. v1's second
+  attribute form was arg-less `#[name]` only; v2's single `@attr(...)`
+  form stays, with range/step gathered under `@ui`.
+
 ## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
 
 Design record: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md);

@@ -7,7 +7,7 @@ use comfy.nodes as n;
 pub graph txt2img(
     prompt: str,
     negative: str = "",
-    width: int<64..=2048> = 512,
+    width: int = 512,
     seed: seed = random,
 ) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
@@ -150,20 +150,11 @@ fn parses_design_sample_without_diagnostics() {
     assert_eq!(decl.params.len(), 4);
     assert_eq!(decl.params[0].name, "prompt");
     assert!(decl.params[0].default.is_none());
-    match &decl.params[2].ty.kind {
-        TypeKind::Refined { base, refinement } => {
-            assert_eq!(base, "int");
-            assert_eq!(
-                refinement,
-                &Refinement::Range {
-                    min: Some(NumLit::Int(64)),
-                    max: Some(NumLit::Int(2048)),
-                    inclusive_end: true,
-                }
-            );
-        }
-        other => panic!("width must be refined int, got {other:?}"),
-    }
+    assert!(
+        matches!(&decl.params[2].ty.kind, TypeKind::Name(n) if n == "int"),
+        "width must be plain int, got {:?}",
+        decl.params[2].ty.kind
+    );
     assert!(
         matches!(&decl.params[3].default.as_ref().unwrap().kind, ExprKind::Ident(n) if n == "random")
     );
@@ -418,16 +409,14 @@ fn garbage_recovers_with_diagnostics() {
 #[test]
 fn parses_generic_and_tuple_and_record_types() {
     let (file, diags) = crate::parse_source(
-            "pub graph g(a: list<IMAGE>, b: (MODEL, CLIP), c: {model: MODEL, vae: VAE}, d: str<len>=1>) -> Image { a }",
+            "pub graph g(a: list<IMAGE>, b: (MODEL, CLIP), c: {model: MODEL, vae: VAE}, d: str) -> Image { a }",
         );
     assert!(diags.is_empty(), "{diags:?}");
     let decl = the_decl(&file);
     assert!(matches!(&decl.params[0].ty.kind, TypeKind::Generic { base, .. } if base == "list"));
     assert!(matches!(&decl.params[1].ty.kind, TypeKind::Tuple(items) if items.len() == 2));
     assert!(matches!(&decl.params[2].ty.kind, TypeKind::Record(fields) if fields.len() == 2));
-    assert!(
-        matches!(&decl.params[3].ty.kind, TypeKind::Refined { base, refinement: Refinement::LenCmp { op: CmpOp::Ge, value: NumLit::Int(1) } } if base == "str")
-    );
+    assert!(matches!(&decl.params[3].ty.kind, TypeKind::Name(n) if n == "str"));
 }
 
 #[test]
@@ -492,7 +481,7 @@ fn if_expression_without_else_is_ccp0101() {
 
 #[test]
 fn parses_const_declaration() {
-    let src = "pub const CKPT = \"m.safetensors\";\nconst STEPS: int<1..=50> = 28;\npub graph g() -> int { STEPS }";
+    let src = "pub const CKPT = \"m.safetensors\";\nconst STEPS: int = 28;\npub graph g() -> int { STEPS }";
     let (file, diags) = crate::parse_source(src);
     assert!(diags.is_empty(), "{diags:?}");
     let consts: Vec<&ConstDecl> = file

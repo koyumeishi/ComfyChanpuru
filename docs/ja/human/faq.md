@@ -311,7 +311,7 @@ pub graph classical_upscale() -> Image {
 pub graph txt2img(
     prompt: str,
     negative: str = "",
-    width: int<64..=2048> = 512,
+    @ui(slider, range = 64..=2048) width: int = 512,
     seed: seed = random,
 ) -> Image { ... }
 ```

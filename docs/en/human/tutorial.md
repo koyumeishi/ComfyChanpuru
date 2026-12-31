@@ -96,7 +96,7 @@ pub graph txt2img(
 }
 ```
 
-- The types that can be declared are primitives, `seed`, `color`, `DynamicEnum`, `list<T>`, and refined types.
+- The types that can be declared are primitives, `seed`, `color`, `DynamicEnum`, `list<T>`, and user-declared enum types.
   Socket types (`IMAGE`, etc.) cannot be declared (CCP0315). To start from an image, take a
   filename and load it with `LoadImage` (§8).
 - Values of `seed` type are `random` / `fixed(42)` / `increment(0)`.
@@ -248,7 +248,7 @@ Basic type rules:
 
 - Socket types (`IMAGE`, `MODEL`, `CLIP` ...) are nominal types with no implicit conversion.
   Connections with mismatched types are detected at save time as CCP0302.
-- Refined types such as `int<64..=2048>` can be written in annotations. Constants are checked by value.
+- A numeric parameter's accepted range is declared on its `@ui` hint: `@ui(slider, range = 64..=2048)`. (The old refined type spelling `int<64..=2048>` was abolished.)
 - `Unchecked<T>` is an explicit escape hatch that discards value checks (range, enum).
 
 ## 9. UI hints and color
@@ -261,7 +261,7 @@ the value is used with its declared type (there is no wrapper such as `.get()`).
 pub graph g(
     tint: color = "#ffffff",                              // color picker
     @ui(checkbox) add_noise: bool = true,                 // checkbox (explicit)
-    @ui(slider) level: float<0.0..=1.0> = 0.5,            // slider (range required)
+    @ui(slider, range = 0.0..=1.0) level: float = 0.5,     // slider (range required)
     @ui(file, media = "image") src: DynamicEnum = "photo.png",
     pal: list<color> = ["#ff0000", "#00ff00"],            // color swatches
 ) -> Image {

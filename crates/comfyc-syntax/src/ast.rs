@@ -62,17 +62,6 @@ impl Diagnostic {
     }
 }
 
-/// 比較演算子 (型の絞り込みと二項演算で共用)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CmpOp {
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-}
-
 /// 二項演算子。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BinOp {
@@ -98,27 +87,6 @@ pub enum UnOp {
     Not,
 }
 
-/// 数値リテラル (型の範囲境界用)。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum NumLit {
-    Int(i64),
-    Float(f64),
-}
-
-/// 絞り込み型の制約 (`int<64..=2048>`、`str<len>=1>` など)。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum Refinement {
-    Range {
-        min: Option<NumLit>,
-        max: Option<NumLit>,
-        inclusive_end: bool,
-    },
-    LenCmp {
-        op: CmpOp,
-        value: NumLit,
-    },
-}
-
 /// 型式。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TypeExpr {
@@ -133,11 +101,6 @@ pub enum TypeKind {
     Name(String),
     /// `list<IMAGE>`、`Unchecked<int>` のような単一型引数。
     Generic { base: String, arg: Box<TypeExpr> },
-    /// `int<64..=2048>`、`str<len>=1>`。
-    Refined {
-        base: String,
-        refinement: Refinement,
-    },
     /// `(MODEL, CLIP, VAE)`。
     Tuple(Vec<TypeExpr>),
     /// `{model: MODEL, clip: CLIP, vae: VAE}`。

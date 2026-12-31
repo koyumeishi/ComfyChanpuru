@@ -177,7 +177,7 @@ pub(crate) fn members_of_ty(ty: &Ty, prefix: &str) -> Vec<CompletionItem> {
             items.push(to_str_method_item());
             items.push(to_int_method_item());
         }
-        Ty::Int | Ty::RefinedInt { .. } | Ty::Float | Ty::RefinedFloat { .. } => {
+        Ty::Int | Ty::Float => {
             items.push(conversion_method_item("to_int", "int"));
             items.push(conversion_method_item("to_float", "float"));
             items.push(conversion_method_item("to_str", "str"));
@@ -185,7 +185,7 @@ pub(crate) fn members_of_ty(ty: &Ty, prefix: &str) -> Vec<CompletionItem> {
         Ty::Seed => {
             items.push(conversion_method_item("to_int", "int"));
         }
-        Ty::List(_) | Ty::Str | Ty::RefinedStr { .. } | Ty::Tuple(_) => {
+        Ty::List(_) | Ty::Str | Ty::Tuple(_) => {
             items.push(len_member_item());
         }
         Ty::Record(fields) => {

@@ -197,7 +197,7 @@ pub(crate) fn infer_typed(
                                             depth + 1,
                                             &mut Vec::new(),
                                         ),
-                                        Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+                                        Some(Ty::Float)
                                     )
                                 });
                                 return Some(if any_float { Ty::Float } else { Ty::Int });
@@ -261,7 +261,7 @@ pub(crate) fn infer_typed(
         ExprKind::Range { start, .. } => {
             let is_float = matches!(
                 infer_typed(start, bindings, file, schema, aliases, depth + 1, seen),
-                Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+                Some(Ty::Float)
             );
             Some(Ty::List(Box::new(if is_float {
                 Ty::Float
@@ -294,7 +294,7 @@ pub(crate) fn infer_typed(
                             depth + 1,
                             &mut Vec::new()
                         ),
-                        Some(Ty::Float) | Some(Ty::RefinedFloat { .. })
+                        Some(Ty::Float)
                     )
                 };
                 Some(if floatish(rhs) || floatish(lhs) {

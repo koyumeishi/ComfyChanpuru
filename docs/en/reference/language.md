@@ -41,7 +41,7 @@ distinguished by spelling. A socket name colliding with a reserved primitive
 name is written in uppercase spelling (writing `Color` refers to socket `COLOR`).
 
 An unknown type constructor, a wrong combination with a base (e.g. `Foo<int>`
-other than `list`, `int<len>=1>`) is CCP0318. Omitting a type argument
+other than `list` / `Unchecked`) is CCP0318. Omitting a type argument
 (standalone `Unchecked`) is also CCP0318.
 
 ## 3. Types
@@ -59,7 +59,6 @@ other than `list`, `int<len>=1>`) is CCP0318. Omitting a type argument
 | Dynamic enum | `DynamicEnum` | Enum connection whose candidate set does not close at compile time (§3.5) |
 | Named enum | `enum Style { Pop, Anime }` | User-declared enum type; values are `Style.Pop`, `Style.Anime` (§3.6) |
 | Check abandonment | `Unchecked<T>` | Escape hatch abandoning value checks (range, enum) |
-| Refined | `int<64..=2048>` `float<0.0..1.0>` `str<len>=1>` | §3.3 |
 | List | `list<T>` | Constant list, or the value of a list widget / autogrow input |
 | Socket type | `MODEL` `IMAGE` … | Schema type names (uppercase normalization) |
 | Record type | `{model: MODEL, vae: VAE}` | A collection of named fields. The value expression is a record literal `{model: expr, vae: expr}` (duplicate field is CCP0206) |
@@ -79,9 +78,9 @@ Schema type names are mapped to language types as follows (uppercase spelling is
 
 | Schema | Language type |
 |---|---|
-| `INT` | `int` (+ refinement by widget range) |
-| `FLOAT` | `float` (+ widget range) |
-| `STRING` | `str` (+ refinement by multiline / len) |
+| `INT` | `int` (range is the widget's) |
+| `FLOAT` | `float` (range is the widget's) |
+| `STRING` | `str` (+ multiline flag) |
 | `BOOLEAN` | `bool`. A two-valued combo (`enable`/`disable`, etc.) is absorbed into `bool` and the reverse mapping is retained |
 | `SEED` | Treated as a socket with no dedicated type (separate from the `seed` type) |
 | Other | Socket type (uppercase normalization). `COLOR` is a socket type, not the color primitive |
@@ -120,24 +119,22 @@ annotation is treated as a socket type, and is a distinct type from the
 schema-derived primitive type (per the normalization table in §2). Write it in
 lowercase in annotations.
 
-### 3.3 Refined Types
+### 3.3 Value Ranges (formerly refined types)
 
-- `int<min..max>` / `int<min..=max>`: the upper bound is exclusive with `..`
-  (the upper bound of `int<1..100>` is 99). An exclusive upper bound for `float`
-  means the upper value is not included in the value range.
-- Boundaries may be omitted (`int<..=2048>`, `int<64..>`). Numeric literals may be negative.
-- `str<len>=N>` / `str<len<=N>`: a constraint on the character count (number of Unicode scalars).
-- The base of a refinement is only exact lowercase `int` / `float` / `str`.
+Refined type notation (`int<1..=100>`, `str<len>=1>`) was abolished (issue
+#60). A numeric range used to be written in the type, but in practice it was
+only ever used to configure a `graph` parameter's input widget; it had no
+practical use in `fn` / `let` / `const` annotations. Ranges now live with
+the other widget configuration in `@ui(range = ...)` (§7.4): the slider's
+bounds, the run-value validation, and the default-value check all use it.
+Writing the old refined spelling is a syntax error (CCP0101). Widget
+schema ranges are unaffected: constants passed to node widget inputs are
+still checked against the schema range (§6.2).
 
 ### 3.4 Assignability
 
 - Socket types are nominal, and there are no implicit conversions.
 - `int` can be promoted to `float`. The reverse is not allowed (CCP0308).
-- Assignment to a refined type is judged by inclusion. **A non-constant flat
-  `int` cannot be assigned to a refined type** (because it cannot be proven).
-  Constants are judged by their value itself (§5.1). However, node widget
-  inputs are handled separately under the rules of §6.2.
-- A non-constant `str` cannot be assigned to a refined `str` (as above).
 - An enum type is assignable only when a constant string is among the
   candidates. `DynamicEnum` is treated as a string, and can be connected to
   both enum and string widgets, but cannot be connected to a numeric widget.
@@ -260,7 +257,7 @@ expressed with immutable `const`:
 
 ```chanpuru
 pub const CKPT = "v1-5-pruned-emaonly.safetensors";
-const STEPS: int<1..=50> = 28;
+const STEPS: int = 28;
 ```
 
 - Declared with `const name [: type] = expr;`, and can be referenced from all
@@ -511,8 +508,7 @@ limited to the range of Expr. There are no format specifiers.
 | Autogrow input | Constant list (length and elements are checked) | List literal (elements may be runtime values). A runtime `list<T>` parameter or other such "value" is CCP0314 (it cannot be expanded because its length is not determined at compile time) |
 
 A flat `int` parameter can be connected to a widget input as-is (the range is
-handled on the recipe parameter schema side). However, assignment to a binding
-with a refined-type **annotation** follows §3.4.
+handled on the recipe parameter schema side).
 
 ### 6.3 Members
 
@@ -522,7 +518,7 @@ The names that may be written after `.` are determined by the receiver's type.
 |---|---|
 | Record (result of a multi-output node, record-typed value) | Field name (case-insensitive match). CCP0313 if it does not exist |
 | `color` value | `.to_str(fmt = ...)` and `.to_int(fmt = ...)` (§7.3) |
-| `int` / `float` (including refined) | `.to_int()` / `.to_float()` / `.to_str()` (no arguments. `.to_str()` is compile-time constants only) |
+| `int` / `float` | `.to_int()` / `.to_float()` / `.to_str()` (no arguments. `.to_str()` is compile-time constants only) |
 | `seed` | `.to_int()` |
 | `list` / `str` / tuple | `.len` (compile-time constant lengths only. A runtime value is CCP0314) |
 | Other | No members (CCP0313) |
@@ -549,9 +545,9 @@ cannot be called as a namespace class.
 
 `graph` parameters become holes in the recipe. The types that may be declared
 are primitives, `color`, `seed`, `DynamicEnum`, user-declared enum types
-(§3.6), `list<T>` (T is a parameter-capable type), refined types, and
-`Unchecked<T>`. Socket types, records, and tuples are CCP0315. There is no
-such restriction on `fn` parameters.
+(§3.6), `list<T>` (T is a parameter-capable type), and `Unchecked<T>`.
+Socket types, records, and tuples are CCP0315. There is no such restriction
+on `fn` parameters.
 
 Consecutive comment lines immediately preceding a `graph` declaration (`//` /
 `///`. Attribute lines may intervene) are taken in as the recipe's
@@ -570,8 +566,7 @@ declared type (no inference is performed):
 | `list<color>` | Color swatches (one swatch per element) |
 | `str` | Text |
 | `DynamicEnum` / enum | select |
-| `int` / `float` (with range) | slider |
-| `int` / `float` (without range) / `seed` | Numeric field |
+| `int` / `float` / `seed` | Numeric field (a range from the destination widget may still turn it into a slider in the descriptor; declare `@ui(slider, range = ...)` to pin the bounds, §7.4) |
 | `list<T>` | List editor (an editor appropriate to the element type) |
 
 Rendering of the color control is handled by the bundled plugin `color-picker`
@@ -610,8 +605,8 @@ value's type remains the declared type.
 |---|---|---|
 | `@ui(checkbox)` | `bool` | Same as the default in §7.2 |
 | `@ui(toggle)` | `bool` | Checkbox alternative with switch display (on/off encoding is the same as checkbox) |
-| `@ui(slider)` | `int` / `float` with both-end ranges | CCP0317 if there is no range |
-| `@ui(number)` | `int` / `float` | Numeric field even with a range |
+| `@ui(slider)` | `int` / `float` | Slider. Requires `range = min..=max` (CCP0317 without it) |
+| `@ui(number)` | `int` / `float` | Numeric field (a `range = ...` may still bound the accepted values) |
 | `@ui(text)` | `str` | Same as the default in §7.2 |
 | `@ui(color)` | `color` | Same as the default in §7.2 |
 | `@ui(color_chart)` | `list<color>` | Same as the default in §7.2 |
@@ -619,6 +614,7 @@ value's type remains the declared type.
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | File selection (the default media is `file`. Extensions are limited to the union of image, audio, and video extensions) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | List of files |
 | `@ui(kind, step = positive literal)` | `int` / `float` | Explicit step for the number field / slider (issue #38). Overrides the widget's schema `step`; e.g. `@ui(slider, step = 8)` or `@ui(number, step = 0.1)` |
+| `@ui(kind, range = min..max \| min..=max)` | `int` / `float` | Accepted value range for the parameter (issue #60; replaces the abolished refined types, §3.3). Bounds must be numeric literals (negative allowed); `..` is exclusive at the upper end (for `int` the effective maximum is one less). The slider bounds in the descriptor are the intersection of this range and the destination widget's schema range. A default outside the range is CCP0307, and a run value outside it is rejected with the parameter name |
 | `@ui(textarea)` | `str` | Multiple-line text |
 | `@ui(commentable_textarea)` | `str` | Multi-line text area with a breakpoint-like toggle gutter: click a line number to enable/disable that line; inactive lines are removed from the value at run time (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | Segmented radio-button group |
@@ -629,8 +625,10 @@ A kind/type mismatch, an unknown kind or argument, an invalid `media` value,
 or a duplicate `@ui` is CCP0317. `@ui` can be attached only to `graph`
 parameters (on an `fn` parameter it is CCP0317, and in a `let` statement it is
 CCP0209). `@ui(step = ...)` accepts only a positive numeric literal and is valid
-only for `int` / `float` parameters. Note that `@ui(slider)` requires both-end ranges (such as
-`int<1..=50>`). A file default value must match the media's extensions (CCP0317).
+only for `int` / `float` parameters. `@ui(range = ...)` likewise accepts only a
+range of numeric literals and is valid only for `int` / `float` parameters;
+`@ui(slider)` requires it. A file default value must match the media's
+extensions (CCP0317).
 
 `@ui(custom, ...)` is a user-defined widget, and its design is in
 [`agent/design/10-custom-widgets.md`](../agent/design/10-custom-widgets.md). Key points:
@@ -656,7 +654,7 @@ pub graph g(
     @ui(checkbox) outline: bool = true,
     tint: color = "#ffffff",
     @ui(file, media = "image") src: DynamicEnum = "photo.png",
-    @ui(slider) level: float<0.0..=1.0> = 0.5,
+    @ui(slider, range = 0.0..=1.0) level: float = 0.5,
 ) -> Image { ... }
 ```
 

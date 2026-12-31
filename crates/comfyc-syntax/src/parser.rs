@@ -406,64 +406,11 @@ impl Lowerer {
                 kind: TypeKind::Name(base),
             };
         }
-        // '<' の中身を探す
+        // '<' の中身を探す (ジェネリクス専用。絞り込み型は廃止)
         let inner: Vec<&El> = elems
             .iter()
             .filter(|e| !matches!(e, NodeOrToken::Token(t) if t.kind() == SyntaxKind::Lt || t.kind() == SyntaxKind::Gt))
             .collect();
-        let has_dotdot = inner.iter().any(|e| {
-            matches!(
-                token_kind(e),
-                Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq)
-            )
-        });
-        let inclusive = inner
-            .iter()
-            .any(|e| token_kind(e) == Some(SyntaxKind::DotDotEq));
-        if has_dotdot {
-            let split = inner
-                .iter()
-                .position(|e| {
-                    matches!(
-                        token_kind(e),
-                        Some(SyntaxKind::DotDot) | Some(SyntaxKind::DotDotEq)
-                    )
-                })
-                .unwrap_or(inner.len());
-            let min = self.numlit_from(&inner[..split]);
-            let max = self.numlit_from(&inner[split + 1..]);
-            return TypeExpr {
-                span,
-                kind: TypeKind::Refined {
-                    base,
-                    refinement: Refinement::Range {
-                        min,
-                        max,
-                        inclusive_end: inclusive,
-                    },
-                },
-            };
-        }
-        let is_len_cmp = inner.len() >= 3
-            && matches!(&inner[1], NodeOrToken::Token(t) if t.kind() == SyntaxKind::Ident && t.text() == "len")
-            && matches!(
-                token_kind(inner[2]),
-                Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
-            );
-        if is_len_cmp {
-            let op = match token_kind(inner[2]) {
-                Some(SyntaxKind::LtEq) => CmpOp::Le,
-                _ => CmpOp::Ge,
-            };
-            let value = self.numlit_from(&inner[3..]).unwrap_or(NumLit::Int(0));
-            return TypeExpr {
-                span,
-                kind: TypeKind::Refined {
-                    base,
-                    refinement: Refinement::LenCmp { op, value },
-                },
-            };
-        }
         // ジェネリクス: 内側の TYPE ノードが引数
         let arg = inner
             .iter()
@@ -484,35 +431,6 @@ impl Lowerer {
                 kind: TypeKind::Name(base),
             },
         }
-    }
-
-    fn numlit_from(&mut self, elems: &[&El]) -> Option<NumLit> {
-        let mut neg = false;
-        for elem in elems {
-            match elem {
-                NodeOrToken::Token(tok) => match tok.kind() {
-                    SyntaxKind::Minus => neg = true,
-                    SyntaxKind::Int => {
-                        let v: i64 = parse_int_literal(tok.text()).unwrap_or_else(|_| {
-                            self.diag("CCP0104", token_span(tok), "integer literal out of range");
-                            0
-                        });
-                        return Some(NumLit::Int(if neg { -v } else { v }));
-                    }
-                    SyntaxKind::Float => {
-                        let text: String = tok.text().chars().filter(|c| *c != '_').collect();
-                        let v: f64 = text.parse().unwrap_or_else(|_| {
-                            self.diag("CCP0104", token_span(tok), "malformed float literal");
-                            0.0
-                        });
-                        return Some(NumLit::Float(if neg { -v } else { v }));
-                    }
-                    _ => {}
-                },
-                NodeOrToken::Node(_) => {}
-            }
-        }
-        None
     }
 
     fn block(&mut self, node: &SyntaxNode) -> Block {

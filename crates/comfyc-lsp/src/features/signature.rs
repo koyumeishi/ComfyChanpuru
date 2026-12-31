@@ -330,10 +330,7 @@ fn method_or_fn_signature_help(
                 ));
             }
             // 数値・seed の引数なし変換メソッド。
-            let numeric = matches!(
-                base_ty.unraw(),
-                Ty::Int | Ty::RefinedInt { .. } | Ty::Float | Ty::RefinedFloat { .. }
-            );
+            let numeric = matches!(base_ty.unraw(), Ty::Int | Ty::Float);
             let seed_ok = fname == "to_int" && matches!(base_ty.unraw(), Ty::Seed);
             if numeric || seed_ok {
                 let ret = match fname.as_str() {

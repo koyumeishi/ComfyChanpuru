@@ -223,7 +223,7 @@ impl<'a> Builder<'a> {
                 Value::Seed(SeedKind::Increment { from }) => Some(ConstValue::Int(*from)),
                 _ => None,
             };
-            let (declared_min, declared_max, max_exclusive) = param_declared_range(&p.ty);
+            let (declared_min, declared_max, max_exclusive) = ui_param_range(&p.ty, &p.attrs);
             // issue #40: 実行値で param 表の既定値を置き換える (Value::Param の
             // identity は保つため color / autogrow / seed の配管がそのまま動く)。
             if let Some(raw) = self.values.get(&p.name) {

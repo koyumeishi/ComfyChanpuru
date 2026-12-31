@@ -897,7 +897,7 @@ fn app_compile_emits_ui_step_hint_and_generate_uses_it() {
     // issue #38: `@ui(step = ...)` が recipe descriptor に出て generate が使う。
     let mut app = App::spawn();
     let src = r#"use comfy.nodes as n;
-pub graph g(@ui(slider, step = 8) count: int<1..=100> = 20) -> Image {
+pub graph g(@ui(slider, step = 8, range = 1..=100) count: int = 20) -> Image {
     let img = n.LoadImage(image = "cfl_test.png");
     n.SaveImage(images = img.image, filename_prefix = "c");
     img.image
@@ -3911,7 +3911,7 @@ fn generate_run_recompiles_chanpuru_with_values() {
     let source = r#"use comfy.nodes as n;
 
 pub graph toggle(
-    width: int<64..=2048> = 512,
+    @ui(slider, range = 64..=2048) width: int = 512,
     hires: bool = false,
     random_seed: seed = random,
     fixed_seed: seed = fixed(42),

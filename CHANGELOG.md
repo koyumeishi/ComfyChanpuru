@@ -11,6 +11,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Refined types abolished; ranges move to `@ui` (#60, reopened)**: the
+  `int<1..=100>` / `float<0.0..1.0>` / `str<len>=1>` refined type spellings are
+  removed (writing them is now a syntax error, CCP0101). Investigation showed
+  they were only ever used on `graph` parameters to configure the input
+  widget, with no practical use in `fn` / `let` / `const` annotations. A
+  parameter's accepted range is now declared next to `step` in the `@ui`
+  hint: `@ui(slider, step = 8, range = 1..=100)`. `@ui(slider)` requires a
+  `range = ...`; defaults outside it are CCP0307 and run values outside it
+  are rejected by parameter name. Widget schema ranges are unchanged.
+  (The originally proposed `#[widget(...)]` spelling was not adopted: the
+  single `@attr(...)` form stays, and the range/step configuration simply
+  gathers under `@ui`.)
 - **Named enum types (#49)**: `enum CharacterStyle { Pop, Realistic, Anime }`
   declares a named enum type; `CharacterStyle.Pop` is a string constant of
   that type (comparisons, `if` conditions, f-strings, string widgets).

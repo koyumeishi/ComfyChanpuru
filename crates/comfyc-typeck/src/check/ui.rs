@@ -30,34 +30,6 @@ impl<'a> Checker<'a> {
                 }
                 self.validate_type_expr(arg);
             }
-            TypeKind::Refined { base, refinement } => {
-                let ok = match refinement {
-                    Refinement::Range { .. } => matches!(base.as_str(), "int" | "float"),
-                    Refinement::LenCmp { .. } => base == "str",
-                };
-                if !ok {
-                    self.diag(
-                        "CCP0318",
-                        te.span,
-                        format!("invalid refinement base `{base}`"),
-                    );
-                }
-                // int の境界に浮動小数リテラルは暗黙に切り捨てない。
-                if base == "int" {
-                    if let Refinement::Range { min, max, .. } = refinement {
-                        let float_bound = [min, max]
-                            .iter()
-                            .any(|b| matches!(b, Some(NumLit::Float(_))));
-                        if float_bound {
-                            self.diag(
-                                "CCP0318",
-                                te.span,
-                                "integer literal bounds are required for `int<...>`".to_owned(),
-                            );
-                        }
-                    }
-                }
-            }
             TypeKind::Tuple(items) => {
                 for it in items {
                     self.validate_type_expr(it);
@@ -102,7 +74,7 @@ impl<'a> Checker<'a> {
             return;
         }
         // 1 番目の引数は位置付きの種別名でなければならない。
-        let (kind, media, step, named) = self.ui_kind_and_media(p, attr);
+        let (kind, media, step, range, named) = self.ui_kind_and_media(p, attr);
         let Some(kind) = kind else { return };
         // `@ui(custom, plugin = "<id>", ...)` (10-custom-widgets.md §6):
         // 宣言型への制限は無く (graph パラメータに宣言できる型なら可)、
@@ -148,7 +120,7 @@ impl<'a> Checker<'a> {
         let inner = &inner_buf;
         let expected = match kind.as_str() {
             "checkbox" | "toggle" => "bool",
-            "slider" => "ranged int or float",
+            "slider" => "int or float with `range = min..=max`",
             "number" => "int or float",
             "text" | "textarea" | "commentable_textarea" => "str",
             "color" => "color",
@@ -168,24 +140,9 @@ impl<'a> Checker<'a> {
         };
         let ok = match kind.as_str() {
             "checkbox" | "toggle" => matches!(inner, Ty::Bool),
-            "slider" => matches!(
-                inner,
-                Ty::RefinedInt {
-                    min: Some(_),
-                    max: Some(_),
-                    ..
-                } | Ty::RefinedFloat {
-                    min: Some(_),
-                    max: Some(_),
-                    ..
-                }
-            ),
-            "number" => matches!(
-                inner,
-                Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
-            ),
+            "slider" | "number" => matches!(inner, Ty::Int | Ty::Float),
             "text" | "textarea" | "commentable_textarea" => {
-                matches!(inner, Ty::Str | Ty::RefinedStr { .. })
+                matches!(inner, Ty::Str)
             }
             "color" => matches!(inner, Ty::Color),
             "color_chart" => {
@@ -195,12 +152,12 @@ impl<'a> Checker<'a> {
             "tags" => matches!(
                 inner,
                 Ty::List(e)
-                    if matches!(e.unraw(), Ty::Str | Ty::RefinedStr { .. } | Ty::DynamicEnum)
+                    if matches!(e.unraw(), Ty::Str | Ty::DynamicEnum)
             ),
-            "file" => matches!(inner, Ty::DynamicEnum | Ty::Str | Ty::RefinedStr { .. }),
+            "file" => matches!(inner, Ty::DynamicEnum | Ty::Str),
             "file_list" => matches!(
                 inner,
-                Ty::List(e) if matches!(e.unraw(), Ty::DynamicEnum | Ty::Str | Ty::RefinedStr { .. })
+                Ty::List(e) if matches!(e.unraw(), Ty::DynamicEnum | Ty::Str)
             ),
             _ => false,
         };
@@ -214,16 +171,32 @@ impl<'a> Checker<'a> {
             return;
         }
         // `step` は int / float のときだけ意味を持つ (issue #38)。
-        if step.is_some()
-            && !matches!(
-                inner,
-                Ty::Int | Ty::Float | Ty::RefinedInt { .. } | Ty::RefinedFloat { .. }
-            )
-        {
+        if step.is_some() && !matches!(inner, Ty::Int | Ty::Float) {
             self.diag(
                 "CCP0317",
                 attr.name_span,
                 format!("`step` is only allowed on int/float parameters, not `@ui({kind})`"),
+            );
+            return;
+        }
+        // `range` は int / float のときにだけ意味を持つ (issue #60)。
+        if range.is_some() && !matches!(inner, Ty::Int | Ty::Float) {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                format!("`range` is only allowed on int/float parameters, not `@ui({kind})`"),
+            );
+            return;
+        }
+        // `@ui(slider)` は両端付きの range を要求する (旧絞り込み型の代替)。
+        if kind == "slider" && range.is_none() && ok {
+            self.diag(
+                "CCP0317",
+                attr.name_span,
+                format!(
+                    "`@ui(slider)` on parameter `{}` requires `range = min..=max` (e.g. `@ui(slider, range = 1..=100)`)",
+                    p.name
+                ),
             );
             return;
         }
@@ -248,6 +221,7 @@ impl<'a> Checker<'a> {
         Option<String>,
         Option<String>,
         Option<f64>,
+        Option<(f64, f64, bool)>,
         Vec<(String, Expr)>,
     ) {
         let mut kind: Option<String> = None;
@@ -278,6 +252,7 @@ impl<'a> Checker<'a> {
         let is_custom = kind.as_deref() == Some("custom");
         let mut media: Option<String> = None;
         let mut step: Option<f64> = None;
+        let mut range: Option<(f64, f64, bool)> = None;
         let mut named: Vec<(String, Expr)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for a in &attr.args {
@@ -320,10 +295,19 @@ impl<'a> Checker<'a> {
                             .to_owned(),
                     ),
                 },
+                "range" => match Self::parse_ui_range_value(&a.value) {
+                    Some(r) => range = Some(r),
+                    None => self.diag(
+                        "CCP0317",
+                        a.value.span,
+                        "`range` must be a numeric range literal (e.g. `range = 1..=100`)"
+                            .to_owned(),
+                    ),
+                },
                 other => self.diag(
                     "CCP0317",
                     a.value.span,
-                    format!("`@ui` has no argument `{other}` (only `media` / `step`)"),
+                    format!("`@ui` has no argument `{other}` (only `media` / `step` / `range`)"),
                 ),
             }
         }
@@ -334,7 +318,31 @@ impl<'a> Checker<'a> {
                 "`@ui` requires a kind (e.g. `@ui(slider)`)".to_owned(),
             );
         }
-        (kind, media, step, named)
+        (kind, media, step, range, named)
+    }
+
+    /// `@ui(range = <数値リテラル>..<数値リテラル>)` の境界を取り出す。
+    /// 書けない形 (変数・式・片側のみ相当) は None。戻り値は (min, max, inclusive_end)。
+    pub(super) fn parse_ui_range_value(expr: &Expr) -> Option<(f64, f64, bool)> {
+        fn bound(e: &Expr) -> Option<f64> {
+            match &e.kind {
+                ExprKind::Int(n) => Some(*n as f64),
+                ExprKind::Float(f) if f.is_finite() => Some(*f),
+                ExprKind::Unary {
+                    op: UnOp::Neg,
+                    expr: inner,
+                } => bound(inner).map(|v| -v),
+                _ => None,
+            }
+        }
+        match &expr.kind {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => Some((bound(start)?, bound(end)?, *inclusive)),
+            _ => None,
+        }
     }
 
     /// `@ui(custom)` の option として書ける定数リテラルか
@@ -367,6 +375,30 @@ impl<'a> Checker<'a> {
         // ファイル系ヒントの拡張子。
         let ui = p.attrs.iter().find(|a| a.name == "ui");
         let Some(ui) = ui else { return };
+        // `@ui(range = ...)` に対する既定値の値域検査 (issue #60)。
+        if let Some(arg) = ui.args.iter().find(|a| a.name.as_deref() == Some("range")) {
+            if let Some((min, max, inclusive)) = Self::parse_ui_range_value(&arg.value) {
+                let v = match konst {
+                    ConstValue::Int(n) => Some(*n as f64),
+                    ConstValue::Float(f) => Some(*f),
+                    _ => None,
+                };
+                if let Some(v) = v {
+                    let out = v < min || if inclusive { v > max } else { v >= max };
+                    if out {
+                        self.diag(
+                            "CCP0307",
+                            span,
+                            format!(
+                                "default of parameter `{}` is out of `@ui` range {}..={}",
+                                p.name, min, max
+                            ),
+                        );
+                        return;
+                    }
+                }
+            }
+        }
         let mut media = "file";
         let mut kind = "";
         for a in &ui.args {

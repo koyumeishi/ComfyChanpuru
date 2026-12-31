@@ -432,7 +432,7 @@ pub graph g() {
 
 #[test]
 fn hover_shows_param_type() {
-    let src = r"pub graph g(width: int<64..=2048> = 512) {
+    let src = r"pub graph g(@ui(slider, range = 64..=2048) width: int = 512) {
     width
 }
 ";
@@ -441,15 +441,16 @@ fn hover_shows_param_type() {
     let HoverContents::Markup(m) = hover.contents else {
         panic!("expected markup hover");
     };
-    assert!(m.value.contains("int<64..=2048>"), "{}", m.value);
+    assert!(m.value.contains("`width: int`"), "{}", m.value);
+    assert!(m.value.contains("range = 64..=2048"), "{}", m.value);
     assert!(m.value.contains("Generate widget"), "{}", m.value);
 }
 
 #[test]
 fn hover_shows_primitive_type_doc() {
-    let src = "pub graph g(width: int<64..=2048> = 512, tint: color = \"#ff0000\", seed: seed = random) {\n    width\n}\n";
+    let src = "pub graph g(width: int = 512, tint: color = \"#ff0000\", seed: seed = random) {\n    width\n}\n";
     for (word, expect) in [
-        ("int<", "Integer primitive"),
+        ("int =", "Integer primitive"),
         ("color =", "Color primitive"),
         ("seed =", "Seed-only primitive"),
     ] {
@@ -487,13 +488,13 @@ fn hover_text(src: &str, offset: usize, schema: Option<&SchemaSet>) -> String {
 fn hover_shows_variable_usage_type_and_definition() {
     let schema = test_schema();
     // パラメータ使用箇所: 宣言型と既定値が見える
-    let src = r"pub graph g(width: int<64..=2048> = 512) {
+    let src = r"pub graph g(@ui(slider, range = 64..=2048) width: int = 512) {
     let w = width;
 }
 ";
     let off = src.find("= width").unwrap() + 3;
     let text = hover_text(src, off, Some(&schema));
-    assert!(text.contains("int<64..=2048>"), "{text}");
+    assert!(text.contains("`width: int`"), "{text}");
     assert!(text.contains("parameter of `g`"), "{text}");
     assert!(text.contains("512"), "{text}");
 

@@ -14,29 +14,6 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// RefinedFloat の否定 (符号反転で境界が入れ替わる。排他下限は型に保持できず包括側へ丸める)。
-pub(super) fn negated_refined_float(ty: &Ty) -> Ty {
-    match ty {
-        Ty::RefinedFloat { min, max, .. } => Ty::RefinedFloat {
-            min: max.map(|v| -v),
-            max: min.map(|v| -v),
-            max_exclusive: false,
-        },
-        other => other.clone(),
-    }
-}
-
-/// RefinedInt の否定 (符号反転で境界が入れ替わる)。
-pub(super) fn negated_refined_int(ty: &Ty) -> Ty {
-    match ty {
-        Ty::RefinedInt { min, max } => Ty::RefinedInt {
-            min: max.map(|v| v.wrapping_neg()),
-            max: min.map(|v| v.wrapping_neg()),
-        },
-        other => other.clone(),
-    }
-}
-
 /// 整数リテラル (単項 `-` 含む) ならその値。属性引数の検証用。
 /// widget に既定値があるか (サブ入力の欠落を許容するかどうかの判定用)。
 pub(super) fn dyn_kind_has_default(kind: &InputKind) -> bool {
@@ -248,72 +225,6 @@ pub(super) fn out_of_range_f64(v: f64, min: Option<f64>, max: Option<f64>) -> bo
     min.is_some_and(|m| v < m) || max.is_some_and(|m| v > m)
 }
 
-pub(super) fn i64_subset(
-    amin: Option<i64>,
-    amax: Option<i64>,
-    smin: Option<i64>,
-    smax: Option<i64>,
-) -> bool {
-    let lo_ok = match (amin, smin) {
-        (_, None) => true,
-        (Some(a), Some(s)) => a >= s,
-        (None, Some(_)) => false,
-    };
-    let hi_ok = match (amax, smax) {
-        (_, None) => true,
-        (Some(a), Some(s)) => a <= s,
-        (None, Some(_)) => false,
-    };
-    lo_ok && hi_ok
-}
-
-/// 絞り込み float の包含判定 (排他上限を考慮する)。
-pub(super) fn refined_float_subset(
-    amin: Option<f64>,
-    amax: Option<f64>,
-    amax_exclusive: bool,
-    smin: Option<f64>,
-    smax: Option<f64>,
-    smax_exclusive: bool,
-) -> bool {
-    let lo_ok = match (amin, smin) {
-        (_, None) => true,
-        (Some(a), Some(s)) => a >= s,
-        (None, Some(_)) => false,
-    };
-    let hi_ok = match (amax, smax) {
-        (_, None) => true,
-        (Some(a), Some(s)) => {
-            if smax_exclusive {
-                a < s || (a == s && amax_exclusive)
-            } else {
-                a <= s
-            }
-        }
-        (None, Some(_)) => false,
-    };
-    lo_ok && hi_ok
-}
-
-pub(super) fn f64_subset(
-    amin: Option<f64>,
-    amax: Option<f64>,
-    smin: Option<f64>,
-    smax: Option<f64>,
-) -> bool {
-    let lo_ok = match (amin, smin) {
-        (_, None) => true,
-        (Some(a), Some(s)) => a >= s,
-        (None, Some(_)) => false,
-    };
-    let hi_ok = match (amax, smax) {
-        (_, None) => true,
-        (Some(a), Some(s)) => a <= s,
-        (None, Some(_)) => false,
-    };
-    lo_ok && hi_ok
-}
-
 pub(super) fn same_options(a: &[SchemaConst], b: &[SchemaConst]) -> bool {
     a.len() == b.len()
         && a.iter().all(|x| {
@@ -323,11 +234,11 @@ pub(super) fn same_options(a: &[SchemaConst], b: &[SchemaConst]) -> bool {
 }
 
 pub(super) fn is_int_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::RefinedInt { .. })
+    matches!(ty, Ty::Int)
 }
 
 pub(super) fn is_float_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Float | Ty::RefinedFloat { .. })
+    matches!(ty, Ty::Float)
 }
 
 pub(super) fn is_num_ty(ty: &Ty) -> bool {
@@ -335,10 +246,7 @@ pub(super) fn is_num_ty(ty: &Ty) -> bool {
 }
 
 pub(super) fn is_str_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Str | Ty::RefinedStr { .. } | Ty::Enum { .. } | Ty::RemoteStr
-    )
+    matches!(ty, Ty::Str | Ty::Enum { .. } | Ty::RemoteStr)
 }
 
 pub(super) fn binop_str(op: BinOp) -> &'static str {

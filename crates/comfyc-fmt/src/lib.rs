@@ -917,35 +917,6 @@ fn format_type(te: &TypeExpr) -> String {
     match &te.kind {
         TypeKind::Name(n) => n.clone(),
         TypeKind::Generic { base, arg } => format!("{base}<{}>", format_type(arg)),
-        TypeKind::Refined { base, refinement } => {
-            let inner = match refinement {
-                Refinement::Range {
-                    min,
-                    max,
-                    inclusive_end,
-                } => {
-                    let op = if *inclusive_end { "..=" } else { ".." };
-                    format!(
-                        "{}{}{}",
-                        min.as_ref().map(format_numlit).unwrap_or_default(),
-                        op,
-                        max.as_ref().map(format_numlit).unwrap_or_default()
-                    )
-                }
-                Refinement::LenCmp { op, value } => {
-                    let sym = match op {
-                        CmpOp::Lt => "<",
-                        CmpOp::Le => "<=",
-                        CmpOp::Gt => ">",
-                        CmpOp::Ge => ">=",
-                        CmpOp::Eq => "==",
-                        CmpOp::Ne => "!=",
-                    };
-                    format!("len{sym}{}", format_numlit(value))
-                }
-            };
-            format!("{base}<{inner}>")
-        }
         TypeKind::Tuple(items) => {
             let parts: Vec<String> = items.iter().map(format_type).collect();
             // 1 要素タプルは末尾カンマが無いと括弧型に化けるため、カンマを保つ。
@@ -962,13 +933,6 @@ fn format_type(te: &TypeExpr) -> String {
                 .collect();
             format!("{{{}}}", parts.join(", "))
         }
-    }
-}
-
-fn format_numlit(n: &NumLit) -> String {
-    match n {
-        NumLit::Int(v) => v.to_string(),
-        NumLit::Float(v) => fmt_float_literal(*v),
     }
 }
 

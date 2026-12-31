@@ -104,9 +104,6 @@ Type       := "(" [ Type { "," Type } [ "," ] ] ")"        (* tuple type. (T) is
 FieldType  := Ident ":" Type
 TypeName   := Ident                                     (* single identifier. No dot-separated forms *)
 TypeArg    := Type                                      (* generic type argument (list / Unchecked) *)
-            | [ NumLit ] ( ".." | "..=" ) [ NumLit ]    (* range refinement (int / float) *)
-            | "len" ( ">=" | "<=" ) NumLit              (* length refinement (str) *)
-NumLit     := [ "-" ] ( IntLit | FloatLit )
 ```
 
 Expressions:

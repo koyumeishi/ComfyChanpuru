@@ -46,8 +46,7 @@ ComfyChanpuru は、ComfyUI のノードグラフ (型付きデータフロー D
 | 論理型の別名 | `Raw[T]` (旧名) と `Unchecked[T]` | `Unchecked[T]` のみ |
 | `DynamicEnum` | `DynamicEnum<str>` 等の型引数付き綴りを受理 (無視) | 裸の `DynamicEnum` のみ |
 | 型名 | ドット区切り (`widget.checkbox`) を受理 | 単一識別子のみ |
-| 絞り込み型 | `int<1..100>` の上限が型検査で 100 のまま | 排他上限を尊重する (上限 99) (language §3.3) |
-| 平たい数値→絞り込み型 | 無条件に代入可 | 定数でない値の暗黙代入は不可 (language §3.4) |
+| 絞り込み型 | `int<1..=100>` 等 (上限の意味も v2 で変更) | **廃止** (issue #60)。範囲は graph パラメータの `@ui(range = ...)` で宣言する (language §3.3) |
 | 未知の型コンストラクタ | 無言で `Unknown` 型になる | CCP0318 で診断する |
 | 裸のノード呼び出し | `KSampler(...)` を受理 | `alias.KSampler(...)` の修飾を必須とする |
 

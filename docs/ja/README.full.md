@@ -169,7 +169,7 @@ cargo run -p comfyc-web -- --schema docs/fixtures/object_info.json
   最新の `.chanpuru` ソースをサーバの一時ハンドオフ（1回だけ取得可）に預け、`Generate` ページを別タブで開きます。
   handoff は `{source, graph, server, projectDir}` で recipe JSON は渡しません
 - **パラメータの slider と範囲** — 数値パラメータには、使用先 widget の範囲と
-  宣言した絞り込み型（`int<64..=2048>` 等）を交差させた `min`/`max`/`step`
+  宣言した `@ui(range = ...)`（`@ui(slider, range = 64..=2048)` 等）を交差させた `min`/`max`/`step`
   （descriptor の `type` に記録）で slider＋数値入力が生成され、範囲外の入力は
   送信前に検証されます。seed mode は毎回ランダム / 固定 / 毎回 increment から選べ、🎲 ボタンは値を振って固定に切り替えます。数値にはツールチップが表示されます。
   color 型のパラメータにはカラーピッカー＋HSV スライダも出ます。
@@ -312,7 +312,7 @@ recipes/
    |---|---|---|
    | `str` | `str` | テキスト入力（使用先 widget が multiline の場合は複数行）。ファイル選択＋アップロード＋プレビューにしたい場合は `@ui(file, media = "image")` を付けます |
    | `DynamicEnum`（COMBO widget へ渡す場合） | `enum` | プルダウン。選択肢は descriptor のコンパイル時点の options から作ります（画像ファイル名の受け渡しはこちら。具体例: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)） |
-   | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が recipe にある場合は slider 併設 |
+   | `int` / `float` | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の `@ui(range = ...)` の交差）が recipe にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
    | `seed` | `seed` | 数値入力＋モード選択（`random` / `fixed` / `increment`）。初期モードはソース宣言に従います |
    | 列挙型（名前付き enum: `enum Style { Pop, Anime }`） | `enum` | プルダウン。選択肢は宣言したバリアント（値は `Style.Pop` 等） |
@@ -354,8 +354,9 @@ recipes/
   引数はすべてキーワード引数（位置引数は組込み関数だけ。誤接続の早期検出のため）
 - 文は `;` で終わる（`let` 文・式文・`use`）。末尾式だけが `;` を取らない
 - 型はソケットの公称型（`IMAGE`, `MODEL`, ...）、プリミティブ
-  （`int` / `float` / `str` / `bool` / `seed` / `color`）、絞り込み型
-  （`int<64..=2048>`）、`DynamicEnum`、`list<T>`、レコード型（注釈専用）
+  （`int` / `float` / `str` / `bool` / `seed` / `color`）、`DynamicEnum`、
+  ユーザー宣言 enum 型、`list<T>`、レコード型（注釈専用）。
+  数値パラメータの範囲は `@ui(range = ...)` で宣言する（issue #60）
 - `for` / `if` はすべてコンパイル時展開される（上限 256 件、範囲式 `0..3` も使用可）
 - 四則演算はコンパイル時定数同士で折り込まれる（`512 * 2` 等）。
   入力値依存の計算は基本 math ライブラリ（`use math` の

@@ -17,7 +17,7 @@ use std::fmt;
 
 use comfyc_graph::ConstValue;
 use comfyc_schema::ConstValue as SchemaConst;
-use comfyc_syntax::ast::{NumLit, Refinement, TypeExpr, TypeKind};
+use comfyc_syntax::ast::{TypeExpr, TypeKind};
 use serde::{Deserialize, Serialize};
 
 /// 型検査層の型。
@@ -37,19 +37,6 @@ pub enum Ty {
     Bool,
     /// seed 専用型 (`random` / `fixed(n)` / `increment(from)`)。
     Seed,
-    RefinedInt {
-        min: Option<i64>,
-        max: Option<i64>,
-    },
-    RefinedFloat {
-        min: Option<f64>,
-        max: Option<f64>,
-        max_exclusive: bool,
-    },
-    RefinedStr {
-        min_len: Option<usize>,
-        max_len: Option<usize>,
-    },
     /// COMBO の候補集合。
     Enum {
         options: Vec<SchemaConst>,
@@ -102,26 +89,6 @@ impl fmt::Display for Ty {
             Ty::Str => write!(f, "str"),
             Ty::Bool => write!(f, "bool"),
             Ty::Seed => write!(f, "seed"),
-            Ty::RefinedInt { min, max } => {
-                write!(f, "int<{}..={}>", fmt_i64(min), fmt_i64(max))
-            }
-            Ty::RefinedFloat {
-                min,
-                max,
-                max_exclusive,
-            } => {
-                if *max_exclusive {
-                    write!(f, "float<{}..{}>", fmt_f64(min), fmt_f64(max))
-                } else {
-                    write!(f, "float<{}..={}>", fmt_f64(min), fmt_f64(max))
-                }
-            }
-            Ty::RefinedStr { min_len, max_len } => match (min_len, max_len) {
-                (Some(a), Some(b)) => write!(f, "str<len={a}..={b}>"),
-                (Some(a), None) => write!(f, "str<len>={a}>"),
-                (None, Some(b)) => write!(f, "str<len<={b}>"),
-                (None, None) => write!(f, "str"),
-            },
             Ty::Enum { options } => {
                 let shown: Vec<String> = options
                     .iter()
@@ -154,14 +121,6 @@ impl fmt::Display for Ty {
     }
 }
 
-fn fmt_i64(v: &Option<i64>) -> String {
-    v.map(|x| x.to_string()).unwrap_or_default()
-}
-
-fn fmt_f64(v: &Option<f64>) -> String {
-    v.map(|x| format!("{x}")).unwrap_or_default()
-}
-
 /// [`TypeExpr`] を型検査層の型に変換する。
 ///
 /// 名前規則は仕様 (docs/en/reference/language.md §2) の正規化表に従う:
@@ -179,7 +138,6 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
                 _ => Ty::Unknown,
             }
         }
-        TypeKind::Refined { base, refinement } => refined_ty(base, refinement),
         TypeKind::Tuple(items) => Ty::Tuple(items.iter().map(ty_from_type_expr).collect()),
         TypeKind::Record(fields) => Ty::Record(
             fields
@@ -227,7 +185,6 @@ pub fn ty_from_type_expr_with_enums(
                 .map(|(n, _, t)| (n.clone(), ty_from_type_expr_with_enums(t, enums)))
                 .collect(),
         ),
-        _ => ty_from_type_expr(te),
     }
 }
 
@@ -244,70 +201,6 @@ fn name_ty(name: &str) -> Ty {
         "DynamicEnum" => Ty::DynamicEnum,
         "any" => Ty::Any,
         _ => Ty::Socket(name.to_uppercase()),
-    }
-}
-
-fn refined_ty(base: &str, refinement: &Refinement) -> Ty {
-    match (base, refinement) {
-        (
-            "int",
-            Refinement::Range {
-                min,
-                max,
-                inclusive_end,
-            },
-        ) => Ty::RefinedInt {
-            min: min.as_ref().and_then(numlit_i64),
-            // 排他上限 `..<max>` は max-1 を包括的上限にする (仕様 §3.3)。
-            max: max
-                .as_ref()
-                .and_then(numlit_i64)
-                .map(|v| if *inclusive_end { v } else { v - 1 }),
-        },
-        (
-            "float",
-            Refinement::Range {
-                min,
-                max,
-                inclusive_end,
-            },
-        ) => Ty::RefinedFloat {
-            min: min.as_ref().and_then(numlit_f64),
-            max: max.as_ref().and_then(numlit_f64),
-            max_exclusive: !inclusive_end,
-        },
-        ("str", Refinement::LenCmp { op, value }) => {
-            let n = numlit_i64(value).map(|v| v.max(0) as usize);
-            match op {
-                comfyc_syntax::ast::CmpOp::Ge | comfyc_syntax::ast::CmpOp::Gt => Ty::RefinedStr {
-                    min_len: n,
-                    max_len: None,
-                },
-                comfyc_syntax::ast::CmpOp::Le | comfyc_syntax::ast::CmpOp::Lt => Ty::RefinedStr {
-                    min_len: None,
-                    max_len: n,
-                },
-                _ => Ty::Str,
-            }
-        }
-        ("int", _) => Ty::Int,
-        ("float", _) => Ty::Float,
-        ("str", _) => Ty::Str,
-        _ => Ty::Unknown,
-    }
-}
-
-pub fn numlit_i64(n: &NumLit) -> Option<i64> {
-    match n {
-        NumLit::Int(v) => Some(*v),
-        NumLit::Float(v) => Some(*v as i64),
-    }
-}
-
-pub fn numlit_f64(n: &NumLit) -> Option<f64> {
-    match n {
-        NumLit::Int(v) => Some(*v as f64),
-        NumLit::Float(v) => Some(*v),
     }
 }
 

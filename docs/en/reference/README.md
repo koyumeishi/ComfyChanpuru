@@ -46,8 +46,7 @@ There is no backward compatibility. The main changes from v1:
 | Logical type alias | `Raw[T]` (old name) and `Unchecked[T]` | Only `Unchecked[T]` |
 | `DynamicEnum` | Spellings with type arguments such as `DynamicEnum<str>` accepted (ignored) | Bare `DynamicEnum` only |
 | Type names | Dot-separated (`widget.checkbox`) accepted | Single identifier only |
-| Refined types | Upper bound of `int<1..100>` remained 100 in type checking | Exclusive upper bound is respected (upper bound 99) (language §3.3) |
-| Plain numeric -> refined type | Assignable unconditionally | Implicit assignment of non-constant values is not allowed (language §3.4) |
+| Refined types | `int<1..=100>` etc. (upper bound semantics changed in v2) | **Abolished** (issue #60): ranges are declared with `@ui(range = ...)` on graph parameters (language §3.3) |
 | Unknown type constructors | Silently became the `Unknown` type | Diagnosed with CCP0318 |
 | Bare node calls | `KSampler(...)` accepted | Qualification as `alias.KSampler(...)` is required |
 

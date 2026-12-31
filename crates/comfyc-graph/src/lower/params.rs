@@ -181,48 +181,72 @@ pub(super) fn param_ty_string(ty: &TypeExpr) -> String {
         // Unchecked<T> は内側の型名で代表する。
         TypeKind::Generic { base, arg } if base == "Unchecked" => param_ty_string(arg),
         TypeKind::Generic { base, .. } => base.clone(),
-        TypeKind::Refined { base, .. } => base.clone(),
         TypeKind::Tuple(_) => "tuple".to_owned(),
         TypeKind::Record(_) => "record".to_owned(),
     }
 }
 
-/// 宣言型の絞り込み範囲 (`int<64..=2048>` / `float<0.0..1.0>`) を
-/// (min, max, max_exclusive) として取り出す。`int` の排他的上限は
-/// max-1 へ丸めて包括的にし、排他は float のときだけ残す。
-/// 範囲以外の絞り込み (`str<len>=1>`) や範囲なしは (None, None, false)。
-pub(super) fn param_declared_range(
+/// `@ui(range = 1..=100)` (issue #60) から値域 (min, max, max_exclusive) を取り出す。
+/// `int` の排他的上限は max-1 へ丸めて包括的にし、排他は float のときだけ残す。
+/// range 引数が無い場合は (None, None, false)。不正な形は型検査で CCP0317 済み。
+pub(super) fn ui_param_range(
     ty: &TypeExpr,
+    attrs: &[Attr],
 ) -> (Option<ConstValue>, Option<ConstValue>, bool) {
-    // `Unchecked<T>` は内側の範囲をそのまま使う。
-    if let TypeKind::Generic { base, arg } = &ty.kind {
-        if base == "Unchecked" {
-            return param_declared_range(arg);
-        }
-    }
-    let TypeKind::Refined {
-        base,
-        refinement:
-            Refinement::Range {
-                min,
-                max,
-                inclusive_end,
-            },
-    } = &ty.kind
+    let Some(attr) = attrs.iter().find(|a| a.name == "ui") else {
+        return (None, None, false);
+    };
+    let Some(arg) = attr
+        .args
+        .iter()
+        .find(|a| a.name.as_deref() == Some("range"))
     else {
         return (None, None, false);
     };
-    let to_const = |n: &Option<NumLit>| match n {
-        Some(NumLit::Int(v)) => Some(ConstValue::Int(*v)),
-        Some(NumLit::Float(v)) => Some(ConstValue::Float(*v)),
-        None => None,
+    let ExprKind::Range {
+        start,
+        end,
+        inclusive,
+    } = &arg.value.kind
+    else {
+        return (None, None, false);
     };
-    let is_int = base == "int";
-    let mut max = to_const(max);
+    fn bound(e: &Expr) -> Option<ConstValue> {
+        match &e.kind {
+            ExprKind::Int(v) => Some(ConstValue::Int(*v)),
+            ExprKind::Float(v) if v.is_finite() => Some(ConstValue::Float(*v)),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr: inner,
+            } => match bound(inner) {
+                Some(ConstValue::Int(v)) => v.checked_neg().map(ConstValue::Int),
+                Some(ConstValue::Float(v)) => Some(ConstValue::Float(-v)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    // `Unchecked<T>` は内側の型を見る。
+    fn base_is_int(ty: &TypeExpr) -> bool {
+        match &ty.kind {
+            TypeKind::Name(n) => n == "int",
+            TypeKind::Generic { base, arg } if base == "Unchecked" => base_is_int(arg),
+            _ => false,
+        }
+    }
+    let is_int = base_is_int(ty);
+    let normalize = |v: Option<ConstValue>| match (is_int, v) {
+        (true, Some(ConstValue::Float(f))) if f.fract() == 0.0 && f.abs() < 9.0e18 => {
+            Some(ConstValue::Int(f as i64))
+        }
+        (_, v) => v,
+    };
+    let min = normalize(bound(start));
+    let mut max = normalize(bound(end));
     let mut max_exclusive = false;
-    if !inclusive_end {
+    if !inclusive {
         if is_int {
-            // int<64..2048> → 2047 を包括的上限にする
+            // 1..100 → 99 を包括的上限にする
             max = match &max {
                 Some(ConstValue::Int(n)) => Some(ConstValue::Int(n - 1)),
                 Some(ConstValue::Float(f)) => Some(ConstValue::Float(f.ceil() - 1.0)),
@@ -232,7 +256,7 @@ pub(super) fn param_declared_range(
             max_exclusive = true;
         }
     }
-    (to_const(min), max, max_exclusive)
+    (min, max, max_exclusive)
 }
 
 /// 型式1件を要素型の基本名にする (`float` / `list` / `tuple` …)。
@@ -240,7 +264,6 @@ fn element_ty_name(ty: &TypeExpr) -> Option<String> {
     match &ty.kind {
         TypeKind::Name(n) => Some(n.to_ascii_lowercase()),
         TypeKind::Generic { base, .. } => Some(base.to_ascii_lowercase()),
-        TypeKind::Refined { base, .. } => Some(base.to_ascii_lowercase()),
         TypeKind::Tuple(_) => Some("tuple".to_owned()),
         TypeKind::Record(_) => Some("record".to_owned()),
     }

@@ -2,7 +2,8 @@ use comfy.nodes as n;
 
 // recipe パラメータの型カタログ例です。
 // pub graph の引数はそのまま generate の入力フォームになります:
-//   str (multiline) / 絞り込み型 int・float / DynamicEnum (列挙 widget 用) / seed
+//   str (multiline) / int・float (範囲は @ui(range = ...) で指定) /
+//   DynamicEnum (列挙 widget 用) / seed
 //
 // generate ページは .chanpuru の descriptor からフォームを作り、
 // スライダー・数値欄・プルダウンとして表示します (実行時に再 compile)。
@@ -11,11 +12,11 @@ use comfy.nodes as n;
 pub graph recipe_params(
     prompt: str = "a cat sitting on a roof",
     negative: str = "blurry, low quality",
-    width: int<64..=2048> = 1024,
-    height: int<64..=2048> = 768,
-    steps: int<1..=50> = 28,
-    cfg: float<0.0..=20.0> = 7.0,
-    denoise: float<0.0..=1.0> = 0.85,
+    @ui(slider, range = 64..=2048) width: int = 1024,
+    @ui(slider, range = 64..=2048) height: int = 768,
+    @ui(slider, range = 1..=50) steps: int = 28,
+    @ui(slider, range = 0.0..=20.0) cfg: float = 7.0,
+    @ui(slider, range = 0.0..=1.0) denoise: float = 0.85,
     sampler: DynamicEnum = "euler",
     seed: seed = random,
 ) -> Image {

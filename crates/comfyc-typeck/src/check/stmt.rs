@@ -94,8 +94,8 @@ impl<'a> Checker<'a> {
             return a;
         }
         let num_float = |t: &Ty| match t {
-            Ty::Int | Ty::RefinedInt { .. } => Some(false),
-            Ty::Float | Ty::RefinedFloat { .. } => Some(true),
+            Ty::Int => Some(false),
+            Ty::Float => Some(true),
             _ => None,
         };
         if let (Some(af), Some(bf)) = (num_float(&a), num_float(&b)) {

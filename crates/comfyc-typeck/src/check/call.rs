@@ -110,14 +110,7 @@ impl<'a> Checker<'a> {
                     let is_color = matches!(bt.ty.unraw(), Ty::Color);
                     if !is_color {
                         let recv = bt.ty.unraw().clone();
-                        let convertible = matches!(
-                            recv,
-                            Ty::Int
-                                | Ty::RefinedInt { .. }
-                                | Ty::Float
-                                | Ty::RefinedFloat { .. }
-                                | Ty::Seed
-                        );
+                        let convertible = matches!(recv, Ty::Int | Ty::Float | Ty::Seed);
                         if convertible {
                             return self.check_conversion_call(class, args, &bt, base.span, env);
                         }
@@ -369,8 +362,8 @@ impl<'a> Checker<'a> {
             );
         }
         let recv = bt.ty.unraw().clone();
-        let is_int_recv = matches!(recv, Ty::Int | Ty::RefinedInt { .. });
-        let is_float_recv = matches!(recv, Ty::Float | Ty::RefinedFloat { .. });
+        let is_int_recv = matches!(recv, Ty::Int);
+        let is_float_recv = matches!(recv, Ty::Float);
         let is_seed_recv = matches!(recv, Ty::Seed);
         match class {
             "to_int" => {

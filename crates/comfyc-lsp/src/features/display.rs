@@ -119,8 +119,8 @@ pub(crate) fn numeric_conversion_doc(name: &str) -> String {
 /// ノードの引数 hint と同じ Markdown 形式で、Generate の input widget 対応を説明する。
 pub(crate) fn primitive_type_doc(name: &str) -> Option<String> {
     let body = match name {
-        "int" => "Integer primitive for numeric widget inputs (`steps`, `width`, …).\n\n- Range refinement: `int<64..=2048>`\n- Generate widget: number input (or slider with `@ui(slider)` / node range)\n- Default: integer literal",
-        "float" => "Floating-point primitive for numeric widget inputs (`cfg`, `denoise`, …).\n\n- Range refinement: `float<0.0..=1.0>`\n- Generate widget: number input (or slider with `@ui(slider)` / node range)\n- Default: float literal",
+        "int" => "Integer primitive for numeric widget inputs (`steps`, `width`, …).\n\n- Range: `@ui(slider, range = 64..=2048)` (issue #60)\n- Generate widget: number input (or slider with `@ui(slider, range = ...)` / node range)\n- Default: integer literal",
+        "float" => "Floating-point primitive for numeric widget inputs (`cfg`, `denoise`, …).\n\n- Range: `@ui(slider, range = 0.0..=1.0)` (issue #60)\n- Generate widget: number input (or slider with `@ui(slider, range = ...)` / node range)\n- Default: float literal",
         "str" | "string" => "String primitive for text / file / combo widget inputs (`prompt`, `ckpt_name`, …).\n\n- Generate widget: text input, `@ui(textarea)`, `@ui(file)`, or enum/combo select\n- Default: string literal (e.g. `\"hello\"`)",
         "bool" => "Boolean primitive for on/off inputs.\n\n- Generate widget: checkbox (`@ui(checkbox)`), or graph variant toggle (`@ui(toggle)`)\n- Default: `true` / `false`",
         "color" => "Color primitive (uses ComfyUI color widgets).\n\n- Literals: `\"#rrggbb\"`, `\"#rrggbbaa\"`, `\"rgb(r, g, b)\"`, `\"hsv(h, s%, v%)\"`, …\n- Generate widget: color picker / color chart (`list<color>`)\n- Conversions: `.to_str(fmt = \"hex\")`, `.to_int(fmt = \"rgb24\")`",
@@ -140,8 +140,8 @@ pub(crate) fn primitive_type_doc(name: &str) -> Option<String> {
 /// 型注釈位置でのプリミティブ型補完候補 (issue #29)。
 pub(crate) fn primitive_type_items(prefix: &str) -> Vec<CompletionItem> {
     const TYPES: &[(&str, &str)] = &[
-        ("int", "integer widget (int<min..=max>)"),
-        ("float", "floating-point widget (float<min..=max>)"),
+        ("int", "integer widget (@ui range = min..=max)"),
+        ("float", "floating-point widget (@ui range = min..=max)"),
         ("str", "text / file / combo widget"),
         ("bool", "checkbox / graph toggle"),
         ("color", "color picker widget"),
@@ -267,45 +267,6 @@ pub(crate) fn fmt_type(te: &TypeExpr) -> String {
     match &te.kind {
         TypeKind::Name(n) => n.clone(),
         TypeKind::Generic { base, arg } => format!("{base}<{}>", fmt_type(arg)),
-        TypeKind::Refined { base, refinement } => {
-            let inner = match refinement {
-                Refinement::Range {
-                    min,
-                    max,
-                    inclusive_end,
-                } => {
-                    let op = if *inclusive_end { "..=" } else { ".." };
-                    let fmt_num = |n: &Option<NumLit>| match n {
-                        Some(NumLit::Int(v)) => v.to_string(),
-                        Some(NumLit::Float(v)) => {
-                            if v.fract() == 0.0 {
-                                format!("{v:.1}")
-                            } else {
-                                format!("{v}")
-                            }
-                        }
-                        None => String::new(),
-                    };
-                    format!("{}{}{}", fmt_num(min), op, fmt_num(max))
-                }
-                Refinement::LenCmp { op, value } => {
-                    let sym = match op {
-                        CmpOp::Lt => "<",
-                        CmpOp::Le => "<=",
-                        CmpOp::Gt => ">",
-                        CmpOp::Ge => ">=",
-                        CmpOp::Eq => "==",
-                        CmpOp::Ne => "!=",
-                    };
-                    let v = match value {
-                        NumLit::Int(n) => n.to_string(),
-                        NumLit::Float(f) => f.to_string(),
-                    };
-                    format!("len{sym}{v}")
-                }
-            };
-            format!("{base}<{inner}>")
-        }
         TypeKind::Tuple(items) => {
             let parts: Vec<String> = items.iter().map(fmt_type).collect();
             format!("({})", parts.join(", "))

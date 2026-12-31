@@ -37,8 +37,8 @@
 `COLOR` はソケット型であり、綴りで区別される。予約プリミティブ名と衝突するソケット名は
 大文字綴りで書く (`Color` と書けばソケット `COLOR` を指す)。
 
-未知の型コンストラクタ・基底との組み合わせ違い (例: `list` 以外の `Foo<int>`、
-`int<len>=1>`) は CCP0318。型引数の省略 (`Unchecked` 単独) も CCP0318 である。
+未知の型コンストラクタ・基底との組み合わせ違い (例: `list` / `Unchecked` 以外の
+`Foo<int>`) は CCP0318。型引数の省略 (`Unchecked` 単独) も CCP0318 である。
 
 ## 3. 型
 
@@ -55,7 +55,6 @@
 | 動的列挙 | `DynamicEnum` | 候補集合がコンパイル時に閉じない列挙接続 (§3.5) |
 | 名前付き列挙 | `enum Style { Pop, Anime }` | ユーザー宣言の enum 型。値は `Style.Pop` / `Style.Anime` (§3.6) |
 | 検査放棄 | `Unchecked<T>` | 値検査 (範囲・列挙) を放棄するエスケープハッチ |
-| 絞り込み | `int<64..=2048>` `float<0.0..1.0>` `str<len>=1>` | §3.3 |
 | リスト | `list<T>` | 定数リスト、または list widget / autogrow 入力の値 |
 | ソケット型 | `MODEL` `IMAGE` … | スキーマの型名 (大文字正規化) |
 | レコード型 | `{model: MODEL, vae: VAE}` | 名前付きフィールドの集まり。値の式はレコードリテラル `{model: 式, vae: 式}` (重複フィールドは CCP0206) |
@@ -74,9 +73,9 @@
 
 | スキーマ | 言語型 |
 |---|---|
-| `INT` | `int` (+ widget 範囲による絞り込み) |
-| `FLOAT` | `float` (+ widget 範囲) |
-| `STRING` | `str` (+ multiline / len による絞り込み) |
+| `INT` | `int` (範囲は widget のもの) |
+| `FLOAT` | `float` (範囲は widget のもの) |
+| `STRING` | `str` (+ multiline フラグ) |
 | `BOOLEAN` | `bool`。2 値 combo (`enable`/`disable` 等) は `bool` へ吸収し逆写像を保持する |
 | `SEED` | 専用型を持たないソケットとして扱う (`seed` 型とは別) |
 | その他 | ソケット型 (大文字正規化)。`COLOR` はソケット型であり色プリミティブではない |
@@ -105,22 +104,20 @@ CCP0508、別選択肢のサブ入力指定は CCP0510。既定値を持つサ�
 注意: 大文字綴りのプリミティブ名 (`INT` 等) を型注釈に書くとソケット型として扱われ、
 スキーマ由来のプリミティブ型とは別型になる (§2 の正規化表通り)。注釈には小文字で書く。
 
-### 3.3 絞り込み型
+### 3.3 値域 (旧・絞り込み型)
 
-- `int<min..max>` / `int<min..=max>`: 上限は `..` のとき排他 (`int<1..100>` の上限は 99)。
-  `float` の排他上限は値域に上限値を含まないことを意味する。
-- 境界は省略できる (`int<..=2048>`、`int<64..>`)。数値リテラルは負も可。
-- `str<len>=N>` / `str<len<=N>`: 文字数 (Unicode スカラー数) の制約。
-- 絞り込みの基底は `int` / `float` / `str` の完全一致小文字のみ。
+絞り込み型の記法 (`int<1..=100>`、`str<len>=1>`) は廃止した (issue #60)。
+数値の範囲は formerly 型に書いていたが、実際には `graph` パラメータの
+入力 widget の設定にしか使われておらず、`fn` / `let` / `const` の注釈での
+実用例はなかった。範囲は他の widget 設定と同じ `@ui(range = ...)` に寄せた
+(§7.4): slider の境界、実行値の検証、既定値の検査はすべてこれを使う。
+旧綴りを書くと構文エラー (CCP0101) になる。widget スキーマの範囲は不変で、
+ノード widget 入力への定数は従来通りスキーマ範囲で検査される (§6.2)。
 
 ### 3.4 代入可能性
 
 - ソケット型は公称 (nominal) であり、暗黙変換はない。
 - `int` は `float` へ昇格できる。逆は不可 (CCP0308)。
-- 絞り込み型への代入は包含関係で判定する。**定数でない平たい `int` は絞り込み型へ
-  代入できない** (証明できないため)。定数は値そのもので判定する (§5.1)。
-  ただしノードの widget 入力は §6.2 の規則で別に扱う。
-- `str` は絞り込み `str` へ、定数でない場合は代入できない (上と同様)。
 - 列挙型は定数文字列が候補に含まれる場合のみ代入できる。`DynamicEnum` は
   文字列として扱い、列挙・文字列 widget の双方へ接続できるが数値 widget へは接続できない。
 - `Unchecked<T>` は内側 `T` として振る舞い、値域・列挙の検査だけを行わない。
@@ -218,7 +215,7 @@ pub graph g(style: CharacterStyle = CharacterStyle.Pop) -> Image { ... }
 
 ```chanpuru
 pub const CKPT = "v1-5-pruned-emaonly.safetensors";
-const STEPS: int<1..=50> = 28;
+const STEPS: int = 28;
 ```
 
 - `const 名前 [: 型] = 式;` で宣言し、同一ファイルのすべての宣言から参照できる。
@@ -432,7 +429,7 @@ let latent = if hires {
 | autogrow 入力 | 定数リスト (長さ・要素を検査) | リストリテラル (要素は実行時値可)。実行時 `list<T>` パラメータ等の「値」は CCP0314 (長さがコンパイル時に決まらないため展開できない) |
 
 widget 入力への平たい `int` パラメータは、そのまま接続できる (範囲は recipe の
-パラメータスキーマ側で扱う)。ただし絞り込み型の **注釈付き束縛** への代入は §3.4 に従う。
+パラメータスキーマ側で扱う)。
 
 ### 6.3 メンバー
 
@@ -442,7 +439,7 @@ widget 入力への平たい `int` パラメータは、そのまま接続でき
 |---|---|
 | レコード (複数出力ノードの結果、レコード型の値) | フィールド名 (大小無視で一致)。存在しない場合は CCP0313 |
 | `color` 値 | `.to_str(fmt = ...)` と `.to_int(fmt = ...)` (§7.3) |
-| `int` / `float` (絞り込み含む) | `.to_int()` / `.to_float()` / `.to_str()` (引数なし。`.to_str()` はコンパイル時定数のみ) |
+| `int` / `float` | `.to_int()` / `.to_float()` / `.to_str()` (引数なし。`.to_str()` はコンパイル時定数のみ) |
 | `seed` | `.to_int()` |
 | `list` / `str` / タプル | `.len` (コンパイル時定数の長さのみ。実行時値は CCP0314) |
 | それ以外 | メンバーなし (CCP0313) |
@@ -466,7 +463,7 @@ widget 入力への平たい `int` パラメータは、そのまま接続でき
 
 `graph` のパラメータは recipe の穴になる。宣言できる型はプリミティブ・`color`・
 `seed`・`DynamicEnum`・ユーザー宣言 enum 型 (§3.6)・`list<T>` (T はパラメータ可能な型)・
-絞り込み型・`Unchecked<T>` である。
+`Unchecked<T>` である。
 ソケット型・レコード・タプルは CCP0315。`fn` のパラメータにはこの制限はない。
 
 `graph` 宣言の直前にある連続コメント行 (`//` / `///`。間に属性行があってもよい) は
@@ -484,8 +481,7 @@ recipe の `meta.description` として取り込まれる。空行や他コー�
 | `list<color>` | 色見本 (要素ごとにスウォッチ) |
 | `str` | テキスト |
 | `DynamicEnum` / 列挙 | select |
-| `int` / `float` (範囲あり) | slider |
-| `int` / `float` (範囲なし) / `seed` | 数値欄 |
+| `int` / `float` / `seed` | 数値欄 (受け先 widget に範囲があれば descriptor 上では slider になり得る。境界を固定したい場合は `@ui(slider, range = ...)` を明示する (§7.4) |
 | `list<T>` | list 編集器 (要素型に応じた編集器) |
 
 色コントロールの描画は同梱 plugin `color-picker`
@@ -518,8 +514,8 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 |---|---|---|
 | `@ui(checkbox)` | `bool` | §7.2 の既定と同じ |
 | `@ui(toggle)` | `bool` | スイッチ表示の checkbox 代替 (on/off 符号化は checkbox と同じ) |
-| `@ui(slider)` | 両端範囲付き `int` / `float` | 範囲が無ければ CCP0317 |
-| `@ui(number)` | `int` / `float` | 範囲があっても数値欄 |
+| `@ui(slider)` | `int` / `float` | slider。`range = min..=max` が必須 (無ければ CCP0317) |
+| `@ui(number)` | `int` / `float` | 数値欄 (`range = ...` で受け付け範囲を絞れる) |
 | `@ui(text)` | `str` | §7.2 の既定と同じ |
 | `@ui(color)` | `color` | §7.2 の既定と同じ |
 | `@ui(color_chart)` | `list<color>` | §7.2 の既定と同じ |
@@ -527,6 +523,7 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 | `@ui(file)` / `@ui(file, media = "image"\|"audio"\|"video"\|"file")` | `DynamicEnum` / `str` | ファイル選択 (既定の媒体は `file`。拡張子は画像・音声・動画の和集合に限る) |
 | `@ui(file_list)` / `@ui(file_list, media = ...)` | `list<DynamicEnum>` / `list<str>` | ファイルのリスト |
 | `@ui(種別, step = 正の数値リテラル)` | `int` / `float` | 数値欄 / slider の step を明示 (issue #38)。使用先 widget のスキーマ step より優先。`@ui(slider, step = 8)` / `@ui(number, step = 0.1)` 等 |
+| `@ui(種別, range = min..max \| min..=max)` | `int` / `float` | パラメータの受け付け値域 (issue #60。廃止した絞り込み型の代替、§3.3)。境界は数値リテラルのみ (負数可)。`..` は上限排他 (`int` では実効上限が 1 小さい)。descriptor の slider 境界はこの範囲と受け先 widget のスキーマ範囲の交差。既定値が範囲外なら CCP0307、実行値が範囲外ならパラメータ名つきで拒否 |
 | `@ui(textarea)` | `str` | 複数行テキスト |
 | `@ui(commentable_textarea)` | `str` | ブレークポイント風の操作用 gutter (行番号) をクリックして行ごとに有効/無効を切替えられる複数行テキストエリア。無効行は実行時の値から除去され、複数行文字列も入力できる (issue #32) |
 | `@ui(radio)` | `DynamicEnum` | セグメント化されたラジオボタン群 |
@@ -536,8 +533,8 @@ hex テキスト入力にフォールバックする (設計 10 §11)。
 種別と型の不一致、未知の種別・引数、`media` の不正値、`@ui` の重複は CCP0317。
 `@ui` は `graph` パラメータにしか付けられない (`fn` パラメータでは CCP0317、
 `let` 文では CCP0209)。`@ui(step = ...)` は正の数値リテラルのみで `int` / `float`
-パラメータに限る。なお `@ui(slider)` には両端の範囲 (`int<1..=50>` 等) が必要である。
-ファイル系の既定値は媒体の拡張子に合う必要がある (CCP0317)。
+パラメータに限る。`@ui(range = ...)` も数値リテラルの範囲のみで `int` / `float`
+パラメータに限り、`@ui(slider)` には必須である。ファイル系の既定値は媒体の拡張子に合う必要がある (CCP0317)。
 
 `@ui(custom, ...)` はユーザー定義ウィジェットで、設計は
 [`agent/design/10-custom-widgets.md`](../agent/design/10-custom-widgets.md) にある。要点:
@@ -557,7 +554,7 @@ pub graph g(
     @ui(checkbox) outline: bool = true,
     tint: color = "#ffffff",
     @ui(file, media = "image") src: DynamicEnum = "photo.png",
-    @ui(slider) level: float<0.0..=1.0> = 0.5,
+    @ui(slider, range = 0.0..=1.0) level: float = 0.5,
 ) -> Image { ... }
 ```
 

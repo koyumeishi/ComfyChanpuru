@@ -110,6 +110,29 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
   #60 (`#[...]` 属性) — v2 は `@attr(...)` 単一形式と決めており、
   `@ui(slider, step = 8)` + `int<1..=100>` で例示は既に書ける。
 
+## 絞り込み型の廃止と範囲の `@ui` 集約 (Issue #60 再オープン、2026-12-31)
+
+前節の「#60 否決」を置き換える。
+
+- **調査結果**: 絞り込み型 (`int<...>` / `float<...>` / `str<len...>`) は
+  `graph` パラメータ以外での実用例がなかった (配布サンプルでは widget の
+  ドメイン指定としてのみ使用。内部用途は合成テストのみで、1件は平たい
+  `int` パラメータの受け渡しをむしろ妨げていた)。内部専用として残すのでなく
+  記法ごと廃止した。
+- **除去**: CST/AST の `Refined` と `Refinement`/`NumLit`/`CmpOp`、
+  typeck の `Ty::Refined*` (代入可能性・包含・値域検査)、graph の
+  `param_declared_range`、fmt/LSP の型表示。旧綴りは構文エラー (CCP0101)。
+  widget スキーマ範囲の検査 (CCP0307) は不変。
+- **`@ui(range = min..=max)`**: 新しい `@ui` 引数。typeck で解析し
+  (不正形・非数値境界・数値型以外は CCP0317)、comfyc-graph で
+  `ui_param_range` → `Param.min/max/max_exclusive` へ低下し、既存の
+  descriptor 交差と実行値検証に合流する。`@ui(slider)` は `range = ...`
+  必須。範囲外の既定値は CCP0307。examples (recipe_params / ui_showcase と
+  再生成した workflow) と各テストを移行済み。
+- **採らなかったもの**: #60 提案の `#[widget(...)]` 綴り。v1 の第2形式は
+  無引数の `#[name]` のみで、v2 の `@attr(...)` 単一形式は維持し、範囲と
+  step の設定だけを `@ui` に集約した。
+
 ## 固定ディレクトリ・アクセス制限・コンテナ・WASM エディタ（2026-12-16）
 
 設計記録: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md)、

@@ -777,7 +777,7 @@ fn descriptor_merges_widget_and_declared_ranges() {
         step: None,
         enum_options: vec![],
     });
-    // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
+    // cfg: widget 0..100 step 0.1 × @ui(range = 0.0..20.0) (排他) → 0..20 排他
     graph.params.push(Param {
         index: 2,
         name: "cfg".into(),

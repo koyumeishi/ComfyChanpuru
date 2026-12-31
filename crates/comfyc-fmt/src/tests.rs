@@ -89,7 +89,7 @@ fn comments_in_empty_blocks_and_comment_only_files() {
 
 #[test]
 fn param_comments_stay_with_params_in_multiline_header() {
-    let src = "pub graph g(\n    // プロンプト本体\n    prompt: str,\n    negative_prompt: str = \"\",\n    width: int<64..=2048> = 512,\n    height: int<64..=2048> = 512,\n    steps: int = 20,\n) -> Image {\n    prompt\n}\n";
+    let src = "pub graph g(\n    // プロンプト本体\n    prompt: str,\n    negative_prompt: str = \"\",\n    width: int = 512,\n    height: int = 512,\n    steps: int = 20,\n) -> Image {\n    prompt\n}\n";
     let out = fmt(src);
     assert!(
         out.contains("    // プロンプト本体\n    prompt: str,"),
@@ -175,7 +175,7 @@ const SAMPLE: &str = r#"use comfy.nodes as n;
 pub graph txt2img(
     prompt: str,
     negative: str = "",
-    width: int<64..=2048> = 512,
+    width: int = 512,
     seed: seed = random,
 ) -> Image {
     let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");

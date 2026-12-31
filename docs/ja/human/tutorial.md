@@ -96,7 +96,7 @@ pub graph txt2img(
 }
 ```
 
-- 宣言できる型はプリミティブ・`seed`・`color`・`DynamicEnum`・`list<T>`・絞り込み型です。
+- 宣言できる型はプリミティブ・`seed`・`color`・`DynamicEnum`・`list<T>`・ユーザー宣言 enum 型です。
   ソケット型 (`IMAGE` 等) は宣言できません (CCP0315)。画像を入口にする場合は
   ファイル名を受けて `LoadImage` で読みます (§8)。
 - `seed` 型の値は `random` / `fixed(42)` / `increment(0)` です。
@@ -249,7 +249,7 @@ pub graph img2img(
 
 - ソケット型 (`IMAGE`、`MODEL`、`CLIP` ...) は公称型で、暗黙変換はありません。
   型が合わない接続は保存時に CCP0302 として検出されます。
-- `int<64..=2048>` のような絞り込み型を注釈に書けます。定数は値で検査されます。
+- 数値パラメータの受け付け範囲は `@ui` ヒントに書きます: `@ui(slider, range = 64..=2048)`。(旧絞り込み型 `int<64..=2048>` は廃止)
 - `Unchecked<T>` は値検査 (範囲・列挙) を放棄する明示的なエスケープハッチです。
 
 ## 9. UI ヒントと色
@@ -262,7 +262,7 @@ pub graph img2img(
 pub graph g(
     tint: color = "#ffffff",                              // 色ピッカー
     @ui(checkbox) add_noise: bool = true,                 // checkbox (明示)
-    @ui(slider) level: float<0.0..=1.0> = 0.5,            // slider (範囲必須)
+    @ui(slider, range = 0.0..=1.0) level: float = 0.5,     // slider (範囲必須)
     @ui(file, media = "image") src: DynamicEnum = "photo.png",
     pal: list<color> = ["#ff0000", "#00ff00"],            // 色見本
 ) -> Image {

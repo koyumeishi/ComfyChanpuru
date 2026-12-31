@@ -979,49 +979,10 @@ impl Builder {
                 self.bump();
                 // 型名は単一の識別子のみ (ドット区切り型名は v2 で廃止)。
                 if self.at(SyntaxKind::Lt) {
-                    let next = self.sig_leaf(1).map(|l| l.kind);
-                    let len_cmp = self
-                        .sig_leaf(1)
-                        .is_some_and(|l| l.kind == SyntaxKind::Ident && l.text == "len")
-                        && matches!(
-                            self.sig_leaf(2).map(|l| l.kind),
-                            Some(SyntaxKind::GtEq) | Some(SyntaxKind::LtEq)
-                        );
-                    if matches!(
-                        next,
-                        Some(
-                            SyntaxKind::Int
-                                | SyntaxKind::Float
-                                | SyntaxKind::Minus
-                                | SyntaxKind::DotDot
-                                | SyntaxKind::DotDotEq
-                        )
-                    ) {
-                        self.bump(); // <
-                        self.num_lit();
-                        if !(self.eat(SyntaxKind::DotDotEq) || self.eat(SyntaxKind::DotDot)) {
-                            let span = self.cur_span();
-                            self.err("CCP0101", span, "expected '..' or '..=' in range type");
-                        }
-                        self.num_lit();
-                        let _ = self.expect(SyntaxKind::Gt);
-                    } else if len_cmp {
-                        self.bump(); // <
-                        self.bump(); // len
-                        if !(self.eat(SyntaxKind::GtEq) || self.eat(SyntaxKind::LtEq)) {
-                            let span = self.cur_span();
-                            self.err("CCP0101", span, "expected '>=' or '<=' after 'len'");
-                        }
-                        if self.num_lit().is_none() {
-                            let span = self.cur_span();
-                            self.err("CCP0101", span, "expected number after 'len' comparison");
-                        }
-                        let _ = self.expect(SyntaxKind::Gt);
-                    } else {
-                        self.bump(); // <
-                        self.type_node();
-                        let _ = self.expect(SyntaxKind::Gt);
-                    }
+                    // ジェネリクス (list<T> / Unchecked<T>) のみ。絞り込み型は廃止 (issue #60)。
+                    self.bump(); // <
+                    self.type_node();
+                    let _ = self.expect(SyntaxKind::Gt);
                 }
             }
             _ => {
@@ -1036,17 +997,6 @@ impl Builder {
             }
         }
         self.finish();
-    }
-
-    fn num_lit(&mut self) -> Option<SyntaxKind> {
-        self.eat(SyntaxKind::Minus);
-        match self.sig_leaf(0).map(|l| l.kind) {
-            Some(k @ (SyntaxKind::Int | SyntaxKind::Float)) => {
-                self.bump();
-                Some(k)
-            }
-            _ => None,
-        }
     }
 
     fn block(&mut self, top: bool) {
@@ -1306,8 +1256,8 @@ impl Builder {
                 continue;
             }
             if self.at(SyntaxKind::DotDot) || self.at(SyntaxKind::DotDotEq) {
-                // 範囲式 `a..b` / `a..=b`: コンパイル時のリスト展開専用。
-                // 型の絞り込み `int<64..=2048>` は type_node 側で処理される。
+                // 範囲式 `a..b` / `a..=b`: コンパイル時のリスト展開専用
+                // (および `@ui(range = ...)` の値域リテラル)。
                 // 優先順位は二項演算子より低く (Rust と同じく最弱):
                 // `0..2 * 2` は `0..(2 * 2)`、`0..n + 1` は `0..(n + 1)`。
                 // 右辺は min_bp=1 で読み、通常の二項演算をすべて取り込む。

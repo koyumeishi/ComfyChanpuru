@@ -157,7 +157,7 @@ Features of `/generate`:
 - **Loading a recipe** — select a leaf from the recipe tree, a saved preset, or a handoff from the Editor. Recipe JSON file/paste loading was removed with issue #40 (the `.chanpuru` is the canonical source)
 - **Redirect from the Editor** — **Build & Open in Generate** (the Editor's primary button) always hands off the latest `.chanpuru` source to the server (one-shot) and opens the `Generate` page in another tab. Handoff carries `{source, graph, server, projectDir}` (no recipe JSON)
 - **Parameter sliders and ranges** — numeric parameters get a slider plus numeric input with `min`/`max`/`step`
-  (recorded in the descriptor's `type`) intersecting the range of the destination widget and the declared refined type (such as `int<64..=2048>`),
+  (recorded in the descriptor's `type`) intersecting the range of the destination widget and the declared `@ui(range = ...)` (such as `@ui(slider, range = 64..=2048)`),
   and out-of-range input is validated before sending. Seed modes include Random each run, Fixed, and Increment each run; the 🎲 button rolls a value and switches to Fixed. Numeric parameters show a tooltip.
   Color-typed parameters get a color picker + HSV sliders.
 - **Seed modes** — seed inputs can switch between Random each run, Fixed, and Increment each run. The initial selection follows the source's `random`, `fixed(...)`, or `increment(...)`; the actual numeric seed remains the value saved in history and presets.
@@ -277,7 +277,7 @@ The conditions are as follows (language specification: [docs/en/reference/langua
    |---|---|---|
    | `str` | `str` | Text input (multiline when the destination widget is multiline). To get file selection + upload + preview, add `@ui(file, media = "image")` |
    | `DynamicEnum` (when passed to a COMBO widget) | `enum` | Dropdown populated from the descriptor's compile-time options (image file names are passed this way; concrete example: [examples/img2img.chanpuru](../../examples/img2img.chanpuru)) |
-   | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
+   | `int` / `float` | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declared `@ui(range = ...)`) is in the recipe, a slider is attached |
    | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
    | `seed` | `seed` | Numeric input + a mode selector (`random` / `fixed` / `increment`); initial mode follows the source declaration |
    | Enum type (named enum: `enum Style { Pop, Anime }`) | `enum` | Dropdown with the declared variants as options (`Style.Pop` etc. as values) |
@@ -319,8 +319,9 @@ See the concrete example in [examples/txt2img.chanpuru](../../examples/txt2img.c
   and all arguments are keyword arguments (positional arguments exist only for built-in functions, to detect miswiring early)
 - Statements end with `;` (`let` statements, expression statements, `use`). Only the trailing expression takes no `;`
 - Types are socket nominal types (`IMAGE`, `MODEL`, ...), primitives
-  (`int` / `float` / `str` / `bool` / `seed` / `color`), refined types
-  (`int<64..=2048>`), `DynamicEnum`, `list<T>`, and record types (annotation only)
+  (`int` / `float` / `str` / `bool` / `seed` / `color`), `DynamicEnum`,
+  user-declared enum types, `list<T>`, and record types (annotation only).
+  Numeric ranges for parameters are declared with `@ui(range = ...)` (issue #60)
 - `for` / `if` are all expanded at compile time (up to 256 entries; range expressions such as `0..3` can also be used)
 - Arithmetic between compile-time constants is folded (`512 * 2`, etc.).
   Input-dependent computation uses the basic math library (`use math`
