@@ -215,6 +215,131 @@ fn assert_has(src: &str, code: &str) {
 }
 
 #[test]
+fn include_str_in_single_file_mode_is_ccp0204() {
+    // issue #62: プロジェクトローダを経ない単一ファイル解析では
+    // `include_str(...)` を解決できない (CCP0202 ではなく CCP0204)。
+    let diags = check(
+        "const PROMPT: str = include_str(\"prompts/base.txt\");\npub graph g() -> Image {\n    PROMPT\n}\n",
+    );
+    assert!(
+        diags.iter().any(|d| d.code == "CCP0204"),
+        "expected CCP0204, got {diags:?}"
+    );
+    assert!(
+        !diags.iter().any(|d| d.code == "CCP0202"),
+        "include_str must not cascade as an undefined function: {diags:?}"
+    );
+}
+
+#[test]
+fn enum_types_and_variants() {
+    // issue #49: enum 宣言・バリアント参照・selector 用パラメータ。
+    let src = r#"use comfy.nodes as n;
+
+enum Style { Pop, Realistic, Anime }
+
+pub graph g(
+    style: Style = Style.Pop,
+    @ui(select) style_sel: Style = Style.Anime,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let latent = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1);
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    if style == Style.Pop {
+        n.SaveImage(images = image, filename_prefix = f"{style}");
+    }
+    image
+}
+"#;
+    let diags = check(src);
+    assert!(
+        diags.iter().all(|d| !matches!(
+            d.code.as_str(),
+            "CCP0206" | "CCP0306" | "CCP0302" | "CCP0317"
+        )),
+        "unexpected diagnostics: {diags:?}"
+    );
+    // 存在しないバリアントは CCP0306 (候補つき)。
+    assert_has(&src.replace("Style.Pop", "Style.Photo"), "CCP0306");
+    // 重複バリアントは CCP0206。
+    assert_has(
+        "enum E { A, A }\npub graph g() -> Image {\n    1\n}\n",
+        "CCP0206",
+    );
+    // enum 名と const / 宣言名の衝突は CCP0206。
+    assert_has(
+        "enum E { A }\nconst E: int = 1;\npub graph g() -> Image {\n    E\n}\n",
+        "CCP0206",
+    );
+    assert_has(
+        "enum E { A }\nfn E() -> int { 1 }\npub graph g() -> Image {\n    1\n}\n",
+        "CCP0206",
+    );
+    // 宣言より後の位置でも enum 型は解決できる (前方参照)。
+    assert_clean(
+        "use comfy.nodes as n;\npub graph g(_s: Style = Style.A) -> Image {\n    let img = n.LoadImage(image = \"x.png\");\n    img.image\n}\nenum Style { A }\n",
+    );
+}
+
+#[test]
+fn enum_connects_to_combo_widget_and_string() {
+    // enum 型の候補が widget の COMBO 候補の部分集合なら接続できる
+    // (バリアント名はサーバへ渡す文字列そのもの)。
+    let src = r#"use comfy.nodes as n;
+
+enum Sampler { euler, heun }
+
+pub graph g(sampler: Sampler = Sampler.euler) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = "cat", clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = sampler,
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    n.SaveImage(images = image, filename_prefix = "x");
+    image
+}
+"#;
+    assert_clean(src);
+    // 候補が widget 側に無い enum は接続できない (CCP0302)。
+    let bad = src.replace(
+        "enum Sampler { euler, heun }",
+        "enum Sampler { euler, bogus }",
+    );
+    assert_has(&bad, "CCP0302");
+    // 数値 widget へは接続できない。
+    assert_has(
+        &src.replace("width = 64, height = 64", "width = sampler, height = 64"),
+        "CCP0302",
+    );
+}
+
+#[test]
+fn enum_variable_shadowing_and_unit_use() {
+    // 同名変数が enum 名をシャドーする (変数が優先される)。
+    assert_has(
+        "enum E { A }\npub graph g() -> int {\n    let E = 1;\n    E.A\n}\n",
+        "CCP0313",
+    );
+    // enum 名単体は値ではない (CCP0201)。
+    assert_has(
+        "enum E { A }\npub graph g() -> int {\n    E\n}\n",
+        "CCP0201",
+    );
+}
+
+#[test]
 fn fully_qualified_comfy_nodes_call_is_valid() {
     // issue #12: `use comfy.nodes as n;` のエイリアスと完全修飾パスの両方が有効。
     assert_clean(

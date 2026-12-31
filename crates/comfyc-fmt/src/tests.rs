@@ -337,6 +337,15 @@ pub graph g(flag: bool = true) -> Image {
 }
 
 #[test]
+fn enum_decl_formats_stably() {
+    // issue #49: enum 宣言は正規形に整形され、冪等でもある。
+    let src = "use comfy.nodes as n;\nenum Style{Pop,Realistic, Anime}\npub graph g(s: Style = Style.Pop) -> Image {\n    s\n}\n";
+    let expected = "use comfy.nodes as n;\n\nenum Style {\n    Pop,\n    Realistic,\n    Anime,\n}\n\npub graph g(s: Style = Style.Pop) -> Image {\n    s\n}\n";
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected, "canonical form must be idempotent");
+}
+
+#[test]
 fn else_if_chain_flattens_in_if_expression() {
     let src = "pub fn f(a: bool, b: bool) -> int {\n    if a {\n        1\n    } else if b {\n        2\n    } else {\n        3\n    }\n}\n";
     let out = fmt(src);

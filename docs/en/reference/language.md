@@ -29,6 +29,7 @@ Case sensitivity is defined for each name class. This is the sole normalization 
 | Primitive type names (`int` `float` `str` `bool` `seed` `color`) | **Exact match (lowercase)**. `Int` and `COLOR` are not primitives |
 | Generic type constructors (`list` `Unchecked`) | Exact match (`List` is an unknown constructor, CCP0318) |
 | `DynamicEnum` | Exact match. Takes no type arguments |
+| User-declared enum type names / variant names | Exact match |
 | Socket type names | Input is case-insensitive; canonical form is uppercase (`Image` ≡ `IMAGE`) |
 | Variable names, argument names, declaration names, node names, aliases | Exact match |
 | Record field names (when referenced) | Match case-insensitively (`ckpt.Clip` is `ckpt.clip`). The spelling on the declaration side is canonical |
@@ -56,6 +57,7 @@ other than `list`, `int<len>=1>`) is CCP0318. Omitting a type argument
 | seed | `seed` | §5.4 |
 | Color | `color` | Color value. Conversion to string is `.to_str(fmt = ...)`, conversion to integer is `.to_int(fmt = ...)` (§7.3) |
 | Dynamic enum | `DynamicEnum` | Enum connection whose candidate set does not close at compile time (§3.5) |
+| Named enum | `enum Style { Pop, Anime }` | User-declared enum type; values are `Style.Pop`, `Style.Anime` (§3.6) |
 | Check abandonment | `Unchecked<T>` | Escape hatch abandoning value checks (range, enum) |
 | Refined | `int<64..=2048>` `float<0.0..1.0>` `str<len>=1>` | §3.3 |
 | List | `list<T>` | Constant list, or the value of a list widget / autogrow input |
@@ -66,9 +68,10 @@ other than `list`, `int<len>=1>`) is CCP0318. Omitting a type argument
 | Unit type | (result of a node with no value) | Binding to a variable or use as an argument is CCP0311 |
 | Unknown type | (for recovery) | The type of an already-diagnosed expression. Does not propagate checks |
 
-Named enum types (vocabularies such as `SamplerName`) are **types internal to
-the schema**, and cannot be written by the user in an annotation. The only
-enum connection the user can write is `DynamicEnum`.
+Named enum vocabularies such as `SamplerName` are **types internal to the
+schema** and cannot be written by the user in an annotation; for schema enum
+connections the user writes `DynamicEnum`. Users can declare their own named
+enum types with `enum` (§3.6).
 
 ### 3.2 Primitive Correspondence Table
 
@@ -149,6 +152,49 @@ A type for connecting to an enum widget via a `graph` / `fn` argument. The
 candidate set does not close at compile time (because it depends on, e.g., a
 server-side file listing). No value check is performed, but as a type it is
 string-equivalent, and connection to a numeric input is a type error.
+
+### 3.6 Named Enum Types (`enum`)
+
+A file-scope declaration that gives a fixed set of string values a name
+(issue #49):
+
+```chanpuru
+enum CharacterStyle {
+    Pop,
+    Realistic,
+    Anime,
+}
+
+pub graph g(style: CharacterStyle = CharacterStyle.Pop) -> Image { ... }
+```
+
+- **Values are the variant names themselves** (strings). `CharacterStyle.Pop`
+  is a constant `str` equivalent: it can be compared with `==` / `!=`, used in
+  an `if` condition, interpolated in an f-string, passed to a string widget,
+  and concatenated with `+`. (An enum whose variants match a COMBO widget's
+  candidate vocabulary can be connected to that widget directly.)
+- The declared type `CharacterStyle` is a distinct type whose candidate set
+  closes at compile time. Assigning a plain `str` variable to it is a type
+  error; a constant string outside the candidates is CCP0306 (the valid
+  variants are listed); a missing variant in `Enum.Variant` is CCP0306.
+- **`graph` parameters of an enum type become selectors.** The variants are
+  emitted as the select options in the generate form (`kind: "enum"`,
+  `options: [...]`). The default value must be one of the variants; a run
+  value outside the variants is rejected (CCP0302, with the parameter name).
+- Declarations may appear anywhere in the file (forward references are
+  allowed). Duplicate variant names and duplicate type names (against `const`
+  / `fn` / `graph` / `use` alias) are CCP0206. An empty body is a syntax error
+  (CCP0101).
+- Enum type names are resolved in the type namespace (`TypeName` in grammar
+  §2). Because dotted type names are abolished, **an enum type can only be
+  named from the file that declares it** (a `lib.Style` type annotation cannot
+  be written). Variant values can be referenced from other modules: declare
+  the enum `pub enum` and write `lib.Style.Pop` (merge rewrites it to the
+  module's enum). Referring to a non-`pub` enum from another module is
+  CCP0205; a missing enum is CCP0202.
+- An enum type is a valid `graph` parameter type (§7.1); `@ui(select)` and
+  `@ui(radio)` accept it. `Unchecked<Enum>` skips the value check like any
+  other type.
 
 ## 4. Scope and Binding
 
@@ -266,6 +312,33 @@ const FULL_PROMPT: str = p.BASE_PROMPT + ", sharp focus";
 
 pub graph txt2img(prompt: str = p.BASE_PROMPT, seed: int = p.BASE_SEED) -> Image { ... }
 ```
+
+#### `include_str("...")` (Embedding a Text File)
+
+`include_str("<relative path>")` embeds the UTF-8 text of another file as a
+`str` constant (issue #62). The path is resolved relative to the directory of
+the `.chanpuru` file containing the call (not the entry file and not the
+working directory), and is read at load time by the project loader, so the
+embedded text behaves exactly like a string literal everywhere (a `const`
+initializer, a parameter default, a node argument, ...).
+
+```chanpuru
+const BASE_PROMPT: str = include_str("prompts/base.txt");
+```
+
+- The path must be a single string literal naming a relative path. Absolute
+  paths, and paths that escape the containing file's directory (such as
+  `../secret.txt`), are rejected. The file must be UTF-8 text of at most
+  1 MiB. Any failure (missing file, invalid form, oversize, non-UTF-8) is
+  CCP0204.
+- `include_str` is a built-in name and cannot be redefined. In single-file
+  analysis (no project files on disk, e.g. the browser WASM editor without a
+  project directory) it cannot be resolved and is diagnosed as CCP0204;
+  open the file as part of a project to use it.
+- `--workflow` source bundling includes only `.chanpuru` module files, so an
+  included text file is not restored by `comfyc extract`; keep it next to the
+  `.chanpuru` file. (The compiled workflow itself contains the embedded
+  string values, so it remains runnable as-is.)
 
 ## 5. Constant Evaluation
 
@@ -475,10 +548,10 @@ cannot be called as a namespace class.
 ### 7.1 Parameter Types
 
 `graph` parameters become holes in the recipe. The types that may be declared
-are primitives, `color`, `seed`, `DynamicEnum`, `list<T>` (T is a
-parameter-capable type), refined types, and `Unchecked<T>`. Socket types,
-records, and tuples are CCP0315. There is no such restriction on `fn`
-parameters.
+are primitives, `color`, `seed`, `DynamicEnum`, user-declared enum types
+(§3.6), `list<T>` (T is a parameter-capable type), refined types, and
+`Unchecked<T>`. Socket types, records, and tuples are CCP0315. There is no
+such restriction on `fn` parameters.
 
 Consecutive comment lines immediately preceding a `graph` declaration (`//` /
 `///`. Attribute lines may intervene) are taken in as the recipe's

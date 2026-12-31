@@ -11,6 +11,22 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Named enum types (#49)**: `enum CharacterStyle { Pop, Realistic, Anime }`
+  declares a named enum type; `CharacterStyle.Pop` is a string constant of
+  that type (comparisons, `if` conditions, f-strings, string widgets).
+  An enum-typed `graph` parameter becomes a **selector** in the generate form
+  (`kind: "enum"` with the variants as options), defaults and run values must
+  be one of the variants, and an enum whose variants match a combo widget's
+  vocabulary can be wired to that widget. Diagnostics: unknown variant
+  CCP0306, duplicate enum/variant CCP0206, cross-module `lib.Enum.Variant`
+  (requires `pub enum`; non-`pub` CCP0205, missing CCP0202). Enum type names
+  resolve only in the declaring file (dotted type names remain abolished).
+- **`include_str("...")` text embedding (#62)**: the project loader reads the
+  UTF-8 text file at load time (path relative to the `.chanpuru` file that
+  contains the call, ≤ 1 MiB, no absolute or directory-escaping paths) and
+  substitutes it as a string literal — e.g. keeping long prompts in
+  `prompts/base.txt` and `const BASE_PROMPT: str = include_str("prompts/base.txt");`.
+  Failures and use in single-file analysis (WASM editor) are CCP0204.
 - **Cancel a running run / generation (#64)**: the running item now appears at
   the head of the Editor run queue and the Generate queue list (including batch
   runs), each with its own Cancel action. Cancelling calls the new

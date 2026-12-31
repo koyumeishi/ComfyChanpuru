@@ -87,6 +87,29 @@ ComfyUI のノードグラフ（workflow.json）を、型付きプログラミ�
   設計書 00/01/02/03/05/07/08/09/10/11/13 とユーザー文書を descriptor / preset モデルへ更新。
   残る未決点は設計書 13 §15 に記載。
 
+## 名前付き enum 型と `include_str` (Issue #49, #62、2026-12-30)
+
+- **名前付き enum 型 (#49)**: トップレベル宣言 `enum Name { A, B, ... }`
+  (lexer/CST/AST/fmt)。バリアントは文字列そのもので、`Name.Variant` は
+  その enum 型の文字列定数。enum 型名は宣言ファイルの型名前空間で解決する
+  (ドット区切り型名は廃止のまま。モジュール越しは `pub enum` の
+  バリアント値を `lib.Name.Variant` で参照し、マージ時に書き換え)。
+  enum 型の `graph` パラメータは selector になる: `Param.enum_options` →
+  descriptor `{kind: "enum", options}`。候補外の実行値は CCP0302。
+  combo widget の候補集合が enum の候補を包含すれば接続できる (`spec.rs`)。
+  診断: 存在しないバリアント CCP0306、重複 CCP0206、非 pub enum の
+  モジュール参照 CCP0205 / 存在しない enum CCP0202。
+- **`include_str("...")` (#62)**: プロジェクトローダが読み込み時に
+  呼び出し元 `.chanpuru` ファイル基準の相対パスで解決し、UTF-8 テキストの
+  文字列リテラルへ置き換える (1 MiB 以下。絶対パスとディレクトリ外へ抜ける
+  パスは拒否。失敗はすべて CCP0204)。単一ファイル解析 (プロジェクト
+  ディレクトリの無い WASM エディタ) では CCP0204。`.chanpuru` 間の値共有は
+  従来どおり `use` + `pub const`、プロンプト等のテキスト資源は `include_str`。
+- **否決**: #50 (struct) — 名前付きパッケージはレコードリテラル/レコード型で
+  足り、struct 型の graph パラメータは UI 入力にできない (CCP0315)。
+  #60 (`#[...]` 属性) — v2 は `@attr(...)` 単一形式と決めており、
+  `@ui(slider, step = 8)` + `int<1..=100>` で例示は既に書ける。
+
 ## 固定ディレクトリ・アクセス制限・コンテナ・WASM エディタ（2026-12-16）
 
 設計記録: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md)、

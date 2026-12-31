@@ -1273,6 +1273,10 @@ pub struct Param {
     /// widget 側の `step` より優先して recipe descriptor に載せる。
     #[serde(default)]
     pub step: Option<f64>,
+    /// 名前付き enum 型パラメータの候補 (issue #49)。selector の選択肢になる。
+    /// enum 型以外は空。
+    #[serde(default)]
+    pub enum_options: Vec<String>,
 }
 
 /// ユーザー定義ウィジェット (JS plugin) の参照。id は

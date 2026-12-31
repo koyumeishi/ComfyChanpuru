@@ -69,6 +69,42 @@ pub fn document_symbols(source: &str) -> Vec<DocumentSymbol> {
                     None,
                 ));
             }
+            Item::Enum(e) => {
+                out.push(make_symbol(
+                    e.name.clone(),
+                    SymbolKind::ENUM,
+                    range_of(source, e.span.start, e.span.end),
+                    range_of(source, e.name_span.start, e.name_span.end),
+                    Some(format!(
+                        "enum ({})",
+                        e.variants
+                            .iter()
+                            .map(|(v, _)| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                    if e.variants.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            e.variants
+                                .iter()
+                                .map(|(v, s)| {
+                                    make_symbol(
+                                        v.clone(),
+                                        SymbolKind::ENUM_MEMBER,
+                                        range_of(source, s.start, s.end),
+                                        range_of(source, s.start, s.end),
+                                        None,
+                                        None,
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .into(),
+                        )
+                    },
+                ));
+            }
             Item::Decl(d) => {
                 let mut children = Vec::new();
                 for p in &d.params {

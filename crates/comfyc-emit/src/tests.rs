@@ -49,6 +49,7 @@ fn txt2img_graph() -> Graph {
             format: None,
             custom_widget: None,
             step: None,
+            enum_options: vec![],
         }],
         outputs: vec!["txt2img/ksampler#0".into()],
         return_outputs: vec![],
@@ -119,6 +120,7 @@ fn param_uses_declared_default() {
             format: None,
             custom_widget: None,
             step: None,
+            enum_options: vec![],
         }],
         outputs: vec!["n".into()],
         return_outputs: vec![],
@@ -324,6 +326,7 @@ fn workflow_subgraph_return_outputs_wrap_in_definitions() {
             format: None,
             custom_widget: None,
             step: None,
+            enum_options: vec![],
         }],
         outputs: vec!["g/ksampler#0".into()],
         return_outputs: vec![("g/ksampler#0".into(), 0)],
@@ -461,6 +464,42 @@ fn workflow_rejects_unknown_class_and_input() {
 }
 
 #[test]
+fn descriptor_emits_declared_enum_options_as_select() {
+    // issue #49: 宣言型 enum の param は候補を `kind: "enum"` の options として
+    // descriptor に載り、selector として表示される。
+    let schema = workflow_fixture_schema();
+    let mut graph = txt2img_graph();
+    graph.params.push(Param {
+        index: 1,
+        name: "style".into(),
+        ty: "Style".into(),
+        default: Some(C::Str("Pop".into())),
+        min: None,
+        max: None,
+        max_exclusive: false,
+        element_ty: None,
+        widget: None,
+        format: None,
+        custom_widget: None,
+        step: None,
+        enum_options: vec!["Pop".into(), "Realistic".into(), "Anime".into()],
+    });
+    let d = to_descriptor(&graph, &schema, "txt2img").expect("descriptor");
+    let style = d["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "style")
+        .expect("style param");
+    assert_eq!(style["type"]["kind"], "enum");
+    assert_eq!(style["type"]["widget"], "select");
+    assert_eq!(
+        style["type"]["options"],
+        json!(["Pop", "Realistic", "Anime"])
+    );
+}
+
+#[test]
 fn descriptor_records_param_paths_outputs_and_fingerprint() {
     let schema = workflow_fixture_schema();
     let mut graph = txt2img_graph();
@@ -478,6 +517,7 @@ fn descriptor_records_param_paths_outputs_and_fingerprint() {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     });
     let ksampler = graph
         .nodes
@@ -505,6 +545,7 @@ fn descriptor_records_param_paths_outputs_and_fingerprint() {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     });
     ksampler.inputs.insert(
         "sampler_name".into(),
@@ -603,6 +644,7 @@ fn descriptor_dynamic_enum_param_kind_follows_usage() {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     });
     let ksampler = graph
         .nodes
@@ -677,6 +719,7 @@ fn descriptor_dynamiccombo_sub_param_gets_variant_condition() {
                 format: None,
                 custom_widget: None,
                 step: None,
+                enum_options: vec![],
             },
             Param {
                 index: 1,
@@ -691,6 +734,7 @@ fn descriptor_dynamiccombo_sub_param_gets_variant_condition() {
                 format: None,
                 custom_widget: None,
                 step: None,
+                enum_options: vec![],
             },
         ],
         outputs: vec!["g/shader#0".into()],
@@ -731,6 +775,7 @@ fn descriptor_merges_widget_and_declared_ranges() {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     });
     // cfg: widget 0..100 step 0.1 × 宣言 float<0.0..20.0> (排他) → 0..20 排他
     graph.params.push(Param {
@@ -746,6 +791,7 @@ fn descriptor_merges_widget_and_declared_ranges() {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     });
     let ksampler = graph
         .nodes
@@ -805,6 +851,7 @@ fn descriptor_param_step_hint_overrides_widget_step() {
         format: None,
         custom_widget: None,
         step: Some(0.5),
+        enum_options: vec![],
     });
     let ksampler = graph
         .nodes
@@ -1081,6 +1128,7 @@ fn widget_param(index: u32, name: &str, ty: &str, default: Option<C>) -> Param {
         format: None,
         custom_widget: None,
         step: None,
+        enum_options: vec![],
     }
 }
 

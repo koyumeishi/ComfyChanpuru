@@ -162,6 +162,19 @@ fn ui_option_value(expr: &Expr) -> Option<serde_json::Value> {
     }
 }
 
+/// パラメータ型が名前付き enum 型ならその候補を返す (issue #49)。
+/// `Unchecked<EnumName>` は内側を見る。
+pub(super) fn param_enum_options(
+    ty: &TypeExpr,
+    enums: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    match &ty.kind {
+        TypeKind::Name(n) => enums.get(n).cloned().unwrap_or_default(),
+        TypeKind::Generic { base, arg } if base == "Unchecked" => param_enum_options(arg, enums),
+        _ => Vec::new(),
+    }
+}
+
 pub(super) fn param_ty_string(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeKind::Name(n) => n.clone(),

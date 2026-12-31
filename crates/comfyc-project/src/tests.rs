@@ -134,6 +134,196 @@ fn bare_builtin_namespaces_do_not_resolve_to_files() {
 }
 
 #[test]
+fn include_str_embeds_text_relative_to_chanpuru_file() {
+    // issue #62: `include_str("...")` は取り込み元の `.chanpuru` と同じ
+    // ディレクトリ基準で解決され、文字列リテラルへ置き換わる。
+    let dir = test_dir("include-str");
+    write(&dir, "prompts/base.txt", "masterpiece, best quality\n");
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "const PROMPT: str = include_str(\"prompts/base.txt\");\npub graph app() -> Image {\n    let p = PROMPT;\n    p\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    let c = project
+        .merged
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Const(c) if c.name == "PROMPT" => Some(c),
+            _ => None,
+        })
+        .expect("PROMPT const in merged file");
+    assert_eq!(
+        c.value.kind,
+        ExprKind::Str("masterpiece, best quality\n".to_owned())
+    );
+}
+
+#[test]
+fn include_str_in_module_resolves_relative_to_that_module_file() {
+    let dir = test_dir("include-str-module");
+    write(&dir, "lib/prompts.txt", "from lib\n");
+    write(
+        &dir,
+        "lib/ops.chanpuru",
+        "pub const P: str = include_str(\"prompts.txt\");\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use lib.ops as ops;\nconst Q: str = ops.P;\npub graph app() -> Image {\n    Q\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    let c = project
+        .merged
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Const(c) if c.name == "Q" => Some(c),
+            _ => None,
+        })
+        .expect("Q const in merged file");
+    assert_eq!(c.value.kind, ExprKind::Ident("__lib_ops__P".to_owned()));
+}
+
+#[test]
+fn enum_decls_merge_and_variants_rewrite() {
+    // issue #49: 他モジュールの `pub enum` は `lib.Enum.Variant` で参照できる。
+    // 合成後はリネーム済み enum 名へのバリアント参照に書き換わる。
+    let dir = test_dir("enum-mod");
+    write(
+        &dir,
+        "lib.chanpuru",
+        "pub enum Style { Pop, Anime }\nfn pick(s: Style) -> float {\n    1.0\n}\npub fn use_style() -> float {\n    pick(s = Style.Pop)\n}\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use lib as lib;\npub graph app() -> float {\n    lib.use_style() + if lib.Style.Pop == lib.Style.Anime { 1.0 } else { 0.0 }\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+    // enum 宣言と fn が合成に含まれ、バリアント参照がリネーム済み名を指す。
+    let has_enum = project.merged.items.iter().any(|i| matches!(
+        i,
+        Item::Enum(e) if e.name == "__lib__Style"
+            && e.variants.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>() == ["Pop", "Anime"]
+    ));
+    assert!(
+        has_enum,
+        "renamed enum in merged: {:?}",
+        decl_names(&project)
+    );
+    // `lib.Style.Pop` → `__lib__Style.Pop` (Field base の Ident がリネームされる)。
+    let uses_renamed_variant = project.merged.items.iter().any(|i| match i {
+        Item::Decl(d) => {
+            format!("{:?}", d.body).contains("__lib__Style")
+                && format!("{:?}", d.body).contains("Pop")
+        }
+        _ => false,
+    });
+    assert!(uses_renamed_variant);
+}
+
+#[test]
+fn enum_visibility_and_missing_module_enum() {
+    let dir = test_dir("enum-priv");
+    write(
+        &dir,
+        "lib.chanpuru",
+        "enum Hidden { A }\npub enum Open { A }\n",
+    );
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "use lib as lib;\nconst X: float = if lib.Hidden.A == lib.Hidden.A { 1.0 } else { 0.0 };\npub graph app() -> float {\n    X\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        codes(&project).contains(&"CCP0205".to_owned()),
+        "{:?}",
+        project.diagnostics
+    );
+    // 無い enum への参照は CCP0202。
+    let entry2 = write(
+        &dir,
+        "app2.chanpuru",
+        "use lib as lib;\nconst Y: float = if lib.Nothing.A == lib.Nothing.A { 1.0 } else { 0.0 };\npub graph app2() -> float {\n    Y\n}\n",
+    );
+    let project = load_project(&entry2, &[]).expect("load project");
+    assert!(
+        codes(&project).contains(&"CCP0202".to_owned()),
+        "{:?}",
+        project.diagnostics
+    );
+    // pub な enum は通る。
+    let entry3 = write(
+        &dir,
+        "app3.chanpuru",
+        "use lib as lib;\nconst Z: float = if lib.Open.A == lib.Open.A { 1.0 } else { 0.0 };\npub graph app3() -> float {\n    Z\n}\n",
+    );
+    let project = load_project(&entry3, &[]).expect("load project");
+    assert!(
+        project.diagnostics.is_empty(),
+        "diags: {:?}",
+        project.diagnostics
+    );
+}
+
+#[test]
+fn include_str_missing_or_escaping_is_ccp0204() {
+    let dir = test_dir("include-str-missing");
+    write(&dir, "secret.txt", "secret\n");
+    write(&dir, "sub/secret.txt", "in sub\n");
+    // 存在しないファイル。
+    let entry = write(
+        &dir,
+        "app.chanpuru",
+        "const P: str = include_str(\"nope.txt\");\npub graph app() -> Image {\n    P\n}\n",
+    );
+    let project = load_project(&entry, &[]).expect("load project");
+    assert!(
+        codes(&project).iter().all(|c| c == "CCP0204"),
+        "{:?}",
+        project.diagnostics
+    );
+    // `..` で取り込み元ディレクトリの外へ抜けるパスは拒否する。
+    let entry2 = write(
+        &dir,
+        "sub/app.chanpuru",
+        "const P: str = include_str(\"../secret.txt\");\npub graph app() -> Image {\n    P\n}\n",
+    );
+    let project = load_project(&entry2, &[]).expect("load project");
+    assert_eq!(codes(&project), vec!["CCP0204".to_owned()]);
+    // 絶対パスも拒否する。
+    let abs = dir.join("secret.txt").to_string_lossy().replace('\\', "/");
+    let entry3 = write(
+        &dir,
+        "abs.chanpuru",
+        &format!(
+            "const P: str = include_str(\"{abs}\");\npub graph app() -> Image {{\n    P\n}}\n"
+        ),
+    );
+    let project = load_project(&entry3, &[]).expect("load project");
+    assert_eq!(codes(&project), vec!["CCP0204".to_owned()]);
+}
+
+#[test]
 fn private_access_is_ccp0205_and_missing_export_is_ccp0202() {
     let dir = test_dir("visibility");
     write(&dir, "lib.chanpuru", IMAGE_OPS);

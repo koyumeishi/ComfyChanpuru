@@ -303,7 +303,7 @@ recipes/
 
 1. **`pub graph` の宣言パラメータ**であること。`fn` ヘルパの引数は
    インライン展開されるためフォームにはなりません。
-2. **型は primitive / combo / list のみ**。ソケット型（`IMAGE` / `MODEL` 等）や
+2. **型は primitive / combo / 名前付き enum / list のみ**。ソケット型（`IMAGE` / `MODEL` 等）や
    レコード・タプル型のパラメータは CCP0315 エラーになります。
    宣言型ごとの対応は次のとおりです（画像などのソケット値を直接引数に取ることは
    できません。画像は `str` 系パラメータでファイル名を受けて `LoadImage` 等で読む形になります）:
@@ -315,7 +315,7 @@ recipes/
    | `int` / `float`（絞り込み型を含む） | `int` / `float` | 数値入力。範囲（widget の `min`/`max`/`step` と宣言の絞り込みの交差）が recipe にある場合は slider 併設 |
    | `bool` | `bool` | チェックボックス。enable/disable 等の bool-enum widget へ渡す場合は on/off ラベル付きになり、生成時は `"enable"` 等の文字列に変換されます |
    | `seed` | `seed` | 数値入力＋モード選択（`random` / `fixed` / `increment`）。初期モードはソース宣言に従います |
-   | 列挙型（名前付き enum） | `enum` | プルダウン |
+   | 列挙型（名前付き enum: `enum Style { Pop, Anime }`） | `enum` | プルダウン。選択肢は宣言したバリアント（値は `Style.Pop` 等） |
    | `list<T>` | `list` | 要素ごとの入力欄（追加・削除つき）。`list<bool>` は要素ごとのチェックボックス、`list<color>` は色見本になります（画像リストは `@ui(file_list, media = "image")` と明示します） |
    | `color` | `color`（`format` は `.to_str(fmt = ...)` 由来） | カラーピッカー（同梱 plugin `color-picker`。plugin directory に無い場合は hex テキスト入力）。文字列への変換は `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv" 等)` で使用箇所ごとに決めます（暗黙変換なし） |
    | `@ui(...)` ヒント付きパラメータ | 宣言型（種別は descriptor の `widget`） | ヒントで宣言した種別のコントロール（推定なし）。値は宣言型のまま使います（具体例: [examples/recipe_widgets.chanpuru](../../examples/recipe_widgets.chanpuru)、仕様: [docs/ja/reference/language.md](reference/language.md) §7.4） |

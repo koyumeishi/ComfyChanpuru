@@ -190,6 +190,47 @@ pub fn ty_from_type_expr(te: &TypeExpr) -> Ty {
     }
 }
 
+/// 名前付き enum 型 (issue #49) を解決しながら [`ty_from_type_expr`] と同じ変換をする。
+/// `enums` は enum 名 → バリアント名一覧。マッチする型名は候補集合を持つ
+/// [`Ty::Enum`] になり、それ以外は通常の名前解決と同じである。
+pub fn ty_from_type_expr_with_enums(
+    te: &TypeExpr,
+    enums: &std::collections::HashMap<String, Vec<String>>,
+) -> Ty {
+    match &te.kind {
+        TypeKind::Name(name) => match enums.get(name) {
+            Some(variants) => Ty::Enum {
+                options: variants
+                    .iter()
+                    .map(|v| SchemaConst::Str(v.clone()))
+                    .collect(),
+            },
+            None => name_ty(name),
+        },
+        TypeKind::Generic { base, arg } => {
+            let inner = ty_from_type_expr_with_enums(arg, enums);
+            match base.as_str() {
+                "list" => Ty::List(Box::new(inner)),
+                "Unchecked" => Ty::Raw(Box::new(inner)),
+                _ => Ty::Unknown,
+            }
+        }
+        TypeKind::Tuple(items) => Ty::Tuple(
+            items
+                .iter()
+                .map(|t| ty_from_type_expr_with_enums(t, enums))
+                .collect(),
+        ),
+        TypeKind::Record(fields) => Ty::Record(
+            fields
+                .iter()
+                .map(|(n, _, t)| (n.clone(), ty_from_type_expr_with_enums(t, enums)))
+                .collect(),
+        ),
+        _ => ty_from_type_expr(te),
+    }
+}
+
 fn name_ty(name: &str) -> Ty {
     // プリミティブ名は完全一致 (小文字) のみ。`color` は色プリミティブであり
     // `COLOR` はソケット型として区別される (仕様 §2)。

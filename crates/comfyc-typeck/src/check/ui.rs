@@ -3,6 +3,11 @@
 use super::*;
 
 impl<'a> Checker<'a> {
+    /// 名前付き enum 型を解決する型変換 (issue #49)。
+    pub(super) fn resolve_ty(&self, te: &TypeExpr) -> Ty {
+        crate::ty_from_type_expr_with_enums(te, &self.enum_types)
+    }
+
     /// 型注釈の検証 (未知の型コンストラクタ・基底との組み合わせ違いは CCP0318)。
     pub(super) fn validate_type_expr(&mut self, te: &TypeExpr) {
         match &te.kind {
@@ -148,7 +153,7 @@ impl<'a> Checker<'a> {
             "text" | "textarea" | "commentable_textarea" => "str",
             "color" => "color",
             "color_chart" => "list<color>",
-            "select" | "radio" => "DynamicEnum",
+            "select" | "radio" => "DynamicEnum or enum type",
             "tags" => "list<str> or list<DynamicEnum>",
             "file" => "DynamicEnum or str",
             "file_list" => "list<DynamicEnum> or list<str>",
@@ -186,7 +191,7 @@ impl<'a> Checker<'a> {
             "color_chart" => {
                 matches!(inner, Ty::List(e) if matches!(e.unraw(), Ty::Color))
             }
-            "select" | "radio" => matches!(inner, Ty::DynamicEnum),
+            "select" | "radio" => matches!(inner, Ty::DynamicEnum | Ty::Enum { .. }),
             "tags" => matches!(
                 inner,
                 Ty::List(e)

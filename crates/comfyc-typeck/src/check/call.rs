@@ -41,6 +41,20 @@ impl<'a> Checker<'a> {
                 }
                 Typed::new(Ty::Seed)
             }
+            ExprKind::Ident(name) if name == "include_str" => {
+                // プロジェクトローダ (`comfyc-project`) がファイル読み込み時に
+                // 文字列リテラルへ置き換えるため、単一ファイル解析では解決できない。
+                self.diag(
+                    "CCP0204",
+                    whole.span,
+                    "`include_str(...)` cannot be resolved in single-file mode: open the `.chanpuru` file as part of a project (on disk) so the included file can be read"
+                        .to_owned(),
+                );
+                for a in args {
+                    self.check_expr(&a.value, env);
+                }
+                Typed::constant(Ty::Str, ConstValue::Str(String::new()))
+            }
             ExprKind::Ident(name) => {
                 // 再帰閉路は宣言単位で CCP0208 を出す (check_file の閉路検出)。
                 if self.sigs.contains_key(name) {

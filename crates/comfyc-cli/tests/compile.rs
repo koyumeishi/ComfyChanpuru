@@ -772,6 +772,30 @@ fn compile_classical_upscale_example_matches_committed_outputs() {
 }
 
 #[test]
+fn committed_enum_style_example_compiles() {
+    // issue #49 / #62: enum selector + include_str のコミット済みサンプルが
+    // コンパイルでき、埋め込みテキストと enum 既定値の分岐が prompt に入る。
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest_dir.join("../../examples/enum_style.chanpuru");
+    let schema = manifest_dir.join("../../docs/fixtures/object_info.json");
+    let dir = test_dir("enum-style-example");
+    let out_dir = dir.join("out");
+
+    let (code, _stdout, stderr) = run_comfyc(&compile_args(&source, &schema, &out_dir, &[]));
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let prompt_raw = std::fs::read_to_string(out_dir.join("enum_style.prompt.json")).unwrap();
+    assert!(
+        prompt_raw.contains("masterpiece, best quality, sharp focus"),
+        "include_str text must be embedded in prompt: {prompt_raw}"
+    );
+    assert!(
+        prompt_raw.contains("comfyc_pop"),
+        "default enum variant must drive the prefix: {prompt_raw}"
+    );
+}
+
+#[test]
 fn compile_embeds_source_in_workflow_not_prompt() {
     let dir = test_dir("embed-source");
     let schema = write(&dir, "object_info.json", SCHEMA_JSON);

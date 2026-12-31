@@ -35,6 +35,7 @@ impl Lowerer {
                 SyntaxKind::UseDecl => items.push(Item::Use(self.use_decl(node))),
                 SyntaxKind::Decl => items.push(Item::Decl(self.decl(node))),
                 SyntaxKind::ConstDecl => items.push(Item::Const(self.const_decl(node))),
+                SyntaxKind::EnumDecl => items.push(Item::Enum(self.enum_decl(node))),
                 _ => {}
             }
         }
@@ -108,6 +109,44 @@ impl Lowerer {
             name_span,
             ty,
             value,
+        }
+    }
+
+    fn enum_decl(&mut self, node: &SyntaxNode) -> EnumDecl {
+        let elems = sig_elems(node);
+        let mut cur = Cur::new(&elems);
+        let attrs = self.attrs(&mut cur);
+        let public = cur.eat_token(SyntaxKind::Pub);
+        cur.eat_token(SyntaxKind::Enum);
+        let (name, name_span) = match cur.eat_ident() {
+            Some(tok) => (tok.text().to_owned(), token_span(tok)),
+            None => (String::new(), node_span(node)),
+        };
+        cur.eat_token(SyntaxKind::LBrace);
+        let mut variants = Vec::new();
+        loop {
+            match cur.peek_token_kind_at(0) {
+                Some(SyntaxKind::RBrace) | None => {
+                    cur.eat_token(SyntaxKind::RBrace);
+                    break;
+                }
+                Some(SyntaxKind::Ident) => {
+                    let tok = cur.eat_ident().expect("ident checked above");
+                    variants.push((tok.text().to_owned(), token_span(tok)));
+                    cur.eat_token(SyntaxKind::Comma);
+                }
+                Some(_) => {
+                    cur.bump_elem();
+                }
+            }
+        }
+        EnumDecl {
+            span: node_span(node),
+            public,
+            attrs,
+            name,
+            name_span,
+            variants,
         }
     }
 

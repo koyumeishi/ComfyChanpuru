@@ -140,6 +140,11 @@ fn item_sig_start(item: &Item) -> usize {
             .first()
             .map(|a| a.name_span.start)
             .unwrap_or(c.name_span.start),
+        Item::Enum(e) => e
+            .attrs
+            .first()
+            .map(|a| a.name_span.start)
+            .unwrap_or(e.name_span.start),
     }
 }
 
@@ -224,6 +229,22 @@ fn format_item(item: &Item, comments: &mut CommentCursor, raws: &RawStrings) -> 
             }
             s.push_str(&format!(" = {};", fmt_expr(&c.value, 0, raws)));
             lines.push(s);
+            lines.join("\n")
+        }
+        Item::Enum(e) => {
+            let mut lines = format_attrs(&e.attrs, 0, raws);
+            let mut s = if e.public {
+                "pub enum ".to_owned()
+            } else {
+                "enum ".to_owned()
+            };
+            s.push_str(&e.name);
+            s.push_str(" {");
+            lines.push(s);
+            for (variant, _) in &e.variants {
+                lines.push(format!("    {variant},"));
+            }
+            lines.push("}".to_owned());
             lines.join("\n")
         }
     }

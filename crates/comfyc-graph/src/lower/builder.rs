@@ -10,6 +10,8 @@ pub(super) struct Builder<'a> {
     pub(super) decls: HashMap<String, &'a Decl>,
     /// `use` エイリアス → パス (`math` 判定用)。
     pub(super) aliases: HashMap<String, String>,
+    /// 名前付き enum 型 (issue #49): enum 名 → バリアント名一覧。
+    pub(super) enums: HashMap<String, Vec<String>>,
     pub(super) nodes: Vec<Node>,
     pub(super) params: Vec<Param>,
     pub(super) outputs: Vec<String>,
@@ -36,6 +38,7 @@ impl<'a> Builder<'a> {
     pub(super) fn new(file: &'a File, schema: &'a SchemaSet, values: &'a ParamValues) -> Self {
         let mut decls = HashMap::new();
         let mut aliases = HashMap::new();
+        let mut enums = HashMap::new();
         for item in &file.items {
             match item {
                 Item::Decl(d) => {
@@ -52,6 +55,11 @@ impl<'a> Builder<'a> {
                     }
                 }
                 Item::Const(_) => {}
+                Item::Enum(e) => {
+                    enums
+                        .entry(e.name.clone())
+                        .or_insert_with(|| e.variants.iter().map(|(v, _)| v.clone()).collect());
+                }
             }
         }
         let mut builder = Builder {
@@ -60,6 +68,7 @@ impl<'a> Builder<'a> {
             values,
             decls,
             aliases,
+            enums,
             nodes: Vec::new(),
             params: Vec::new(),
             outputs: Vec::new(),
@@ -226,7 +235,26 @@ impl<'a> Builder<'a> {
                         declared_max.as_ref(),
                         max_exclusive,
                     ) {
-                        Ok(()) => default_const = Some(cv),
+                        Ok(()) => {
+                            // 名前付き enum 型 (issue #49) では候補外の値を拒否する。
+                            let enum_opts = param_enum_options(&p.ty, &self.enums);
+                            match &cv {
+                                ConstValue::Str(s)
+                                    if !enum_opts.is_empty() && !enum_opts.contains(s) =>
+                                {
+                                    self.diag(
+                                        "CCP0302",
+                                        p.name_span,
+                                        format!(
+                                            "invalid value for parameter `{}`: `{s}` is not a variant of the enum (available: {})",
+                                            p.name,
+                                            enum_opts.join(", ")
+                                        ),
+                                    );
+                                }
+                                _ => default_const = Some(cv),
+                            }
+                        }
                         Err(msg) => self.diag(
                             "CCP0302",
                             p.name_span,
@@ -258,6 +286,7 @@ impl<'a> Builder<'a> {
                 format: None,
                 custom_widget: ui_custom_widget(&p.attrs),
                 step: ui_step(&p.attrs),
+                enum_options: param_enum_options(&p.ty, &self.enums),
             });
             env.bind_current(
                 &p.name,

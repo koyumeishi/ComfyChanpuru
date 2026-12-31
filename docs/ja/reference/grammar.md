@@ -16,7 +16,7 @@
 次の綴りはキーワードであり、識別子として使えない位置ではキーワードとして字句化される:
 
 ```
-pub  use  as  graph  fn  let  mut  for  in  if  else  const  true  false
+pub  use  as  graph  fn  let  mut  for  in  if  else  const  enum  true  false
 ```
 
 ただし **名前としてよい位置** (フィールド名・引数名・属性名・型名) ではキーワード綴りも名前として
@@ -62,12 +62,16 @@ raw 文字列にはエスケープも補間もない。
 
 ```ebnf
 File       := { Item }
-Item       := UseDecl | Decl | ConstDecl
+Item       := UseDecl | Decl | ConstDecl | EnumDecl
 
 UseDecl    := { Attr } "use" Path [ "as" Ident ] ";"
 Path       := Ident { "." Ident }
 
 ConstDecl  := { Attr } [ "pub" ] "const" Ident [ ":" Type ] "=" Expr ";"
+
+EnumDecl   := { Attr } [ "pub" ] "enum" Ident "{" [ Ident { "," Ident } [ "," ] ] "}"
+             (* 名前付き enum 型 (language §3.6)。バリアントは 1 つ以上必須;
+                空の本体は CCP0101 の構文エラー *)
 
 Decl       := { Attr } [ "pub" ] ( "graph" | "fn" ) Ident Params [ "->" Type ] Block
 Params     := "(" [ Param { "," Param } [ "," ] ] ")"

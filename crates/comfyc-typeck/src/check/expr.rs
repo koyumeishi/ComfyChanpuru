@@ -102,6 +102,34 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
             } => {
+                // 名前付き enum のバリアント参照 `EnumName.Variant` (issue #49)。
+                // 同名の変数が束縛されていればそちらが優先する。
+                if let ExprKind::Ident(base_name) = &base.kind {
+                    if let Some(variants) = self.enum_types.get(base_name).cloned() {
+                        if env.peek(base_name).is_none() {
+                            if variants.iter().any(|v| v == name) {
+                                return Typed::constant(
+                                    Ty::Enum {
+                                        options: variants
+                                            .iter()
+                                            .map(|v| SchemaConst::Str(v.clone()))
+                                            .collect(),
+                                    },
+                                    ConstValue::Str(name.clone()),
+                                );
+                            }
+                            self.diag(
+                                "CCP0306",
+                                *name_span,
+                                format!(
+                                    "`{base_name}` has no variant `{name}` (available: {})",
+                                    variants.join(", ")
+                                ),
+                            );
+                            return Typed::unknown();
+                        }
+                    }
+                }
                 let bt = if name == "len" {
                     self.check_in_const_context(|c| c.check_expr(base, env))
                 } else {

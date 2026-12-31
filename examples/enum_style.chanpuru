@@ -1,0 +1,47 @@
+// Named enum selector (issue #49) + prompt text embedded from a file (issue #62).
+//
+// - `style` is an enum-typed graph parameter. In the Generate form it is shown as a
+//   select control whose options are Pop / Realistic / Anime; the value is a string.
+// - The prompt body lives in prompts/enum_style.txt and is embedded at load time with
+//   include_str (the path is relative to this .chanpuru file).
+use comfy.nodes as n;
+
+enum CharacterStyle {
+    Pop,
+    Realistic,
+    Anime,
+}
+
+const PROMPT: str = include_str("prompts/enum_style.txt");
+
+pub graph enum_style(
+    style: CharacterStyle = CharacterStyle.Pop,
+    prompt: str = PROMPT,
+) -> Image {
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let pos = n.CLIPTextEncode(text = prompt, clip = ckpt.clip);
+    let neg = n.CLIPTextEncode(text = "blurry, low quality", clip = ckpt.clip);
+    let latent = n.EmptyLatentImage(width = 512, height = 512, batch_size = 1);
+    let latent = n.KSampler(
+        model = ckpt.model,
+        positive = pos,
+        negative = neg,
+        latent_image = latent,
+        seed = 42,
+        steps = 20,
+        cfg = 8.0,
+        sampler_name = "euler",
+        scheduler = "normal",
+        denoise = 1.0,
+    );
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let prefix = if style == CharacterStyle.Anime {
+        "comfyc_anime"
+    } else if style == CharacterStyle.Realistic {
+        "comfyc_realistic"
+    } else {
+        "comfyc_pop"
+    };
+    n.SaveImage(images = image, filename_prefix = prefix);
+    image
+}

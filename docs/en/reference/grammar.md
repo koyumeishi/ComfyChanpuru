@@ -16,7 +16,7 @@ An identifier is `[A-Za-z_][A-Za-z0-9_]*` (ASCII only).
 The following spellings are keywords and are lexed as keywords in positions where they cannot be used as identifiers:
 
 ```
-pub  use  as  graph  fn  let  mut  for  in  if  else  const  true  false
+pub  use  as  graph  fn  let  mut  for  in  if  else  const  enum  true  false
 ```
 
 However, in **positions where a name is allowed** (field names, argument names, attribute names, type names), keyword spellings can also be used as names
@@ -62,12 +62,16 @@ A lone `|` and `|>` are not accepted as lexemes and are subject to diagnostics.
 
 ```ebnf
 File       := { Item }
-Item       := UseDecl | Decl | ConstDecl
+Item       := UseDecl | Decl | ConstDecl | EnumDecl
 
 UseDecl    := { Attr } "use" Path [ "as" Ident ] ";"
 Path       := Ident { "." Ident }
 
 ConstDecl  := { Attr } [ "pub" ] "const" Ident [ ":" Type ] "=" Expr ";"
+
+EnumDecl   := { Attr } [ "pub" ] "enum" Ident "{" [ Ident { "," Ident } [ "," ] ] "}"
+             (* named enum type (language §3.6). At least one variant is required;
+                an empty body is a CCP0101 syntax error *)
 
 Decl       := { Attr } [ "pub" ] ( "graph" | "fn" ) Ident Params [ "->" Type ] Block
 Params     := "(" [ Param { "," Param } [ "," ] ] ")"

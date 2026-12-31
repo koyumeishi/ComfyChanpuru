@@ -291,6 +291,12 @@ fn param_type_descriptor(param: &Param, specs: &[(&str, InputSpec)]) -> Value {
             "kind": "enum",
             "options": options.iter().map(schema_const_plain).collect::<Vec<_>>(),
         })
+    } else if !param.enum_options.is_empty() {
+        // 名前付き enum 型パラメータ (issue #49): 宣言側の候補が selector の選択肢になる。
+        json!({
+            "kind": "enum",
+            "options": param.enum_options,
+        })
     } else {
         match ty.to_ascii_lowercase().as_str() {
             "seed" => json!({ "kind": "seed" }),

@@ -93,6 +93,31 @@ Design record: [`design/13-compile-per-run.md`](design/13-compile-per-run.md).
   design docs 00/01/02/03/05/07/08/09/10/11/13 and user docs describe the descriptor
   and preset model. Remaining open points are listed in design 13 §15.
 
+## Named enum types and `include_str` (Issues #49, #62, 2026-12-30)
+
+- **Named enum types (#49)**: `enum Name { A, B, ... }` top-level declaration
+  (lexer/CST/AST/fmt). Variants are plain strings; `Name.Variant` is a constant
+  string typed as the enum. Enum types resolve in the type namespace of the
+  declaring file (dotted type names stay abolished; cross-module variant values
+  are usable via `lib.Name.Variant` with `pub enum`, rewritten at merge).
+  Enum-typed `graph` params become selectors: `Param.enum_options` → descriptor
+  `{kind: "enum", options}`; run values outside the variants are CCP0302;
+  enum params connect to combo widgets whose candidate set is a superset of the
+  enum (`spec.rs`). Diagnostics: unknown variant CCP0306, duplicates CCP0206,
+  non-pub cross-module enum CCP0205 / missing CCP0202.
+- **`include_str("...")` (#62)**: the project loader resolves
+  `include_str("<relative path>")` at load time, relative to the `.chanpuru`
+  file containing the call, and replaces the call with the file's UTF-8 text as
+  a string literal (≤ 1 MiB; absolute paths and paths escaping the file's
+  directory are rejected; all failures are CCP0204). Single-file analysis
+  (WASM editor without project dir) reports CCP0204. `use` + `pub const`
+  stays the way to share values between `.chanpuru` files; text assets such as
+  prompts are embedded with `include_str`.
+- **Rejected**: #50 (struct) — record literals/types already cover named
+  packaging and struct-typed graph params cannot be UI inputs (CCP0315);
+  #60 (`#[...]` attributes) — v2 deliberately has the single `@attr(...)` form
+  and `@ui(slider, step = 8)` + `int<1..=100>` already expresses the example.
+
 ## Fixed directories, access restrictions, containers, WASM editor (2026-12-16)
 
 Design record: [`design/12-dirs-sandbox-containers.md`](design/12-dirs-sandbox-containers.md);

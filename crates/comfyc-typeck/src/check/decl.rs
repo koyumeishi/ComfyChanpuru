@@ -42,7 +42,7 @@ impl<'a> Checker<'a> {
         for p in &d.params {
             self.check_attrs(&p.attrs, "param");
             self.validate_type_expr(&p.ty);
-            let ty = ty_from_type_expr(&p.ty);
+            let ty = self.resolve_ty(&p.ty);
             if d.kind == DeclKind::Graph && ty_contains_forbidden_param_ty(&ty) {
                 self.diag(
                     "CCP0315",
@@ -167,7 +167,7 @@ impl<'a> Checker<'a> {
 
         if let Some(rt) = &d.ret_ty {
             self.validate_type_expr(rt);
-            let expected = ty_from_type_expr(rt);
+            let expected = self.resolve_ty(rt);
             match &trailing {
                 Some((typed, span)) => {
                     self.check_assignable(&expected, typed, *span, "CCP0310", "return value")
@@ -193,6 +193,7 @@ impl<'a> Checker<'a> {
                     _ => false,
                 },
                 "const" => a.name == "allow",
+                "enum" => a.name == "allow",
                 "stmt" => {
                     matches!(
                         a.name.as_str(),

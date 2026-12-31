@@ -253,6 +253,8 @@ pub(super) struct Checker<'a> {
     /// ファイルスコープの `const` 宣言 (宣言順)。各宣言の環境の基底に束縛され、
     /// パラメータ・ローカル `let` でシャドーイングできる (仕様 language §4)。
     pub(super) consts: Vec<(String, Typed)>,
+    /// 名前付き enum 型 (issue #49): enum 名 → バリアント名一覧 (宣言順)。
+    pub(super) enum_types: HashMap<String, Vec<String>>,
 }
 
 pub(super) const UNROLL_LIMIT: usize = 256;

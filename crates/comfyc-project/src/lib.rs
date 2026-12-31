@@ -204,7 +204,9 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let (entry_ast, entry_parse_diags) = comfyc_syntax::parse_source(&entry_text);
+    let mut diagnostics: Vec<FileDiagnostic> = Vec::new();
+    let (mut entry_ast, entry_parse_diags) = comfyc_syntax::parse_source(&entry_text);
+    resolve_includes(&mut entry_ast, entry, 0, &mut diagnostics);
     let mut files: Vec<SourceFile> = vec![SourceFile {
         path: entry.to_path_buf(),
         module: String::new(),
@@ -214,7 +216,6 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
         base: 0,
     }];
 
-    let mut diagnostics: Vec<FileDiagnostic> = Vec::new();
     let mut by_canonical: HashMap<PathBuf, usize> = HashMap::new();
     let entry_canonical = canonical_or_self(entry);
     by_canonical.insert(entry_canonical, 0);
@@ -308,8 +309,9 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             }
             match std::fs::read_to_string(&candidate) {
                 Ok(text) => {
-                    let (ast, parse_diags) = comfyc_syntax::parse_source(&text);
+                    let (mut ast, parse_diags) = comfyc_syntax::parse_source(&text);
                     let new_index = files.len();
+                    resolve_includes(&mut ast, &candidate, new_index, &mut diagnostics);
                     by_canonical.insert(canonical, new_index);
                     files.push(SourceFile {
                         path: candidate,
@@ -359,6 +361,9 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             Item::Const(c) => {
                 taken.insert(c.name.clone());
             }
+            Item::Enum(e) => {
+                taken.insert(e.name.clone());
+            }
             Item::Use(_) => {}
         }
     }
@@ -371,6 +376,7 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             .filter_map(|i| match i {
                 Item::Decl(d) => Some((d.name.clone(), d.name.clone())),
                 Item::Const(c) => Some((c.name.clone(), c.name.clone())),
+                Item::Enum(e) => Some((e.name.clone(), e.name.clone())),
                 Item::Use(_) => None,
             })
             .collect(),
@@ -382,6 +388,7 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             let name = match item {
                 Item::Decl(d) => &d.name,
                 Item::Const(c) => &c.name,
+                Item::Enum(e) => &e.name,
                 Item::Use(_) => continue,
             };
             if map.contains_key(name) {
@@ -409,6 +416,7 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                 let (name, public) = match item {
                     Item::Decl(d) => (&d.name, d.public),
                     Item::Const(c) => (&c.name, c.public),
+                    Item::Enum(e) => (&e.name, e.public),
                     Item::Use(_) => continue,
                 };
                 m.entry(name.clone()).or_insert_with(|| {
@@ -442,6 +450,46 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                                 .unwrap_or_else(|| c.name.clone()),
                         )
                     });
+                }
+            }
+            m
+        })
+        .collect();
+
+    // enum エクスポート表 (修飾バリアント参照 `mod.Enum.Variant` の書き換え用)。
+    let enum_exports: Vec<HashMap<String, (bool, String)>> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut m: HashMap<String, (bool, String)> = HashMap::new();
+            for item in &f.ast.items {
+                if let Item::Enum(e) = item {
+                    m.entry(e.name.clone()).or_insert_with(|| {
+                        (
+                            e.public,
+                            renames[i]
+                                .get(&e.name)
+                                .cloned()
+                                .unwrap_or_else(|| e.name.clone()),
+                        )
+                    });
+                }
+            }
+            m
+        })
+        .collect();
+
+    // 同一ファイルの enum 名 → 合成名 (型名・バリアント参照の書き換え用)。
+    let enum_renames: Vec<HashMap<String, String>> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let mut m: HashMap<String, String> = HashMap::new();
+            for item in &f.ast.items {
+                if let Item::Enum(e) = item {
+                    if let Some(renamed) = renames[i].get(&e.name) {
+                        m.insert(e.name.clone(), renamed.clone());
+                    }
                 }
             }
             m
@@ -566,6 +614,8 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
             builtin_remap: &builtin_remap,
             exports: &exports,
             const_exports: &const_exports,
+            enum_exports: &enum_exports,
+            enum_renames: &enum_renames[i],
             const_renames: &const_renames[i],
             shadow: Vec::new(),
             module_keys: &module_keys,
@@ -609,9 +659,22 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
                     if let Some(renamed) = renames[i].get(&c.name).cloned() {
                         c.name = renamed;
                     }
+                    if let Some(t) = &mut c.ty {
+                        ctx.rewrite_type(t);
+                    }
                     ctx.rewrite_expr(&mut c.value);
                     shift_const(&mut c, file_base);
                     merged_items.push(Item::Const(c));
+                }
+                Item::Enum(mut e) => {
+                    if let Some(renamed) = renames[i].get(&e.name).cloned() {
+                        e.name = renamed;
+                    }
+                    for a in e.attrs.iter_mut() {
+                        ctx.rewrite_attrs(a);
+                    }
+                    shift_enum(&mut e, file_base);
+                    merged_items.push(Item::Enum(e));
                 }
             }
         }
@@ -647,6 +710,238 @@ fn load_project_inner(entry_path: PathBuf, entry_text: String, lib_paths: &[Path
     }
 }
 
+/// `include_str("...")` (issue #62) の埋め込み上限サイズ。
+const INCLUDE_STR_MAX_BYTES: u64 = 1 << 20;
+
+/// `include_str("<relative path>")` 呼び出しを、取り込み元 `.chanpuru` ファイルの
+/// ディレクトリ基準で解決したテキストの文字列リテラルへ置き換える。
+///
+/// パスは相対パスのみとし、正規化後に取り込み元ディレクトリ配下へ収まる場合だけ読む
+/// (`..` で上位へ抜けるパスや絶対パスは拒否する)。失敗は CCP0204 として診断し、
+/// 空文字列へ置き換えて後段の診断を抑える。元のソーステキストは保持されるため、
+/// 診断位置は元のファイル基準のままである。
+fn resolve_includes(
+    file: &mut File,
+    file_path: &Path,
+    file_index: usize,
+    diagnostics: &mut Vec<FileDiagnostic>,
+) {
+    let dir = file_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut ctx = IncludeCtx {
+        dir: canonical_or_self(&dir),
+        file_index,
+        diagnostics,
+    };
+    for item in &mut file.items {
+        match item {
+            Item::Use(u) => ctx.walk_attrs(&mut u.attrs),
+            Item::Const(c) => {
+                ctx.walk_attrs(&mut c.attrs);
+                ctx.walk_expr(&mut c.value);
+            }
+            Item::Decl(d) => {
+                ctx.walk_attrs(&mut d.attrs);
+                for p in &mut d.params {
+                    ctx.walk_attrs(&mut p.attrs);
+                    if let Some(def) = &mut p.default {
+                        ctx.walk_expr(def);
+                    }
+                }
+                ctx.walk_block(&mut d.body);
+            }
+            Item::Enum(_) => {}
+        }
+    }
+}
+
+struct IncludeCtx<'a> {
+    /// 取り込み元ファイルのディレクトリ (正規化済み)。
+    dir: PathBuf,
+    file_index: usize,
+    diagnostics: &'a mut Vec<FileDiagnostic>,
+}
+
+impl<'a> IncludeCtx<'a> {
+    fn diag(&mut self, span: Span, message: String) {
+        self.diagnostics.push(FileDiagnostic {
+            file_index: self.file_index,
+            diag: Diagnostic::error("CCP0204", span, message),
+        });
+    }
+
+    fn walk_attrs(&mut self, attrs: &mut [Attr]) {
+        for a in attrs.iter_mut() {
+            for arg in a.args.iter_mut() {
+                self.walk_expr(&mut arg.value);
+            }
+        }
+    }
+
+    fn walk_block(&mut self, b: &mut Block) {
+        for s in &mut b.stmts {
+            self.walk_attrs(&mut s.attrs);
+            match &mut s.kind {
+                StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
+                    self.walk_expr(value)
+                }
+                StmtKind::Expr(e) => self.walk_expr(e),
+                StmtKind::For { iter, body, .. } => {
+                    self.walk_expr(iter);
+                    self.walk_block(body);
+                }
+                StmtKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => {
+                    self.walk_expr(cond);
+                    self.walk_block(then_block);
+                    if let Some(eb) = else_block {
+                        self.walk_block(eb);
+                    }
+                }
+            }
+        }
+        if let Some(t) = &mut b.trailing {
+            self.walk_expr(t);
+        }
+    }
+
+    fn walk_expr(&mut self, e: &mut Expr) {
+        if let ExprKind::Call { callee, args } = &e.kind {
+            if matches!(&callee.kind, ExprKind::Ident(name) if name == "include_str") {
+                let span = e.span;
+                let text = self.include_str_text(args, span);
+                e.kind = ExprKind::Str(text);
+                return;
+            }
+        }
+        match &mut e.kind {
+            ExprKind::Call { callee, args } => {
+                self.walk_expr(callee);
+                for a in args.iter_mut() {
+                    self.walk_expr(&mut a.value);
+                }
+            }
+            ExprKind::Field { base, .. } => self.walk_expr(base),
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                for it in items.iter_mut() {
+                    self.walk_expr(it);
+                }
+            }
+            ExprKind::Index { base, index } => {
+                self.walk_expr(base);
+                self.walk_expr(index);
+            }
+            ExprKind::Record(fields) => {
+                for (_, _, value) in fields.iter_mut() {
+                    self.walk_expr(value);
+                }
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.walk_expr(start);
+                self.walk_expr(end);
+            }
+            ExprKind::Unary { expr, .. } => self.walk_expr(expr),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.walk_expr(lhs);
+                self.walk_expr(rhs);
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.walk_expr(cond);
+                self.walk_block(then_block);
+                self.walk_block(else_block);
+            }
+            _ => {}
+        }
+    }
+
+    fn include_str_text(&mut self, args: &[Arg], span: Span) -> String {
+        let rel = match args {
+            [arg] if arg.name.is_none() => match &arg.value.kind {
+                ExprKind::Str(s) => s.clone(),
+                _ => {
+                    self.diag(
+                        span,
+                        "`include_str` requires a single string literal path (e.g. `include_str(\"prompts/base.txt\")`)".to_owned(),
+                    );
+                    return String::new();
+                }
+            },
+            _ => {
+                self.diag(
+                    span,
+                    "`include_str` requires exactly one positional string literal path".to_owned(),
+                );
+                return String::new();
+            }
+        };
+        let rel_path = Path::new(&rel);
+        if rel.is_empty() || rel_path.is_absolute() {
+            self.diag(
+                span,
+                format!("`include_str` path `{rel}` must be a non-empty relative path"),
+            );
+            return String::new();
+        }
+        let candidate = self.dir.join(rel_path);
+        let canonical = match std::fs::canonicalize(&candidate) {
+            Ok(p) => p,
+            Err(_) => {
+                self.diag(
+                    span,
+                    format!(
+                        "`include_str` file `{rel}` not found (resolved relative to the `.chanpuru` file's directory)"
+                    ),
+                );
+                return String::new();
+            }
+        };
+        if !canonical.starts_with(&self.dir) {
+            self.diag(
+                span,
+                format!("`include_str` path `{rel}` escapes the `.chanpuru` file's directory"),
+            );
+            return String::new();
+        }
+        match std::fs::metadata(&canonical) {
+            Ok(meta) if meta.len() > INCLUDE_STR_MAX_BYTES => {
+                self.diag(
+                    span,
+                    format!(
+                        "`include_str` file `{rel}` is too large ({} bytes; limit is {INCLUDE_STR_MAX_BYTES})",
+                        meta.len()
+                    ),
+                );
+                return String::new();
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.diag(span, format!("cannot read `include_str` file `{rel}`: {e}"));
+                return String::new();
+            }
+        }
+        match std::fs::read_to_string(&canonical) {
+            Ok(text) => text,
+            Err(e) => {
+                self.diag(
+                    span,
+                    format!("cannot read `include_str` file `{rel}` as UTF-8 text: {e}"),
+                );
+                String::new()
+            }
+        }
+    }
+}
+
 fn canonical_or_self(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
@@ -662,6 +957,9 @@ struct RewriteCtx<'a> {
     builtin_remap: &'a HashMap<String, String>,
     exports: &'a [HashMap<String, (bool, String)>],
     const_exports: &'a [HashMap<String, (bool, String)>],
+    enum_exports: &'a [HashMap<String, (bool, String)>],
+    /// 同一ファイルの enum 名 → 合成名。
+    enum_renames: &'a HashMap<String, String>,
     /// 同一ファイルの `const` 名 → 合成名。
     const_renames: &'a HashMap<String, String>,
     /// 字句スコープでシャドーイング中の名前 (const 参照の書き換えを止める)。
@@ -770,7 +1068,98 @@ impl<'a> RewriteCtx<'a> {
         self.shadow.iter().any(|s| s.contains(name))
     }
 
+    /// 型式中の enum 名を合成名へ付け替える (型は名前空間が変数と別なので影の対象外)。
+    fn rewrite_type(&mut self, t: &mut TypeExpr) {
+        match &mut t.kind {
+            TypeKind::Name(n) => {
+                if let Some(renamed) = self.enum_renames.get(n).cloned() {
+                    *n = renamed;
+                }
+            }
+            TypeKind::Generic { arg, .. } => self.rewrite_type(arg),
+            TypeKind::Tuple(items) => {
+                for it in items.iter_mut() {
+                    self.rewrite_type(it);
+                }
+            }
+            TypeKind::Record(fields) => {
+                for (_, _, fty) in fields.iter_mut() {
+                    self.rewrite_type(fty);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn rewrite_expr(&mut self, e: &mut Expr) {
+        // 修飾 enum バリアント参照 `mod.Enum.Variant` → 合成名のバリアント参照へ。
+        let nested_enum: Option<(usize, Option<(bool, String)>, Span, String, Span, String)> =
+            match &e.kind {
+                ExprKind::Field {
+                    base: inner,
+                    name: variant,
+                    name_span,
+                } => match &inner.kind {
+                    ExprKind::Field {
+                        base: b2,
+                        name: enum_name,
+                        ..
+                    } => match &b2.kind {
+                        ExprKind::Ident(alias) if !self.shadowed(alias) => {
+                            match self.alias_map.get(alias).cloned() {
+                                Some(AliasKind::Module(target)) => Some((
+                                    target,
+                                    self.enum_exports[target]
+                                        .get(enum_name.as_str())
+                                        .map(|(public, renamed)| (*public, renamed.clone())),
+                                    inner.span,
+                                    enum_name.clone(),
+                                    *name_span,
+                                    variant.clone(),
+                                )),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            };
+        if let Some((target, found, inner_span, enum_name, variant_span, variant)) = nested_enum {
+            let key = self.module_keys.get(target).cloned().unwrap_or_default();
+            match found {
+                Some((public, renamed)) if public || target == self.file_index => {
+                    e.kind = ExprKind::Field {
+                        base: Box::new(Expr {
+                            span: inner_span,
+                            kind: ExprKind::Ident(renamed),
+                        }),
+                        name: variant,
+                        name_span: variant_span,
+                    };
+                    return;
+                }
+                Some(_) => {
+                    self.diag(
+                        "CCP0205",
+                        variant_span,
+                        format!(
+                            "enum `{enum_name}` is not public in module `{key}`: add `pub` to export it for reuse from other files"
+                        ),
+                    );
+                    return;
+                }
+                None => {
+                    self.diag(
+                        "CCP0202",
+                        variant_span,
+                        format!("module `{key}` has no enum `{enum_name}`"),
+                    );
+                    return;
+                }
+            }
+        }
         // 修飾 const 参照 `mod.NAME` → 合成名の裸参照へ (match の借用前に判定する)。
         let qualified: Option<(usize, Option<(bool, String)>, Span, String)> = match &e.kind {
             ExprKind::Field {
@@ -880,6 +1269,8 @@ impl<'a> RewriteCtx<'a> {
                 if !self.shadowed(name) {
                     if let Some(renamed) = self.const_renames.get(name).cloned() {
                         *name = renamed;
+                    } else if let Some(renamed) = self.enum_renames.get(name).cloned() {
+                        *name = renamed;
                     }
                 }
             }
@@ -936,7 +1327,12 @@ impl<'a> RewriteCtx<'a> {
             self.rewrite_attrs(a);
         }
         match &mut s.kind {
-            StmtKind::Let { name, value, .. } => {
+            StmtKind::Let {
+                name, value, ty, ..
+            } => {
+                if let Some(t) = ty {
+                    self.rewrite_type(t);
+                }
                 self.rewrite_expr(value);
                 // 右辺の評価後に束縛する (右辺は旧い同名を参照する)
                 if let Some(top) = self.shadow.last_mut() {
@@ -984,12 +1380,16 @@ impl<'a> RewriteCtx<'a> {
             for a in p.attrs.iter_mut() {
                 self.rewrite_attrs(a);
             }
+            self.rewrite_type(&mut p.ty);
             if let Some(def) = &mut p.default {
                 self.rewrite_expr(def);
             }
             if let Some(top) = self.shadow.last_mut() {
                 top.insert(p.name.clone());
             }
+        }
+        if let Some(rt) = &mut d.ret_ty {
+            self.rewrite_type(rt);
         }
         self.rewrite_block(&mut d.body);
         self.shadow.pop();
@@ -1084,6 +1484,15 @@ fn shift_const(c: &mut comfyc_syntax::ast::ConstDecl, base: usize) {
         shift_type(t, base);
     }
     shift_expr(&mut c.value, base);
+}
+
+fn shift_enum(e: &mut comfyc_syntax::ast::EnumDecl, base: usize) {
+    shift(&mut e.span, base);
+    shift(&mut e.name_span, base);
+    shift_attrs(&mut e.attrs, base);
+    for (_, vspan) in e.variants.iter_mut() {
+        shift(vspan, base);
+    }
 }
 
 fn shift_attrs(attrs: &mut [Attr], base: usize) {

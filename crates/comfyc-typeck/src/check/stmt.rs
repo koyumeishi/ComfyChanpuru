@@ -163,7 +163,7 @@ impl<'a> Checker<'a> {
                 if let Some(t) = ty {
                     self.validate_type_expr(t);
                 }
-                let declared = ty.as_ref().map(ty_from_type_expr);
+                let declared = ty.as_ref().map(|t| self.resolve_ty(t));
                 if let Some(dt) = &declared {
                     self.check_assignable(
                         dt,

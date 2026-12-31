@@ -328,12 +328,26 @@ pub struct UseDecl {
     pub alias_span: Option<Span>,
 }
 
+/// `enum Name { A, B, ... }` (名前付き列挙型。issue #49)。
+/// バリアントは文字列値として扱い、`Name.Variant` で参照する。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnumDecl {
+    pub span: Span,
+    pub public: bool,
+    pub attrs: Vec<Attr>,
+    pub name: String,
+    pub name_span: Span,
+    /// (バリアント名, Span) (宣言順)。
+    pub variants: Vec<(String, Span)>,
+}
+
 /// トップレベル項目。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     Use(UseDecl),
     Decl(Decl),
     Const(ConstDecl),
+    Enum(EnumDecl),
 }
 
 impl Item {
@@ -342,6 +356,7 @@ impl Item {
             Item::Use(u) => u.span,
             Item::Decl(d) => d.span,
             Item::Const(c) => c.span,
+            Item::Enum(e) => e.span,
         }
     }
 }

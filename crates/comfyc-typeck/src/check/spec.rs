@@ -448,6 +448,13 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 match &actual {
+                    // 名前付き enum 型 (issue #49) は候補の部分集合なら接続できる。
+                    Ty::Enum { options: ao }
+                        if ao.iter().all(|o| {
+                            options
+                                .iter()
+                                .any(|w| schema_const_to_graph(o) == schema_const_to_graph(w))
+                        }) => {}
                     Ty::Enum { options: ao } if same_options(ao, options) => {}
                     Ty::Str | Ty::RefinedStr { .. } => {
                         if !raw {

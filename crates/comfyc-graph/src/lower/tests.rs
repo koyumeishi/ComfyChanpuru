@@ -2004,6 +2004,85 @@ pub graph g(width: int<16..=2048> = 512, count: int = 1, tag: str = "a", sizes: 
 }
 
 #[test]
+fn enum_param_records_options_and_lower_variants() {
+    // issue #49: enum 型 param は候補を Param.enum_options に持ち、
+    // `Enum.Variant` は文字列定数に低下する。
+    let src = r#"use comfy.nodes as n;
+
+enum Style { Pop, Anime }
+
+pub graph g(style: Style = Style.Pop) -> Image {
+    let latent = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let tag: str = if style == Style.Pop { "pop" } else { "anime" };
+    let sharp = n.ImageSharpen(image = image, sharpen_radius = 1.0);
+    n.SaveImage(images = sharp, filename_prefix = tag);
+    sharp
+}
+"#;
+    let (graph, diags) = lower(&src);
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "{diags:?}"
+    );
+    let style = graph
+        .params
+        .iter()
+        .find(|p| p.name == "style")
+        .expect("style param");
+    assert_eq!(style.ty, "Style");
+    assert_eq!(
+        style.enum_options,
+        vec!["Pop".to_owned(), "Anime".to_owned()]
+    );
+    assert_eq!(style.default, Some(ConstValue::Str("Pop".into())));
+    // 既定値で評価した分岐の文字列が定数に折り込まれる。
+    assert_eq!(
+        node(&graph, "SaveImage").inputs["filename_prefix"],
+        InputValue::Const(ConstValue::Str("pop".into()))
+    );
+}
+
+#[test]
+fn enum_param_rejects_out_of_variant_values() {
+    // issue #49: 実行値が enum の候補外なら param 名つきで拒否される。
+    let src = r#"use comfy.nodes as n;
+
+enum Style { Pop, Anime }
+
+pub graph g(style: Style = Style.Pop) -> Image {
+    let latent = n.EmptyLatentImage(width = 64, height = 64, batch_size = 1);
+    let ckpt = n.CheckpointLoaderSimple(ckpt_name = "v1-5-pruned-emaonly.safetensors");
+    let image = n.VAEDecode(samples = latent, vae = ckpt.vae);
+    let sharp = n.ImageSharpen(image = image, sharpen_radius = 1.0);
+    n.SaveImage(images = sharp, filename_prefix = f"{style}");
+    sharp
+}
+"#;
+    let (file, parse_diags) = comfyc_syntax::parse_source(src);
+    assert!(parse_diags.is_empty(), "{parse_diags:?}");
+    let schema = test_schema();
+
+    // 候補内の値は通る。
+    let ok_values = parse_param_values(&json!({ "style": "Anime" })).unwrap();
+    let (g, diags) = lower_file_with_values(&file, &schema, None, &ok_values);
+    assert!(diags.is_empty(), "{diags:?}");
+    let g = g.expect("graph");
+    assert_eq!(g.param_default(0), Some(&ConstValue::Str("Anime".into())));
+
+    // 候補外の値は CCP0302 (param 名つき)。
+    let bad_values = parse_param_values(&json!({ "style": "Photo" })).unwrap();
+    let (_, diags) = lower_file_with_values(&file, &schema, None, &bad_values);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "CCP0302" && d.message.contains("`style`")),
+        "{diags:?}"
+    );
+}
+
+#[test]
 fn compile_per_run_rejects_invalid_values_with_param_name() {
     let src = r#"use comfy.nodes as n;
 

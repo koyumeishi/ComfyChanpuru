@@ -269,7 +269,7 @@ The conditions are as follows (language specification: [docs/en/reference/langua
 
 1. **It is a declaration parameter of a `pub graph`**. Arguments of an `fn` helper are
    inline-expanded, so they do not become a form.
-2. **The type is primitive / combo / list only**. Socket-type parameters (`IMAGE` / `MODEL`, etc.) and
+2. **The type is primitive / combo / named enum / list only**. Socket-type parameters (`IMAGE` / `MODEL`, etc.) and
    record or tuple type parameters are a CCP0315 error.
    The mapping for each declared type is as follows (socket values such as images cannot be taken directly as arguments; images are passed as a `str`-family parameter holding a file name and read with `LoadImage`, etc.):
 
@@ -280,7 +280,7 @@ The conditions are as follows (language specification: [docs/en/reference/langua
    | `int` / `float` (including refined types) | `int` / `float` | Numeric input. When a range (the intersection of the widget's `min`/`max`/`step` and the declaration's refinement) is in the recipe, a slider is attached |
    | `bool` | `bool` | Checkbox. When passed to a bool-enum widget such as enable/disable, it gets on/off labels, and at generation time is converted to a string such as `"enable"` |
    | `seed` | `seed` | Numeric input + a mode selector (`random` / `fixed` / `increment`); initial mode follows the source declaration |
-   | Enum type (named enum) | `enum` | Dropdown |
+   | Enum type (named enum: `enum Style { Pop, Anime }`) | `enum` | Dropdown with the declared variants as options (`Style.Pop` etc. as values) |
    | `list<T>` | `list` | Per-element input fields (with add/remove). `list<bool>` gives per-element checkboxes, and `list<color>` gives color swatches (declare an image list explicitly with `@ui(file_list, media = "image")`) |
    | `color` | `color` (`format` derives from `.to_str(fmt = ...)`) | Color picker (bundled plugin `color-picker`; a hex text input when no plugin directory is present). Conversion to a string is decided per use site with `.to_str(fmt = "hex" / "0x" / "rgb" / "hsv", etc.)` (no implicit conversion) |
    | Parameter with an `@ui(...)` hint | Declared type (kind is the descriptor's `widget`) | Control of the kind declared by the hint (no inference). The value is used as the declared type (concrete example: [examples/recipe_widgets.chanpuru](../../examples/recipe_widgets.chanpuru); specification: [docs/en/reference/language.md](reference/language.md) §7.4) |

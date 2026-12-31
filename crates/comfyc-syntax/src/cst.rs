@@ -34,6 +34,7 @@ pub enum SyntaxKind {
     Else,
     Const,
     Mut,
+    Enum,
     LParen,
     RParen,
     LBrace,
@@ -88,6 +89,7 @@ pub enum SyntaxKind {
     Arg,
     Attr,
     ConstDecl,
+    EnumDecl,
     IfExpr,
 }
 
@@ -113,6 +115,7 @@ impl SyntaxKind {
                 | SyntaxKind::Else
                 | SyntaxKind::Const
                 | SyntaxKind::Mut
+                | SyntaxKind::Enum
         )
     }
 }
@@ -138,6 +141,7 @@ impl From<TokenKind> for SyntaxKind {
             TokenKind::Else => SyntaxKind::Else,
             TokenKind::Const => SyntaxKind::Const,
             TokenKind::Mut => SyntaxKind::Mut,
+            TokenKind::Enum => SyntaxKind::Enum,
             TokenKind::LParen => SyntaxKind::LParen,
             TokenKind::RParen => SyntaxKind::RParen,
             TokenKind::LBrace => SyntaxKind::LBrace,
@@ -591,6 +595,11 @@ impl Builder {
 
     /// 属性の列の後に `const` が続くか (属性付き `const` を decl と誤認しないため)。
     fn attrs_then_const(&self) -> bool {
+        self.attrs_then_kw(SyntaxKind::Const)
+    }
+
+    /// 属性列 (任意で `pub` を挟む) の後にキーワード `target` が続くか。
+    fn attrs_then_kw(&self, target: SyntaxKind) -> bool {
         let mut n = 0usize;
         while self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::At) {
             n += 2; // `@` と名前
@@ -618,8 +627,7 @@ impl Builder {
         if self.sig_leaf(n).is_some_and(|l| l.kind == SyntaxKind::Pub) {
             n += 1;
         }
-        self.sig_leaf(n)
-            .is_some_and(|l| l.kind == SyntaxKind::Const)
+        self.sig_leaf(n).is_some_and(|l| l.kind == target)
     }
 
     /// 属性の列の後に `use` が続くか (属性付き `use` を decl と誤認しないため)。
@@ -681,6 +689,12 @@ impl Builder {
                 || self.attrs_then_const()
             {
                 self.const_decl();
+            } else if self.at(SyntaxKind::Enum)
+                || (self.at(SyntaxKind::Pub)
+                    && self.sig_leaf(1).is_some_and(|l| l.kind == SyntaxKind::Enum))
+                || self.attrs_then_kw(SyntaxKind::Enum)
+            {
+                self.enum_decl();
             } else if self.at(SyntaxKind::Pub)
                 || self.at(SyntaxKind::Graph)
                 || self.at(SyntaxKind::Fn)
@@ -780,6 +794,56 @@ impl Builder {
         }
         self.expr(0);
         self.expect_semi("const declaration");
+        self.finish();
+    }
+
+    fn enum_decl(&mut self) {
+        self.start(SyntaxKind::EnumDecl);
+        self.attrs();
+        self.eat(SyntaxKind::Pub);
+        self.bump(); // enum
+        if self.at(SyntaxKind::Ident) {
+            self.bump();
+        } else {
+            let span = self.cur_span();
+            self.err("CCP0101", span, "expected enum name after 'enum'");
+            self.finish();
+            return;
+        }
+        if !self.eat(SyntaxKind::LBrace) {
+            let span = self.cur_span();
+            self.err("CCP0102", span, "missing '{' in enum declaration");
+            self.finish();
+            return;
+        }
+        let mut variants = 0usize;
+        loop {
+            if self.eat(SyntaxKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                let span = self.cur_span();
+                self.err("CCP0102", span, "missing closing '}' in enum declaration");
+                break;
+            }
+            if self.at(SyntaxKind::Ident) {
+                self.bump();
+                variants += 1;
+                self.eat(SyntaxKind::Comma);
+            } else {
+                let span = self.cur_span();
+                self.err("CCP0101", span, "expected variant name in enum declaration");
+                self.bump();
+            }
+        }
+        if variants == 0 {
+            let span = self.cur_span();
+            self.err(
+                "CCP0101",
+                span,
+                "enum declaration requires at least one variant",
+            );
+        }
         self.finish();
     }
 

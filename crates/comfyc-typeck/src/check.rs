@@ -36,7 +36,7 @@ use comfyc_schema::{
 };
 use comfyc_syntax::ast::*;
 
-use crate::{const_ty, fmt_const_float, schema_const_to_graph, ty_from_type_expr, Ty};
+use crate::{const_ty, fmt_const_float, schema_const_to_graph, Ty};
 
 mod analysis;
 mod assignable;
@@ -80,7 +80,37 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
         color_aliases: HashMap::new(),
         allow_stack: Vec::new(),
         consts: Vec::new(),
+        enum_types: HashMap::new(),
     };
+
+    // 名前付き enum 型の収集 (issue #49。宣言シグネチャより先に解決できるようにする)。
+    for item in &file.items {
+        if let Item::Enum(e) = item {
+            checker.check_attrs(&e.attrs, "enum");
+            if checker.enum_types.contains_key(&e.name) {
+                checker.diag(
+                    "CCP0206",
+                    e.name_span,
+                    format!("duplicate definition of enum `{}`", e.name),
+                );
+                continue;
+            }
+            let mut seen: HashSet<&str> = HashSet::new();
+            for (variant, vspan) in &e.variants {
+                if !seen.insert(variant.as_str()) {
+                    checker.diag(
+                        "CCP0206",
+                        *vspan,
+                        format!("duplicate variant `{variant}` in enum `{}`", e.name),
+                    );
+                }
+            }
+            checker.enum_types.insert(
+                e.name.clone(),
+                e.variants.iter().map(|(v, _)| v.clone()).collect(),
+            );
+        }
+    }
 
     // use エイリアス収集
     for item in &file.items {
@@ -147,7 +177,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
                     .map(|p| {
                         (
                             p.name.clone(),
-                            ty_from_type_expr(&p.ty),
+                            checker.resolve_ty(&p.ty),
                             p.default.is_some(),
                         )
                     })
@@ -155,10 +185,10 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
                 ret: d
                     .ret_ty
                     .as_ref()
-                    .map(ty_from_type_expr)
+                    .map(|rt| checker.resolve_ty(rt))
                     .unwrap_or(Ty::Unknown),
             };
-            if checker.sigs.contains_key(&d.name) {
+            if checker.sigs.contains_key(&d.name) || checker.enum_types.contains_key(&d.name) {
                 checker.diag(
                     "CCP0206",
                     d.name_span,
@@ -180,6 +210,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
             checker.check_attrs(&c.attrs, "const");
             let dup = checker.consts.iter().any(|(n, _)| n == &c.name)
                 || checker.sigs.contains_key(&c.name)
+                || checker.enum_types.contains_key(&c.name)
                 || checker.aliases.contains_key(&c.name);
             if dup {
                 checker.diag(
@@ -209,7 +240,7 @@ pub fn check_file(file: &File, schema: &SchemaSet) -> Vec<Diagnostic> {
             if let Some(t) = &c.ty {
                 checker.validate_type_expr(t);
             }
-            let declared = c.ty.as_ref().map(ty_from_type_expr);
+            let declared = c.ty.as_ref().map(|t| checker.resolve_ty(t));
             if let Some(dt) = &declared {
                 checker.check_assignable(
                     dt,

@@ -70,6 +70,17 @@ impl Builder<'_> {
                 name,
                 name_span,
             } => {
+                // 名前付き enum のバリアント参照 `EnumName.Variant` (issue #49):
+                // バリアント名の文字列定数として評価する。同名変数が束縛されていればそちらを優先。
+                if let ExprKind::Ident(base_name) = &base.kind {
+                    if env.lookup(base_name).is_none() {
+                        if let Some(variants) = self.enums.get(base_name) {
+                            if variants.iter().any(|v| v == name) {
+                                return Value::Const(ConstValue::Str(name.clone()));
+                            }
+                        }
+                    }
+                }
                 let bv = if name == "len" {
                     self.eval_in_const_context(|b| b.eval_expr(base, env, None))
                 } else {
